@@ -65,7 +65,7 @@ class _BackupConfigUnreadable(Exception):
     """The project config cannot be read while probing backup coverage."""
 
 
-@dataclass
+@dataclass(slots=True)
 class CheckResult:
     """Result of a single diagnostic check."""
 
@@ -86,7 +86,7 @@ class CheckResult:
         return d
 
 
-@dataclass
+@dataclass(slots=True)
 class DoctorReport:
     """Aggregated results from all diagnostic checks."""
 
@@ -831,6 +831,38 @@ def image_toolchain_check(cfg: ProjectConfig, name: str, what: str) -> CheckResu
 _DEFAULT_IMAGE_TOOLCHAIN_CHECK = image_toolchain_check
 
 
+def _check_compiler_dir(
+    cfg: ProjectConfig,
+    *,
+    name: str,
+    kind: str,
+    raw_dir: str | Path,
+    empty_message: str,
+    missing_status: str,
+    missing_fix: str,
+    suffix: str,
+    plural: str,
+) -> CheckResult:
+    """Shared directory check for ``compiler.includes`` and ``compiler.libs``."""
+    image_check = resolve_pkg_hook(
+        "image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
+    )
+    image = image_check(cfg, name, kind)
+    if image is not None:
+        return image
+    path = Path(compiler_dir(raw_dir))
+    if not path.parts:
+        # Explicitly empty means "the toolchain ships its own" (docs/CONFIG.md);
+        # Path("") would scan cwd and report an unrelated count.
+        return CheckResult(name=name, status=SKIP, message=empty_message)
+    if not path.exists():
+        return CheckResult(
+            name=name, status=missing_status, message=f"Not found: {path}", fix=missing_fix
+        )
+    count = sum(1 for entry in path.iterdir() if entry.suffix.lower() == suffix)
+    return CheckResult(name=name, status=OK, message=f"{path} ({count} {plural})")
+
+
 def check_includes(cfg: ProjectConfig) -> CheckResult:
     """Check that the compiler include directory exists."""
     # A 16-bit target without a bits=16 profile has no usable compile path:
@@ -854,64 +886,31 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
             + ", ".join(profiles_16)
             + " (its vendored INCLUDE is staged as C:\\INCLUDE in the sandbox).",
         )
-    image_check = resolve_pkg_hook(
-        "image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
-    )
-    image = image_check(cfg, "Include path", "includes")
-    if image is not None:
-        return image
-    inc_path = Path(compiler_dir(cfg.compiler_includes))
-    if not inc_path.parts:
-        # Explicitly empty means "the toolchain ships its own headers"
-        # (docs/CONFIG.md); Path("") would glob the current directory and
-        # report a header count that has nothing to do with the compiler.
-        return CheckResult(
-            name="Include path",
-            status=SKIP,
-            message="no compiler.includes configured (toolchain provides headers)",
-        )
-    if not inc_path.exists():
-        return CheckResult(
-            name="Include path",
-            status=FAIL,
-            message=f"Not found: {inc_path}",
-            fix="Set compiler.includes in rebrew-project.toml to the MSVC include directory.",
-        )
-    headers = list(inc_path.glob("*.h")) + list(inc_path.glob("*.H"))
-    return CheckResult(
+    return _check_compiler_dir(
+        cfg,
         name="Include path",
-        status=OK,
-        message=f"{inc_path} ({len(headers)} headers)",
+        kind="includes",
+        raw_dir=cfg.compiler_includes,
+        empty_message="no compiler.includes configured (toolchain provides headers)",
+        missing_status=FAIL,
+        missing_fix="Set compiler.includes in rebrew-project.toml to the MSVC include directory.",
+        suffix=".h",
+        plural="headers",
     )
 
 
 def check_libs(cfg: ProjectConfig) -> CheckResult:
     """Check that the compiler lib directory exists."""
-    image_check = resolve_pkg_hook(
-        "image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
-    )
-    image = image_check(cfg, "Lib path", "libs")
-    if image is not None:
-        return image
-    lib_path = Path(compiler_dir(cfg.compiler_libs))
-    if not lib_path.parts:
-        return CheckResult(
-            name="Lib path",
-            status=SKIP,
-            message="no compiler.libs configured (nothing to link against on the host)",
-        )
-    if not lib_path.exists():
-        return CheckResult(
-            name="Lib path",
-            status=WARN,
-            message=f"Not found: {lib_path}",
-            fix="Set compiler.libs in rebrew-project.toml if linking is required.",
-        )
-    libs = list(lib_path.glob("*.lib")) + list(lib_path.glob("*.LIB"))
-    return CheckResult(
+    return _check_compiler_dir(
+        cfg,
         name="Lib path",
-        status=OK,
-        message=f"{lib_path} ({len(libs)} libs)",
+        kind="libs",
+        raw_dir=cfg.compiler_libs,
+        empty_message="no compiler.libs configured (nothing to link against on the host)",
+        missing_status=WARN,
+        missing_fix="Set compiler.libs in rebrew-project.toml if linking is required.",
+        suffix=".lib",
+        plural="libs",
     )
 
 

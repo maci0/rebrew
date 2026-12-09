@@ -12,6 +12,8 @@ lazy from collections.abc import Mapping
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import tomlkit
+
 lazy from rebrew.config.constants import (
     FUNCTION_STRUCTURE_JSON,
     config_warn,
@@ -512,7 +514,6 @@ def load_project_toml(path: Path) -> Any:
     :func:`check_project_document`, raise :class:`ConfigError` on a bad
     shape.  Callers hold :func:`project_toml_lock` across load+save.
     """
-    import tomlkit
 
     try:
         # newline="": universal-newline reads collapse CRLF to LF, and the
@@ -526,7 +527,6 @@ def load_project_toml(path: Path) -> Any:
 
 def save_project_toml(doc: Any, path: Path) -> None:
     """Write tomlkit *doc* back to *path*, preserving formatting."""
-    import tomlkit
 
     from rebrew.utils import atomic_write_text
 

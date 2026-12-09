@@ -15,6 +15,7 @@ lazy from typing import Any
 from rebrew.config.constants import DEFAULT_ADDRESS_COMMENT_REGEX
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.metadata.sqlite import DATABASE_FILENAME
 lazy from rebrew.ops.core import (
     APPLY_METADATA_FILE,
     CANDIDATE_NAME_TAKEN,
@@ -625,7 +626,6 @@ def _move_identity(cfg: Any, module: str, va: int, name: str, symbol: str) -> No
 
 def _applied_registry(root: Path, staged: list[str]) -> str:
     """The staged registry an apply writes: the one the config reads, never beside the other."""
-    from rebrew.metadata.sqlite import DATABASE_FILENAME
 
     backend = retained_metadata_backend(root)
     registry, ignored = (
@@ -646,11 +646,7 @@ def _applied(
     root: Path, req: ApplyCandidateRequest, result: dict[str, Any], registry: str
 ) -> dict[str, Any]:
     """Finish an apply: refuse a result that is not a byte match, return the changed files."""
-    from rebrew.metadata.sqlite import (
-        DATABASE_FILENAME,
-        metadata_database_documents,
-        snapshot_metadata_database,
-    )
+    from rebrew.metadata.sqlite import metadata_database_documents, snapshot_metadata_database
 
     if result.get("status") == "NOT_RUN":
         error = result.get("error")

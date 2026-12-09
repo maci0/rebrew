@@ -34,7 +34,14 @@ lazy from rebrew.ops.requests import (
     ReportRequest,
     SnapshotMutationRequest,
 )
-lazy from rebrew.utils import atomic_write_text, read_toml_text, sha256_file
+lazy from rebrew.utils import (
+    atomic_write_text,
+    read_toml_text,
+    redact_log_personal_data,
+    sha256_file,
+    strip_bidi_format,
+    truncate_text,
+)
 lazy from rebrew.utils import escape_log_text as escape_log_text
 
 _ERR_CODE_RE = re.compile(r"[a-z][a-z_]{0,63}")
@@ -1170,7 +1177,6 @@ def error_body(
     the text it exists to explain, so each surrogate becomes U+FFFD (the
     same replacement :func:`rebrew.utils.toml_safe` uses).
     """
-    from rebrew.utils import redact_log_personal_data, strip_bidi_format
 
     if has_lone_surrogate(detail):
         detail = "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in detail)
@@ -1202,7 +1208,6 @@ def bounded(text: str) -> str:
     text is the refusal a remote ops caller reads, and exception text it
     carries may name the operator.
     """
-    from rebrew.utils import redact_log_personal_data, strip_bidi_format, truncate_text
 
     clean = redact_log_personal_data(strip_bidi_format(text))
     return truncate_text(" ".join(clean.split()), DETAIL_MAX_CHARS)
@@ -1211,7 +1216,6 @@ def bounded(text: str) -> str:
 def bounded_lines(text: str) -> str:
     """*text* line by line, each line's whitespace collapsed and blank lines dropped, cut at
     :data:`DETAIL_MAX_CHARS`: a compiler's diagnostics stay one per line."""
-    from rebrew.utils import redact_log_personal_data, strip_bidi_format, truncate_text
 
     clean = redact_log_personal_data(strip_bidi_format(text))
     lines = (" ".join(line.split()) for line in clean.splitlines())
@@ -1269,8 +1273,6 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
                 if candidate == root:
                     return "."
         return path.rsplit("/", 1)[-1]
-
-    from rebrew.utils import redact_log_personal_data
 
     # URLs already collapse to ``<url>`` above; run the shared redactor for
     # the remaining personal data (emails, home-path user names) so a
@@ -1411,7 +1413,7 @@ class CallScans:
             self._bytes = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WorkerConfig:
     """Where the worker reads stored binaries and writes projects and reports.
 

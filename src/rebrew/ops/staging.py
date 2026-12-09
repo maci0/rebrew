@@ -18,7 +18,9 @@ lazy from urllib.parse import urlsplit, urlunsplit
 lazy import httpx
 
 lazy from rebrew import telemetry
-lazy from rebrew.errors import RebrewError
+lazy from rebrew.coverage.input_contract import CoverageInputError
+lazy from rebrew.errors import RebrewError, WorkerAddressCommentPatternError
+lazy from rebrew.metadata.sqlite import DATABASE_FILENAME
 lazy from rebrew.ops.core import (
     APPLY_METADATA_FILE,
     COVERAGE_INPUT_UNVERIFIED,
@@ -551,7 +553,6 @@ def stage_retained_snapshot(
 ) -> Path:
     """Stage files and binary; return the destination."""
     from rebrew.config import check_project_address_comment_patterns
-    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.workspace import read_config, targets_table
 
     stage_retained_files(config, root, files, exclusive=exclusive)
@@ -568,7 +569,7 @@ def stage_retained_snapshot(
 
 def retained_metadata_backend(root: Path) -> str:
     """The one local metadata backend a staged retained root reads, its SQLite store checked."""
-    from rebrew.metadata.sqlite import DATABASE_FILENAME, metadata_database_documents
+    from rebrew.metadata.sqlite import metadata_database_documents
     from rebrew.metadata.storage import backend_routes
     from rebrew.workspace import read_config
 
@@ -590,7 +591,6 @@ def retained_metadata_backend(root: Path) -> str:
 
 def confined_snapshot_config(cfg: Any, root: Path) -> None:
     """Refuse project-config paths that could read or write outside a retained snapshot."""
-    from rebrew.coverage.input_contract import CoverageInputError
     from rebrew.coverage.input_contract import confined_snapshot_config as check
 
     try:
@@ -606,7 +606,7 @@ def project_config(root: Path, target: str | None = None) -> Any:
     400 invalid-request for every op, so it passes through.
     """
     from rebrew.config import load_config
-    from rebrew.errors import ConfigError, WorkerAddressCommentPatternError
+    from rebrew.errors import ConfigError
 
     try:
         return load_config(root, target=target)
@@ -660,7 +660,6 @@ def retained_target_snapshot(
             destination = ops_binding("stage_retained_snapshot", stage_retained_snapshot)(
                 config, root, files, target_name, sha256, binary_key, binary_url, exclusive=False
             )
-            from rebrew.metadata.sqlite import DATABASE_FILENAME
 
             backend = retained_metadata_backend(root)
             rewritten = apply_project_cflags(root, target_name, project_cflags)
@@ -703,7 +702,7 @@ def retained_target_snapshot(
 
 def checked_coverage_input(root: Path, req: Any) -> Any:
     """Validate the retained readset before and after each trusted calculation."""
-    from rebrew.coverage.input_contract import CoverageInputError, validate_coverage_execution
+    from rebrew.coverage.input_contract import validate_coverage_execution
     from rebrew.workspace.status import TrustedCoverage, TrustedVerification
 
     records = [dataclasses.asdict(record) for record in req.verification_records]

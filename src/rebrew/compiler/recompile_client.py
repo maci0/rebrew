@@ -234,7 +234,7 @@ _NextStep = Literal["download", "verdict", "final", "wait", "retry", "new_key", 
 _Route = Literal["compile", "artifact"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _AnswerRule:
     """How the client reads one recompile answer (recompile API doc, "Client rules")."""
 
@@ -501,7 +501,7 @@ ATTRIBUTION_HEADER = "X-Relumea-Attribution"
 ATTRIBUTION_MEMBER_MAX_CHARS = 128
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Attribution:
     """Who a compile is for inside the Workbench: organization, project, user and job.
 
@@ -541,7 +541,7 @@ class Attribution:
         ).decode("utf-8")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RecompileResult:
     """Outcome of one remote compile (transport-level, pre-extraction)."""
 
@@ -687,7 +687,7 @@ _feature_failures: TTLCache[str, _FeatureFailure] = _new_feature_failures_cache(
 _JSON_UNSET = object()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _CappedReply:
     """One reply read through a byte cap: status, headers and capped body bytes."""
 

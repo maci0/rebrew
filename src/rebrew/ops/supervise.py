@@ -169,7 +169,7 @@ type Commands = Literal["none", "one"]
 type LocalCompilers = Literal["none", "one", "per_job"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Ceilings:
     """What one call of an op may use in its child: CPU seconds and bytes of address space."""
 
@@ -304,7 +304,7 @@ SUPERVISION_UNAVAILABLE_DETAIL = (
 OOM_SCORE_ADJ = Path("/proc/self/oom_score_adj")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Supervision:
     """What this host proved at start it can do for a supervised call (:func:`capabilities`).
 

@@ -53,6 +53,7 @@ lazy from rebrew.config import (
     target_module,
     validate_target_name,
 )
+lazy from rebrew.formats.binary_loader import is_mz, is_ne
 lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
@@ -103,7 +104,7 @@ def _link_names_for(profile: str) -> tuple[str, str] | None:
 REPO_TOOLS: Path | None = SOURCE_CHECKOUT / "tools" if SOURCE_CHECKOUT is not None else None
 
 
-@dataclass
+@dataclass(slots=True)
 class IntakeResult:
     """Outcome of an intake run."""
 
@@ -715,9 +716,6 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
     family + 16/32-bit arch); warnings only; the explicit profile still
     wins.  Detection failure is silent (best-effort, like init).
     """
-    import logging
-
-    from rebrew.formats.binary_loader import is_mz, is_ne
 
     log = logging.getLogger(__name__)
     try:
@@ -867,7 +865,6 @@ def main(
 
     project = Path(".")
     # Record the detected format and architecture before discovery.
-    from rebrew.formats.binary_loader import is_mz, is_ne
 
     if is_ne(bin_path):
         _set_target_arch(project, target_name, "x86_16", fmt="ne")

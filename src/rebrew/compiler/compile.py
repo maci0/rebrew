@@ -70,6 +70,7 @@ lazy import uuid
 lazy from collections import Counter
 lazy from collections.abc import Generator, Iterator, Mapping
 lazy from pathlib import Path
+lazy from tempfile import TemporaryDirectory
 lazy from urllib.parse import urlparse
 
 from rebrew.compiler.linked import (
@@ -167,9 +168,10 @@ lazy from rebrew.compiler.msvc_env import (
     msvc_env_from_config,
     resolve_runner_path,
 )
-lazy from rebrew.compiler.recompile_client import Attribution, ServiceGate
+lazy from rebrew.compiler.recompile_client import Attribution, RecompileError, ServiceGate
 lazy from rebrew.compiler.toolchain import (
     WRAPPER_NOT_RUN,
+    CompilerNotOffered,
     ToolchainError,
     ToolchainErrorKind,
     ToolchainSpec,
@@ -953,8 +955,6 @@ def service_unavailable(error: RebrewError | None) -> bool:
     :class:`~rebrew.compiler.toolchain.CompilerNotOffered` is one too: the compile
     was refused before anything ran.
     """
-    from rebrew.compiler.recompile_client import RecompileError
-    from rebrew.compiler.toolchain import CompilerNotOffered
 
     return isinstance(error, (RecompileError, CompilerNotOffered))
 
@@ -1389,7 +1389,7 @@ def _close_recompile_client() -> None:
 atexit.register(_close_recompile_client)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RemoteBundle:
     """The project headers a remote compile ships beside its source.
 
@@ -1504,7 +1504,6 @@ def remote_include_bundle(
     toolchain, whose wrapper stages its own include tree.
     """
     from rebrew.compiler.cache import scan_include_closure
-    from rebrew.compiler.recompile_client import RecompileError
 
     root = resolved_path(Path(cfg.root))
     lead, tail = local_include_order(cfg, src_parent, flags, extra_include_dirs)
@@ -1593,7 +1592,7 @@ def remote_bundles_supported(cfg: ProjectConfig) -> bool | None:
     asked (unreachable, a malformed reply): the compile itself then reports
     that failure.  Uses the client the compile would use.
     """
-    from rebrew.compiler.recompile_client import RecompileError, accepts_include_bundles
+    from rebrew.compiler.recompile_client import accepts_include_bundles
 
     url = recompile_url(cfg)
     # A bad socket spelling refuses here instead of silently reading as a
@@ -1670,7 +1669,7 @@ def remote_installed_compilers(cfg: ProjectConfig) -> frozenset[str] | None:
     """
     import time
 
-    from rebrew.compiler.recompile_client import RecompileError, installed_compilers
+    from rebrew.compiler.recompile_client import installed_compilers
 
     url = recompile_url(cfg)
     if url is None:
@@ -1717,7 +1716,7 @@ def compiler_not_offered(cfg: ProjectConfig, profile: str) -> RebrewError | None
     ``None`` when the compile may run.  Nothing is sent or billed.
     """
     from rebrew.compiler.recompile_client import COMPILER_NOT_INSTALLED
-    from rebrew.compiler.toolchain import CompilerNotOffered, withdrawn_refusal
+    from rebrew.compiler.toolchain import withdrawn_refusal
 
     spec = toolchain_registry.TOOLCHAINS.get(profile)
     refused = withdrawn_refusal(spec) if spec is not None else None
@@ -1778,7 +1777,7 @@ def _compile_via_recompile(
     """
     import time
 
-    from rebrew.compiler.recompile_client import RecompileError, compile_source
+    from rebrew.compiler.recompile_client import compile_source
 
     url = recompile_url(cfg)
     assert url is not None, "recompile backend selected without a URL"
@@ -2201,7 +2200,6 @@ def compile_to_obj(
     ):
         # Preserve the source's basename for compiler drivers that derive the
         # object name from it. Only the finished object leaves this workdir.
-        from tempfile import TemporaryDirectory
 
         try:
             with TemporaryDirectory(prefix=".rebrew-context-", dir=workdir) as isolated:
@@ -2364,7 +2362,6 @@ def compile_to_obj(
         # Remote backend: one POST carries source text + resolved flags, and
         # the project headers the source reads as an include bundle; the
         # artifact bytes come back over HTTP.  No mounts, no local image.
-        from rebrew.compiler.recompile_client import RecompileError
 
         try:
             bundle = remote_include_bundle(
@@ -2623,7 +2620,6 @@ def preprocess_source(
     """
     if include_headers and source_lines is not None:
         raise ValueError("source line mappings require source-only preprocessing")
-    from tempfile import TemporaryDirectory
 
     profile = toolchain or cfg.compiler_profile
     spec = toolchain_registry.TOOLCHAINS.get(profile)
