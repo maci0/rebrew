@@ -101,32 +101,51 @@ def _prepare_score_inputs(
     np.ndarray,
     np.ndarray,
     np.ndarray,
-    list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]],
+    list[
+        tuple[
+            np.ndarray,
+            np.ndarray,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+        ]
+    ],
 ]:
     """Encode signature lists into scaled histogram matrices, norms, and count specs."""
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
-    vocab = sorted(
-        {m for s in sigs_a for m in s["histogram"]} | {m for s in sigs_b for m in s["histogram"]}
-    )
+    vocab_set: set[str] = set()
+    for s in sigs_a:
+        vocab_set.update(s["histogram"])
+    for s in sigs_b:
+        vocab_set.update(s["histogram"])
+    vocab = sorted(vocab_set)
     vmap = {m: i for i, m in enumerate(vocab)}
 
     dim = len(vocab)
     max_safe_int = 1 << 1000  # well below float64 overflow (~1.8e308)
 
     def _hist_rows(sigs: list[dict[str, Any]]) -> np.ndarray:
-        rows = np.zeros((len(sigs), dim), dtype=float)
-        for i, s in enumerate(sigs):
+        n_sigs = len(sigs)
+        rows = np.zeros((n_sigs, dim), dtype=float)
+        if not n_sigs or not dim:
+            return rows
+        mv = memoryview(rows.ravel())
+        vmap_get = vmap.__getitem__
+        base = 0
+        for s in sigs:
             for m, c in s["histogram"].items():
                 if type(c) is int:
                     if 0 < c < max_safe_int:
-                        rows[i, vmap[m]] = c
+                        mv[base + vmap_get(m)] = c
                     elif c > 0:
-                        rows[i, vmap[m]] = clean_count(c)
+                        mv[base + vmap_get(m)] = clean_count(c)
                 else:
                     cleaned = clean_count(c)
                     if cleaned > 0.0:
-                        rows[i, vmap[m]] = cleaned
+                        mv[base + vmap_get(m)] = cleaned
+            base += dim
         return rows
 
     ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
@@ -149,14 +168,32 @@ def _prepare_score_inputs(
         )
 
     counts = [(_count_vec(sigs_a, key), _count_vec(sigs_b, key)) for key in ("calls", "branches")]
-    # Precompute unique right-hand count values once across all row blocks.
-    count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]] = []
+    # Precompute unique count tables once across all row blocks.
+    count_specs: list[
+        tuple[
+            np.ndarray,
+            np.ndarray,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+        ]
+    ] = []
     for left, right in counts:
         if left.size * right.size >= _COUNT_TABLE_MIN_CELLS:
-            ub_val, ib_val = np.unique(right, return_inverse=True)
-            count_specs.append((left, right, ub_val, ib_val))
+            ub, ib = np.unique(right, return_inverse=True)
+            ua, ia = np.unique(left, return_inverse=True)
+            if (
+                ua.size * ub.size * _COUNT_TABLE_MIN_REUSE <= left.size * right.size
+                and ua.size * right.size <= 512 * 1024
+            ):
+                # Pre-gather columns once when the (unique_a x n_b) table stays compact (<= 4 MiB).
+                table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub[None, :]) * 100.0
+                count_specs.append((left, right, ub, ib, table[:, ib], ia))
+            else:
+                count_specs.append((left, right, ub, ib, None, None))
         else:
-            count_specs.append((left, right, None, None))
+            count_specs.append((left, right, None, None, None, None))
     return ha, hb, na, nb, count_specs
 
 
@@ -165,7 +202,18 @@ def _score_block(
     na_rows: np.ndarray,
     nb: np.ndarray,
     rows: slice,
-    count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]],
+    count_specs: list[
+        tuple[
+            np.ndarray,
+            np.ndarray,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+        ]
+    ],
+    *,
+    round_floor: bool = True,
 ) -> None:
     """Finish one row-block of raw dot products into rounded 0-100 scores in place."""
 
@@ -176,18 +224,24 @@ def _score_block(
     block *= 0.6
     block *= 100.0
     use_fast = _count_agreement is _DEFAULT_COUNT_AGREEMENT
-    for left, right, ub_opt, ib_opt in count_specs:
-        if use_fast and ub_opt is not None and ib_opt is not None:
+    use_pre_table = (
+        use_fast and _count_agreement_precomputed is _DEFAULT_COUNT_AGREEMENT_PRECOMPUTED
+    )
+    for left, right, ub_opt, ib_opt, pre_table, ia_opt in count_specs:
+        if use_pre_table and pre_table is not None and ia_opt is not None:
+            block += pre_table[ia_opt[rows]]
+        elif use_fast and ub_opt is not None and ib_opt is not None:
             block += _count_agreement_precomputed(left[rows], right, ub_opt, ib_opt)
         else:
             block += _count_agreement(left[rows], right)
-    # Floored like compare.similar._floor_score, so a just-below-95 score
-    # cannot pass ``--min-score`` 95. The inner round absorbs float noise
-    # (57.3 scales to 57299999.999...) without crossing a real sixth decimal.
-    block *= 10**_SCORE_NOISE_DECIMALS
-    np.round(block, 6, out=block)
-    np.floor(block, out=block)
-    block /= 10**_SCORE_NOISE_DECIMALS
+    if round_floor:
+        # Floored like compare.similar._floor_score, so a just-below-95 score
+        # cannot pass ``--min-score`` 95. The inner round absorbs float noise
+        # (57.3 scales to 57299999.999...) without crossing a real sixth decimal.
+        block *= 10**_SCORE_NOISE_DECIMALS
+        np.round(block, 6, out=block)
+        np.floor(block, out=block)
+        block /= 10**_SCORE_NOISE_DECIMALS
 
 
 def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> np.ndarray:
@@ -229,7 +283,9 @@ def _best_matches(
         # by n_b. aggregate_similarity guards earlier; tests call this directly.
         return np.full(n_a, -1, dtype=np.intp), np.zeros(n_a, dtype=float)
     ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
-    hb_t = hb.T
+    hb_t = np.ascontiguousarray(hb.T)
+    all_finite = bool(np.isfinite(na).all() and np.isfinite(nb).all())
+    scale_f = float(10**_SCORE_NOISE_DECIMALS)
     best_idx = np.empty(n_a, dtype=np.intp)
     best_scores = np.empty(n_a, dtype=float)
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // n_b)
@@ -237,13 +293,32 @@ def _best_matches(
         stop = min(n_a, start + rows_per_block)
         rows = slice(start, stop)
         block: np.ndarray = ha[rows] @ hb_t
-        _score_block(block, na[rows], nb, rows, count_specs)
-        # Non-finite cells (corrupt signature) read as 0.0 like the scalar
-        # lanes; argmax would otherwise pick them and poison overall/mean.
-        np.nan_to_num(block, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        _score_block(block, na[rows], nb, rows, count_specs, round_floor=False)
+        if not all_finite:
+            # Non-finite cells (corrupt signature) read as 0.0 like the scalar
+            # lanes; argmax would otherwise pick them and poison overall/mean.
+            np.nan_to_num(block, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         idx = np.argmax(block, axis=1)
+        row_ar = np.arange(stop - start)
+        raw_max = block[row_ar, idx]
+        # Floor is monotone, so an earlier column can only tie the raw argmax
+        # after 6-decimal flooring if it lies within 2e-6 of raw_max. Floor
+        # only those rare near-tie rows in full; floor the winning vector once.
+        tie_rows = np.flatnonzero(np.count_nonzero(block >= (raw_max[:, None] - 2e-6), axis=1) > 1)
+        if tie_rows.size:
+            sub = block[tie_rows]
+            sub *= scale_f
+            np.round(sub, 6, out=sub)
+            np.floor(sub, out=sub)
+            sub /= scale_f
+            idx[tie_rows] = np.argmax(sub, axis=1)
+            raw_max = block[row_ar, idx]
+        raw_max *= scale_f
+        np.round(raw_max, 6, out=raw_max)
+        np.floor(raw_max, out=raw_max)
+        raw_max /= scale_f
         best_idx[rows] = idx
-        best_scores[rows] = block[np.arange(stop - start), idx]
+        best_scores[rows] = raw_max
     return best_idx, best_scores
 
 
@@ -278,6 +353,7 @@ def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 _DEFAULT_COUNT_AGREEMENT = _count_agreement
+_DEFAULT_COUNT_AGREEMENT_PRECOMPUTED = _count_agreement_precomputed
 
 
 def aggregate_similarity(
@@ -337,35 +413,95 @@ def aggregate_similarity(
     # 100.0 while a byte diverged. ``floor_pct`` on int counts stays below 100.
     sizes_a = [s for _, s, _ in meta_a]
     total_bytes_a = sum(sizes_a)
-    # Fraction(str(score)) of floored scores keeps the weighted sum exact.
-    from fractions import Fraction
+    scale_int = 10**_SCORE_NOISE_DECIMALS
+    finite_mask = np.isfinite(best_scores)
+    finite_arr = best_scores[finite_mask]
+    scaled_f = np.rint(finite_arr * scale_int)
+    exact_scaled = bool(
+        finite_arr.size == 0
+        or (np.all(np.abs(scaled_f) <= 10**12) and np.all((scaled_f / scale_int) == finite_arr))
+    )
 
-    # Stay Fraction: float(weighted/total) rounds a one-byte-short share to
-    # 100.0 past 2**53.
-    weighted_frac: Fraction | None = None
-    if total_bytes_a > 0:
-        weighted_frac = Fraction(0)
-        for score, size in zip(best_scores, sizes_a, strict=True):
-            if math.isfinite(float(score)):
-                weighted_frac += Fraction(str(float(score))) * size
-    # Exact mean/median via Fraction(str(score)) (6dp scores round-trip): a
-    # float64 mean of three 57.3 is 57.29999999999999, floored to 57.2.
-    # Floored in integers like ``overall``; non-finite scores are excluded.
+    if exact_scaled:
+        # Every finite score is an exact integer multiple of 10**-6: arbitrary-
+        # precision Python ints match Fraction(str(score)) bit-for-bit without
+        # allocating/sorting Fraction objects.
+        if total_bytes_a > 0:
+            if bool(np.all(finite_mask)):
+                scaled_all = scaled_f.astype(np.int64).tolist()
+                weighted_int = sum(sc * sz for sc, sz in zip(scaled_all, sizes_a, strict=True))
+            else:
+                scaled_all_arr = np.rint(np.where(finite_mask, best_scores, 0.0) * scale_int)
+                weighted_int = sum(
+                    sc * sz
+                    for sc, sz in zip(
+                        scaled_all_arr.astype(np.int64).tolist(), sizes_a, strict=True
+                    )
+                )
+            overall_floored = (
+                min(((weighted_int * 10) // (total_bytes_a * scale_int)) / 10.0, 100.0)
+                if weighted_int > 0
+                else 0.0
+            )
+        else:
+            overall_floored = 0.0
 
-    def _floored_tenth(exact_mean: Any) -> float:
-        return min(float((exact_mean * 10) // 1 / 10), 100.0) if exact_mean > 0 else 0.0
-
-    finite_scores = [float(s) for s in best_scores if math.isfinite(float(s))]
-    if finite_scores:
-        exact_scores = sorted(Fraction(str(s)) for s in finite_scores)
-        n_scores = len(exact_scores)
-        mid = n_scores // 2
-        median_exact = (
-            exact_scores[mid] if n_scores % 2 else (exact_scores[mid - 1] + exact_scores[mid]) / 2
-        )
-        mean_exact = sum(exact_scores, Fraction(0)) / n_scores
+        n_scores = int(finite_arr.size)
+        if n_scores:
+            scaled_sorted = np.sort(scaled_f.astype(np.int64)).tolist()
+            mid = n_scores // 2
+            mean_sum = sum(scaled_sorted)
+            mean_floored = (
+                min(((mean_sum * 10) // (n_scores * scale_int)) / 10.0, 100.0)
+                if mean_sum > 0
+                else 0.0
+            )
+            if n_scores % 2:
+                med_num = scaled_sorted[mid]
+                median_floored = (
+                    min(((med_num * 10) // scale_int) / 10.0, 100.0) if med_num > 0 else 0.0
+                )
+            else:
+                med_sum = scaled_sorted[mid - 1] + scaled_sorted[mid]
+                median_floored = (
+                    min(((med_sum * 10) // (2 * scale_int)) / 10.0, 100.0) if med_sum > 0 else 0.0
+                )
+        else:
+            mean_floored = median_floored = 0.0
     else:
-        mean_exact = median_exact = Fraction(0)
+        # Fallback for callers/tests injecting arbitrary non-6dp floats.
+        from fractions import Fraction
+
+        weighted_frac: Fraction | None = None
+        if total_bytes_a > 0:
+            weighted_frac = Fraction(0)
+            for score, size in zip(best_scores, sizes_a, strict=True):
+                if math.isfinite(float(score)):
+                    weighted_frac += Fraction(str(float(score))) * size
+
+        def _floored_tenth(exact_mean: Any) -> float:
+            return min(float((exact_mean * 10) // 1 / 10), 100.0) if exact_mean > 0 else 0.0
+
+        finite_scores = [float(s) for s in finite_arr.tolist()]
+        if finite_scores:
+            exact_scores = sorted(Fraction(str(s)) for s in finite_scores)
+            n_scores = len(exact_scores)
+            mid = n_scores // 2
+            median_exact = (
+                exact_scores[mid]
+                if n_scores % 2
+                else (exact_scores[mid - 1] + exact_scores[mid]) / 2
+            )
+            mean_exact = sum(exact_scores, Fraction(0)) / n_scores
+        else:
+            mean_exact = median_exact = Fraction(0)
+
+        if weighted_frac is not None and total_bytes_a > 0 and weighted_frac > 0:
+            overall_floored = min(float((weighted_frac * 10 // total_bytes_a) / 10), 100.0)
+        else:
+            overall_floored = 0.0
+        mean_floored = _floored_tenth(mean_exact)
+        median_floored = _floored_tenth(median_exact)
 
     bucket_defs = (
         (95.0, float("inf"), ">= 95 (near-identical)"),
@@ -374,10 +510,16 @@ def aggregate_similarity(
         (0.0, 60.0, "< 60 (diverged)"),
     )
 
+    sizes_np: np.ndarray | None = (
+        np.array(sizes_a, dtype=np.int64) if total_bytes_a < (1 << 62) else None
+    )
     buckets: list[dict[str, Any]] = []
     for lo, hi, label in bucket_defs:
         mask = (best_scores >= lo) & (best_scores < hi)
-        bucket_bytes = sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i])
+        if sizes_np is not None:
+            bucket_bytes = int(sizes_np[mask].sum())
+        else:
+            bucket_bytes = sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i])
         # Exact int share via floor_pct: scaled floats underflow a tiny
         # diverged bucket to 0.0, reading the rest as 100.0%.
         buckets.append(
@@ -411,20 +553,14 @@ def aggregate_similarity(
             }
         )
 
-    # Floor the exact Fraction in integers (see weighted above).
-    if weighted_frac is not None and total_bytes_a > 0 and weighted_frac > 0:
-        overall_floored = min(float((weighted_frac * 10 // total_bytes_a) / 10), 100.0)
-    else:
-        overall_floored = 0.0
-
     return {
         "functions_a": n_a,
         "functions_b": n_b,
         # Floored, not rounded: round(99.96, 1) reads 100.0 while a
         # function still diverged (and the bucket above shows it).
         "overall": overall_floored,
-        "mean": _floored_tenth(mean_exact),
-        "median": _floored_tenth(median_exact),
+        "mean": mean_floored,
+        "median": median_floored,
         "buckets": buckets,
         "low": low,
     }

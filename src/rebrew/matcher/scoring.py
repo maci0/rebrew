@@ -7,6 +7,7 @@ Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 
 from __future__ import annotations
 
+import struct
 import threading
 from collections import OrderedDict
 from fractions import Fraction
@@ -314,6 +315,58 @@ def _normalize_reloc_non_x86(code: bytes, cs_arch: int, cs_mode: int) -> bytes:
     return bytes(out)
 
 
+_UNPACK_U32 = struct.Struct("<I").unpack_from
+_UNPACK_I32 = struct.Struct("<i").unpack_from
+_JCC_MNEMS: tuple[str, ...] = (
+    "jo",
+    "jno",
+    "jb",
+    "jae",
+    "je",
+    "jne",
+    "jbe",
+    "ja",
+    "js",
+    "jns",
+    "jp",
+    "jnp",
+    "jl",
+    "jge",
+    "jle",
+    "jg",
+)
+_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
+_ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
+    "push"
+    if 0x50 <= op <= 0x57
+    else "pop"
+    if 0x58 <= op <= 0x5F
+    else {0x90: "nop", 0xC3: "ret", 0xC9: "leave", 0xCC: "int3"}.get(op)
+    for op in range(256)
+)
+_FAST_MODRM_TABLE: tuple[str | None, ...] = tuple(
+    {
+        0x01: "add",
+        0x03: "add",
+        0x09: "or",
+        0x0B: "or",
+        0x21: "and",
+        0x23: "and",
+        0x29: "sub",
+        0x2B: "sub",
+        0x31: "xor",
+        0x33: "xor",
+        0x39: "cmp",
+        0x3B: "cmp",
+        0x85: "test",
+        0x89: "mov",
+        0x8B: "mov",
+        0x8D: "lea",
+    }.get(op)
+    for op in range(256)
+)
+
+
 def _normalize_and_mnems_x86_32(
     code: bytes, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
 ) -> tuple[bytes, list[str]]:
@@ -325,71 +378,211 @@ def _normalize_and_mnems_x86_32(
     mnemonic list does not depend on the address base or detail mode, so a
     single pass serves both.
 
-    Hot-path note: detail mode builds per-instruction operand objects (the
-    GA scores thousands of candidates), so the normalization here runs on a
-    NON-detail disassembly using raw instruction bytes — the four opcode
-    branches of :func:`_zero_reloc_fields` only need ``bytes``/``size``/
-    ``address`` and an opcode byte that is cheaply recoverable from the raw
-    bytes (legacy prefixes skipped).  Instructions that could carry a 32-bit
-    displacement (the rare SIB/disp32 fallback, which needs detail
-    attributes) are re-disassembled individually with a detail handle.
-    ``disasm_lite`` yields plain tuples instead of CsInsn objects, skipping
-    capstone's per-instruction ctypes marshaling entirely.
+    Hot-path note: common unprefixed x86-32 instructions are decoded and
+    normalized directly from raw bytes without crossing into Capstone's
+    ctypes/Python decode loop; any unhandled opcode, prefix, or truncated
+    encoding falls back to single-instruction ``disasm_lite`` +
+    :func:`_zero_reloc_fields_raw` for identical semantics.
     """
-    md = get_cs(cs_arch, cs_mode, detail=False)
     x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
     if not x86_32:
+        md = get_cs(cs_arch, cs_mode, detail=False)
         mnems = [mnem for _addr, _size, mnem, _op in md.disasm_lite(code, 0)]
         return _normalize_reloc_non_x86(code, cs_arch, cs_mode), mnems
-    md_det = get_cs(cs_arch, cs_mode, detail=True)
+
+    code_len = len(code)
     out = bytearray(code)
-    out_len = len(out)
-    mnems = []
+    mnems: list[str] = []
     append_mnem = mnems.append
-    prefixes = _PREFIX_BYTES
     zero4 = _ZERO4
     push_min = _PUSH_IMM_MIN
-    ff_modrm = _FF_ABS32_MODRM
-    mov_modrm = _MOV_ABS32_MODRM
-    for addr, size, mnem, _op in md.disasm_lite(code, 0):
-        append_mnem(mnem)
-        if size < 5:
+    disp_min = _DISP_ABS_MIN
+    neg_disp_min = -disp_min
+    unpack_u32 = _UNPACK_U32
+    unpack_i32 = _UNPACK_I32
+    one_byte = _ONE_BYTE_TABLE
+    fast_modrm = _FAST_MODRM_TABLE
+    jcc_mnems = _JCC_MNEMS
+    grp1_mnems = _GRP1_MNEMS
+    md: capstone.Cs | None = None
+    md_det: capstone.Cs | None = None
+
+    pos = 0
+    while pos < code_len:
+        op0 = code[pos]
+
+        # 1-byte opcodes: push/pop reg, nop, ret, leave, int3.
+        m1 = one_byte[op0]
+        if m1 is not None:
+            append_mnem(m1)
+            pos += 1
             continue
-        op0 = code[addr]
-        if op0 not in prefixes:
-            if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
-                pos = addr + 1
-                if pos + 4 <= out_len:
-                    out[pos : pos + 4] = zero4
-                elif pos < out_len:
-                    out[pos:] = b"\x00" * (out_len - pos)
+
+        # Standard 1-byte ModR/M ALU / mov / lea instructions.
+        mm = fast_modrm[op0]
+        if mm is not None and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            rm = modrm & 7
+            if mod == 3:
+                if op0 != 0x8D:  # lea reg, reg is invalid in x86
+                    append_mnem(mm)
+                    pos += 2
+                    continue
+            elif mod == 1:
+                ilen = 4 if rm == 4 else 3
+                if pos + ilen <= code_len:
+                    append_mnem(mm)
+                    pos += ilen
+                    continue
+            elif mod == 0:
+                if rm == 5:
+                    if pos + 6 <= code_len:
+                        append_mnem(mm)
+                        if op0 in (0x8B, 0x89):
+                            out[pos + 2 : pos + 6] = zero4
+                        else:
+                            disp = unpack_i32(code, pos + 2)[0]
+                            if disp > disp_min or disp < neg_disp_min:
+                                out[pos + 2 : pos + 6] = zero4
+                        pos += 6
+                        continue
+                elif rm == 4:
+                    if pos + 3 <= code_len:
+                        if (code[pos + 2] & 7) == 5:
+                            if pos + 7 <= code_len:
+                                append_mnem(mm)
+                                disp = unpack_i32(code, pos + 3)[0]
+                                if disp > disp_min or disp < neg_disp_min:
+                                    out[pos + 3 : pos + 7] = zero4
+                                pos += 7
+                                continue
+                        else:
+                            append_mnem(mm)
+                            pos += 3
+                            continue
+                else:
+                    append_mnem(mm)
+                    pos += 2
+                    continue
+            elif rm == 4:  # mod == 2
+                if pos + 7 <= code_len:
+                    append_mnem(mm)
+                    disp = unpack_i32(code, pos + 3)[0]
+                    if disp > disp_min or disp < neg_disp_min:
+                        out[pos + 3 : pos + 7] = zero4
+                    pos += 7
+                    continue
+            elif pos + 6 <= code_len:  # mod == 2
+                append_mnem(mm)
+                disp = unpack_i32(code, pos + 2)[0]
+                if disp > disp_min or disp < neg_disp_min:
+                    out[pos + 2 : pos + 6] = zero4
+                pos += 6
                 continue
-            if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
-                pos = addr + 1
-                if pos + 4 <= out_len and int.from_bytes(code[pos : pos + 4], "little") > push_min:
-                    out[pos : pos + 4] = zero4
+
+        # 5-byte call/jmp rel32, mov al/eax [moffs32], push imm32, mov reg imm32.
+        if pos + 5 <= code_len:
+            if op0 == 0xE8:
+                append_mnem("call")
+                out[pos + 1 : pos + 5] = zero4
+                pos += 5
                 continue
-            if (op0 == 0x83 and code[addr + 1] == 0x3D) or (
-                op0 == 0x0F and (code[addr + 1] & 0xF0) == 0x80
-            ):
-                if size >= 6:
-                    pos = addr + 2
-                    if pos + 4 <= out_len:
-                        out[pos : pos + 4] = zero4
-                    elif pos < out_len:
-                        out[pos:] = b"\x00" * (out_len - pos)
+            if op0 == 0xE9:
+                append_mnem("jmp")
+                out[pos + 1 : pos + 5] = zero4
+                pos += 5
                 continue
-            if size >= 6 and (
-                (op0 == 0xFF and code[addr + 1] in ff_modrm)
-                or (op0 in (0x8B, 0x89) and code[addr + 1] in mov_modrm)
-            ):
-                pos = addr + 2
-                if pos + 4 <= out_len:
-                    out[pos : pos + 4] = zero4
-                elif pos < out_len:
-                    out[pos:] = b"\x00" * (out_len - pos)
+            if 0xB8 <= op0 <= 0xBF:
+                append_mnem("mov")
+                if unpack_u32(code, pos + 1)[0] > push_min:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
                 continue
-        _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
+            if op0 == 0x68:
+                append_mnem("push")
+                if unpack_u32(code, pos + 1)[0] > push_min:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+            if 0xA0 <= op0 <= 0xA3:
+                append_mnem("mov")
+                out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+
+        # 2-byte short branches & push imm8.
+        if pos + 2 <= code_len:
+            if 0x70 <= op0 <= 0x7F:
+                append_mnem(jcc_mnems[op0 - 0x70])
+                pos += 2
+                continue
+            if op0 == 0xEB:
+                append_mnem("jmp")
+                pos += 2
+                continue
+            if op0 == 0x6A:
+                append_mnem("push")
+                pos += 2
+                continue
+
+        # 0x83 ALU r/m32, imm8.
+        if op0 == 0x83 and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3 and pos + 3 <= code_len:
+                append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                pos += 3
+                continue
+            if mod == 1:
+                ilen = 5 if (modrm & 7) == 4 else 4
+                if pos + ilen <= code_len:
+                    append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                    pos += ilen
+                    continue
+            if modrm == 0x3D and pos + 7 <= code_len:
+                append_mnem("cmp")
+                out[pos + 2 : pos + 6] = zero4
+                pos += 7
+                continue
+
+        # 6-byte near jcc (0F 8x rel32).
+        if op0 == 0x0F and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append_mnem(jcc_mnems[op1 - 0x80])
+                out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+
+        # 6-byte indirect call/jmp [abs32] (FF 15 / FF 25).
+        if op0 == 0xFF and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append_mnem("call")
+                out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append_mnem("jmp")
+                out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+
+        # Fallback: single-instruction Capstone disasm for prefixes, FPU, SSE, etc.
+        if md is None:
+            md = get_cs(cs_arch, cs_mode, detail=False)
+            md_det = get_cs(cs_arch, cs_mode, detail=True)
+        insn_slice = code[pos : pos + 15]
+        decoded = next(md.disasm_lite(insn_slice, pos, count=1), None)
+        if decoded is None:
+            break
+        addr, size, mnem, _op = decoded
+        append_mnem(mnem)
+        if size >= 5 and md_det is not None:
+            _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
+        pos += size
+
     return bytes(out), mnems
 
 
