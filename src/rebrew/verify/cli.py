@@ -2811,7 +2811,7 @@ def prepare_entries(
     # Identity -> declaration per file.  Mapping the file's declarations once
     # keeps each lookup to one probe; scanning the binding list per entry is
     # quadratic in a file's function count.
-    prototypes: dict[Path, dict[tuple[str, int, str], SourceBinding]] = {}
+    prototypes: dict[str, dict[tuple[str, int, str], SourceBinding]] = {}
     metadata_dir = cfg.metadata_dir
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
@@ -2826,8 +2826,9 @@ def prepare_entries(
         cfile = contained_path(source_roots(cfg), entry.filepath)
         if cfile is None or not cfile.is_file():
             continue
+        cfile_key = str(cfile)
         # Incomplete identities still need the declaration's calling convention.
-        if cfile not in prototypes:
+        if cfile_key not in prototypes:
             by_identity: dict[tuple[str, int, str], SourceBinding] = {}
             for declaration in read_source_bindings(
                 cfile,
@@ -2840,8 +2841,8 @@ def prepare_entries(
                 by_identity.setdefault(
                     (declaration.module, declaration.va, declaration.name), declaration
                 )
-            prototypes[cfile] = by_identity
-        binding = prototypes[cfile].get((entry.module, entry.va, entry.name))
+            prototypes[cfile_key] = by_identity
+        binding = prototypes[cfile_key].get((entry.module, entry.va, entry.name))
         if binding is not None:
             entry.prototype = binding.prototype
     for entry in selected:

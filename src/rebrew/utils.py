@@ -3637,7 +3637,7 @@ def watch_files(
     def _current_paths() -> list[Path]:
         return path_provider() if path_provider is not None else paths
 
-    def _stat_keys() -> dict[Path, tuple[int, int, int, int, str]]:
+    def _stat_keys() -> dict[str, tuple[int, int, int, int, str]]:
         """``(mtime_ns, size, ino, ctime_ns, content)`` per watched path.
 
         mtime alone misses an edit that preserves it: ``cp -p``, a
@@ -3650,19 +3650,20 @@ def watch_files(
         key; an unreadable fresh file keeps ``""`` and an edit that turns
         it readable still changes the key.
         """
-        out: dict[Path, tuple[int, int, int, int, str]] = {}
+        out: dict[str, tuple[int, int, int, int, str]] = {}
+        safe_cutoff_ns = time.time_ns() - 10_000_000_000
         for p in _current_paths():
             try:
                 st = p.stat()
             except OSError:
                 continue
             content = ""
-            if is_racy_stat(st.st_mtime_ns):
+            if st.st_mtime_ns >= safe_cutoff_ns and is_racy_stat(st.st_mtime_ns):
                 try:
                     content = sha256_file(p)
                 except OSError:
                     content = ""
-            out[p] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)
+            out[str(p)] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)
         return out
 
     last = _stat_keys()

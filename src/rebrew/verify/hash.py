@@ -25,7 +25,9 @@ lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
 lazy from rebrew.metadata.functions import validate_metadata_field
 lazy from rebrew.source.discovery import contained_path, files_with_ext
 lazy from rebrew.utils import (
-    BYTES_PER_MIB,
+    BYTES_PER_MIB as BYTES_PER_MIB,
+)
+lazy from rebrew.utils import (
     is_racy_stat,
     path_is_relative_to,
     resolved_path,
@@ -722,7 +724,7 @@ def _header_entries(src_dir: Path) -> list[_HeaderEntry]:
 #:
 #: Cap bytes. Each save re-keys (below), so under ``verify --watch`` a count limit alone cannot
 #: bound retained memory by size. Lock access for concurrent ``verify -j N`` fingerprinting.
-_SOURCE_MEMO_MAX_BYTES = 64 * BYTES_PER_MIB
+_SOURCE_MEMO_MAX_BYTES = 64 * 1024 * 1024
 _SOURCE_MEMO: OrderedDict[tuple[str, int, int, int, int], tuple[bytes, str]] = OrderedDict()
 _SOURCE_MEMO_BYTES = 0
 _SOURCE_MEMO_LOCK = threading.Lock()
