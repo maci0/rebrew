@@ -654,11 +654,22 @@ def bytes_to_pat_line(
     Each of *labels* (:attr:`ObjectFunction.labels`) follows the name as a
     local name at its offset, ``:0064@ LeadUpVec``.
     """
-    lead_len = min(len(code_bytes), max_lead)
-    lead_parts: list[str] = [
-        ".." if i in reloc_offsets else f"{code_bytes[i]:02X}" for i in range(lead_len)
-    ]
-    lead = "".join(lead_parts)
+    total_size = len(code_bytes)
+    lead_len = min(max_lead, total_size)
+    crc_start = lead_len
+    crc_end = total_size
+    if reloc_offsets:
+        hex_buf = bytearray(code_bytes[:lead_len].hex().upper(), "ascii")
+        for r in reloc_offsets:
+            if 0 <= r < lead_len:
+                pos = r * 2
+                hex_buf[pos] = 46  # '.'
+                hex_buf[pos + 1] = 46
+            elif crc_start <= r < crc_end:
+                crc_end = r
+        lead = hex_buf.decode("ascii")
+    else:
+        lead = code_bytes[:lead_len].hex().upper()
 
     # CRC16 of non-reloc bytes after the leading portion.  Uses IDA's exact
     # CRC variant; see _crc16_flirt.
@@ -669,17 +680,18 @@ def bytes_to_pat_line(
     # the real bytes, and the object's reloc slot is zeroed.  Truncating the
     # window makes functions with tail relocs (e.g. MSVC6 isalpha,
     # which references __pctype at offset 0x20) matchable at all.
-    crc_start = lead_len
-    crc_end = min((r for r in reloc_offsets if r >= crc_start), default=len(code_bytes))
-    crc_len = min(max(crc_end - crc_start, 0), len(code_bytes) - crc_start, 255)
+    crc_len = crc_end - crc_start
+    if crc_len > 255:
+        crc_len = 255
+    elif crc_len < 0:
+        crc_len = 0
 
-    crc_window = code_bytes[crc_start : crc_start + crc_len]
-    crc = _crc16_flirt(crc_window)
+    crc = _crc16_flirt(code_bytes[crc_start : crc_start + crc_len]) if crc_len else 0
 
-    total_size = len(code_bytes)
-
-    local = "".join(f" :{at:04X}@ {label}" for at, label in sorted((labels or {}).items()))
-    return f"{lead} {crc_len:02X} {crc:04X} {total_size:04X} :0000 {name}{local}"
+    if labels:
+        local = "".join(f" :{at:04X}@ {label}" for at, label in sorted(labels.items()))
+        return f"{lead} {crc_len:02X} {crc:04X} {total_size:04X} :0000 {name}{local}"
+    return f"{lead} {crc_len:02X} {crc:04X} {total_size:04X} :0000 {name}"
 
 
 # IDA's guidance: a .pat signature without CRC protection needs at least 16

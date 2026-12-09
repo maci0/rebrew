@@ -958,6 +958,133 @@ def arch_stride(arch: str) -> int:
     return _ARCH_STRIDE.get(arch, _FUNC_ALIGNMENT)
 
 
+_X86_32_ONE_BYTE_OPS: frozenset[int] = frozenset((*range(0x50, 0x60), 0x90, 0xC9))
+_X86_32_MODRM_OPS: frozenset[int] = frozenset(
+    (
+        0x01,
+        0x03,
+        0x09,
+        0x0B,
+        0x21,
+        0x23,
+        0x29,
+        0x2B,
+        0x31,
+        0x33,
+        0x39,
+        0x3B,
+        0x85,
+        0x89,
+        0x8B,
+        0x8D,
+    )
+)
+
+
+def _x86_32_fast_scan(code_data: bytes, offset: int, scan_end: int) -> tuple[int | None, int]:
+    """Advance *pos* through common unprefixed x86-32 instructions until a terminator.
+
+    Returns ``(size, pos)``: *size* is the final function size when a terminator
+    (``ret``/``retf``/``int3``/``hlt``/``ud2``) or *scan_end* is reached;
+    otherwise *size* is ``None`` and *pos* is the first unhandled instruction
+    offset for Capstone to continue from.
+    """
+    pos = offset
+    one_byte = _X86_32_ONE_BYTE_OPS
+    modrm_ops = _X86_32_MODRM_OPS
+    while pos < scan_end:
+        op0 = code_data[pos]
+        if op0 in one_byte:
+            pos += 1
+            continue
+        if op0 in (0xC3, 0xCB):  # ret / retf
+            return pos - offset + 1, pos
+        if op0 in (0xCC, 0xF4):  # int3 / hlt
+            return pos - offset, pos
+        if op0 in modrm_ops:
+            if pos + 2 > scan_end:
+                return None, pos
+            modrm = code_data[pos + 1]
+            mod = modrm >> 6
+            rm = modrm & 7
+            if mod == 3:
+                if op0 == 0x8D:  # lea reg, reg is invalid
+                    return None, pos
+                pos += 2
+                continue
+            if mod == 1:
+                ilen = 4 if rm == 4 else 3
+                if pos + ilen > scan_end:
+                    return None, pos
+                pos += ilen
+                continue
+            if mod == 0:
+                if rm == 5:
+                    if pos + 6 > scan_end:
+                        return None, pos
+                    pos += 6
+                    continue
+                if rm == 4:
+                    if pos + 3 > scan_end:
+                        return None, pos
+                    ilen = 7 if (code_data[pos + 2] & 7) == 5 else 3
+                    if pos + ilen > scan_end:
+                        return None, pos
+                    pos += ilen
+                    continue
+                pos += 2
+                continue
+            ilen = 7 if rm == 4 else 6
+            if pos + ilen > scan_end:
+                return None, pos
+            pos += ilen
+            continue
+        if op0 in (0xE8, 0xE9, 0x68) or 0xB8 <= op0 <= 0xBF or 0xA0 <= op0 <= 0xA3:
+            if pos + 5 > scan_end:
+                return None, pos
+            pos += 5
+            continue
+        if 0x70 <= op0 <= 0x7F or op0 in (0xEB, 0x6A):
+            if pos + 2 > scan_end:
+                return None, pos
+            pos += 2
+            continue
+        if op0 == 0x83:
+            if pos + 2 > scan_end:
+                return None, pos
+            modrm = code_data[pos + 1]
+            mod = modrm >> 6
+            if mod == 3 and pos + 3 <= scan_end:
+                pos += 3
+                continue
+            if mod == 1:
+                ilen = 5 if (modrm & 7) == 4 else 4
+                if pos + ilen <= scan_end:
+                    pos += ilen
+                    continue
+            if modrm == 0x3D and pos + 7 <= scan_end:
+                pos += 7
+                continue
+            return None, pos
+        if op0 in (0xC2, 0xCA):  # ret imm16 / retf imm16
+            if pos + 3 <= scan_end:
+                return pos - offset + 3, pos
+            return None, pos
+        if op0 == 0x0F and pos + 2 <= scan_end:
+            op1 = code_data[pos + 1]
+            if op1 == 0x0B:  # ud2
+                return pos - offset, pos
+            if 0x80 <= op1 <= 0x8F and pos + 6 <= scan_end:
+                pos += 6
+                continue
+            return None, pos
+        if op0 == 0xFF and pos + 6 <= scan_end and code_data[pos + 1] in (0x15, 0x25):
+            pos += 6
+            continue
+        return None, pos
+    return scan_end - offset, pos
+
+
 def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: str = "") -> int:
     """Estimate function size by disassembling to the arch's terminator.
 
@@ -992,53 +1119,55 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
         logging.getLogger(__name__).debug("capstone skipdata setup failed: %s", exc)
         md = None
     if md is not None:
-        mv = memoryview(code_data)
-        is_fixed_width = arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
         pos = offset
+        if arch == "x86_32":
+            fast_size, pos = _x86_32_fast_scan(code_data, offset, scan_end)
+            if fast_size is not None:
+                return fast_size
+        is_mips = arch.startswith("mips")
+        is_ppc = arch.startswith("ppc")
+        is_arm32 = arch == "arm32"
+        is_arm64 = arch == "arm64"
+        is_sh2 = arch == "sh2"
+        is_fixed_width = is_mips or is_ppc or is_arm32 or is_arm64 or is_sh2
+        is_x86 = not is_fixed_width
+        x86_stops = frozenset(("int3", "hlt", "ud2", ".byte"))
         for chunk_limit in (128, 512, max_scan):
             chunk_end = min(offset + chunk_limit, scan_end)
             if pos >= chunk_end:
                 continue
             is_final = chunk_end >= scan_end
             next_pos = chunk_end
-            for insn_addr_raw, insn_size_raw, mnemonic, operands in md.disasm_lite(
-                mv[pos:chunk_end], pos
+            for insn_addr, insn_size, mnemonic, operands in md.disasm_lite(
+                code_data[pos:chunk_end], pos
             ):
-                insn_addr = int(insn_addr_raw)
-                insn_size = int(insn_size_raw)
                 if not is_final and not is_fixed_width and insn_addr + 15 > chunk_end:
                     next_pos = insn_addr
                     break
-                done = insn_addr - offset + insn_size
-                if arch.startswith("mips"):
-                    # Return jumps carry a delay slot belonging to the function.
-                    if mnemonic == "jr" and "$ra" in operands:
-                        return min(done + 4, max_scan)
-                    if mnemonic in ("j", "jr"):
-                        return min(done + 4, max_scan)
-                elif arch == "arm32":
-                    if mnemonic == "pop" and "pc" in operands:
-                        return done
-                    if mnemonic == "bx" and "lr" in operands:
-                        return done
-                    if mnemonic == "b":
-                        return done
-                elif arch == "arm64":
-                    if mnemonic == "ret":
-                        return done
-                elif arch.startswith("ppc"):
-                    if mnemonic in ("blr", "bctr"):
-                        return done
-                elif arch == "sh2":
-                    if mnemonic == "rts":
-                        return min(done + 2, max_scan)
-                else:  # x86
+                if is_x86:
                     if mnemonic.startswith("ret"):
-                        return done
-                    if mnemonic in ("int3", "hlt", "ud2"):
+                        return insn_addr - offset + insn_size
+                    if mnemonic in x86_stops:
                         return insn_addr - offset
-                    if mnemonic == ".byte":
-                        return insn_addr - offset
+                elif is_mips:
+                    # Return jumps carry a delay slot belonging to the function.
+                    if mnemonic in ("j", "jr"):
+                        return min(insn_addr - offset + insn_size + 4, max_scan)
+                elif is_arm32:
+                    if (
+                        (mnemonic == "pop" and "pc" in operands)
+                        or (mnemonic == "bx" and "lr" in operands)
+                        or mnemonic == "b"
+                    ):
+                        return insn_addr - offset + insn_size
+                elif is_arm64:
+                    if mnemonic == "ret":
+                        return insn_addr - offset + insn_size
+                elif is_ppc:
+                    if mnemonic in ("blr", "bctr"):
+                        return insn_addr - offset + insn_size
+                elif is_sh2 and mnemonic == "rts":
+                    return min(insn_addr - offset + insn_size + 2, max_scan)
                 next_pos = insn_addr + insn_size
             pos = next_pos
             if is_final:
