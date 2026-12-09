@@ -70,23 +70,35 @@ def _decode(
     return listing_items(code, va, cs_arch, cs_mode, read_image, resolved).rows
 
 
+@functools.lru_cache(maxsize=4096)
+def _tokenize_op_str(
+    op_str: str, registers: frozenset[str]
+) -> tuple[tuple[int, int, str, Any], ...]:
+    """Cached ``(start, end, kind, value)`` tokenization of one operand string."""
+    if not op_str:
+        return ()
+    out: list[tuple[int, int, str, Any]] = []
+    append = out.append
+    for match in _TOKEN_RE.finditer(op_str):
+        text = match.group()
+        c0 = text[0]
+        if "0" <= c0 <= "9" or c0 == "-":
+            append((match.start(), match.end(), "immediate", int(text, 0)))
+        else:
+            lowered = (text.lstrip("$%") if c0 in "$%" else text).lower()
+            if lowered in registers:
+                append((match.start(), match.end(), "register", lowered))
+    return tuple(out)
+
+
 def _tokens(insn: Insn, registers: frozenset[str]) -> list[tuple[int, int, str, Any]]:
     """``(start, end, kind, value)`` of each register and number in the operands.
 
     A ``db`` tail's operands are raw hex bytes, not operands: it has none.
     """
-    out: list[tuple[int, int, str, Any]] = []
-    if insn.mnemonic == DATA_MNEMONIC:
-        return out
-    for match in _TOKEN_RE.finditer(insn.op_str):
-        text = match.group()
-        if text[0] in "-0123456789":
-            out.append((match.start(), match.end(), "immediate", int(text, 0)))
-        else:
-            lowered = text.lstrip("$%").lower()
-            if lowered in registers:
-                out.append((match.start(), match.end(), "register", lowered))
-    return out
+    if insn.mnemonic == DATA_MNEMONIC or not insn.op_str:
+        return []
+    return list(_tokenize_op_str(insn.op_str, registers))
 
 
 def _masked(raw: bytes, start: int, relocs: set[int]) -> bytes:
@@ -136,6 +148,7 @@ def instruction_diff(
     (``CompareResult.reloc_symbols``): a rebuilt instruction holding fields
     lists their nonempty names in ``symbols``, in byte order.
     """
+    from rebrew.binary.analysis import resolve_capstone
     from rebrew.binary.cfg_ged import apply_self_relocations
     from rebrew.compare.alignment import AlignedMatcher, normalize_instruction
 
@@ -146,93 +159,162 @@ def instruction_diff(
     right = _decode(rebuilt, va, cs_arch, cs_mode, read_image, resolved)
     relocs = {o + i for o in reloc_offsets for i in range(RELOC_FIELD_BYTES)}
     invalid = {o + i for o in invalid_reloc_offsets for i in range(RELOC_FIELD_BYTES)}
+    has_invalid = bool(invalid)
+    has_resolved = resolved is not None
+    has_relocs = bool(relocs)
 
-    linked = rebuilt if resolved is None else resolved
-
-    def pair_row(i: int, j: int) -> dict[str, Any]:
-        a, b = left[i], right[j]
-        start = b.va - va
-        span = range(start, start + b.size)
-        valid = not any(o in invalid for o in span)
-        if a.raw == b.raw or (valid and a.raw == linked[start : start + b.size]):
-            return {"op": "equal", "left": i, "right": j}
-        if (
-            a.size == b.size
-            and valid
-            and _masked(a.raw, start, relocs) == _masked(b.raw, start, relocs)
-        ):
-            return {"op": "equal", "left": i, "right": j, "reloc": True}
-        return {"op": "replace", "left": i, "right": j}
-
-    # A function repeats few distinct instruction texts: each is normalized and
-    # tokenized once per diff.  The token lists are shared and only read.
+    # A function repeats few distinct instruction texts: each is normalized
+    # once per diff.
     normalized: dict[tuple[str, str], str] = {}
-    parsed: dict[tuple[bool, str], list[tuple[int, int, str, Any]]] = {}
-    from rebrew.binary.analysis import resolve_capstone
-
-    registers = _register_names(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
-
-    def normal(insn: Insn) -> str:
+    norm_get = normalized.get
+    left_norm: list[str] = []
+    left_norm_append = left_norm.append
+    for insn in left:
         key = (insn.mnemonic, insn.op_str)
-        text = normalized.get(key)
+        text = norm_get(key)
         if text is None:
             text = normalized[key] = normalize_instruction(insn)
-        return text
-
-    def tokens(insn: Insn) -> list[tuple[int, int, str, Any]]:
-        key = (insn.mnemonic == DATA_MNEMONIC, insn.op_str)
-        found = parsed.get(key)
-        if found is None:
-            found = parsed[key] = _tokens(insn, registers)
-        return found
+        left_norm_append(text)
+    right_norm: list[str] = []
+    right_norm_append = right_norm.append
+    for insn in right:
+        key = (insn.mnemonic, insn.op_str)
+        text = norm_get(key)
+        if text is None:
+            text = normalized[key] = normalize_instruction(insn)
+        right_norm_append(text)
 
     rows: list[dict[str, Any]] = []
-    matcher = AlignedMatcher(
-        a=[normal(i) for i in left], b=[normal(i) for i in right], autojunk=False
-    )
+    rows_append = rows.append
+    matcher = AlignedMatcher(a=left_norm, b=right_norm, autojunk=False)
     for _tag, i1, i2, j1, j2 in matcher.get_opcodes():
         paired = min(i2 - i1, j2 - j1)
-        rows.extend(pair_row(i1 + k, j1 + k) for k in range(paired))
-        rows.extend({"op": "delete", "left": i, "right": None} for i in range(i1 + paired, i2))
-        rows.extend({"op": "insert", "left": None, "right": j} for j in range(j1 + paired, j2))
+        for k in range(paired):
+            i = i1 + k
+            j = j1 + k
+            a = left[i]
+            b = right[j]
+            if a.raw == b.raw:
+                rows_append({"op": "equal", "left": i, "right": j})
+                continue
+            start = b.va - va
+            valid = not has_invalid or not any(o in invalid for o in range(start, start + b.size))
+            if (
+                has_resolved
+                and valid
+                and resolved is not None
+                and a.raw == resolved[start : start + b.size]
+            ):
+                rows_append({"op": "equal", "left": i, "right": j})
+            elif (
+                has_relocs
+                and a.size == b.size
+                and valid
+                and _masked(a.raw, start, relocs) == _masked(b.raw, start, relocs)
+            ):
+                rows_append({"op": "equal", "left": i, "right": j, "reloc": True})
+            else:
+                rows_append({"op": "replace", "left": i, "right": j})
+        for i in range(i1 + paired, i2):
+            rows_append({"op": "delete", "left": i, "right": None})
+        for j in range(j1 + paired, j2):
+            rows_append({"op": "insert", "left": None, "right": j})
 
-    left_tokens = [tokens(i) for i in left]
-    right_tokens = [tokens(i) for i in right]
+    registers = _register_names(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
+    tokenize = _tokenize_op_str
+    data_mnem = DATA_MNEMONIC
+    left_tokens = [
+        () if (insn.mnemonic == data_mnem or not insn.op_str) else tokenize(insn.op_str, registers)
+        for insn in left
+    ]
+    right_tokens = [
+        () if (insn.mnemonic == data_mnem or not insn.op_str) else tokenize(insn.op_str, registers)
+        for insn in right
+    ]
     values: dict[tuple[str, Any], int] = {}
+    values_get = values.get
     left_spans: list[list[dict[str, Any]]] = [[] for _ in left]
     right_spans: list[list[dict[str, Any]]] = [[] for _ in right]
 
-    def spans(
-        tokens: list[tuple[int, int, str, Any]], other: list[tuple[int, int, str, Any]] | None
+    def _spans_compared(
+        toks: tuple[tuple[int, int, str, Any], ...],
+        other: tuple[tuple[int, int, str, Any], ...],
     ) -> list[dict[str, Any]]:
+        same_shape = len(toks) == len(other) and all(
+            a[2] == b[2] for a, b in zip(toks, other, strict=True)
+        )
         out: list[dict[str, Any]] = []
-        same_shape = other is not None and [t[2] for t in tokens] == [t[2] for t in other]
-        for index, (start, end, kind, value) in enumerate(tokens):
-            span: dict[str, Any] = {
-                "start": start,
-                "end": end,
-                "kind": kind,
-                "value": values.setdefault((kind, value), len(values)),
-            }
-            if other is not None and (not same_shape or other[index][3] != value):
-                span["changed"] = True
-            out.append(span)
+        for index, (start, end, kind, value) in enumerate(toks):
+            vkey = (kind, value)
+            vid = values_get(vkey)
+            if vid is None:
+                vid = len(values)
+                values[vkey] = vid
+            if not same_shape or other[index][3] != value:
+                out.append(
+                    {"start": start, "end": end, "kind": kind, "value": vid, "changed": True}
+                )
+            else:
+                out.append({"start": start, "end": end, "kind": kind, "value": vid})
+        return out
+
+    def _spans_plain(toks: tuple[tuple[int, int, str, Any], ...]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for start, end, kind, value in toks:
+            vkey = (kind, value)
+            vid = values_get(vkey)
+            if vid is None:
+                vid = len(values)
+                values[vkey] = vid
+            out.append({"start": start, "end": end, "kind": kind, "value": vid})
         return out
 
     for row in rows:
-        i, j = row["left"], row["right"]
-        compared = row["op"] == "replace" or row.get("reloc", False)
-        if i is not None:
-            left_spans[i] = spans(
-                left_tokens[i], right_tokens[j] if compared and j is not None else None
-            )
-        if j is not None:
-            right_spans[j] = spans(
-                right_tokens[j], left_tokens[i] if compared and i is not None else None
-            )
+        i = row["left"]
+        j = row["right"]
+        compared = row["op"] == "replace" or "reloc" in row
+        if compared and i is not None and j is not None:
+            lt = left_tokens[i]
+            rt = right_tokens[j]
+            if lt:
+                left_spans[i] = _spans_compared(lt, rt)
+            if rt:
+                right_spans[j] = _spans_compared(rt, lt)
+        else:
+            if i is not None:
+                lt = left_tokens[i]
+                if lt:
+                    left_spans[i] = _spans_plain(lt)
+            if j is not None:
+                rt = right_tokens[j]
+                if rt:
+                    right_spans[j] = _spans_plain(rt)
 
-    def listing(insns: list[Insn], all_spans: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-        return [
+    rebuilt_listing: list[dict[str, Any]] = [
+        {
+            "offset": insn.va - va,
+            "bytes": insn.raw.hex(),
+            "mnemonic": insn.mnemonic,
+            "operands": insn.op_str,
+            "spans": insn_spans,
+        }
+        for insn, insn_spans in zip(right, right_spans, strict=True)
+    ]
+    if reloc_symbols:
+        named = sorted((offset, name) for offset, name in reloc_symbols.items() if name)
+        if named:
+            named_offsets = [offset for offset, _name in named]
+            for insn, entry in zip(right, rebuilt_listing, strict=True):
+                start = insn.va - va
+                lo = bisect.bisect_left(named_offsets, start)
+                hi = bisect.bisect_left(named_offsets, start + insn.size, lo=lo)
+                if lo < hi:
+                    entry["symbols"] = [name for _offset, name in named[lo:hi]]
+
+    return {
+        "max_bytes": MAX_BYTES,
+        "truncated": truncated,
+        "original": [
             {
                 "offset": insn.va - va,
                 "bytes": insn.raw.hex(),
@@ -240,23 +322,8 @@ def instruction_diff(
                 "operands": insn.op_str,
                 "spans": insn_spans,
             }
-            for insn, insn_spans in zip(insns, all_spans, strict=True)
-        ]
-
-    rebuilt_listing = listing(right, right_spans)
-    named = sorted((offset, name) for offset, name in (reloc_symbols or {}).items() if name)
-    named_offsets = [offset for offset, _name in named]
-    for insn, entry in zip(right, rebuilt_listing, strict=True):
-        start = insn.va - va
-        lo = bisect.bisect_left(named_offsets, start)
-        hi = bisect.bisect_left(named_offsets, start + insn.size, lo=lo)
-        if lo < hi:
-            entry["symbols"] = [name for _offset, name in named[lo:hi]]
-
-    return {
-        "max_bytes": MAX_BYTES,
-        "truncated": truncated,
-        "original": listing(left, left_spans),
+            for insn, insn_spans in zip(left, left_spans, strict=True)
+        ],
         "rebuilt": rebuilt_listing,
         "rows": rows,
     }

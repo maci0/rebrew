@@ -28,9 +28,19 @@ def normalize_instruction(insn: Insn) -> str:
     folds; without them the aligner paired 624 of the target's
     instructions where the sequence diff pairs 740.
     """
-    text = _ADDRESS_RE.sub("g", f"{insn.mnemonic} {insn.op_str}")
-    text = text.replace("[0]", "[g]")
-    return _SHORT_ADDEND_RE.sub("[g]", text).strip()
+    op_str = insn.op_str
+    if not op_str:
+        return insn.mnemonic.strip()
+    if "0x" not in op_str and "[0]" not in op_str:
+        return f"{insn.mnemonic} {op_str}".strip()
+    text = f"{insn.mnemonic} {op_str}"
+    if "0x" in op_str:
+        text = _ADDRESS_RE.sub("g", text)
+    if "[0]" in text:
+        text = text.replace("[0]", "[g]")
+    if "[0x" in text:
+        text = _SHORT_ADDEND_RE.sub("[g]", text)
+    return text.strip()
 
 
 def instruction_texts(cfg: ProjectConfig, target_bytes: bytes, section_va: int) -> list[str]:
@@ -83,7 +93,12 @@ class AlignedMatcher(SequenceMatcher[str]):
         b: Sequence[str] = "",
         autojunk: bool = True,
     ) -> None:
-        super().__init__(isjunk, a, b, autojunk)
+        if isjunk is None and not autojunk:
+            # Skip difflib's O(|b|) __chain_b index build: get_matching_blocks()
+            # uses rapidfuzz LCSseq directly when neither isjunk nor autojunk is set.
+            super().__init__(None, "", "", False)
+        else:
+            super().__init__(isjunk, a, b, autojunk)
         self.a = a
         self.b = b
         self.isjunk = isjunk

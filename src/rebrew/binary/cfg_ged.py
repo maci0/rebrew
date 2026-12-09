@@ -392,6 +392,8 @@ def jump_table_layout(
     # table bytes decoded as code can fake or hide a dispatch.
     skip: list[tuple[int, int]] = []
     tables, entries = _jump_tables(insns, code, va, read_image)
+    if not entries:
+        return TableLayout(insns, tables, entries)
     for _ in range(_MAX_DECODE_PASSES):
         data = _entry_ranges(entries, va)
         if data == skip:
@@ -448,40 +450,50 @@ def listing_items(
         layout = jump_table_layout(code if resolved is None else resolved, va, mode, read_image)
         rows = [
             Insn(
-                i.address,
-                i.size,
-                i.mnemonic,
-                i.op_str,
-                code[i.address - va : i.address - va + i.size],
+                i[0],
+                i[1],
+                i[2],
+                i[3],
+                code[i[0] - va : i[0] - va + i[1]],
             )
             for i in layout.insns
         ]
-        rows += [
-            Insn(
-                e.va,
-                e.width,
-                TABLE_ADDRESS_MNEMONIC if e.width == _TABLE_ENTRY_WIDTH else TABLE_INDEX_MNEMONIC,
-                f"0x{e.value:x}",
-                code[e.va - va : e.va - va + e.width],
+        if layout.entries:
+            rows.extend(
+                Insn(
+                    e.va,
+                    e.width,
+                    TABLE_ADDRESS_MNEMONIC
+                    if e.width == _TABLE_ENTRY_WIDTH
+                    else TABLE_INDEX_MNEMONIC,
+                    f"0x{e.value:x}",
+                    code[e.va - va : e.va - va + e.width],
+                )
+                for e in layout.entries
             )
-            for e in layout.entries
-        ]
-        rows.sort(key=lambda row: row.va)
-        entries = frozenset(e.va for e in layout.entries)
-        starts = frozenset(e.va for e in layout.entries if e.first)
+            rows.sort(key=lambda row: row.va)
+            entries = frozenset(e.va for e in layout.entries)
+            starts = frozenset(e.va for e in layout.entries if e.first)
     else:
         rows = disasm_insns(code, va, arch, mode)
     out: list[Insn] = []
+    out_append = out.append
     undecoded: set[int] = set()
     pos = va
-    for row in [*rows, Insn(va + len(code), 0, "", "", b"")]:
-        if row.va > pos:
-            gap = code[pos - va : row.va - va]
-            out.append(Insn(pos, len(gap), UNDECODED_MNEMONIC, gap.hex(" "), gap))
+    for row in rows:
+        rva = row.va
+        if rva > pos:
+            gap = code[pos - va : rva - va]
+            out_append(Insn(pos, len(gap), UNDECODED_MNEMONIC, gap.hex(" "), gap))
             undecoded.add(pos)
         if row.size:
-            out.append(row)
-        pos = max(pos, row.va + row.size)
+            out_append(row)
+        pos = max(pos, rva + row.size)
+    end_va = va + len(code)
+    if end_va > pos:
+        gap = code[pos - va : end_va - va]
+        out_append(Insn(pos, len(gap), UNDECODED_MNEMONIC, gap.hex(" "), gap))
+        undecoded.add(pos)
     return Listing(out, entries, starts, frozenset(undecoded))
 
 
@@ -517,13 +529,17 @@ class Decoded(NamedTuple):
     op_str: str
 
 
+_DECODED_NEW = tuple.__new__
+
+
 def decode(md: Any, code: bytes, va: int) -> list[Decoded]:
     """*code* decoded at *va* up to its first undecodable byte.
 
     ``disasm_lite`` yields the fields of ``disasm`` with detail off without
     building a ``CsInsn`` per instruction.
     """
-    return list(map(Decoded._make, md.disasm_lite(code, va)))
+    decoded_new = _DECODED_NEW
+    return [decoded_new(Decoded, insn) for insn in md.disasm_lite(code, va)]
 
 
 def _decode_around(md: Any, code: bytes, va: int, skip: list[tuple[int, int]]) -> list[Decoded]:
@@ -779,22 +795,6 @@ def _block_hists(blocks: list[tuple[int, int, list[str]]]) -> list[tuple[dict[st
     return out
 
 
-def _collect_vocab_coords(
-    blocks: list[tuple[int, int, list[str]]], vocab: dict[str, int]
-) -> tuple[list[int], list[int]]:
-    rows: list[int] = []
-    cols: list[int] = []
-    for row_i, (_, _, mnems) in enumerate(blocks):
-        for m in mnems:
-            col = vocab.get(m)
-            if col is None:
-                col = len(vocab)
-                vocab[m] = col
-            rows.append(row_i)
-            cols.append(col)
-    return rows, cols
-
-
 def cfg_similarity(
     target_code: bytes,
     candidate_code: bytes,
@@ -873,16 +873,34 @@ def cfg_similarity(
         import numpy as np
 
         vocab: dict[str, int] = {}
-        t_rows, t_cols = _collect_vocab_coords(tb, vocab)
-        c_rows, c_cols = _collect_vocab_coords(cb, vocab)
+        vocab_get = vocab.get
+        for _, _, mnems in tb:
+            for m in mnems:
+                if vocab_get(m) is None:
+                    vocab[m] = len(vocab)
+        for _, _, mnems in cb:
+            for m in mnems:
+                if vocab_get(m) is None:
+                    vocab[m] = len(vocab)
         dim = len(vocab)
         if dim == 0:
             sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
         else:
-            t_flat = [r * dim + c_idx for r, c_idx in zip(t_rows, t_cols, strict=True)]
-            c_flat = [r * dim + c_idx for r, c_idx in zip(c_rows, c_cols, strict=True)]
-            mt = np.bincount(t_flat, minlength=n_t * dim).reshape(n_t, dim).astype(np.float64)
-            mc = np.bincount(c_flat, minlength=n_c * dim).reshape(n_c, dim).astype(np.float64)
+            mt = np.zeros((n_t, dim), dtype=np.float64)
+            mc = np.zeros((n_c, dim), dtype=np.float64)
+            mt_mv = memoryview(mt.ravel())
+            mc_mv = memoryview(mc.ravel())
+            vocab_idx = vocab.__getitem__
+            base = 0
+            for _, _, mnems in tb:
+                for m in mnems:
+                    mt_mv[base + vocab_idx(m)] += 1.0
+                base += dim
+            base = 0
+            for _, _, mnems in cb:
+                for m in mnems:
+                    mc_mv[base + vocab_idx(m)] += 1.0
+                base += dim
             # Cosine from the un-normalised histograms, divided once like
             # the scalar lane: pre-normalising each row and letting BLAS
             # reassociate the dot moved some cosines by 1 ulp, which flips
