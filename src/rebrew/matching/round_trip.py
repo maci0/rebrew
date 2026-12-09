@@ -24,11 +24,11 @@ reported as ``skipped_proven`` without altering the rebuilt image.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 lazy import hashlib
 lazy import re
 lazy import struct
 lazy from collections.abc import Callable
+lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
@@ -63,6 +63,7 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.present import BAR_WIDTH, filled_cells
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
@@ -1098,8 +1099,6 @@ def _render_rich(report: dict[str, Any]) -> None:
     total = spliced + skipped_proven + skipped_other + n_catalog + n_mismatch
     bar_items: list[Text] = []
     if total > 0:
-        from rebrew.present import BAR_WIDTH, filled_cells
-
         filled = filled_cells(spliced, total, BAR_WIDTH)
         bar_text = Text()
         bar_text.append("  Spliced  ", style="bold")
@@ -1141,8 +1140,6 @@ def _render_rich(report: dict[str, Any]) -> None:
         passthru_b = byte_coverage.get("passthrough_bytes", 0)
         spliced_pct = byte_coverage.get("spliced_pct", 0.0)
         passthru_pct = byte_coverage.get("passthrough_pct", 0.0)
-        from rebrew.present import BAR_WIDTH, filled_cells
-
         sp_filled = filled_cells(spliced_b, text_size, BAR_WIDTH)
         pr_filled = filled_cells(proven_b, text_size, BAR_WIDTH)
         # One bar of the section. Compiled and proven are different shares of it.

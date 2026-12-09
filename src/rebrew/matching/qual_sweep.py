@@ -41,6 +41,7 @@ from rebrew.cli import (
     require_config,
     select_annotation,
 )
+lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 lazy from rebrew.compiler.compile import compile_and_compare
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
@@ -85,8 +86,6 @@ def _strip_literals(text: str) -> str:
     """Replace string/char literal bodies with empty quotes via tree-sitter-c."""
     if '"' not in text and "'" not in text:
         return text
-    from rebrew.c_syntax.parser import parse_c_source
-
     tree, data = parse_c_source(text)
     spans: list[tuple[int, int, bytes]] = []
     stack = [tree.root_node]
@@ -135,8 +134,6 @@ def function_span(lines: list[str], symbol: str) -> tuple[int, int]:
 
 def _is_decl(unit: str) -> bool:
     """True when *unit* parses as a local C variable declaration via tree-sitter-c."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
-
     stripped = unit.strip()
     if not stripped or not stripped.endswith(";"):
         return False

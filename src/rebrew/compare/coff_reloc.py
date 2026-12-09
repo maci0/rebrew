@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
 lazy import os
 lazy import struct
+lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
@@ -21,6 +21,7 @@ lazy import numpy as np
 
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import binary_fingerprint, preset_module_key, sha256_file
 
 if TYPE_CHECKING:
@@ -613,8 +614,6 @@ def build_name_to_va(
                         ambiguous_names.add(name)
                     else:
                         name_to_va[name] = ann_va
-        from rebrew.source.rename_ops import c_name_from_symbol
-
         ambiguous_keys = {
             spelling
             for name in ambiguous_names
@@ -713,8 +712,6 @@ def apply_coff_relocations(
     :raises UnresolvedSymbolError: Symbol not in the catalog.
     :raises NotImplementedError: Unsupported relocation type.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
-
     buf = bytearray(text)
     for idx, r in enumerate(relocs):
         # A record of another format decodes by its own table, if it has one.
@@ -797,8 +794,6 @@ def resolve_exact_then_stripped(name_to_va: dict[str, int], sym_name: str) -> in
     """
     if sym_name in name_to_va:
         return name_to_va[sym_name]
-    from rebrew.source.rename_ops import c_name_from_symbol
-
     c_name = c_name_from_symbol(sym_name)
     if c_name and c_name != sym_name and c_name in name_to_va:
         return name_to_va[c_name]

@@ -10,12 +10,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from pathlib import Path
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Callable
 lazy from datetime import datetime
 lazy from operator import attrgetter
+lazy from pathlib import Path
 lazy from typing import Any
 
 from rebrew.limits import NO_DELTA
@@ -30,7 +30,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.metadata.functions import canonical_status, get_entry, update_source_status
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import atomic_write_text, read_source_text
+lazy from rebrew.utils import atomic_write_text, read_source_text, rel_display_path
 
 log = logging.getLogger(__name__)
 
@@ -164,8 +164,6 @@ def _collect_with_dedup(
     warn_duplicates: bool = True,
 ) -> list[StubInfo]:
     """Collect StubInfo entries from source files, deduplicating by module and VA."""
-    from rebrew.utils import rel_display_path
-
     results: list[StubInfo] = []
     seen: dict[tuple[str, str], str] = {}
     dup_warnings: list[str] = []
@@ -522,8 +520,6 @@ def update_stub_to_matched(
         # test/verify would demote, so only it restores the stub.
         stored = canonical_status(str(get_entry(meta_root, va_int, module).get("status", "")))
         if stored == "RELOC":
-            from rebrew.utils import rel_display_path
-
             display = rel_display_path(filepath, filepath.parent.parent)
             console.print(
                 f"  [bold green]Updated[/] {display}: already RELOC (backup: {bak_path.name})"
@@ -536,8 +532,6 @@ def update_stub_to_matched(
             f"documented STUB); the source was restored to its stub — unpark it "
             f"or record STATUS by hand, then re-run"
         )
-
-    from rebrew.utils import rel_display_path
 
     display = rel_display_path(filepath, filepath.parent.parent)
     console.print(f"  [bold green]Updated[/] {display}: STUB → RELOC (backup: {bak_path.name})")
