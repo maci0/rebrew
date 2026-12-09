@@ -3118,6 +3118,9 @@ class TestVendorRetryAfterPartialFailure:
         result = runner.invoke(app, ["vendor", "fake-1.0"])
         assert result.exit_code == 0, result.output
         assert (host / "source" / "Bin" / "CL.EXE").is_file()
+        # The install lock lives in the user cache: the checkout is a git
+        # tree, where a lock file beside the host tree is untracked residue.
+        assert list((tmp_path / "fake").iterdir()) == [host]
         # Second run on a complete tree is an idempotent success.
         result2 = runner.invoke(app, ["vendor", "fake-1.0", "--json"])
         assert result2.exit_code == 0, result2.output

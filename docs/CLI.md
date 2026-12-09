@@ -6880,7 +6880,10 @@ Downloads the pinned archive, checks its sha256 and extracts it into
 source the docker image builds from, so host trees and containers are
 byte-identical. A complete tree succeeds idempotently (already_present), like
 pull. An incomplete source/ from a failed run is removed so retries converge;
-unexpected non-meta content is never clobbered.
+unexpected non-meta content is never clobbered. Concurrent runs for one tree
+take turns on a lock file under the user cache
+(`rebrew/vendor-locks/<family>/<version>-<arch>.lock`), so the checkout gains
+no untracked file.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

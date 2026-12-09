@@ -62,6 +62,7 @@ lazy from rebrew.utils import (
     sha256_file,
     untrusted_ident,
     untrusted_text,
+    xdg_cache_home,
 )
 
 #: Serializes ``toolchain vendor`` installs in-process; paired with the
@@ -465,9 +466,11 @@ def vendor_cmd(
     # Serialize the completeness check, wipe, extract, and probe as one
     # unit: two concurrent vendor runs (threads or processes) otherwise
     # delete each other's partial tree mid-extract and publish over the
-    # same host dir.  The lock sidecar sits beside the host dir, never in
-    # it, so the tree-completeness probe and clobber scan stay unaffected.
-    with _VENDOR_INSTALL_LOCK, file_lock(host.parent / f"{host.name}.vendor.lock"):
+    # same host dir.  The lock lives in the user cache, keyed by the tree's
+    # manifest path: the checkout is a git working tree, and a lock file in
+    # or beside the host dir would be untracked residue there.
+    lock = xdg_cache_home() / "rebrew" / "vendor-locks" / f"{src.host_dir}.lock"
+    with _VENDOR_INSTALL_LOCK, file_lock(lock):
         _vendor_install(name, json_output, host, src)
 
 
