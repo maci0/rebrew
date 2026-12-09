@@ -74,14 +74,18 @@ class LinkSymbol:
     section: str = ""
 
 
-def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
-    """Segment number -> ``(start, end, section)`` rows from the map's segment table."""
+def _map_sections_lines(lines: list[str]) -> dict[int, list[tuple[int, int, str]]]:
+    """Segment number -> ``(start, end, section)`` rows from split map lines."""
     segments: dict[int, list[tuple[int, int, str]]] = {}
-    for line in text.splitlines():
-        match = _MAP_SEGMENT_ROW.match(line)
+    seg_match = _MAP_SEGMENT_ROW.match
+    row_match = _MAP_ROW.match
+    for line in lines:
+        if "H" not in line:
+            continue
+        match = seg_match(line)
         # A symbol row named like a hex length (``1H``) fits both patterns;
         # its hex address column marks it a symbol, never a segment row.
-        if match is None or _MAP_ROW.match(line) is not None:
+        if match is None or row_match(line) is not None:
             continue
         segment, start, length, name = match.groups()
         begin = int(start, 16)
@@ -89,6 +93,11 @@ def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
             (begin, begin + int(length, 16), name.split("$", 1)[0])
         )
     return segments
+
+
+def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
+    """Segment number -> ``(start, end, section)`` rows from the map's segment table."""
+    return _map_sections_lines(text.splitlines())
 
 
 def decode_link_map(raw: bytes) -> str:
@@ -152,50 +161,87 @@ def parse_link_map(
         if image is None:
             raise ValueError("a TLINK32 map gives section offsets only; pass its linked image")
         return _parse_tlink_map(text, _pe_map_segments(image))
-    msvc_segments = _map_sections(text)
+    lines = text.splitlines()
+    msvc_segments = _map_sections_lines(lines)
     symbols: list[LinkSymbol] = []
-    for line in text.splitlines():
-        match = _MAP_ROW.match(line)
+    symbols_append = symbols.append
+    row_match = _MAP_ROW.match
+    seg_cache: dict[str, list[tuple[int, int, str]]] = {}
+    seg_cache_get = seg_cache.get
+    # Maps raw origin column -> (library, member, is_common, is_function, obj_name) or None (skip).
+    origin_cache: dict[str, tuple[str, str, bool, bool, str] | None] = {}
+    origin_cache_get = origin_cache.get
+    link_symbol = LinkSymbol
+    for line in lines:
+        if ":" not in line:
+            continue
+        match = row_match(line)
         if match is None:
             continue
-        segment, offset, name, address, origin = match.groups()
-        offset_value = int(offset, 16)
-        section = next(
-            (
-                section_name
-                for start, end, section_name in msvc_segments.get(int(segment, 16), [])
-                if start <= offset_value < end
-            ),
-            "",
-        )
-        words = origin.split()
-        flags: set[str] = set()
-        first_path_word = 0
-        while first_path_word < len(words) and words[first_path_word] in {"f", "i"}:
-            flags.add(words[first_path_word])
-            first_path_word += 1
-        if "i" in flags:
+        segment, offset, name, address, raw_origin = match.groups()
+        parsed_origin = origin_cache_get(raw_origin)
+        if parsed_origin is None and raw_origin not in origin_cache:
+            words = raw_origin.split()
+            is_function = False
+            is_import = False
+            first_path_word = 0
+            n_words = len(words)
+            while first_path_word < n_words:
+                word = words[first_path_word]
+                if word == "f":
+                    is_function = True
+                elif word == "i":
+                    is_import = True
+                else:
+                    break
+                first_path_word += 1
+            if is_import:
+                origin_cache[raw_origin] = None
+                continue
+            origin = " ".join(words[first_path_word:])
+            library = member = ""
+            if ":" in origin:
+                archive, obj = origin.rsplit(":", 1)
+                # A drive-qualified project object (C:\\src\\game.obj) is not a lib.
+                if not (len(archive) == 1 and archive.isalpha()):
+                    library = PureWindowsPath(archive.strip('"')).name
+                    member = PureWindowsPath(obj.strip('"')).name
+            # DLL import slots are emitted by the linker, not a static archive member.
+            if member.casefold().endswith(".dll") and not include_imports:
+                origin_cache[raw_origin] = None
+                continue
+            is_common = origin == "<common>"
+            parsed_origin = (
+                library,
+                member,
+                is_common,
+                is_function,
+                origin if not library and not is_common else "",
+            )
+            origin_cache[raw_origin] = parsed_origin
+        if parsed_origin is None:
             continue
-        origin = " ".join(words[first_path_word:])
-        library = member = ""
-        if ":" in origin:
-            archive, obj = origin.rsplit(":", 1)
-            # A drive-qualified project object (C:\\src\\game.obj) is not a lib.
-            if not (len(archive) == 1 and archive.isalpha()):
-                library = PureWindowsPath(archive.strip('"')).name
-                member = PureWindowsPath(obj.strip('"')).name
-        # DLL import slots are emitted by the linker, not a static archive member.
-        if member.casefold().endswith(".dll") and not include_imports:
-            continue
-        symbols.append(
-            LinkSymbol(
+        seg_rows = seg_cache_get(segment)
+        if seg_rows is None:
+            seg_rows = msvc_segments.get(int(segment, 16), [])
+            seg_cache[segment] = seg_rows
+        section = ""
+        if seg_rows:
+            offset_value = int(offset, 16)
+            for start, end, section_name in seg_rows:
+                if start <= offset_value < end:
+                    section = section_name
+                    break
+        library, member, is_common, is_function, obj_name = parsed_origin
+        symbols_append(
+            link_symbol(
                 name,
                 int(address, 16),
                 library,
                 member,
-                origin == "<common>",
-                "f" in flags,
-                origin if not library and origin != "<common>" else "",
+                is_common,
+                is_function,
+                obj_name,
                 section,
             )
         )
