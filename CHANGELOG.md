@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.137.0] - 2026-12-09
+
+- **Changed:** further slashed `rebrew lint --json` CPU to **-54.3% cumulative** (18.01s -> 8.23s, wall 9.46s) via direct UTF-8 fast-read in `lint_file` (eliminating ~15k `lstat`s and 5.3k `stat`s), guarded per-header rules, cached `function_definition_hashes` shared between `W020` and `W031`, fixed quote-parity `W022` prefiltering, inline `MODULE.0xHEX` key parsing in `lint/metadata_rules.py`, and `os.fspath` fast path in `metadata/bindings.py`.
+- **Changed:** accelerated graph, orphan, and status collection: `orphans.py:find_orphans` (-77.3% / 4.4x via candidate-first metadata filtering and byte-level `ADDRESS:` prefiltering), `depgraph.py:build_graph` (-65.3% / 2.9x cold, -70.0% warm via single-pass metadata indexing and ASCII spelling fast path), `status/collect.py:collect_status` warm body (-53.3% / 2.1x), and `naming.py` / `buildsys/cmake_flags.py` single-row and target-module fast paths.
+- **Changed:** accelerated metadata, catalog, coverage, and replication internals: `metadata/functions.py` (`apply_metadata_entry` -82.3% / 5.7x, `validate_provenance_table` -81.5% / 5.4x), `catalog/loaders.py` (`_parse_structure_rows` -55.2% / 2.2x via typed `msgspec.Struct` skipping unused `extent_history` in C), `coverage/db.py` (`normalize_cell_row` -66.9% / 3.0x), and `metadata/replication.py` (`_digest_normalized` -22.0% via direct canonical JSON encoding).
+- **Changed:** accelerated compiler cache, similarity, verify cache, and structural diff hot paths: `compare/similar.py` (`disasm_signature` -90.0% / 10.0x via pure-Python x86-32 histogram fast path), `verify/cache.py` (`_dump` -80.1% / 5.0x via inline type dispatch), `matcher/scoring.py` (`structural_similarity` / `diff_functions(summary_only=True)` -78.3% / 4.6x via single-pass x86-32 summary decoder), and `compiler/cache.py` (`verify.hash.entry_fingerprint` cold -54.8% / 2.2x by skipping identical second MSVC include scan and deduplicating closure probes).
+
 ## [6.136.0] - 2026-12-09
 
 - **Changed:** broke **-50% CPU** on `rebrew lint --json` (18.01s -> 8.84s CPU, **-50.9%**) via conditional-aware body skeletonization across `metadata/anchors.py`, `c_syntax/parser.py`, and `lint/source_rules.py`, linear-time regex lexical masking in `c_syntax/conditionals.py`, reused extern-variable definitions in `check_W037_data_definition`, memoized read-only `binding_history` in `metadata/bindings.py`, zero-regex `W022` prefiltering, and fast-path `array_type_shape`.
