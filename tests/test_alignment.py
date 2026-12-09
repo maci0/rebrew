@@ -61,19 +61,16 @@ class TestAlignment:
         assert evidence["input_hash"] == "unchanged"
 
     def test_just_below_perfect_similarity_floors_below_100(self) -> None:
-        # 19999/20000 pairs on each side: raw percent is 99.995, which
-        # ``:.1f`` renders as 100.0. The stored similarity floors to
-        # 6dp from the integer counts, so it stays below 100.
-        from rebrew.compare.alignment import AlignedMatcher
-
-        a = ["x"] * 19999 + ["a"]
-        b = ["x"] * 19999 + ["b"]
-        matcher = AlignedMatcher(a=a, b=b, autojunk=False)
-        pairs = sum(blk.size for blk in matcher.get_matching_blocks()[:-1])
-        total = len(a) + len(b)
-        assert pairs == 19999
-        assert (200_000_000 * pairs // total) / 1_000_000 == 99.995
-        assert (200_000_000 * pairs // total) / 1_000_000 < 100.0
+        # 19999 of 20000 instructions pair on each side: raw percent is 99.995,
+        # which ``:.1f`` renders as 100.0. The stored similarity floors to 6dp
+        # from the integer counts, so it stays below 100.
+        target = b"\x90" * 19999 + b"\x50"  # nops; push eax
+        candidate = b"\x90" * 19999 + b"\x58"  # nops; pop eax
+        cmp = CompareResult(False, "NEAR_MATCHING", 0.0, 0, candidate, [])
+        evidence: dict[str, object] = {}
+        record_alignment(cast("ProjectConfig", SimpleNamespace()), cmp, target, 0x401000, evidence)
+        assert evidence["aligned_pairs"] == 19999
+        assert evidence["similarity"] == cmp.similarity == 99.995
 
     def test_empty_and_undecodable_are_not_perfect(self) -> None:
         assert (
