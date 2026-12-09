@@ -83,13 +83,12 @@ def has_back_jumps(
     for _addr, _size, mnemonic, op_str in capstone_for(detail=False).disasm_lite(data, base_offset):
         if not mnemonic.startswith("j") or mnemonic in _NOT_A_BACK_JUMP:
             continue
-        if op_str.startswith("0x"):
-            try:
-                imm = int(op_str, 16)
-            except ValueError:
-                continue
-            if func_start_off <= imm < func_end_off:
-                return True
+        try:
+            imm = int(op_str, 0)  # Capstone prints targets of 9 or less in decimal.
+        except ValueError:  # An indirect or far target is not a relative jump.
+            continue
+        if func_start_off <= imm < func_end_off:
+            return True
     return False
 
 

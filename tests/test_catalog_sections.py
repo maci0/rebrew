@@ -62,6 +62,13 @@ class TestHasBackJumps:
         # 75 rel=-2 → target base+0+2-2 = base.
         assert has_back_jumps(b"\x75\xfe", 0x1000, 0x1002, 0x1000) is True
 
+    @pytest.mark.parametrize("target", [0, 5, 9, 0x0A])
+    def test_jump_back_near_section_start(self, target: int) -> None:
+        # A tail at section offset 0x20 jumps back into a function at offset 0;
+        # capstone prints targets of 9 or less in decimal.
+        rel = (target - (0x20 + 5)) & 0xFFFFFFFF
+        assert has_back_jumps(b"\xe9" + rel.to_bytes(4, "little"), 0, 0x20, 0x20) is True
+
     def test_no_jumps(self) -> None:
         assert has_back_jumps(b"\x55\x89\xe5", 0x1000, 0x1003, 0x1000) is False
 
