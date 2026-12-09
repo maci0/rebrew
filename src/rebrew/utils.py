@@ -4034,6 +4034,8 @@ def strip_comment_blocks(text: str) -> str:
     whatever the input used; callers join it with :func:`source_newline` in the
     target file's own ending.
     """
+    if "\r" in text:
+        text = text.replace("\r\n", "\n")
     result: list[str] = []
     result_append = result.append
     last_blank = True  # True before first non-blank line so leading blanks are dropped
@@ -4043,10 +4045,9 @@ def strip_comment_blocks(text: str) -> str:
     dquote_search = _STRIP_DQUOTE_END_RE.search
     squote_search = _STRIP_SQUOTE_END_RE.search
 
-    for raw_line in split_source_lines(text):
-        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+    for line in split_source_lines(text):
         if in_block:
-            if not in_string and line.strip() == "*/":
+            if not in_string and "*/" in line and line.strip() == "*/":
                 in_block = False
                 continue
             close = line.find("*/")
@@ -4058,15 +4059,23 @@ def strip_comment_blocks(text: str) -> str:
             if i == n:
                 continue
         elif not in_string:
+            if not line:
+                if not last_blank:
+                    result_append(line)
+                    last_blank = True
+                continue
+            c0 = line[0]
+            if c0 not in (" ", "\t", "*", "/") and scan_search(line) is None:
+                result_append(line)
+                last_blank = False
+                continue
             stripped = line.strip()
             if not stripped:
                 if not last_blank:
                     result_append(line)
                     last_blank = True
                 continue
-            if stripped == "*/":
-                continue
-            if stripped.startswith("* "):
+            if stripped == "*/" or stripped.startswith("* "):
                 continue
             m = scan_search(line)
             if m is None:

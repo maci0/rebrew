@@ -678,17 +678,29 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
     Headers are sources too: a pointer declared only in a header is data, and
     without its declaration a call through it reads as a function.
     """
+    import os
+
+    os_stat = os.stat
+    os_fspath = os.fspath
     # files_with_ext folds suffix case/NFD (discovery contract): rglob("*.c")
     # misses GAME.C on case-sensitive filesystems.
     for src_file in files_with_ext(src_dir, {".c", ".h"}):
-        text = read_source_text(src_file)[0]
+        src_str = os_fspath(src_file)
         try:
-            st = src_file.stat()
+            st = os_stat(src_str)
         except OSError:
-            stripped = strip_comment_blocks(text)
-        else:
-            stripped = _stripped_source(str(src_file), st.st_mtime_ns, st.st_size, st.st_ino, text)
-        yield src_file, stripped
+            text = read_source_text(src_file)[0]
+            yield src_file, strip_comment_blocks(text)
+            continue
+        try:
+            raw_bytes = src_file.read_bytes()
+            if raw_bytes.startswith(b"\xef\xbb\xbf"):
+                text = read_source_text(src_file)[0]
+            else:
+                text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            text = read_source_text(src_file)[0]
+        yield src_file, _stripped_source(src_str, st.st_mtime_ns, st.st_size, st.st_ino, text)
 
 
 def _record_declaration(
@@ -698,6 +710,8 @@ def _record_declaration(
     externs: dict[str, dict[str, typing.Any]],
     deferred: dict[str, dict[str, typing.Any]],
     node_text: typing.Any,
+    seen_extern_decls: set[str] | None = None,
+    seen_deferred_decls: set[str] | None = None,
 ) -> None:
     has_extern = False
     has_skip = False
@@ -717,6 +731,15 @@ def _record_declaration(
     decl_text = node_text(node, raw).rstrip("; ").strip()
     if not decl_text:
         return
+    if has_extern:
+        if seen_extern_decls is not None:
+            if decl_text in seen_extern_decls:
+                return
+            seen_extern_decls.add(decl_text)
+    elif seen_deferred_decls is not None:
+        if decl_text in seen_deferred_decls:
+            return
+        seen_deferred_decls.add(decl_text)
     body_check = decl_text[:-1] if decl_text.endswith(";") else decl_text
     if ";" in body_check or "{" in body_check or "}" in body_check or "#" in body_check:
         return
@@ -1025,20 +1048,27 @@ def collect_source_facts(
 
     externs: dict[str, dict[str, typing.Any]] = {}
     deferred: dict[str, dict[str, typing.Any]] = {}
+    seen_extern_decls: set[str] = set()
+    seen_deferred_decls: set[str] = set()
     called: set[str] = set()
     aliases: set[str] = set()
     raw_writes: set[tuple[str, bool]] = set()
-    cursor = QueryCursor(_facts_query(collect_written))
+    cursor_writes = QueryCursor(_facts_query(True)) if collect_written else None
+    cursor_no_writes = QueryCursor(_facts_query(False))
     file_scope_containers = FILE_SCOPE_CONTAINERS
     preproc_branches = PREPROC_BRANCH_TYPES
 
     for _src_file, text in _stripped_sources(src_dir):
+        if not text:
+            continue
         masked = mask_msvc_syntax(text)
         if "spec" in masked:
             masked = _DECLSPEC_RE.sub(lambda m: " " * len(m.group(0)), masked)
         tree, _masked_bytes = parse_c_source(masked)
         raw = text.encode("utf-8", errors="surrogateescape")
         has_define = "define" in text
+        want_writes = collect_written and ("=" in text or "++" in text or "--" in text)
+        cursor = cursor_writes if (want_writes and cursor_writes is not None) else cursor_no_writes
         captures = cursor.captures(tree.root_node)
 
         file_called: set[str] = set()
@@ -1046,7 +1076,7 @@ def collect_source_facts(
             file_called.add(node_text(fn, raw))
         called.update(file_called)
 
-        if collect_written:
+        if want_writes:
             for lhs in captures.get("assign_lhs", ()):
                 target = _write_target(lhs, raw)
                 if target is not None:
@@ -1094,7 +1124,16 @@ def collect_source_facts(
                 continue
             if not at_file_scope and raw.find(b"extern", decl.start_byte, decl.end_byte) < 0:
                 continue
-            _record_declaration(decl, raw, at_file_scope, externs, deferred, node_text)
+            _record_declaration(
+                decl,
+                raw,
+                at_file_scope,
+                externs,
+                deferred,
+                node_text,
+                seen_extern_decls,
+                seen_deferred_decls,
+            )
 
     for name, info in deferred.items():
         externs.setdefault(name, info)
