@@ -82,8 +82,9 @@ def run_one_input(data: bytes) -> None:
             assert name and name.isascii()
             assert all(part.isidentifier() for part in name.split("."))
             # A heading keyword inside a masked token never reaches the
-            # index: the name bytes survive unmasked on its line.
-            assert name.encode("ascii") in bytes(masked)
+            # index: each name part survives unmasked. Parts are checked
+            # separately because Pascal allows whitespace around the dot.
+            assert all(part.encode("ascii") in bytes(masked) for part in name.split("."))
 
     # Deterministic on the same bytes.
     assert pascal_syntax(data) == (masked, comments, declarations)
