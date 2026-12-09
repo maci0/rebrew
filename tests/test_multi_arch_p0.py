@@ -472,7 +472,9 @@ class TestNonX86Gates:
             arch="mips32",
             format="elf",
             data=b"\x00" * 16,
-            sections={"S1": SimpleNamespace(name=".text", size=16, file_offset=0, va=0x1000)},
+            sections={
+                "S1": SimpleNamespace(name=".text", size=16, raw_size=16, file_offset=0, va=0x1000)
+            },
             text_va=0x1000,
             text_size=16,
         )
