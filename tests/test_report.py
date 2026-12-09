@@ -626,7 +626,8 @@ class TestLibraryHeaderRows:
             cfg.reversed_dir, cfg=cfg, function_entries=entries
         )
         assert "va:0x00002000" in nodes
-        assert collect_status(cfg).total_functions == 2
+        # The cards count a library row apart from the functions (total_functions leaves it out).
+        assert collect_status(cfg).library_identified == 1
 
 
 class TestReportPayloadShape:
