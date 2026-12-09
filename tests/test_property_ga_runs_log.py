@@ -150,6 +150,53 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:  
     assert entry.source_file == record["source_file"]
 
 
+@st.composite
+def _well_typed_record(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
+    """A win record whose every field, optional ones included, has its documented type."""
+    record: dict[str, Any] = {
+        "symbol": draw(st.text(alphabet="_abc", min_size=1, max_size=8)),
+        "cflags": draw(st.text(max_size=8)),
+        "size": draw(st.integers(1, 0x100000)),
+        "source_file": draw(st.text(alphabet="ab/c.", min_size=1, max_size=8)),
+        "target": draw(st.text(alphabet="ABC", max_size=3)),
+        "matched": True,
+    }
+    optional = {
+        "score": st.one_of(
+            st.floats(allow_nan=False, allow_infinity=False), st.integers(-(2**53), 2**53)
+        ),
+        "solved_at": st.text(max_size=8),
+        "generations": st.integers(0, 10_000),
+        "mutations": st.lists(st.text(max_size=6), max_size=3),
+        "source_sha": st.text(alphabet="0123456789abcdef", max_size=8),
+    }
+    for key, values in optional.items():
+        if draw(st.booleans()):
+            record[key] = draw(values)
+    return record
+
+
+@settings(max_examples=_MAX_EXAMPLES, deadline=None)
+@given(_well_typed_record())
+def test_well_typed_record_survives_with_its_fields(record: dict[str, Any]) -> None:  # type: ignore[misc]
+    """A record with every field well typed is a usable win, carried over verbatim."""
+    entry = _entry_from_record(record)
+    assert entry is not None, record
+    _assert_well_typed(entry)
+    assert (entry.symbol, entry.cflags, entry.size, entry.source_file, entry.target) == (
+        record["symbol"],
+        record["cflags"],
+        record["size"],
+        record["source_file"],
+        record["target"],
+    )
+    assert entry.score == record.get("score", 0.0)
+    assert entry.solved_at == record.get("solved_at", "")
+    assert entry.generations == record.get("generations", 0)
+    assert entry.mutations == tuple(record.get("mutations", ()))
+    assert entry.source_sha == record.get("source_sha", "")
+
+
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
 def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:  # type: ignore[misc]
