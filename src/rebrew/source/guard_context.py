@@ -4,6 +4,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
+    PREPROC_BRANCH_TYPES,
     comment_nodes,
     declares_function,
     find_function_name_in_node,
@@ -48,7 +49,7 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
             raw: bytes = raw,
             path: Path = path,
         ) -> None:
-            if node.type in {"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_else"}:
+            if node.type in PREPROC_BRANCH_TYPES:
                 end = raw.find(b"\n", node.start_byte)
                 if end < 0:
                     raise ValueError(f"{path}: unterminated preprocessor directive")

@@ -12,6 +12,7 @@
 - **Fixed:** `tests/test_similar.py::TestAggregateSimilarity::test_vector_scores_match_scalar_oracle_within_quantum` drives `find_similar` on a seeded inventory and checks each result's score, name and size against `similarity_score` on the same pair. It rebuilt the scoring steps itself without the inventory sizes, so a misindexed lane in `find_similar` passed (a reversed cosine row now fails it). (D-engines15-816)
 - **Fixed:** `tests/test_property_ga_runs_log.py` requires a win record whose fields all have their documented types to survive `_entry_from_record` with those values (`test_well_typed_record_survives_with_its_fields`). Its properties checked only what the parser kept, so a parser that dropped every scored row passed all four. (D-engines15-817)
 - **Fixed:** `tests/test_alignment.py::TestAlignment::test_just_below_perfect_similarity_floors_below_100` runs 19999-of-20000 matching instructions through `record_alignment` and asserts the stored 99.995. It recomputed the floor formula itself, so a change back to rounding in `record_alignment` passed it. (D-engines15-818)
+- **Fixed:** three more walks read `#elifdef` and `#elifndef` branches: `find_variable_roles` missed a variable used there, `rebrew source rename` left a call there under the old name (`function_reference_occurrences`), and `guard_contexts` (`rebrew source organize`, guarded merges) recorded a definition there under its parent `#if`/`#ifdef` alone, without the `#elifdef` line. (D-engines16-1604)
 
 ## [6.142.0] - 2026-12-09
 

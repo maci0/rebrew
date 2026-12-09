@@ -32,6 +32,17 @@ def test_exact_nested_and_else_directives_preserve_source(tmp_path: Path) -> Non
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize("directive", ["#elifdef B", "#elifndef B"])
+def test_an_elifdef_branch_is_its_own_guard(tmp_path: Path, directive: str) -> None:
+    """``#elifdef`` added no guard, so ``b`` read as guarded by ``#ifdef A`` alone."""
+    source = tmp_path / "a.c"
+    source.write_text(
+        f"#ifdef A\nint a(void) {{ return 0; }}\n{directive}\nint b(void) {{ return 1; }}\n#endif\n"
+    )
+    rows = {row["name"]: row for row in guard_contexts([source])["definitions"]}
+    assert [g["directive"] for g in rows["b"]["guards"]] == ["#ifdef A\n", f"{directive}\n"]
+
+
 def test_conflicting_prototypes_are_explicit(tmp_path: Path) -> None:
     a, b = tmp_path / "a.c", tmp_path / "b.c"
     a.write_text(

@@ -27,6 +27,7 @@ lazy from typing import Any
 
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import (
+    PREPROC_BRANCH_TYPES,
     find_function_name_in_node,
     mask_msvc_syntax,
     parse_c_source,
@@ -524,7 +525,7 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
             shadows.add(node)
             continue
         if node.type.startswith("preproc_"):
-            if node.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
+            if node.type in PREPROC_BRANCH_TYPES:
                 blocked = {
                     node.child_by_field_name("condition"),
                     node.child_by_field_name("name"),

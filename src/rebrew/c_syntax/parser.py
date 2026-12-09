@@ -3072,7 +3072,6 @@ _VARIABLE_ROLE_SKIP_KINDS: frozenset[str] = frozenset(
 
 _IDENT_START_RE = re.compile(r"(?<![0-9A-Za-z_])[A-Za-z_]")
 _INIT_OPEN_RE = re.compile(r"=[ \t\r\n]*\{")
-_PREPROC_BRANCH_KINDS = frozenset({"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"})
 _EXPR_QUERY_KINDS = frozenset(
     {
         "expression_statement",
@@ -3185,7 +3184,7 @@ def find_variable_roles(
     body_depth = 0
 
     _skip_leaf_kinds = _VARIABLE_ROLE_SKIP_KINDS
-    _preproc_branches = _PREPROC_BRANCH_KINDS
+    _preproc_branches = PREPROC_BRANCH_TYPES
     _expr_query_kinds = _EXPR_QUERY_KINDS
     _id_cursor = QueryCursor(_ident_query())
     _tuple = tuple

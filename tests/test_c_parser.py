@@ -881,6 +881,18 @@ class TestVariableInventory:
         }
         assert find_variable_roles(source) == ({"global", "other"}, set(), set())
 
+    @pytest.mark.parametrize("directive", ["#elifdef B", "#elifndef B"])
+    def test_a_use_under_elifdef_is_a_use(self, directive: str) -> None:
+        """The roles walk skipped ``#elifdef`` branches, so ``h`` read as unused."""
+        from rebrew.c_syntax.parser import clear_parse_caches, find_variable_roles
+
+        source = (
+            "int g;\nint h;\n#ifdef A\nint f(void) { return g; }\n"
+            f"{directive}\nint f(void) {{ return h; }}\n#endif\n"
+        )
+        clear_parse_caches()
+        assert find_variable_roles(source) == ({"g", "h"}, set(), {"g", "h"})
+
     @pytest.mark.parametrize(
         "assembly",
         [
