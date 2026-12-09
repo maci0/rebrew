@@ -907,21 +907,24 @@ def data_status(
         error_exit(str(exc), json_mode=json_output)
     scope = target_scope(cfg)
     visible_cache: dict[str, bool] = {}
+    visible_get = visible_cache.get
+    is_placeholder = is_placeholder_name
+    addr_fullmatch = _DATA_ADDRESS_NAME.fullmatch
     meaningful = generated = unnamed = 0
     for (module, va), fields in rows.items():
-        visible = visible_cache.get(module)
+        visible = visible_get(module)
         if visible is None:
             visible = module_visible_in_scope(module, scope)
             visible_cache[module] = visible
         if not visible:
             continue
         name = fields.get("name", "")
-        if not isinstance(name, str):
+        if type(name) is not str and not isinstance(name, str):
             error_exit(f"{module}.{va:#x}: data name must be a string", json_mode=json_output)
         name = name.strip()
         if not name:
             unnamed += 1
-        elif is_placeholder_name(name) or _DATA_ADDRESS_NAME.fullmatch(name):
+        elif is_placeholder(name) or addr_fullmatch(name):
             generated += 1
         else:
             meaningful += 1

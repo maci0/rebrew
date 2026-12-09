@@ -7,6 +7,7 @@ from collections import OrderedDict
 lazy import hashlib
 lazy import os
 lazy import sqlite3
+lazy import stat as stat_mod
 lazy import time
 lazy import tomllib
 lazy import types
@@ -1328,28 +1329,87 @@ class SqliteStore:
                 params = (*under, str(len(prefix) + 2))
             result = []
             resolved_root = self.root.resolve()
+            # Maps relative dir -> (resolved_path, exists_on_disk). A missing
+            # directory has no symlinks under it, and a non-symlink child of an
+            # already-contained directory stays contained without re-checking.
+            dir_cache: dict[str, tuple[Path, bool]] = {"": (resolved_root, True)}
+            is_nt = os.name == "nt"
+
+            def _resolve_dir(rel: str) -> tuple[Path, bool]:
+                cached = dir_cache.get(rel)
+                if cached is not None:
+                    return cached
+                parent_rel, sep, name = rel.rpartition("/")
+                parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
+                candidate = parent / name
+                if not parent_exists:
+                    entry = (candidate, False)
+                    dir_cache[rel] = entry
+                    return entry
+                try:
+                    lst = candidate.lstat()
+                except FileNotFoundError:
+                    entry = (candidate, False)
+                    dir_cache[rel] = entry
+                    return entry
+                except OSError:
+                    resolved = resolved_path(candidate)
+                    if not resolved.is_relative_to(resolved_root):
+                        raise MetadataStorageError(
+                            f"{self.location}: invalid metadata path {rel!r}"
+                        ) from None
+                    entry = (resolved, True)
+                    dir_cache[rel] = entry
+                    return entry
+                if stat_mod.S_ISLNK(lst.st_mode):
+                    resolved = resolved_path(candidate)
+                    if not resolved.is_relative_to(resolved_root):
+                        raise MetadataStorageError(
+                            f"{self.location}: invalid metadata path {rel!r}"
+                        )
+                    entry = (resolved, True)
+                    dir_cache[rel] = entry
+                    return entry
+                entry = (candidate, True)
+                dir_cache[rel] = entry
+                return entry
+
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
                 # Keys are str (v6 CHECK); a mistyped legacy row would crash
                 # ``root / key`` with TypeError before the isinstance test.
-                if not isinstance(key, str):
-                    raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
-                path = self.root / key
-                # Writer keys are canonical ``relative_to(root).as_posix()``:
-                # nonempty, no empty/``.``/``..`` segment. ``""`` and ``"."``
-                # resolve to root and ``a//b`` aliases ``a/b``, which the
-                # resolve check alone would admit (as the strict isolated-DB
-                # reader also rejects).
                 if (
-                    not isinstance(key, str)
+                    type(key) is not str
                     or not key
-                    or any(part in ("", ".", "..") for part in key.split("/"))
-                    or Path(key).is_absolute()
-                    or not resolved_path(path).is_relative_to(resolved_root)
+                    or key[0] == "/"
+                    or key[-1] == "/"
+                    or "//" in key
+                    or (is_nt and Path(key).is_absolute())
+                    or ("." in key and any(part in (".", "..") for part in key.split("/")))
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
-                result.append(path)
+                parent_rel, sep, name = key.rpartition("/")
+                parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
+                if parent_exists:
+                    candidate = parent / name
+                    try:
+                        lst = candidate.lstat()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        if not resolved_path(candidate).is_relative_to(resolved_root):
+                            raise MetadataStorageError(
+                                f"{self.location}: invalid metadata path {key!r}"
+                            ) from None
+                    else:
+                        if stat_mod.S_ISLNK(lst.st_mode) and not resolved_path(
+                            candidate
+                        ).is_relative_to(resolved_root):
+                            raise MetadataStorageError(
+                                f"{self.location}: invalid metadata path {key!r}"
+                            )
+                result.append(self.root / key)
             return tuple(result)
 
 
