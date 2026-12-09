@@ -155,6 +155,15 @@ def _register_spellings(name_lookup: dict[str, str], label: str, key: str) -> No
     C name is registered too: ``hook@@12`` answers a call to ``hook``, and
     ``__foo`` answers ``_foo`` rather than ``foo``.
     """
+    if label.isascii() and "@" not in label:
+        lower = label.lower()
+        name_lookup.setdefault(lower, key)
+        if lower.startswith("_"):
+            bare = lower[1:]
+            name_lookup.setdefault(bare, key)
+        else:
+            name_lookup.setdefault(f"_{lower}", key)
+        return
     bare = c_name_from_symbol(label)
     for spelling in (label, bare, f"_{bare}"):
         name_lookup.setdefault(fold_ident(spelling), key)
@@ -307,32 +316,38 @@ def build_graph(
     # Single pass: collect all reversed functions and cache file text.
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
+    import os
     import time
+    import unicodedata
 
     from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
     from rebrew.metadata.bindings import (
+        DATA_KINDS,
         iter_source_bindings,
-        library_basename_key,
-        library_bindings_for_file,
-        library_inventory_bindings,
-        library_rows_by_basename,
         min_valid_va_for,
     )
-    from rebrew.source.discovery import iter_library_headers, scan_files
+    from rebrew.metadata.functions import KNOWN_STATUSES, as_metadata_int, canonical_status
+    from rebrew.source.discovery import is_library_header_name, iter_library_headers, scan_files
     from rebrew.todo.models import (
         begin_extern_cache,
         extern_cache_dir,
         extern_cache_remember,
         extern_path_key,
-        extern_source_stamp,
         flush_extern_cache,
     )
-    from rebrew.utils import is_racy_stat, posix_child, rel_display_path, resolved_path
+    from rebrew.utils import (
+        is_racy_stat,
+        posix_child,
+        preset_module_key,
+        rel_display_path,
+        resolved_path,
+    )
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.
     metadata_dir = cfg.metadata_dir if cfg else None
     target = target_module(cfg)
+    target_key = preset_module_key(target) if target else ""
     project_root = getattr(cfg, "root", None)
     if function_entries is None and metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
@@ -341,8 +356,8 @@ def build_graph(
 
     if scanned is None:
         scanned = scan_files(reversed_dir)
-    reversed_root_str = str(resolved_path(reversed_dir))
-    sources = iter_sources(reversed_dir, cfg, scanned=scanned)
+    reversed_root_str = os.fspath(resolved_path(reversed_dir))
+    sources = list(iter_sources(reversed_dir, cfg, scanned=scanned))
 
     extern_cache = begin_extern_cache(extern_cache_dir(cfg)) if cfg is not None else None
     files_snapshot: dict[str, dict[str, Any]] = {}
@@ -352,36 +367,62 @@ def build_graph(
     snapshot_get = files_snapshot.get
     safe_cutoff_ns = time.time_ns() - 10_000_000_000
 
-    # Collect bound source files and fast-path files with cached empty externs.
-    file_records: list[tuple[Path, str, list[Any], list[str] | None, list[int] | None]] = []
+    # Lightweight tuple for bound function rows: (va, symbol, name, status, size)
+    type _FnRow = tuple[int | None, str, str, str, int]
+
+    def _raw_to_fn_row(va: int, entry: dict[str, Any]) -> _FnRow:
+        get = entry.get
+        raw_status = get("status")
+        if raw_status is None:
+            status_str = ""
+        elif type(raw_status) is str and raw_status in KNOWN_STATUSES:
+            status_str = raw_status
+        else:
+            status_str = canonical_status(str(raw_status))
+        raw_size = get("size")
+        if type(raw_size) is int:
+            size_val = raw_size
+        elif raw_size is None:
+            size_val = 0
+        else:
+            try:
+                size_val = as_metadata_int(raw_size)
+            except ValueError, TypeError:
+                size_val = 0
+        sym = get("symbol", "")
+        sym_str = sym if type(sym) is str else str(sym)
+        nm = get("name", "")
+        nm_str = nm if type(nm) is str else str(nm)
+        return (va, sym_str, nm_str, status_str, size_val)
+
+    file_records: list[tuple[Path, str, list[_FnRow], list[str] | None, list[int] | None]] = []
     parse_indices: list[int] = []
-    for cfile, annos in iter_source_bindings(
-        sources,
-        target=target,
-        metadata_dir=metadata_dir,
-        project_root=project_root,
-        inventory_only=True,
-        function_entries=function_entries,
-        include_evidence=False,
-    ):
-        fn_annos = [entry for entry in annos if not entry.is_data]
-        if not fn_annos:
-            continue
-        rel_name = posix_child(str(cfile), reversed_root_str) or rel_display_path(
+    is_posix = os.sep == "/"
+    os_stat = os.stat
+
+    def _add_file_record(cfile: Path, cfile_str: str, fn_annos: list[_FnRow]) -> None:
+        rel_name = posix_child(cfile_str, reversed_root_str) or rel_display_path(
             cfile, reversed_dir
         )
         cached_externs: list[str] | None = None
         stamp: list[int] | None = None
         if extern_cache is not None:
-            stamp = extern_source_stamp(cfile)
+            try:
+                st = os_stat(cfile_str)
+                stamp = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+            except OSError:
+                stamp = None
             if stamp is None:
                 # Preserve unreadable-source warning behavior on missing/unreadable files.
                 try:
                     read_source_text(cfile)
                 except OSError as exc:
                     log.warning("skipping unreadable source %s: %s", cfile, exc)
-                continue
-            hit = snapshot_get(extern_path_key(cfile))
+                return
+            key_str = (
+                cfile_str if (is_posix and cfile_str.startswith("/")) else extern_path_key(cfile)
+            )
+            hit = snapshot_get(key_str)
             if (
                 hit is not None
                 and hit["stamp"] == stamp
@@ -392,6 +433,175 @@ def build_graph(
         file_records.append((cfile, rel_name, fn_annos, cached_externs, stamp))
         if cached_externs is None or cached_externs:
             parse_indices.append(idx)
+
+    lib_file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    same_roots = True
+    sep = os.sep
+    dir_cache: dict[str, str] = {}
+    meta_rel_dir_cache: dict[str, str] = {}
+    proj_rel_dir_cache: dict[str, str] = {}
+    metadata_root_str = ""
+    project_root_str = ""
+
+    def _rel_nfc(path_str: str, base_str: str) -> str:
+        child = posix_child(path_str, base_str)
+        rel = (
+            (child or ".")
+            if child is not None
+            else os.path.relpath(path_str, base_str).replace(sep, "/")
+        )
+        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+    def _dir_rel(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
+        cached = cache.get(res_parent)
+        if cached is not None:
+            return cached
+        rel = _rel_nfc(res_parent, root_str)
+        prefix = "" if rel == "." else f"{rel}/"
+        cache[res_parent] = prefix
+        return prefix
+
+    def _resolve_parent_str(path_str: str) -> tuple[str, str]:
+        parent_str, _, fname = path_str.rpartition(sep)
+        res_parent = dir_cache.get(parent_str)
+        if res_parent is None:
+            res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
+            dir_cache[parent_str] = res_parent
+        return res_parent, fname
+
+    if metadata_dir is not None and function_entries is not None:
+        metadata_root_str = os.fspath(resolved_path(metadata_dir))
+        project_root_str = (
+            os.fspath(resolved_path(project_root))
+            if project_root is not None
+            else metadata_root_str
+        )
+        same_roots = project_root_str == metadata_root_str
+        mod_keys: dict[str, str] = {"": ""}
+
+        def _mod_key(raw: str) -> str:
+            hit = mod_keys.get(raw)
+            if hit is None:
+                hit = preset_module_key(raw)
+                mod_keys[raw] = hit
+            return hit
+
+        indexed_files: set[str] = set()
+        indexed_lib_files: set[str] = set()
+        file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+        for (module, va), entry in function_entries.items():
+            raw_file = entry.get("file")
+            if not raw_file or type(raw_file) is not str:
+                continue
+            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+            if not norm.isascii():
+                norm = unicodedata.normalize("NFC", norm)
+            is_lib = entry.get("kind") == "LIBRARY"
+            if same_roots:
+                indexed_files.add(norm)
+            elif is_lib:
+                indexed_lib_files.add(norm)
+            else:
+                indexed_files.add(norm)
+            if is_lib:
+                lbucket = lib_file_index.get(norm)
+                if lbucket is None:
+                    lib_file_index[norm] = [(module, va, entry)]
+                else:
+                    lbucket.append((module, va, entry))
+            if (same_roots or not is_lib) and (
+                not target_key or not module or module == target or _mod_key(module) == target_key
+            ):
+                bucket = file_index.get(norm)
+                if bucket is None:
+                    file_index[norm] = [(module, va, entry)]
+                else:
+                    bucket.append((module, va, entry))
+
+        unindexed: list[Path] = []
+        for cfile in sources:
+            cfile_str = os.fspath(cfile)
+            res_parent, fname = _resolve_parent_str(cfile_str)
+            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            if same_roots:
+                if meta_rel not in indexed_files:
+                    unindexed.append(cfile)
+                    continue
+                rows = file_index.get(meta_rel)
+            else:
+                proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
+                    unindexed.append(cfile)
+                    continue
+                rows = file_index.get(meta_rel)
+                lib_rows = lib_file_index.get(proj_rel)
+                if rows and lib_rows:
+                    seen_keys = {(r[0], r[1]) for r in rows}
+                    rows = [*rows, *(r for r in lib_rows if (r[0], r[1]) not in seen_keys)]
+                elif lib_rows:
+                    rows = lib_rows
+            if not rows:
+                continue
+            fn_annos: list[_FnRow] = []
+            for _mod, va, entry in rows:
+                kind = entry.get("kind", "FUNCTION")
+                kind_str = kind if type(kind) is str else str(kind)
+                if kind_str in DATA_KINDS or kind_str.upper() in DATA_KINDS:
+                    continue
+                fn_annos.append(_raw_to_fn_row(va, entry))
+            if fn_annos:
+                _add_file_record(cfile, cfile_str, fn_annos)
+
+        if unindexed:
+            custom_syntax = bool(getattr(cfg, "address_comments", None))
+            anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
+            anchored_unindexed: list[Path] = []
+            for cfile in unindexed:
+                try:
+                    raw = cfile.read_bytes()
+                except OSError:
+                    continue
+                if not custom_syntax:
+                    if b"ADDRESS:" not in raw:
+                        continue
+                    if target_key and not any(
+                        (mod_s := m.group(1).decode("utf-8", errors="replace")) == target
+                        or _mod_key(mod_s) == target_key
+                        for m in anchor_bytes_re.finditer(raw)
+                    ):
+                        continue
+                anchored_unindexed.append(cfile)
+            if anchored_unindexed:
+                for cfile, annos in iter_source_bindings(
+                    anchored_unindexed,
+                    target=target,
+                    metadata_dir=metadata_dir,
+                    project_root=project_root,
+                    inventory_only=True,
+                    function_entries=function_entries,
+                    include_evidence=False,
+                ):
+                    fn_rows: list[_FnRow] = [
+                        (e.va, e.symbol, e.name, e.status, e.size) for e in annos if not e.is_data
+                    ]
+                    if fn_rows:
+                        _add_file_record(cfile, os.fspath(cfile), fn_rows)
+    else:
+        for cfile, annos in iter_source_bindings(
+            sources,
+            target=target,
+            metadata_dir=metadata_dir,
+            project_root=project_root,
+            inventory_only=True,
+            function_entries=function_entries,
+            include_evidence=False,
+        ):
+            fn_rows_fb: list[_FnRow] = [
+                (e.va, e.symbol, e.name, e.status, e.size) for e in annos if not e.is_data
+            ]
+            if fn_rows_fb:
+                _add_file_record(cfile, os.fspath(cfile), fn_rows_fb)
 
     def _parse_one(
         rec_idx: int,
@@ -457,13 +667,14 @@ def build_graph(
             function_uses = {}
             global_uses = set()
 
-        for entry in fn_annos:
-            key = _func_key(entry, cfile.stem)
-            label = _func_label(entry, cfile.stem)
+        stem = cfile.stem
+        for va, sym, name, status, size in fn_annos:
+            key = f"va:0x{int(va):08x}" if va is not None else f"sym:{sym or stem}"
+            label = sym or stem
             nodes[key] = {
-                "status": entry.status,
-                "va": entry.va,
-                "size": entry.size,
+                "status": status,
+                "va": va,
+                "size": size,
                 "file": rel_name,
                 "symbol": label,
             }
@@ -472,15 +683,13 @@ def build_graph(
             if not externs:
                 callees: list[str] = []
             else:
-                line = lines_by_name.get(entry.name)
+                line = lines_by_name.get(name)
                 if line is not None:
                     fn_uses = function_uses.get(line)
                     if fn_uses:
-                        callees = [
-                            name for name in externs if name in global_uses or name in fn_uses
-                        ]
+                        callees = [n for n in externs if n in global_uses or n in fn_uses]
                     else:
-                        callees = [name for name in externs if name in global_uses]
+                        callees = [n for n in externs if n in global_uses]
                 else:
                     callees = externs
             file_callers.append((key, callees))
@@ -492,54 +701,75 @@ def build_graph(
     # target's module), and headers carry no bodies, so only nodes are added.
     min_va = min_valid_va_for(cfg)
     lib_headers = list(iter_library_headers(reversed_dir, cfg, scanned=scanned))
-    if lib_headers:
-        lib_by_name = (
-            library_rows_by_basename(function_entries) if function_entries is not None else None
-        )
+    existing_header_rels: set[str] = set()
+    existing_header_names: set[str] = set()
+    if lib_headers and metadata_dir is not None and function_entries is not None:
         for header in lib_headers:
-            header_rel = rel_display_path(header, reversed_dir)
-            for entry in library_bindings_for_file(
-                header,
-                metadata_dir=metadata_dir,
-                function_entries=(
-                    lib_by_name.get(library_basename_key(header.name), {})
-                    if lib_by_name is not None
-                    else None
-                ),
-                inventory_only=True,
-                project_root=project_root,
-            ):
-                if entry.va < min_va:
+            header_str = os.fspath(header)
+            res_parent, fname = _resolve_parent_str(header_str)
+            header_rel = posix_child(header_str, reversed_root_str) or rel_display_path(
+                header, reversed_dir
+            )
+            existing_header_rels.add(header_rel)
+            existing_header_names.add(fname)
+            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            lib_rows = lib_file_index.get(proj_rel)
+            if not same_roots:
+                meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                extra = lib_file_index.get(meta_rel)
+                if lib_rows and extra:
+                    seen_keys = {(r[0], r[1]) for r in lib_rows}
+                    lib_rows = [*lib_rows, *(r for r in extra if (r[0], r[1]) not in seen_keys)]
+                elif extra:
+                    lib_rows = extra
+            if not lib_rows:
+                continue
+            h_stem = header.stem
+            for _mod, va, entry in lib_rows:
+                if va < min_va:
                     continue
-                key = _func_key(entry, header.stem)
-                label = _func_label(entry, header.stem)
+                _va, sym, _nm, status, size = _raw_to_fn_row(va, entry)
+                key = f"va:0x{int(va):08x}"
+                label = sym or h_stem
                 nodes[key] = {
-                    "status": entry.status,
-                    "va": entry.va,
-                    "size": entry.size,
+                    "status": status,
+                    "va": va,
+                    "size": size,
                     "file": header_rel,
                     "symbol": label,
                 }
                 _register_spellings(name_lookup, label, key)
 
-    if metadata_dir is not None:
-        for entry in library_inventory_bindings(
-            metadata_dir, reversed_dir, function_entries=function_entries
-        ):
-            if entry.va < min_va:
+    if metadata_dir is not None and function_entries is not None:
+        # Match library_inventory_bindings without O(N) stat syscalls or SourceBinding allocations.
+        for norm_file, lib_rows in lib_file_index.items():
+            fname = norm_file.rsplit("/", 1)[-1]
+            if not is_library_header_name(fname):
                 continue
-            key = _func_key(entry, Path(entry.filepath).stem or "library")
-            if key in nodes:
+            if norm_file in existing_header_rels or fname in existing_header_names:
                 continue
-            label = _func_label(entry, Path(entry.filepath).stem or "library")
-            nodes[key] = {
-                "status": entry.status,
-                "va": entry.va,
-                "size": entry.size,
-                "file": entry.filepath,
-                "symbol": label,
-            }
-            _register_spellings(name_lookup, label, key)
+            if (reversed_dir / norm_file).is_file() or (reversed_dir / fname).is_file():
+                existing_header_rels.add(norm_file)
+                existing_header_names.add(fname)
+                continue
+            h_stem = fname.rsplit(".", 1)[0] or "library"
+            for _mod, va, entry in lib_rows:
+                if va < min_va:
+                    continue
+                key = f"va:0x{int(va):08x}"
+                if key in nodes:
+                    continue
+                _va, sym, _nm, status, size = _raw_to_fn_row(va, entry)
+                label = sym or h_stem
+                nodes[key] = {
+                    "status": status,
+                    "va": va,
+                    "size": size,
+                    "file": norm_file,
+                    "symbol": label,
+                }
+                _register_spellings(name_lookup, label, key)
 
     for caller_key, callees in file_callers:
         for callee in callees:
