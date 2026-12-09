@@ -5,6 +5,8 @@ ownership and BSS gaps, and generate declarations or proven layout padding.
 Scanning and dispatch detection live in ``rebrew.data.scan``.
 """
 
+from __future__ import annotations
+
 lazy import re
 lazy from pathlib import Path
 lazy from typing import Any
@@ -911,9 +913,14 @@ def data_status(
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     scope = target_scope(cfg)
+    visible_cache: dict[str, bool] = {}
     meaningful = generated = unnamed = 0
     for (module, va), fields in rows.items():
-        if not module_visible_in_scope(module, scope):
+        visible = visible_cache.get(module)
+        if visible is None:
+            visible = module_visible_in_scope(module, scope)
+            visible_cache[module] = visible
+        if not visible:
             continue
         name = fields.get("name", "")
         if not isinstance(name, str):

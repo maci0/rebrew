@@ -29,6 +29,7 @@ lazy import tempfile
 import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, untrusted_ident
+lazy from rebrew.config import project_default_target, read_project_toml
 lazy from rebrew.errors import ConfigError
 lazy from rebrew.formats.pe_headers import find_section
 lazy from rebrew.utils import (
@@ -69,7 +70,6 @@ def _layout_data_vs(root: Path, target: str | None = None) -> int | None:
     raises :class:`~rebrew.errors.ConfigError`.
     """
     from rebrew.buildsys.layout_meta import read_layout_geometry
-    from rebrew.config import project_default_target, read_project_toml
 
     if target:
         targets = [target]
@@ -98,7 +98,6 @@ def find_link_cmd(
     A build tree with several links takes the one whose ``/out:`` is *target*,
     else the project's default target, as :func:`rebrew.data.layout.link_objects` does.
     """
-    from rebrew.config import project_default_target, read_project_toml
     from rebrew.data.layout import cmake_link_dir
 
     hits = sorted((root / "build/CMakeFiles").glob("*/link.txt"))
@@ -131,6 +130,11 @@ def read_data_vs(path: Path) -> int:
     if section is None:
         raise ValueError("no .data section in the linked binary")
     return section.virtual_size
+
+
+def _tail_stderr(exc: subprocess.CalledProcessError) -> str:
+    """Return the last 400 chars of a subprocess error's stderr."""
+    return exc.stderr.decode("utf-8", errors="replace")[-400:].strip() if exc.stderr else ""
 
 
 @app.callback(invoke_without_command=True)
@@ -239,13 +243,8 @@ def main(
                 )
             except subprocess.CalledProcessError as exc:
                 # Surface the captured linker stderr as the diagnostic.
-                stderr = (
-                    exc.stderr.decode("utf-8", errors="replace")[-400:].strip()
-                    if exc.stderr
-                    else ""
-                )
                 error_exit(
-                    f"raw link failed (rc={exc.returncode}) on iter {it}: {stderr}",
+                    f"raw link failed (rc={exc.returncode}) on iter {it}: {_tail_stderr(exc)}",
                     json_mode=json_output,
                 )
             vs = read_data_vs(scratch)
@@ -287,13 +286,9 @@ def main(
                     f"stub compile timed out after 300s: {compile_cmd}", json_mode=json_output
                 )
             except subprocess.CalledProcessError as exc:
-                stderr = (
-                    exc.stderr.decode("utf-8", errors="replace")[-400:].strip()
-                    if exc.stderr
-                    else ""
-                )
                 error_exit(
-                    f"stub compile failed (rc={exc.returncode}): {stderr}", json_mode=json_output
+                    f"stub compile failed (rc={exc.returncode}): {_tail_stderr(exc)}",
+                    json_mode=json_output,
                 )
         else:
             error_exit(

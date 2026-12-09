@@ -14,6 +14,7 @@ lazy import hashlib
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.data.layout import data_symbol_size
 lazy from rebrew.metadata.data import (
     DATA_STATUS_DISPLACED,
     DATA_STATUS_EXACT,
@@ -21,6 +22,8 @@ lazy from rebrew.metadata.data import (
     data_definition_hash,
     iter_data_symbols,
     load_data_document,
+    module_visible_in_scope,
+    target_scope,
 )
 
 
@@ -56,8 +59,6 @@ def verify_data_bytes(
     placement unchecked. An identical raw link supplies placement evidence
     when the link map does not name a matching symbol.
     """
-    from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
     scope = target_scope(cfg)
     db = load_data_document(metadata_path)
@@ -270,9 +271,7 @@ def section_symbol_bytes(
     is skipped: its VAs are not in this binary, and writing them back as
     UNCHECKED would erase that target's verdict.
     """
-    from rebrew.data.layout import data_symbol_size
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
     scope = target_scope(cfg)
     db = load_data_document(metadata_path)

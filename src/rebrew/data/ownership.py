@@ -23,7 +23,7 @@ lazy from rebrew.utils import detect_source_encoding, fold_ident, read_json_text
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
-    from rebrew.data.scan import ScanResult
+    from rebrew.data.scan import GlobalEntry, ScanResult
 
 log = logging.getLogger(__name__)
 
@@ -470,6 +470,13 @@ def resolve_backing_owners(scan: ScanResult) -> None:
     visiting: set[str] = set()
     cycle_nodes: list[str] = []
 
+    def _backing_owners(backing: GlobalEntry) -> list[str]:
+        return [
+            *backing.defined_in,
+            *backing.generated_owners,
+            *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
+        ]
+
     def _resolve(name: str) -> None:
         if name in resolved:
             return
@@ -488,12 +495,7 @@ def resolve_backing_owners(scan: ScanResult) -> None:
         visiting.add(name)
         _resolve(backing_name)
         visiting.discard(name)
-        owners = [
-            *backing.defined_in,
-            *backing.generated_owners,
-            *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
-        ]
-        if owners:
+        if owners := _backing_owners(backing):
             entry.generated_owners.extend(f"{owner} (via {backing_name})" for owner in owners)
         resolved.add(name)
 
@@ -511,12 +513,7 @@ def resolve_backing_owners(scan: ScanResult) -> None:
                 backing = globals_map.get(entry.backing)
                 if backing is None or backing is entry:
                     continue
-                owners = [
-                    *backing.defined_in,
-                    *backing.generated_owners,
-                    *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
-                ]
-                if owners:
+                if owners := _backing_owners(backing):
                     entry.generated_owners.extend(
                         f"{owner} (via {entry.backing})" for owner in owners
                     )

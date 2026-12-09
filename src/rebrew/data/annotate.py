@@ -12,8 +12,10 @@ import re
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.c_syntax.parser import find_extern_variables
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
+lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
     c_comment_safe,
@@ -49,10 +51,8 @@ def annotate_globals(
     with no ``name``: the declaration is what locates them.
     """
 
-    from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.metadata.data import module_visible_to_target, record_data_rows
     from rebrew.metadata.functions import identity_file
-    from rebrew.source.discovery import iter_sources
     from rebrew.utils import rel_display_path
 
     db = load_data_document(metadata)
@@ -376,8 +376,6 @@ def _source_decls_by_va(
 
     *extra_files* are also scanned (e.g. the stub TU outside the reversed tree).
     """
-    from rebrew.c_syntax.parser import find_extern_variables
-    from rebrew.source.discovery import iter_sources
 
     found: dict[int, tuple[str, str]] = {}
     files = (
@@ -452,7 +450,6 @@ def gen_globals_header(
     from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import iter_sources
 
     target_module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir

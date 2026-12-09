@@ -28,8 +28,12 @@ lazy from rebrew.config import (
     ProjectConfig,
     arch_byte_order,
     arch_pointer_size,
+    target_module,
 )
+lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.data import module_visible_to_target
+lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.source.discovery import iter_sources_and_headers
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
@@ -39,6 +43,7 @@ lazy from rebrew.utils import (
     rel_display_path,
     replace_lone_surrogates,
 )
+lazy from rebrew.workspace.config import walk_up_to_root
 
 log = logging.getLogger(__name__)
 
@@ -452,7 +457,6 @@ def _store_stamp(metadata_dir: Path) -> list[list[object]]:
     from rebrew.config import METADATA_FILENAME
     from rebrew.metadata.data import DATA_METADATA_FILENAME
     from rebrew.metadata.storage import metadata_store
-    from rebrew.workspace.config import walk_up_to_root
 
     stamp: list[list[object]] = []
     for name in (METADATA_FILENAME, DATA_METADATA_FILENAME):
@@ -1068,8 +1072,6 @@ def scan_globals(
     name map only reads names and VAs, so it passes False and skips that walk.
     """
     from rebrew.c_syntax.parser import array_type_shape
-    from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import iter_sources_and_headers
 
     result = ScanResult()
     # Track all type declarations per name for conflict detection
@@ -1122,7 +1124,6 @@ def scan_globals(
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else {}
     )
     from rebrew.metadata.binding_history import historical_source_files
-    from rebrew.workspace.config import walk_up_to_root
 
     project_root = getattr(cfg, "root", None) or walk_up_to_root(metadata_dir) or metadata_dir
     inactive_sources: set[Path] = set()
@@ -1309,11 +1310,7 @@ def scan_data_annotations(
     SIZE/SECTION/NOTE are overlaid from ``rebrew-data.toml`` metadata if present.
     Returns a list of dicts with: va, name, size, section, note, filepath.
     """
-    from rebrew.config import target_module
-    from rebrew.metadata.bindings import read_source_bindings
     from rebrew.metadata.data import load_data_metadata, merge_into_data_binding
-    from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import iter_sources_and_headers
 
     entries: list[dict[str, Any]] = []
     if not src_dir.exists():
@@ -1379,10 +1376,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     A source with no name falls back to its path relative to *src_dir*, so
     every annotation is named even before the catalog fills the gaps.
     """
-    from rebrew.config import target_module
-    from rebrew.metadata.bindings import read_source_bindings
     from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
 
     known_functions: dict[int, dict[str, str]] = {}
