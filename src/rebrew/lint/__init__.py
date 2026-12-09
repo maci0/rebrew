@@ -414,10 +414,6 @@ def main(
     )
     address_syntax_cache: dict[Path, Any] = {}
     display_buf: list[str] = []
-    import os
-
-    n_workers = min(os.cpu_count() or 1, 8)
-    use_parallel = len(c_files) >= 64 and n_workers > 1
     raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
     w031_store_results: list[LintResult] | None = None
 
@@ -451,60 +447,31 @@ def main(
         error_count += len(res.errors)
         warning_count += len(res.warnings)
 
-    if use_parallel:
+    from rebrew.config import address_comments_for_file
+
+    project_root = getattr(cfg, "root", None)
+    seen_raw_parents: set[Path] = set()
+    for cfile in c_files:
+        raw_parent = cfile.parent
+        if raw_parent in seen_raw_parents:
+            continue
+        seen_raw_parents.add(raw_parent)
+        parent_dir = resolved_path(raw_parent)
+        if parent_dir not in address_syntax_cache:
+            address_syntax_cache[parent_dir] = address_comments_for_file(
+                cfile, project_root=project_root
+            )
+
+    w031_pool: Any = None
+    w031_future: Any = None
+    if cfg is not None and len(c_files) >= 64:
         from concurrent.futures import ThreadPoolExecutor
 
-        from rebrew.config import address_comments_for_file
-        from rebrew.lint.source_rules import lint_file_deferred, replay_cross_file_checks
-
-        project_root = getattr(cfg, "root", None)
-        seen_raw_parents: set[Path] = set()
-        for cfile in c_files:
-            raw_parent = cfile.parent
-            if raw_parent in seen_raw_parents:
-                continue
-            seen_raw_parents.add(raw_parent)
-            parent_dir = resolved_path(raw_parent)
-            if parent_dir not in address_syntax_cache:
-                address_syntax_cache[parent_dir] = address_comments_for_file(
-                    cfile, project_root=project_root
-                )
-        worker_tls = threading.local()
-
-        def _lint_worker(
-            cfile: Path,
-        ) -> tuple[Path, LintResult, dict[str, Any], list[MissingSection]]:
-            local_hits: list[MissingSection] = []
-            res, bucket = lint_file_deferred(cfile, **batch_lint_kwargs, section_hits=local_hits)
-            seen = getattr(worker_tls, "count", 0) + 1
-            worker_tls.count = seen
-            if seen & 255 == 0:
-                clear_parse_caches()
-            return cfile, res, bucket, local_hits
-
-        with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            w031_future = (
-                pool.submit(check_W031_metadata_store, cfg, raw_docs=raw_docs)
-                if cfg is not None
-                else None
-            )
-            for cfile, result, bucket, local_hits in pool.map(_lint_worker, c_files, chunksize=16):
-                total += 1
-                section_hits.extend(local_hits)
-                if replay_cross_file_checks(
-                    result, cfile, bucket, seen_vas, seen_va_defines, seen_globals
-                ):
-                    result = lint_file(
-                        cfile,
-                        seen_vas=seen_vas,
-                        seen_va_defines=seen_va_defines,
-                        seen_globals=seen_globals,
-                        **batch_lint_kwargs,
-                    )
-                _record_result(result)
-            if w031_future is not None:
-                w031_store_results = w031_future.result()
-    else:
+        # Overlap Rust TOML deserialization (releases GIL) in W031 with the
+        # sequential file loop without paying 8-thread Python GIL contention.
+        w031_pool = ThreadPoolExecutor(max_workers=1)
+        w031_future = w031_pool.submit(check_W031_metadata_store, cfg, raw_docs=raw_docs)
+    try:
         for cfile in c_files:
             total += 1
             result = lint_file(
@@ -520,6 +487,11 @@ def main(
                 # every 256 files keeps every intra-file hit while capping C-heap RSS.
                 clear_parse_caches()
             _record_result(result)
+        if w031_future is not None:
+            w031_store_results = w031_future.result()
+    finally:
+        if w031_pool is not None:
+            w031_pool.shutdown(wait=True)
 
     if display_buf:
         # One Rich print for the whole batch: nothing else prints during the

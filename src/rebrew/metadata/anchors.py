@@ -459,19 +459,111 @@ def _single_declaration(
     return choices[0]
 
 
+_C_HEADER_KEYWORDS = frozenset(
+    {
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+        "__declspec",
+        "__attribute__",
+        "__asm",
+        "_asm",
+        "asm",
+    }
+)
+
+
+def _simple_c_function_header(header: str) -> tuple[str, str] | None:
+    """Extract ``(name, normalized_signature)`` for a trivial standard C function header.
+
+    Returns ``None`` on any complexity (nested parens, function-pointer return
+    types, attributes/``__declspec``, K&R parameter declarations, trailing
+    qualifiers, macros with parens, or non-identifier tokens before ``(``) so
+    the caller falls back to tree-sitter.
+    """
+    lp = header.find("(")
+    if lp <= 0 or header.find("(", lp + 1) >= 0:
+        return None
+    rp = header.find(")", lp + 1)
+    if rp < 0 or header.find(")", rp + 1) >= 0:
+        return None
+    if header[rp + 1 :].strip():
+        return None
+    before = header[:lp].rstrip()
+    if not before:
+        return None
+    # Identifier immediately preceding '('.
+    end = len(before)
+    start = end
+    while start > 0 and (before[start - 1].isalnum() or before[start - 1] == "_"):
+        start -= 1
+    if start == end or before[start].isdigit():
+        return None
+    name = before[start:end]
+    if name in _C_HEADER_KEYWORDS:
+        return None
+    ret_part = before[:start].strip()
+    if not ret_part:
+        return None
+    if (
+        "__declspec" in ret_part
+        or "__attribute" in ret_part
+        or "=" in header
+        or "[" in ret_part
+        or "]" in ret_part
+        or ":" in header
+    ):
+        return None
+    return name, " ".join(header.split())
+
+
 def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] | None:
     """Fast path for default C files whose ADDRESS: anchors all precede function definitions.
 
-    Parses only each anchored function's header slice (plus ``{}``) with
-    tree-sitter instead of the full translation unit. Returns ``None`` on any
-    syntax ambiguity, data anchor, preprocessor directive, or possible comment/
-    string/brace nesting so the caller falls back to the full AST path.
+    Uses a conservative fast path for trivial standard C function headers and
+    tree-sitter on each anchored header slice (plus ``{}``) for complex ones.
+    Returns ``None`` on any syntax ambiguity, data anchor, preprocessor
+    directive, or possible comment/string/brace nesting so the caller falls
+    back to the full AST path.
     """
     n = len(source)
     anchors_raw: list[tuple[str, int, int, int]] = []
     pos = source.find("ADDRESS:")
     line_cursor = 0
     line_num = 1
+    brace_cursor = 0
+    brace_balance = 0
     while pos >= 0:
         line_start = source.rfind("\n", 0, pos) + 1
         line_end = source.find("\n", pos)
@@ -501,14 +593,21 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             or _VA_RE.fullmatch(address) is None
         ):
             return None
+        # Check the immediately preceding line for a backslash line continuation
+        # (a multiline string literal cannot reach this line without one).
+        if line_start >= 2 and (
+            source[line_start - 2] == "\\"
+            or (line_start >= 3 and source[line_start - 3 : line_start - 1] == "\\\r")
+        ):
+            return None
         last_open = source.rfind("/*", 0, line_start)
         if last_open >= 0 and source.find("*/", last_open + 2, line_start) < 0:
             return None
-        if (
-            source.find("\\\n", 0, line_start) >= 0
-            or source.find("\\\r\n", 0, line_start) >= 0
-            or source.count("{", 0, line_start) != source.count("}", 0, line_start)
-        ):
+        brace_balance += source.count("{", brace_cursor, line_start) - source.count(
+            "}", brace_cursor, line_start
+        )
+        brace_cursor = line_start
+        if brace_balance != 0:
             return None
         line_num += source.count("\n", line_cursor, line_start)
         line_cursor = line_start
@@ -574,30 +673,34 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 or "}" in header
             ):
                 return None
-            masked_header = mask_msvc_syntax(header)
-            tree, parsed_bytes = parse_c_source(masked_header + "{}")
-            root = tree.root_node
-            if root.has_error or root.named_child_count != 1:
-                return None
-            fn = root.named_children[0]
-            if fn.type != "function_definition":
-                return None
-            declarator = fn.child_by_field_name("declarator")
-            body_node = fn.child_by_field_name("body")
-            if declarator is None or body_node is None:
-                return None
-            raw_header = (
-                parsed_bytes
-                if masked_header is header
-                else header.encode("utf-8", errors="surrogateescape")
-            )
-            name = _find_function_name_in_node(declarator, raw_header)
-            if not name:
-                return None
-            sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
-                "utf-8", errors="surrogateescape"
-            )
-            sig = " ".join(sig_text.split())
+            simple = _simple_c_function_header(header)
+            if simple is not None:
+                name, sig = simple
+            else:
+                masked_header = mask_msvc_syntax(header)
+                tree, parsed_bytes = parse_c_source(masked_header + "{}")
+                root = tree.root_node
+                if root.has_error or root.named_child_count != 1:
+                    return None
+                fn = root.named_children[0]
+                if fn.type != "function_definition":
+                    return None
+                declarator = fn.child_by_field_name("declarator")
+                body_node = fn.child_by_field_name("body")
+                if declarator is None or body_node is None:
+                    return None
+                raw_header = (
+                    parsed_bytes
+                    if masked_header is header
+                    else header.encode("utf-8", errors="surrogateescape")
+                )
+                name = _find_function_name_in_node(declarator, raw_header)
+                if not name:
+                    return None
+                sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
+                    "utf-8", errors="surrogateescape"
+                )
+                sig = " ".join(sig_text.split())
             decl_cache[target_line] = (name, sig)
         out.append(AddressAnchor(module, va, line, target_line, name, "FUNCTION", sig))
     if out:

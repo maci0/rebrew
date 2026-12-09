@@ -522,13 +522,59 @@ def check_W031_metadata_store(
         FUNCTION_FORMAT_VERSION,
         parse_metadata_key,
     )
-    from rebrew.metadata.functions import PROVENANCE_TAGS, validate_metadata_field
+    from rebrew.metadata.functions import (
+        PROVENANCE_TAGS,
+        SYNC_FIELD_RULES,
+        validate_metadata_field,
+    )
     from rebrew.metadata.source_schema import validate_source_metadata
 
     _utc_safe_stamp_match = re.compile(
-        r"\A\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])"
+        r"\A\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+        r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+        r"|02-(?:0[1-9]|1\d|2[0-8]))"
         r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z"
     ).match
+    _hex64_match = re.compile(r"\A[0-9a-f]{64}\Z").match
+    _safe_ident_file_match = re.compile(
+        r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+    ).match
+    _win_reserved_re = re.compile(
+        r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
+    )
+
+    def _is_safe_ident_file(v: str) -> bool:
+        return (
+            len(v) <= 240
+            and ".." not in v
+            and _safe_ident_file_match(v) is not None
+            and _win_reserved_re.search(v) is None
+        )
+
+    _history_event_keys = frozenset({"old_status", "new_status", "changed_at", "updated_by"})
+    _history_statuses = frozenset(KNOWN_STATUSES) | {"UNKNOWN", ""}
+    _all_verif_statuses = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
+    _verif_writers = frozenset({"test", "verify"})
+    _verif_non_str = frozenset(
+        {"similarity", "aligned_pairs", "target_instructions", "candidate_instructions", "hunks"}
+    )
+    _bh_event_keys = frozenset(
+        {"action", "reason", "changed_at", "previous", "replacement", "counterpart_va"}
+    )
+    _bh_actions = frozenset({"retire", "rebind"})
+    _bh_prev_fields = frozenset(FUNCTION_IDENTITY_FIELDS) | {
+        "status",
+        "similarity",
+        "size",
+        "cflags",
+        "toolchain",
+        "verification",
+        "blocker",
+        "blocker_delta",
+    }
+    _bh_repl_fields = frozenset(FUNCTION_IDENTITY_FIELDS)
+    _ident_fields = tuple(FUNCTION_IDENTITY_FIELDS)
+    _origin_allowed = frozenset(name for rules in SYNC_FIELD_RULES.values() for name in rules)
     _plain_str_func_fields = frozenset(
         [
             "cflags",
@@ -561,6 +607,109 @@ def check_W031_metadata_store(
             "symbol",
         ]
     )
+
+    def _fast_verification_ok(val: Any) -> bool:
+        if type(val) is not dict:
+            return False
+        raw_status = val.get("status")
+        writer = val.get("writer")
+        input_hash = val.get("input_hash")
+        if (
+            type(raw_status) is not str
+            or type(writer) is not str
+            or type(input_hash) is not str
+            or raw_status not in _all_verif_statuses
+            or writer not in _verif_writers
+            or _hex64_match(input_hash) is None
+        ):
+            return False
+        for k, v in val.items():
+            if k in _verif_non_str:
+                if k == "similarity":
+                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 1.0):
+                        return False
+                elif type(v) is not int or v < 0:
+                    return False
+            elif type(v) is str:
+                if k == "linked_image":
+                    if not _is_safe_ident_file(v):
+                        return False
+                elif k == "measured_at" and _utc_safe_stamp_match(v) is None:
+                    return False
+            else:
+                return False
+        return True
+
+    def _fast_status_history_ok(val: Any) -> bool:
+        if type(val) is not list:
+            return False
+        for row in val:
+            if type(row) is not dict or row.keys() != _history_event_keys:
+                return False
+            old_s = row["old_status"]
+            new_s = row["new_status"]
+            changed_at = row["changed_at"]
+            updated_by = row["updated_by"]
+            if (
+                type(old_s) is not str
+                or type(new_s) is not str
+                or type(changed_at) is not str
+                or type(updated_by) is not str
+                or old_s not in _history_statuses
+                or new_s not in _history_statuses
+                or _utc_safe_stamp_match(changed_at) is None
+            ):
+                return False
+        return True
+
+    def _fast_origins_ok(val: Any) -> bool:
+        if type(val) is not dict:
+            return False
+        for origin_field, origin in val.items():
+            if (
+                type(origin_field) is not str
+                or origin_field not in _origin_allowed
+                or type(origin) is not dict
+            ):
+                return False
+            for k, v in origin.items():
+                if type(k) is not str or type(v) is not str:
+                    return False
+        return True
+
+    def _fast_binding_history_ok(val: Any) -> bool:
+        if type(val) is not list:
+            return False
+        for ev in val:
+            if type(ev) is not dict or ev.keys() != _bh_event_keys:
+                return False
+            if ev["action"] not in _bh_actions:
+                return False
+            reason = ev["reason"]
+            if type(reason) is not str or not reason.strip() or len(reason) > 2000:
+                return False
+            changed_at = ev["changed_at"]
+            if type(changed_at) is not str or _utc_safe_stamp_match(changed_at) is None:
+                return False
+            counterpart = ev["counterpart_va"]
+            if type(counterpart) is not int or counterpart < 0:
+                return False
+            prev = ev["previous"]
+            repl = ev["replacement"]
+            if type(prev) is not dict or not (prev.keys() <= _bh_prev_fields):
+                return False
+            if "verification" in prev and not _fast_verification_ok(prev["verification"]):
+                return False
+            if type(repl) is not dict or not (repl.keys() <= _bh_repl_fields):
+                return False
+            for claim in (prev, repl):
+                for k in _ident_fields:
+                    if k in claim and type(claim[k]) is not str:
+                        return False
+                fval = claim.get("file")
+                if fval and (type(fval) is not str or not _is_safe_ident_file(fval)):
+                    return False
+        return True
 
     results: list[LintResult] = []
 
@@ -672,6 +821,16 @@ def check_W031_metadata_store(
                         and 0 <= value <= 100
                     ):
                         continue
+                    elif vtype is list and not data_store:
+                        if name_lower == "status_history" and _fast_status_history_ok(value):
+                            continue
+                        if name_lower == "binding_history" and _fast_binding_history_ok(value):
+                            continue
+                    elif vtype is dict:
+                        if name_lower == "verification" and _fast_verification_ok(value):
+                            continue
+                        if name_lower == "origins" and _fast_origins_ok(value):
+                            continue
                 try:
                     if data_store:
                         validate_data_field(name_str, value)
@@ -755,12 +914,26 @@ def check_W034_identity_paths(
             res.warning(1, "W034", "store is not a TOML table, identities unchecked")
             results.append(res)
             continue
+        safe_file_match = re.compile(
+            r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+        ).match
+        win_reserved_re = re.compile(
+            r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
+        )
         problems: list[str] = []
         for key, entry in doc.items():
             if not isinstance(entry, dict):
                 continue
-            value = str(entry.get("file") or "")
-            if not value:
+            raw_file = entry.get("file")
+            if not raw_file:
+                continue
+            value = raw_file if type(raw_file) is str else str(raw_file)
+            if (
+                len(value) <= 240
+                and ".." not in value
+                and safe_file_match(value) is not None
+                and win_reserved_re.search(value) is None
+            ):
                 continue
             try:
                 validate_identity_file(value)

@@ -333,14 +333,17 @@ def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[
     for found_keys, _flags in all_headers:
         if found_keys.get("KIND", "") not in ("FUNCTION", "STUB"):
             continue
+        def_str = found_keys.get("_DEFINITION_LINE", "0")
+        if def_str == "0":
+            continue
+        definition = int(def_str)
+        if not definition:
+            continue
         try:
             va = int(found_keys.get("VA", ""), 16)
         except ValueError:
             continue
         line = int(found_keys.get("_LINE", "1"))
-        definition = int(found_keys.get("_DEFINITION_LINE", "0"))
-        if not definition:
-            continue
         between = lines[prev_line : line - 1] if prev_line >= 0 else ["code"]
         separate = (
             definition != prev_definition
@@ -644,7 +647,11 @@ def check_W020_asm_dump(
     definitions: list[tuple[int, int, str]] = []
     parsed = b""
     try:
-        tree, parsed = parse_c_source(mask_msvc_syntax(source))
+        cached_skeleton = _recall_source_value("skeleton_memo", source)
+        parse_input = cached_skeleton if isinstance(cached_skeleton, str) else source
+        tree, parsed = parse_c_source(mask_msvc_syntax(parse_input))
+        if parse_input is not source and tree.root_node.has_error:
+            tree, parsed = parse_c_source(mask_msvc_syntax(source))
     except ImportError:
         tree = None
     pending = [tree.root_node] if tree is not None else []
@@ -655,7 +662,7 @@ def check_W020_asm_dump(
             name = find_function_name_in_node(declarator, parsed) if declarator else None
             definitions.append((node.start_point[0] + 1, node.end_point[0] + 1, name or ""))
         else:
-            pending.extend(reversed(node.children))
+            pending.extend(reversed(node.named_children))
     definitions.sort()
     documented: set[str] = set()
     if target_module_name and (preloaded_provenance is None or preloaded_provenance):
@@ -1370,7 +1377,16 @@ def lint_file(
     result.lines = lines
 
     directory = metadata_directory or (cfg.metadata_dir if cfg else filepath.parent)
-    resolved_file = resolved_path(filepath)
+    if (
+        address_syntax_cache is not None
+        and filepath.is_absolute()
+        and filepath.parent in address_syntax_cache
+        and ".." not in filepath.parts
+        and not filepath.is_symlink()
+    ):
+        resolved_file = filepath
+    else:
+        resolved_file = resolved_path(filepath)
     resolved_dir = (
         resolved_metadata_dir if resolved_metadata_dir is not None else resolved_path(directory)
     )
