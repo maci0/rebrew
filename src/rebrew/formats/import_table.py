@@ -435,44 +435,103 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
     return None
 
 
+def _parse_plt_jmp_target(
+    op_str: str, next_va: int, got_base: int | None
+) -> tuple[bool, int | None]:
+    """Fast-path target address for an indirect ``jmp`` PLT operand.
+
+    Returns ``(handled, target)``; when *handled* is False, the caller falls
+    back to single-instruction Capstone ``detail=True`` decoding.
+    """
+    lb = op_str.find("[")
+    if lb < 0 or not op_str.endswith("]") or ":" in op_str:
+        return False, None
+    inner = op_str[lb + 1 : -1]
+    if inner.startswith(("rip + ", "rip - ")):
+        sign = 1 if inner[4] == "+" else -1
+        tail = inner[6:]
+        if " " in tail or "*" in tail:
+            return False, None
+        try:
+            return True, (next_va + sign * int(tail, 0)) & 0xFFFFFFFFFFFFFFFF
+        except ValueError:
+            return False, None
+    if inner == "rip":
+        return True, next_va & 0xFFFFFFFFFFFFFFFF
+    if inner.startswith(("ebx + ", "ebx - ")):
+        if got_base is None:
+            return True, None
+        sign = 1 if inner[4] == "+" else -1
+        tail = inner[6:]
+        if " " in tail or "*" in tail:
+            return False, None
+        try:
+            return True, (got_base + sign * int(tail, 0)) & 0xFFFFFFFF
+        except ValueError:
+            return False, None
+    if inner == "ebx":
+        return True, (got_base & 0xFFFFFFFF) if got_base is not None else None
+    if " " not in inner and "+" not in inner and "-" not in inner and "*" not in inner:
+        try:
+            return True, int(inner, 0) & 0xFFFFFFFF
+        except ValueError:
+            return False, None
+    return False, None
+
+
 def _disasm_x86_plt_stubs(
     info: Any, blob: bytes, sec_va: int, valid_slots: set[int], got_base: int | None
 ) -> dict[int, int]:
     """Disassemble an x86/x86-64 PLT section and resolve ``jmp``/``bnd jmp`` GOT slots."""
     import capstone
-    from capstone.x86 import X86_INS_JMP, X86_OP_MEM, X86_REG_EBX, X86_REG_RIP
 
     if info.arch:
         cs_arch, cs_mode = capstone_config_for(info)
     else:
         cs_arch = capstone.CS_ARCH_X86
         cs_mode = capstone.CS_MODE_64 if info.pointer_size == 8 else capstone.CS_MODE_32
-    cs = capstone_handle(cs_arch, cs_mode, detail=True)
+    cs_lite = capstone_handle(cs_arch, cs_mode, detail=False)
+    cs_det: Any = None
+    x86_ins_jmp = 0
+    x86_op_mem = 0
+    x86_reg_ebx = 0
+    x86_reg_rip = 0
     stubs: dict[int, int] = {}
     endbr_va: int | None = None
     endbr_end = 0
-    for insn in cs.disasm(blob, sec_va):
-        if insn.mnemonic in ("endbr64", "endbr32"):
-            endbr_va = insn.address
-            endbr_end = insn.address + insn.size
+    for address, size, mnemonic, op_str in cs_lite.disasm_lite(blob, sec_va):
+        if mnemonic in ("endbr64", "endbr32"):
+            endbr_va = address
+            endbr_end = address + size
             continue
-        if (
-            insn.id == X86_INS_JMP
-            and len(insn.operands) == 1
-            and insn.operands[0].type == X86_OP_MEM
-        ):
-            mem = insn.operands[0].mem
-            target: int | None = None
-            if mem.base == X86_REG_RIP:
-                target = (insn.address + insn.size + mem.disp) & 0xFFFFFFFFFFFFFFFF
-            elif mem.base == 0 and mem.index == 0:
-                target = mem.disp & 0xFFFFFFFF
-            elif mem.base == X86_REG_EBX and got_base is not None:
-                target = (got_base + mem.disp) & 0xFFFFFFFF
+        if mnemonic in ("jmp", "bnd jmp") and "[" in op_str:
+            handled, target = _parse_plt_jmp_target(op_str, address + size, got_base)
+            if not handled:
+                if cs_det is None:
+                    from capstone.x86 import X86_INS_JMP, X86_OP_MEM, X86_REG_EBX, X86_REG_RIP
+
+                    cs_det = capstone_handle(cs_arch, cs_mode, detail=True)
+                    x86_ins_jmp = X86_INS_JMP
+                    x86_op_mem = X86_OP_MEM
+                    x86_reg_ebx = X86_REG_EBX
+                    x86_reg_rip = X86_REG_RIP
+                off = address - sec_va
+                insn = next(cs_det.disasm(blob[off : off + size], address, count=1), None)
+                if (
+                    insn is not None
+                    and insn.id == x86_ins_jmp
+                    and len(insn.operands) == 1
+                    and insn.operands[0].type == x86_op_mem
+                ):
+                    mem = insn.operands[0].mem
+                    if mem.base == x86_reg_rip:
+                        target = (insn.address + insn.size + mem.disp) & 0xFFFFFFFFFFFFFFFF
+                    elif mem.base == 0 and mem.index == 0:
+                        target = mem.disp & 0xFFFFFFFF
+                    elif mem.base == x86_reg_ebx and got_base is not None:
+                        target = (got_base + mem.disp) & 0xFFFFFFFF
             if target is not None and target in valid_slots:
-                stub_va = (
-                    endbr_va if endbr_va is not None and endbr_end == insn.address else insn.address
-                )
+                stub_va = endbr_va if endbr_va is not None and endbr_end == address else address
                 stubs[stub_va] = target
         endbr_va = None
     return stubs

@@ -228,6 +228,36 @@ def _override_memo_key(
     )
 
 
+_DEFAULT_RESOLVE_COMPILE_OVERRIDES = resolve_compile_overrides
+
+
+def _resolve_from_lib_fp(
+    cfg: ProjectConfig | None,
+    toolchain: str,
+    cflags: str,
+    module: str,
+    lib_fp: Any,
+) -> tuple[str | None, str]:
+    """Resolve ``(toolchain, cflags)`` reusing *lib_fp* from :func:`_override_memo_key`."""
+    tc = toolchain.strip() or None
+    cf = cflags.strip()
+    if (tc is None or not cf) and lib_fp is not None:
+        from rebrew.metadata.functions import apply_library_presets, parse_library_metadata
+
+        found_path = Path(lib_fp[0])
+        meta = parse_library_metadata(found_path)
+        merged, _presets = apply_library_presets(meta)
+        if tc is None:
+            lib_tc = str(merged.get("toolchain") or "").strip()
+            if lib_tc:
+                tc = lib_tc
+        if not cf:
+            lib_cf = str(merged.get("cflags") or "").strip()
+            if lib_cf:
+                cf = lib_cf
+    return tc, resolve_cflags(cfg, cf or None, module)
+
+
 def resolve_compile_overrides_cached(
     cfg: ProjectConfig | None,
     source_dir: str | Path,
@@ -242,18 +272,19 @@ def resolve_compile_overrides_cached(
     override write, a different target's config, or a different source
     directory never reads another entry's value.
     """
-    key = _override_memo_key(
-        cfg,
-        source_dir,
-        per_function_toolchain or "",
-        per_function_cflags or "",
-        module,
-    )
+    tc_in = per_function_toolchain or ""
+    cf_in = per_function_cflags or ""
+    key = _override_memo_key(cfg, source_dir, tc_in, cf_in, module)
     hit = _override_memo.get(key)
     if hit is not None:
         return hit
-    resolved = resolve_compile_overrides(
-        cfg, source_dir, per_function_toolchain, per_function_cflags, module
-    )
+    if resolve_compile_overrides is _DEFAULT_RESOLVE_COMPILE_OVERRIDES:
+        # key[11] is lib_fp already resolved by _override_memo_key: reusing it
+        # skips a redundant nearest_library_metadata_path walk on every miss.
+        resolved = _resolve_from_lib_fp(cfg, tc_in, cf_in, module, key[11])
+    else:
+        resolved = resolve_compile_overrides(
+            cfg, source_dir, per_function_toolchain, per_function_cflags, module
+        )
     _override_memo.put(key, resolved)
     return resolved
