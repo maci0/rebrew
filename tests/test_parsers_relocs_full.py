@@ -554,3 +554,19 @@ def test_bcc50_cpp_mangled_symbol_matches_its_c_name() -> None:
         section_va=0x46733D,
     )
     assert result.status == "RELOC", result
+
+
+def test_bcc50_fixupp_marks_an_indexed_table_address() -> None:
+    """``mov eax, [eax*4 + table]`` has no base register, so operand decoding
+    cannot tell the table address from a constant; the FIXUPP32 record names it.
+
+    Fixture: ``bcc -c`` in ``rebrew/borland:5.0-win32`` of
+    ``extern int table[]; int lookup(int i) { return table[i] + 0x44; }``.
+    """
+    from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+    code, relocs, _records = parse_obj_symbol_and_relocs(
+        _FIXTURES / "tg_bcc50_fixupp.obj", "_lookup"
+    )
+    assert code == bytes.fromhex("558bec 8b4508 8b048500000000 83c044 5d c3")
+    assert relocs == {9: "disp32"}

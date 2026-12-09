@@ -26,7 +26,8 @@ Borland C++ 5.0 uses the unoptimized record layout for 32-bit code: its code
 SEGDEF sets the ACBP P bit (USE32), so relocation slots decode as 32-bit.
 
 This parser extracts function bytes and public offsets. :func:`code_relocs`
-infers relocation slots from decoded operands. The parser skips OMF fixup records.
+infers relocation slots from decoded operands; FIXUPP/FIXUPP32 records on code
+LEDATA add the slots the linker patches, including indexed table addresses.
 """
 
 from __future__ import annotations
@@ -61,6 +62,8 @@ class Omf16Module:
     names: list[str] = field(default_factory=list)
     code_records: list[bytes] = field(default_factory=list)
     use32: bool = False  # a code SEGDEF sets the ACBP P bit (Borland C++ 5.0)
+    # Code offset -> slot kind from FIXUPP records on code LEDATA.
+    fixups: dict[int, str] = field(default_factory=dict)
 
 
 def _record_len(data: bytes, pos: int) -> int:
@@ -113,6 +116,52 @@ def _segment_def(body: bytes, t: int, lnames: list[str]) -> tuple[str, int, bool
     return (lnames[cls - 1] if 0 < cls <= len(lnames) else ""), length, use32
 
 
+#: FIXUPP location type -> (width, segment-relative kind, self-relative kind).
+_FIXUP_LOCATIONS: dict[int, tuple[int, str, str]] = {
+    1: (2, "disp16", "rel16"),
+    3: (4, "far16", "far16"),
+    5: (2, "disp16", "rel16"),
+    9: (4, "disp32", "rel32"),
+    11: (6, "far32", "far32"),
+    13: (4, "disp32", "rel32"),
+}
+
+
+def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
+    """Slots a FIXUPP (0x9C) or FIXUPP32 (0x9D) body patches, keyed by code offset.
+
+    *base* is the offset of the LEDATA the record follows. Location types
+    without an address-sized slot (low byte, segment base) are skipped.
+    """
+    slots: dict[int, str] = {}
+    disp_width = 4 if t == 0x9D else 2
+    end = len(body) - 1  # trailing checksum byte
+    i = 0
+    while i < end:
+        lead = body[i]
+        if not lead & 0x80:  # THREAD: method in bits 4-2; methods 0-2 carry an index
+            i += 1
+            if (lead >> 2) & 0x07 < 3:
+                _index, i = _omf_index(body, i)
+            continue
+        if i + 2 > end:
+            break
+        locat = (lead << 8) | body[i + 1]
+        fixdata = body[i + 2] if i + 2 < end else 0
+        i += 3
+        if not fixdata & 0x80 and (fixdata >> 4) & 0x07 < 3:  # frame datum
+            _index, i = _omf_index(body, i)
+        if not fixdata & 0x08:  # target datum
+            _index, i = _omf_index(body, i)
+        if not fixdata & 0x04:  # target displacement
+            i += disp_width
+        location = _FIXUP_LOCATIONS.get((locat >> 10) & 0x0F)
+        if location is not None:
+            _width, segment_kind, self_kind = location
+            slots[base + (locat & 0x3FF)] = segment_kind if locat & 0x4000 else self_kind
+    return slots
+
+
 def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
     pos = 0
     while pos + 3 <= len(data):
@@ -157,7 +206,10 @@ def parse_omf16(data: bytes) -> Omf16Module:
             return True
         return 0 < index <= len(segments) and segments[index - 1][0].upper() == "CODE"
 
+    ledata_base: int | None = None  # offset of the last code LEDATA, for FIXUPP
     for t, ln, body in _iter_omf_records(data):
+        if t in (0xA0, 0xC2):
+            ledata_base = None
         if t == 0x96:
             # LNAMES: every name counts toward the index, the empty one too;
             # the last byte is the checksum.
@@ -176,6 +228,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
             if not is_code_segment(segment):
                 continue
             off = int.from_bytes(body[start : start + 2], "little")
+            ledata_base = off
             code_chunk = body[start + 2 :]
             # TCC/wcc16 end LEDATA with an OMF checksum byte (whole record
             # incl. type+length ≡ 0 mod 256); MSVC 1.52 does not. Drop it
@@ -190,6 +243,8 @@ def parse_omf16(data: bytes) -> Omf16Module:
             if len(code) < end:
                 code.extend(bytes(end - len(code)))
             code[off:end] = code_chunk
+        elif t in (0x9C, 0x9D) and ledata_base is not None:
+            mod.fixups.update(_fixup_slots(body, t, ledata_base))
         elif t == 0xC2:  # optimized dialect: one code record per function
             saw_code = True
             c2_bodies.append(body)
@@ -249,7 +304,7 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
     ``disp16`` (2 bytes) or ``disp32`` (4 bytes). Direct far calls and
     jumps use ``far16`` (4 bytes) or ``far32`` (6 bytes), including
     the two-byte selector. Indexed and base-relative memory are excluded.
-    FIXUPP records are needed to determine actual linker relocations.
+    :func:`parse_omf16` adds the FIXUPP slots inference cannot see.
     """
     import capstone
 
@@ -320,7 +375,10 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
             for other in mod.publics.values():
                 if other > off and other < end:
                     end = other
-            return mod.code[off:end], code_relocs(mod.code, off, end, use32=mod.use32)
+            relocs = code_relocs(mod.code, off, end, use32=mod.use32)
+            # FIXUPP slots are the linker's own record; inference misses indexed tables.
+            relocs.update((o - off, k) for o, k in mod.fixups.items() if off <= o < end)
+            return mod.code[off:end], relocs
         if mod.names:  # optimized dialect: order-mapped records
             if name_index is None:
                 name_index = {}
@@ -364,6 +422,7 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
                 names=list(cached.names),
                 code_records=list(cached.code_records),
                 use32=cached.use32,
+                fixups=dict(cached.fixups),
             )
     mod = parse_omf16(data)
     with _OBJECT_MEMO_LOCK:
@@ -377,6 +436,7 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
         names=list(mod.names),
         code_records=list(mod.code_records),
         use32=mod.use32,
+        fixups=dict(mod.fixups),
     )
 
 
