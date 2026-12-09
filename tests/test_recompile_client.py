@@ -988,6 +988,22 @@ class TestRecompileUrl:
             recompile_url(SimpleNamespace(recompile_url="http://cfg"))
 
 
+def _remote_cfg(tmp_path: Path, **overrides: Any) -> SimpleNamespace:
+    fields: dict[str, Any] = {
+        "root": tmp_path,
+        "recompile_url": "http://svc",
+        "recompile_emit_assembly": False,
+        "compile_timeout": 30,
+        "compiler_profile": "msvc-6.0",
+        "compiler_command": "",
+        "base_cflags": "",
+        "compiler_includes": tmp_path,
+        "compiler_runner": "",
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
 class TestCompileViaRecompile:
     def test_shutdown_closes_other_clients_after_one_failure(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1439,17 +1455,7 @@ class TestCompileViaRecompile:
         monkeypatch.setattr(compile_mod, "_recompile_clients", {})
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=False,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path)
 
         result = compile_and_compare(
             cfg,
@@ -1489,18 +1495,7 @@ class TestCompileViaRecompile:
         monkeypatch.setattr("rebrew.compiler.recompile_client.time.sleep", lambda _s: None)
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=False,
-            recompile_retries=retries,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_retries=retries)
 
         result = compile_and_compare(cfg, src, "_f", b"\x55\x8b\xec", [], use_cache=False)
 
@@ -1530,18 +1525,7 @@ class TestCompileViaRecompile:
         client = _sequence_client(monkeypatch, [reply])
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=True,
-            recompile_retries=2,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_emit_assembly=True, recompile_retries=2)
 
         result = compile_and_compare(cfg, src, "_f", b"\x55\x8b\xec", [], use_cache=False)
 
@@ -2054,18 +2038,7 @@ class TestCapacityWaits:
 
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=False,
-            recompile_retries=2,
-            compile_timeout=_WAIT_COMPILE_TIMEOUT,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_retries=2, compile_timeout=_WAIT_COMPILE_TIMEOUT)
         return compile_and_compare(cfg, src, "_f", _WAIT_TARGET, [], use_cache=False)
 
     @pytest.mark.parametrize(
@@ -2149,17 +2122,7 @@ class TestASpentJobBudgetIsNotRun:
             [_Resp(200, content=b"not an object file")],
         )
         monkeypatch.setattr(client, "close", lambda: None, raising=False)
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://rebrew-job",
-            recompile_emit_assembly=False,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_url="http://rebrew-job")
         results = []
         for name in ("f", "g", "h"):
             src = tmp_path / f"{name}.c"
@@ -2322,18 +2285,7 @@ class TestRecompileElevenCodes:
         )
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=False,
-            recompile_retries=1,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_retries=1)
 
         result = compile_and_compare(cfg, src, "_f", b"\x55\x8b\xec", [], use_cache=False)
 
@@ -2374,18 +2326,7 @@ class TestCountedOnlyWhenStored:
         monkeypatch.setattr(Path, "write_bytes", full_disk)
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }")
-        cfg = SimpleNamespace(
-            root=tmp_path,
-            recompile_url="http://svc",
-            recompile_emit_assembly=False,
-            recompile_retries=0,
-            compile_timeout=30,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            base_cflags="",
-            compiler_includes=tmp_path,
-            compiler_runner="",
-        )
+        cfg = _remote_cfg(tmp_path, recompile_retries=0)
         ledger = tmp_path / "ledger"
         ledger.touch()
         with counting_remote_compiles(RemoteCompiles(ledger)) as remote:
@@ -2471,7 +2412,7 @@ class TestCountedOnlyWhenStored:
         closed: list[dict[str, int]] = []
         closer = threading.Thread(target=lambda: closed.append(remote.close()))
         closer.start()
-        closer.join(0.5)
+        closer.join(0.05)
         assert closer.is_alive()  # blocked on the recorder's append lock
         assert closed == []
 

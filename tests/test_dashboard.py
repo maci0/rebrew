@@ -7,6 +7,7 @@ supplies shapes a real catalog never emits (a history row with no
 ``old_status``, an aggregate past its section size).
 """
 
+import contextlib
 import copy
 import gzip
 import hashlib
@@ -23,7 +24,7 @@ from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from typing import Any, override
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Generator, Iterator, Mapping
 
 import pytest
 from cli_json import cli_payload
@@ -5378,11 +5379,11 @@ class TestRequestSpans:
     def _attributes(wire: dict[str, Any]) -> dict[str, Any]:
         return {a["key"]: next(iter(a["value"].values())) for a in wire["attributes"]}
 
-    def test_request_is_a_span_in_the_callers_trace(
-        self, dashboard: Dashboard, collector: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import http.client
-
+    @staticmethod
+    @contextlib.contextmanager
+    def _traced_server(
+        dashboard: Dashboard, collector: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> Generator[int]:
         from rebrew import telemetry
         from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
 
@@ -5397,17 +5398,26 @@ class TestRequestSpans:
             target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
         )
         serve.start()
-        inbound = f"00-{self.TRACE_ID}-{self.PARENT_ID}-01"
-        request_id: str = ""
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            yield server.server_port
+        finally:
+            server.shutdown()
+            serve.join(timeout=5)
+            server.server_close()
+            stop()
+
+    def test_request_is_a_span_in_the_callers_trace(
+        self, dashboard: Dashboard, collector: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import http.client
+
+        inbound = f"00-{self.TRACE_ID}-{self.PARENT_ID}-01"
+        with self._traced_server(dashboard, collector, monkeypatch) as port:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             conn.request(
                 "GET",
                 "/api/health",
-                headers={
-                    "Host": f"127.0.0.1:{server.server_port}",
-                    "traceparent": inbound,
-                },
+                headers={"Host": f"127.0.0.1:{port}", "traceparent": inbound},
             )
             response = conn.getresponse()
             assert response.status == 200
@@ -5415,11 +5425,6 @@ class TestRequestSpans:
             response.read()
             conn.close()
             wire = collector.named("GET /api/health")
-        finally:
-            server.shutdown()
-            serve.join(timeout=5)
-            server.server_close()
-            stop()
         assert (wire["traceId"], wire["parentSpanId"], wire["kind"]) == (
             self.TRACE_ID,
             self.PARENT_ID,
@@ -5436,37 +5441,14 @@ class TestRequestSpans:
     ) -> None:
         import http.client
 
-        from rebrew import telemetry
-        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
-
-        stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
-        server = _DashboardServer(("127.0.0.1", 0), _Handler)
-        server.daemon_threads = True
-        monkeypatch.setattr(_Handler, "dashboard", empty_dashboard, raising=False)
-        monkeypatch.setattr(
-            _Handler, "allowed_hosts", allowed_hosts_for("127.0.0.1", server.server_port)
-        )
-        serve = threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        )
-        serve.start()
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-            conn.request(
-                "GET",
-                "/api/health",
-                headers={"Host": f"127.0.0.1:{server.server_port}"},
-            )
+        with self._traced_server(empty_dashboard, collector, monkeypatch) as port:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/api/health", headers={"Host": f"127.0.0.1:{port}"})
             response = conn.getresponse()
             assert response.status == 500
             response.read()
             conn.close()
             wire = collector.named("GET /api/health")
-        finally:
-            server.shutdown()
-            serve.join(timeout=5)
-            server.server_close()
-            stop()
         assert wire.get("status") == {"code": 2, "message": "status 500"}
         assert self._attributes(wire)["http.response.status_code"] == "500"
 
@@ -5475,35 +5457,12 @@ class TestRequestSpans:
     ) -> None:
         import http.client
 
-        from rebrew import telemetry
-        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
-
-        stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
-        server = _DashboardServer(("127.0.0.1", 0), _Handler)
-        server.daemon_threads = True
-        monkeypatch.setattr(_Handler, "dashboard", dashboard, raising=False)
-        monkeypatch.setattr(
-            _Handler, "allowed_hosts", allowed_hosts_for("127.0.0.1", server.server_port)
-        )
-        serve = threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        )
-        serve.start()
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-            conn.request(
-                "GET",
-                "/no/such/route",
-                headers={"Host": f"127.0.0.1:{server.server_port}"},
-            )
+        with self._traced_server(dashboard, collector, monkeypatch) as port:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/no/such/route", headers={"Host": f"127.0.0.1:{port}"})
             assert conn.getresponse().status == 404
             conn.close()
             wire = collector.named("GET /unknown")
-        finally:
-            server.shutdown()
-            serve.join(timeout=5)
-            server.server_close()
-            stop()
         assert self._attributes(wire)["http.route"] == "/unknown"
         assert self._attributes(wire)["http.response.status_code"] == "404"
 
@@ -5513,22 +5472,8 @@ class TestRequestSpans:
         """A malformed request line runs under one span (was trace_id=-, no span)."""
         import socket
 
-        from rebrew import telemetry
-        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
-
-        stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
-        server = _DashboardServer(("127.0.0.1", 0), _Handler)
-        server.daemon_threads = True
-        monkeypatch.setattr(_Handler, "dashboard", dashboard, raising=False)
-        monkeypatch.setattr(
-            _Handler, "allowed_hosts", allowed_hosts_for("127.0.0.1", server.server_port)
-        )
-        serve = threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        )
-        serve.start()
-        try:
-            with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as sock:
+        with self._traced_server(dashboard, collector, monkeypatch) as port:
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
                 sock.sendall(b"BADREQUEST\r\n\r\n")
                 data = b""
                 while chunk := sock.recv(4096):
@@ -5536,11 +5481,6 @@ class TestRequestSpans:
             assert data.startswith(b"HTTP/1.1 400 ")
             wire = collector.named("BADREQUEST /unknown")
             assert collector.spans == {"BADREQUEST /unknown": wire}, list(collector.spans)
-        finally:
-            server.shutdown()
-            serve.join(timeout=5)
-            server.server_close()
-            stop()
         attributes = self._attributes(wire)
         assert attributes["http.route"] == "/unknown"
         assert attributes["http.response.status_code"] == "400"
@@ -5757,7 +5697,7 @@ class TestKeepAliveTimeout:
         from rebrew.coverage.dashboard import _KEEPALIVE_IDLE_TIMEOUT_S, _Handler
 
         assert _Handler.timeout == _KEEPALIVE_IDLE_TIMEOUT_S
-        monkeypatch.setattr(_Handler, "timeout", 0.2)
+        monkeypatch.setattr(_Handler, "timeout", 0.05)
         server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         server.daemon_threads = True
         serve = threading.Thread(
@@ -5779,9 +5719,10 @@ class TestConnectionCap:
     """Each accepted socket costs a thread and a descriptor, so admission is bounded."""
 
     @staticmethod
+    @contextlib.contextmanager
     def _server(
         dashboard: Dashboard, cap: int, monkeypatch: pytest.MonkeyPatch
-    ) -> tuple[_DashboardServer, threading.Thread]:
+    ) -> Generator[_DashboardServer]:
         from rebrew.coverage.dashboard import allowed_hosts_for
 
         server = _DashboardServer(("127.0.0.1", 0), _Handler)
@@ -5797,7 +5738,13 @@ class TestConnectionCap:
             target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
         )
         serve.start()
-        return server, serve
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            server.server_close()
+            serve.join(timeout=5)
+            assert not serve.is_alive()
 
     def test_connection_past_the_cap_is_refused_with_the_error_envelope(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -5812,50 +5759,46 @@ class TestConnectionCap:
         import socket
 
         monkeypatch.setattr(_Handler, "timeout", 5.0)
-        server, serve = self._server(dashboard, 1, monkeypatch)
-        try:
-            with socket.create_connection(server.server_address[:2], timeout=5) as first:
-                # Say nothing: the first handler thread stays parked in readline,
-                # so the cap is spent for as long as the peer holds the socket.
-                with socket.create_connection(server.server_address[:2], timeout=5) as second:
-                    second.settimeout(5.0)
-                    raw = b""
-                    while b"\r\n\r\n" not in raw:
-                        chunk = second.recv(4096)
-                        if not chunk:
-                            break
-                        raw += chunk
-                    head, _, body = raw.partition(b"\r\n\r\n")
-                    assert head.startswith(b"HTTP/1.1 503 "), head
-                    headers = {}
-                    for line in head.decode("ascii").split("\r\n")[1:]:
-                        name, _, value = line.partition(": ")
-                        headers[name] = value
-                    assert headers["Retry-After"] == "1"
-                    # RFC 9110 IMF-fixdate, English names: the C library's
-                    # LC_TIME would localize the day/month abbreviations.
-                    assert re.fullmatch(
-                        r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} "
-                        r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} "
-                        r"\d{2}:\d{2}:\d{2} GMT",
-                        headers["Date"],
-                    ), headers["Date"]
-                    assert headers["Content-Type"] == "application/json; charset=utf-8"
-                    assert headers["Cache-Control"] == "no-store"
-                    assert headers["X-Content-Type-Options"] == "nosniff"
-                    assert headers["X-Request-Id"].startswith("r")
-                    assert json.loads(body)["code"] == "server_busy"
-                    assert "1 of 1" in json.loads(body)["error"]
-                    # The response is complete: the length is the body it sent.
-                    assert int(headers["Content-Length"]) == len(body)
-                first.settimeout(0.5)
-                with pytest.raises(TimeoutError):
-                    first.recv(1)
-        finally:
-            server.shutdown()
-            server.server_close()
-            serve.join(timeout=5)
-            assert not serve.is_alive()
+        with (
+            self._server(dashboard, 1, monkeypatch) as server,
+            socket.create_connection(server.server_address[:2], timeout=5) as first,
+        ):
+            # Say nothing: the first handler thread stays parked in readline,
+            # so the cap is spent for as long as the peer holds the socket.
+            with socket.create_connection(server.server_address[:2], timeout=5) as second:
+                second.settimeout(5.0)
+                raw = b""
+                while b"\r\n\r\n" not in raw:
+                    chunk = second.recv(4096)
+                    if not chunk:
+                        break
+                    raw += chunk
+                head, _, body = raw.partition(b"\r\n\r\n")
+                assert head.startswith(b"HTTP/1.1 503 "), head
+                headers = {}
+                for line in head.decode("ascii").split("\r\n")[1:]:
+                    name, _, value = line.partition(": ")
+                    headers[name] = value
+                assert headers["Retry-After"] == "1"
+                # RFC 9110 IMF-fixdate, English names: the C library's
+                # LC_TIME would localize the day/month abbreviations.
+                assert re.fullmatch(
+                    r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} "
+                    r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} "
+                    r"\d{2}:\d{2}:\d{2} GMT",
+                    headers["Date"],
+                ), headers["Date"]
+                assert headers["Content-Type"] == "application/json; charset=utf-8"
+                assert headers["Cache-Control"] == "no-store"
+                assert headers["X-Content-Type-Options"] == "nosniff"
+                assert headers["X-Request-Id"].startswith("r")
+                assert json.loads(body)["code"] == "server_busy"
+                assert "1 of 1" in json.loads(body)["error"]
+                # The response is complete: the length is the body it sent.
+                assert int(headers["Content-Length"]) == len(body)
+            first.settimeout(0.05)
+            with pytest.raises(TimeoutError):
+                first.recv(1)
 
     def test_a_refused_connection_counts_as_a_server_error(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -5872,8 +5815,7 @@ class TestConnectionCap:
 
         monkeypatch.setattr(_Handler, "timeout", 5.0)
         _Handler.reset_served_totals()
-        server, serve = self._server(dashboard, 1, monkeypatch)
-        try:
+        with self._server(dashboard, 1, monkeypatch) as server:
             assert served_totals()["server_errors"] == 0
             with (
                 socket.create_connection(server.server_address[:2], timeout=5),
@@ -5887,18 +5829,13 @@ class TestConnectionCap:
             # so the volume total has to show it: otherwise a run that turned
             # every client away reported zero requests served.
             assert served_totals()["requests"] == 1
-        finally:
-            server.shutdown()
-            server.server_close()
-            serve.join(timeout=5)
 
     def test_slot_comes_back_when_the_handler_thread_ends(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import http.client
 
-        server, serve = self._server(dashboard, 1, monkeypatch)
-        try:
+        with self._server(dashboard, 1, monkeypatch) as server:
             for _ in range(2):
                 conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
                 host = f"127.0.0.1:{server.server_port}"
@@ -5910,10 +5847,6 @@ class TestConnectionCap:
                 while dashboard_module.active_connections() and time.monotonic() < deadline:
                     time.sleep(0.02)
                 assert dashboard_module.active_connections() == 0
-        finally:
-            server.shutdown()
-            server.server_close()
-            serve.join(timeout=5)
 
     def test_slot_and_descriptor_come_back_when_the_thread_cannot_start(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -5928,35 +5861,32 @@ class TestConnectionCap:
         import socket
 
         monkeypatch.setattr(_Handler, "timeout", 5.0)
-        server, serve = self._server(dashboard, 1, monkeypatch)
-        shut: list[object] = []
-        real_shutdown = server.shutdown_request
+        with self._server(dashboard, 1, monkeypatch) as server:
+            shut: list[object] = []
+            real_shutdown = server.shutdown_request
 
-        def _record(request: object) -> None:
-            shut.append(request)
-            real_shutdown(request)
+            def _record(request: object) -> None:
+                shut.append(request)
+                real_shutdown(request)
 
-        def _no_threads(self: object, request: object, client_address: object) -> None:
-            raise RuntimeError("can't start new thread")
+            def _no_threads(self: object, request: object, client_address: object) -> None:
+                raise RuntimeError("can't start new thread")
 
-        server.shutdown_request = _record  # type: ignore[method-assign]
-        monkeypatch.setattr(
-            "socketserver.ThreadingMixIn.process_request", _no_threads, raising=True
-        )
-        try:
-            with socket.create_connection(server.server_address[:2], timeout=5) as conn:
-                deadline = time.monotonic() + 5.0
-                while not shut and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                assert dashboard_module.active_connections() == 0, "the refused slot must come back"
-                assert len(shut) == 1, "the accepted socket must be closed, not leaked"
-                conn.settimeout(2.0)
-                assert conn.recv(4096) == b"", "the peer must see the close"
-        finally:
-            monkeypatch.undo()
-            server.shutdown()
-            server.server_close()
-            serve.join(timeout=5)
+            server.shutdown_request = _record  # type: ignore[method-assign]
+            with monkeypatch.context() as inner:
+                inner.setattr(
+                    "socketserver.ThreadingMixIn.process_request", _no_threads, raising=True
+                )
+                with socket.create_connection(server.server_address[:2], timeout=5) as conn:
+                    deadline = time.monotonic() + 5.0
+                    while not shut and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    assert dashboard_module.active_connections() == 0, (
+                        "the refused slot must come back"
+                    )
+                    assert len(shut) == 1, "the accepted socket must be closed, not leaked"
+                    conn.settimeout(2.0)
+                    assert conn.recv(4096) == b"", "the peer must see the close"
 
     def test_health_reports_the_in_flight_connection_gauge(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -5974,8 +5904,7 @@ class TestConnectionCap:
 
         monkeypatch.setattr(_Handler, "timeout", 5.0)
         served = Dashboard(dashboard.source, served=served_totals, snapshots=True)
-        server, serve = self._server(served, 4, monkeypatch)
-        try:
+        with self._server(served, 4, monkeypatch) as server:
             assert served_totals()["active_connections"] == 0
             with socket.create_connection(server.server_address[:2], timeout=5):
                 deadline = time.monotonic() + 5.0
@@ -5995,10 +5924,6 @@ class TestConnectionCap:
             while served_totals()["active_connections"] and time.monotonic() < deadline:
                 time.sleep(0.02)
             assert served_totals()["active_connections"] == 0
-        finally:
-            server.shutdown()
-            server.server_close()
-            serve.join(timeout=5)
 
 
 class TestResponseFraming:
