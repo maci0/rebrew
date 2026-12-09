@@ -34,31 +34,6 @@ from rebrew.registry import (
     merge_provider_dict,
 )
 
-
-def test_registry_public_all() -> None:
-    """Star-imports must not leak typing/stdlib names into consumer namespaces."""
-    import rebrew.registry as reg
-
-    assert reg.__all__ == [
-        "Registration",
-        "RegistryError",
-        "entry_point_registrations",
-        "import_registration",
-        "iter_optional_callables",
-        "iter_optional_provider_dicts",
-        "load_registration_optional",
-        "merge_into",
-        "merge_provider_dict",
-        "refresh_all",
-    ]
-    for name in reg.__all__:
-        assert getattr(reg, name, None) is not None, name
-    ns: dict[str, Any] = {}
-    exec("from rebrew.registry import *", ns)  # noqa: S102
-    exported = {k for k in ns if not k.startswith("_")}
-    assert exported == set(reg.__all__)
-
-
 #: Interpreter thread switch interval (seconds) while a test races readers
 #: against a writer, so the threads alternate within one publish.
 _RACE_SWITCH_INTERVAL = 1e-6

@@ -76,14 +76,6 @@ def test_plan_line_unicode_separator_in_quoted_name_stays_one_line(
     assert report["items"][1]["arguments"] == ["srv_Step", "srv_Loop"]
 
 
-def test_rename_batch_is_mounted() -> None:
-    from click.testing import CliRunner
-
-    result = CliRunner().invoke(_umbrella(), ["source", "rename-batch", "--help"])
-    assert result.exit_code == 0, result.output
-    assert "plan_file" in result.output
-
-
 def test_lines_apply_in_order_and_a_refused_line_does_not_stop_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

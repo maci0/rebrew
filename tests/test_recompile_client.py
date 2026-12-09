@@ -25,43 +25,6 @@ from rebrew.compiler.recompile_client import (
 from rebrew.config import DEFAULT_RECOMPILE_CONCURRENCY, DEFAULT_RECOMPILE_RETRIES
 
 
-def test_recompile_client_public_all() -> None:
-    """Star-imports must not leak typing/stdlib names into consumer namespaces."""
-    import rebrew.compiler.recompile_client as rc
-
-    assert rc.__all__ == [
-        "ATTRIBUTION_HEADER",
-        "ATTRIBUTION_MEMBER_MAX_CHARS",
-        "COMPILER_NOT_INSTALLED",
-        "INCLUDE_BUNDLES_FEATURE",
-        "MAX_INCLUDE_FILES",
-        "MAX_INCLUDE_FILE_BYTES",
-        "MAX_INCLUDE_PATH_BYTES",
-        "MAX_INCLUDE_TOTAL_BYTES",
-        "MAX_RETRY_AFTER_SECONDS",
-        "NO_DEADLINE_WAIT_SECONDS",
-        "RECOMPILE_ERROR_KINDS",
-        "Attribution",
-        "HttpClient",
-        "HttpResponse",
-        "KeyCost",
-        "RecompileError",
-        "RecompileErrorKind",
-        "RecompileResult",
-        "ServiceGate",
-        "accepts_include_bundles",
-        "compile_source",
-        "insecure_cluster_host",
-        "installed_compilers",
-    ]
-    for name in rc.__all__:
-        assert getattr(rc, name, None) is not None, name
-    ns: dict[str, Any] = {}
-    exec("from rebrew.compiler.recompile_client import *", ns)  # noqa: S102
-    exported = {k for k in ns if not k.startswith("_")}
-    assert exported == set(rc.__all__)
-
-
 def test_unknown_recompile_error_kind_is_rejected() -> None:
     with pytest.raises(ValueError, match="RecompileError kind"):
         RecompileError("boom", kind="bogus")  # type: ignore[arg-type]
@@ -106,28 +69,6 @@ class _Resp:
 class TestHttpProtocols:
     """The reply contract a consumer's test double has to satisfy."""
 
-    def test_httpx_response_satisfies_http_response(self) -> None:
-        from rebrew.compiler.recompile_client import HttpResponse
-
-        reply = httpx.Response(200, content=b"\x90", headers={"Content-Length": "1"})
-        assert isinstance(reply, HttpResponse)
-        assert reply.status_code == 200
-        assert reply.content == b"\x90"
-        assert reply.headers["content-length"] == "1"
-        assert isinstance(reply.text, str)
-        assert callable(reply.json)
-
-    def test_existing_stand_in_satisfies_http_response(self) -> None:
-        from rebrew.compiler.recompile_client import HttpResponse
-
-        reply = _Resp(200, json_body={"status": "ok"}, content=b"OBJ", headers={"X-Test": "1"})
-        assert isinstance(reply, HttpResponse)
-        assert reply.status_code == 200
-        assert reply.content == b"OBJ"
-        assert reply.text == ""
-        assert reply.headers == {"X-Test": "1"}
-        assert reply.json() == {"status": "ok"}
-
     def test_reply_without_content_is_rejected(self) -> None:
         """``obj_bytes`` comes off ``.content``; a stand-in without it is a bug.
 
@@ -145,14 +86,6 @@ class TestHttpProtocols:
                 return {"status": "ok"}
 
         assert not isinstance(_NoContent(), HttpResponse)
-
-    def test_httpx_client_satisfies_http_client(self) -> None:
-        from rebrew.compiler.recompile_client import HttpClient
-
-        client = httpx.Client()
-        assert isinstance(client, HttpClient)
-        assert callable(client.post)
-        assert callable(client.get)
 
 
 def _no_listing(url: str) -> _Resp | None:

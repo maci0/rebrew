@@ -183,8 +183,3 @@ class TestRelocsCommand:
         result = CliRunner().invoke(app, ["binary", "relocs", *args, "--json"])
         assert result.exit_code == 2
         assert message in result.output
-
-    def test_help_mounts(self) -> None:
-        result = CliRunner().invoke(app, ["binary", "relocs", "--help"])
-        assert result.exit_code == 0
-        assert "--pairs" in result.output

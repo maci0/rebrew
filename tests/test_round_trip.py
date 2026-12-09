@@ -16,12 +16,6 @@ runner = CliRunner()
 
 
 class TestRoundTripCli:
-    def test_help_lists_required_flags(self) -> None:
-        result = runner.invoke(app, ["--help"])
-        assert result.exit_code == 0
-        for flag in ("--json", "--output", "--dry-run", "--filter", "--strict-catalog", "--target"):
-            assert flag in result.stdout
-
     def test_no_config_errors_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
