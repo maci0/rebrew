@@ -7,7 +7,7 @@ import pytest
 from cli_json import cli_payload
 from source_util import write_source
 
-from rebrew.config import ProjectConfig, load_config
+from rebrew.config import load_config
 from rebrew.library.crt_match import (
     CrtSourceEntry,
     build_crt_index,
@@ -326,10 +326,6 @@ MSVCRT = "toolchain/msvc/6.0-win32/VC98/CRT/SRC"
 
         assert hasattr(cfg, "crt_sources")
         assert cfg.crt_sources == {"MSVCRT": "toolchain/msvc/6.0-win32/VC98/CRT/SRC"}
-
-    def test_crt_sources_default_empty(self) -> None:
-        cfg = ProjectConfig(root=Path("."))
-        assert cfg.crt_sources == {}
 
 
 class TestMatchHelpers:

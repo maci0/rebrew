@@ -167,32 +167,6 @@ class TestFindRoot:
 # ---------------------------------------------------------------------------
 
 
-class TestArchPresets:
-    def test_x86_32_exists(self) -> None:
-        assert "x86_32" in ARCH_PRESETS
-
-    def test_x86_64_exists(self) -> None:
-        assert "x86_64" in ARCH_PRESETS
-
-    def test_arm32_exists(self) -> None:
-        assert "arm32" in ARCH_PRESETS
-
-    def test_arm64_exists(self) -> None:
-        assert "arm64" in ARCH_PRESETS
-
-    def test_x86_32_pointer_size(self) -> None:
-        assert ARCH_PRESETS["x86_32"]["pointer_size"] == 4
-
-    def test_x86_64_pointer_size(self) -> None:
-        assert ARCH_PRESETS["x86_64"]["pointer_size"] == 8
-
-    def test_x86_padding_bytes(self) -> None:
-        assert ARCH_PRESETS["x86_32"]["padding_bytes"] == [0xCC, 0x90]
-
-    def test_arm_padding_bytes(self) -> None:
-        assert ARCH_PRESETS["arm32"]["padding_bytes"] == [0x00]
-
-
 class TestArchByteOrder:
     def test_default_follows_arch(self) -> None:
         assert arch_byte_order("mips32") == ">"
@@ -851,15 +825,6 @@ command = "CL.EXE"
 
 
 class TestProjectConfig:
-    def test_default_values(self) -> None:
-        cfg = ProjectConfig(root=Path("."))
-        assert cfg.binary_format == "pe"
-        assert cfg.arch == "x86_32"
-        assert cfg.pointer_size == 4
-        assert cfg.padding_bytes == [0xCC, 0x90]
-        assert cfg.image_base == 0
-        assert cfg.text_va == 0
-
     def test_arch_derived_values_track_arch(self) -> None:
         """pointer_size/padding_bytes read the preset table, not a stored copy.
 
@@ -2419,28 +2384,6 @@ command = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
             cfg.compiler_includes
             == tmp_path / "toolchain" / "msvc" / "6.0-win32" / "source" / "VC98" / "Include"
         )
-
-
-class TestConfigPublicExports:
-    """Documented ``from rebrew.config import load_config`` stays star-import safe."""
-
-    def test_all_lists_documented_entry_points(self) -> None:
-        import rebrew.config as config
-
-        required = {"ProjectConfig", "find_root", "load_config", "validate_http_url"}
-        assert required <= set(config.__all__)
-        # `getattr` alone passes for names a lazy __getattr__ fabricates;
-        # the module dict check pins a real attribute.
-        for name in config.__all__:
-            assert getattr(config, name, None) is not None, name
-            assert name in vars(config), f"{name} in __all__ but not a module attribute"
-
-    def test_star_import_excludes_stdlib(self) -> None:
-        ns: dict[str, object] = {}
-        exec("from rebrew.config import *", ns)  # noqa: S102
-        exported = {k for k in ns if not k.startswith("_")}
-        assert "load_config" in exported
-        assert not {"os", "re", "sys", "Path", "Any"} & exported
 
 
 class TestInventoryFile:

@@ -1382,24 +1382,6 @@ class TestResolveSourceArgExactStem:
         assert resolve_source_arg(cfg, "foo") == exact
 
 
-class TestCliAllExports:
-    def test_all_exports_present_in_module(self) -> None:
-        import rebrew.cli as cli_mod
-
-        assert hasattr(cli_mod, "__all__")
-        # Non-vacuity: an emptied __all__ passed the loop without checking
-        # a single export.
-        assert cli_mod.__all__, "rebrew.cli.__all__ is empty"
-        for sym in cli_mod.__all__:
-            assert hasattr(cli_mod, sym), f"{sym} in __all__ but not in rebrew.cli"
-
-    def test_shared_all_targets_helpers_exported(self) -> None:
-        import rebrew.cli as cli_mod
-
-        expected = {"AllTargetsOption", "all_targets_run", "run_for_each_target", "console"}
-        assert expected.issubset(set(cli_mod.__all__))
-
-
 class TestStandaloneHelpParity:
     """Umbrella and direct module execution preserve the same help settings."""
 

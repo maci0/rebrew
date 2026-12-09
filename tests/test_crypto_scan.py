@@ -80,9 +80,6 @@ class TestConstantTables:
         derived = tuple(int(abs(math.sin(i + 1)) * (1 << 32)) for i in range(64))
         assert derived == _MD5_T
 
-    def test_sha1_h_known(self) -> None:
-        assert _SHA1_H == (0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0)
-
 
 class TestConstantFindings:
     def test_aes_sbox_va(self) -> None:

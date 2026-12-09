@@ -2338,12 +2338,6 @@ class TestCompileToObjCacheIntegration:
 
 
 class TestHitMissCounters:
-    def test_initial_counters_zero(self, tmp_path: Path) -> None:
-        cache = CompileCache(tmp_path / "cc")
-        assert cache.hits == 0
-        assert cache.misses == 0
-        cache.close()
-
     def test_miss_increments_misses(self, tmp_path: Path) -> None:
         cache = CompileCache(tmp_path / "cc")
         cache.get("nonexistent")

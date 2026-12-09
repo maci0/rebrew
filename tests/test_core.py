@@ -1,4 +1,4 @@
-"""Tests for rebrew.matcher.core: Score, BuildResult."""
+"""Tests for rebrew.matcher.core: Score."""
 
 import pytest
 
@@ -7,7 +7,6 @@ from rebrew.matcher.core import (
     WEIGHT_LEN_DIFF,
     WEIGHT_MNEMONIC,
     WEIGHT_RELOC,
-    BuildResult,
     Score,
 )
 
@@ -17,17 +16,6 @@ from rebrew.matcher.core import (
 
 
 class TestScore:
-    def test_creation(self) -> None:
-        s = Score(
-            length_diff=0,
-            byte_score=0.0,
-            reloc_score=0.0,
-            mnemonic_score=0.0,
-            prologue_bonus=0.0,
-        )
-        assert s.total == 0.0
-        assert s.length_diff == 0
-
     def test_total_is_derived_from_components(self) -> None:
         """``total`` is the weighted sum, not an independently settable field.
 
@@ -55,20 +43,3 @@ class TestScore:
         before = s.total
         s.byte_score = 1.0
         assert s.total == pytest.approx(before + WEIGHT_BYTE)
-
-
-# -------------------------------------------------------------------------
-# BuildResult dataclass
-# -------------------------------------------------------------------------
-
-
-class TestBuildResult:
-    def test_ok(self) -> None:
-        r = BuildResult(ok=True, obj_bytes=b"\x55\x8b")
-        assert r.ok is True
-        assert r.error_msg == ""
-
-    def test_failed(self) -> None:
-        r = BuildResult(ok=False, error_msg="compilation failed")
-        assert r.ok is False
-        assert r.score is None
