@@ -312,7 +312,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="symbol-stubs",
             module="rebrew.buildsys.gen_stubs",
-            help="Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019).",
+            help="Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019, TLINK32).",
             panel="",
         ),
         CliComponent(
