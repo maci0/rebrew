@@ -1836,6 +1836,40 @@ class TestCompareVerdict:
             )
 
 
+@pytest.mark.parametrize("name", sorted(bench._BENCHES))
+def test_every_workload_runs_and_proves_its_output(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each workload runs through an untimed ``measure`` with the warm-up and repeat
+    calls the real one makes, so its own output checks run; no Makefile or CI target
+    runs the bench."""
+
+    def untimed_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        for _ in range(repeat):
+            reset = kwargs.get("reset")
+            if reset is not None:
+                reset()
+            fn()
+        samples = [1.0] * repeat
+        return {
+            "cpu_seconds": 1.0,
+            "wall_seconds": 1.0,
+            "cpu_samples": samples,
+            "wall_samples": samples,
+            "child_cpu_samples": [0.0] * repeat,
+            "child_cpu_seconds": 0.0,
+        }
+
+    monkeypatch.setattr(bench, "measure", untimed_measure)
+    row = bench._BENCHES[name]()
+    assert isinstance(row["ops"], int)
+    assert row["ops"] > 0
+    assert isinstance(row["output_sha256"], str)
+    assert len(row["output_sha256"]) == 64
+    bench._check_workload_labels(name, row)
+
+
 class TestSinkCountPins:
     def test_annotation_parsing_rejects_short_sink_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
