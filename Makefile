@@ -862,7 +862,7 @@ warn-toolchains:
 	tc_dir="$${REBREW_TOOLCHAINS_DIR:-../recompile-toolchains}"; \
 	tc_dir=$$(eval echo "$$tc_dir"); \
 	if [ ! -f "$$tc_dir/sources.json" ]; then \
-	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, MSVC 1.52 and Delphi image tests skip; tests/test_toolchain.py, tests/test_msvc16.py, tests/test_delphi16.py)"; \
+	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, vendored Turbo C++ 3.1 and Delphi image tests skip; tests/test_toolchain.py, tests/test_borland31_roundtrip.py, tests/test_delphi16.py)"; \
 	fi
 
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.

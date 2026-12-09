@@ -251,14 +251,14 @@ jobs:
           # Same posture for the sibling recompile-toolchains checkout and
           # its Docker images: this job clones only resembl, so the
           # toolchain-catalog cases (tests/test_toolchain.py), the vendored
-          # MSVC 1.52 compile cases (tests/test_msvc16.py) and the Delphi
-          # image case (tests/test_delphi16.py) skip here. Name them up
-          # front, not only in the -rs lines, so a green job cannot read
-          # as having run them.
+          # Turbo C++ 3.1 compile case (tests/test_borland31_roundtrip.py)
+          # and the Delphi image case (tests/test_delphi16.py) skip here.
+          # Name them up front, not only in the -rs lines, so a green job
+          # cannot read as having run them.
           if [ ! -f ../recompile-toolchains/sources.json ]; then
             echo "SKIPPED-toolchains: no sibling recompile-toolchains checkout;"
-            echo "toolchain catalog, MSVC 1.52 and Delphi image tests"
-            echo "(tests/test_toolchain.py, tests/test_msvc16.py,"
+            echo "toolchain catalog, vendored Turbo C++ 3.1 and Delphi image tests"
+            echo "(tests/test_toolchain.py, tests/test_borland31_roundtrip.py,"
             echo "tests/test_delphi16.py) skip in this job"
           fi
       - name: Install dependencies

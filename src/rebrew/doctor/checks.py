@@ -390,8 +390,8 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
     exe_path = shutil.which(exe)
     is_wibo_runner = Path(exe).name == "wibo"
     # A relative command (e.g. toolchain/msvc/1.52-win16/BIN/CL.EXE) resolves against the
-    # project root; do not require it on PATH (msvc-1.52's direct DOSBox
-    # command, or a plugin toolchain's vendored path). ``config_path``
+    # project root; do not require it on PATH (a plugin toolchain's
+    # vendored path). ``config_path``
     # normalizes ``\\`` separators, mirroring ``resolve_cl_command``.
     if exe_path is None and exe != "wine" and not is_wibo_runner:
         local_exe = (

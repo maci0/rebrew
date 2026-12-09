@@ -1416,10 +1416,10 @@ def native_compiler_env(
     :class:`ConfigError` for an invalid epoch.
 
     *workdir*, when given, is mapped to ``.`` via
-    ``BUILD_PATH_PREFIX_MAP`` (gcc/clang honor it for ``__FILE__`` and
-    debug paths): a native compile runs with the workdir as cwd, so an
-    absolute include path or ``-g`` would otherwise embed the random
-    temp/workdir path in the object, varying by checkout.  The map is
+    ``BUILD_PATH_PREFIX_MAP`` for a compiler that reads it.  Upstream gcc
+    and clang do not, so with them an absolute include path or ``-g``
+    still embeds the random temp/workdir path (the native compile's cwd)
+    in the object, varying by checkout.  The map is
     host-side only and never reaches the compile-cache key (the staged
     source name is already relative), so it changes no key.
     ``ZERO_AR_DATE=1`` is pinned alongside: ``ar`` otherwise stamps
@@ -1842,8 +1842,9 @@ def image_compile_env(spec: ToolchainSpec, *, workdir: str | Path | None = None)
     env["ZERO_AR_DATE"] = "1"
     if workdir is not None:
         # Same-path mounts (cmake driver binds the project root at its
-        # host path) leak that path via ``__FILE__``/debug info; map it
-        # out.  ``/work`` container runs pass no workdir (already stable).
+        # host path) leak that path via ``__FILE__``/debug info; the map
+        # removes it only for a compiler that reads the variable (upstream
+        # gcc and clang do not).  ``/work`` container runs pass no workdir.
         env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     runner = image_runner_override(spec)
     if runner:

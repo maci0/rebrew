@@ -332,10 +332,10 @@ def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) 
     A caller *env* (``msvc_env_from_config``) keeps INCLUDE and LIB, which it
     sets from ``[compiler]``; ambient values of those, CPATH, CL or _CL_ would
     change the object without reaching the cache key.  *workdir* (the temp
-    staging dir the compiler runs in) is prefix-mapped out via
-    ``BUILD_PATH_PREFIX_MAP`` so ``-g``/absolute-include ``__FILE__`` bytes
-    stay portable across checkouts; the map is not in the cache key
-    (staged source name is already relative).
+    staging dir the compiler runs in) goes to ``BUILD_PATH_PREFIX_MAP``,
+    which upstream gcc and clang do not read (see
+    :func:`rebrew.compiler.toolchain.native_compiler_env`); the map is not
+    in the cache key (staged source name is already relative).
     """
     from rebrew.compiler.toolchain import native_compiler_env
 

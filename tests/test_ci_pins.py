@@ -205,6 +205,14 @@ class TestCiPins:
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
             )
 
+    def test_ruff_per_file_ignores_name_existing_files(self) -> None:
+        """A waiver for a deleted file is dead text that reads as a live exception."""
+        import tomllib
+
+        ruff = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["ruff"]
+        stale = [key for key in ruff["lint"]["per-file-ignores"] if not any(ROOT.glob(key))]
+        assert stale == []
+
     def test_readme_names_the_exact_uv_release(self) -> None:
         """README must not send a clean clone to the floating latest installer.
 
@@ -4570,19 +4578,24 @@ unshare() {
         assert "tests/test_discover.py) skips in this job" in ci_text
         # The sibling recompile-toolchains checkout gates the same way:
         # the catalog cases skip without it (tests/test_toolchain.py),
-        # the vendored MSVC 1.52 compile cases skip without its media
-        # (tests/test_msvc16.py) and the Delphi case without its image
-        # (tests/test_delphi16.py). Full gates name that skip up front
-        # (CI names it too; see the SKIPPED-toolchains pin below), and
-        # the single-file loop stays soft like diec.
+        # the vendored Turbo C++ 3.1 case skips without its media
+        # (tests/test_borland31_roundtrip.py) and the Delphi case without
+        # its image (tests/test_delphi16.py). Full gates name that skip up
+        # front (CI names it too; see the SKIPPED-toolchains pin below),
+        # and the single-file loop stays soft like diec.
         assert "warn-toolchains" in _makefile_prereqs("test")
         assert "warn-toolchains" in _makefile_prereqs("coverage")
         assert "warn-toolchains" not in _makefile_prereqs("test-one")
         warn_toolchains = text.split("\nwarn-toolchains:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_toolchain.py" in warn_toolchains
-        assert "tests/test_msvc16.py" in warn_toolchains
-        assert "tests/test_delphi16.py" in warn_toolchains
-        assert "SKIPPED-toolchains:" in CI_YML.read_text(encoding="utf-8")
+        for name in (
+            "tests/test_toolchain.py",
+            "tests/test_borland31_roundtrip.py",
+            "tests/test_delphi16.py",
+        ):
+            assert name in warn_toolchains
+            assert name in ci_text
+            assert (ROOT / name).is_file(), name
+        assert "SKIPPED-toolchains:" in ci_text
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")

@@ -652,8 +652,9 @@ class RecompileError(RebrewError, RuntimeError):
         self.retryable = retryable
         self.error_code = error_code
         # Cap/clamp here, not only in _retry_after: a direct constructor
-        # (from_dict replay, a hostile structured field) carrying 1e308 or
-        # NaN would park the retry gate or break allow_nan=False JSON.
+        # (a hostile structured field) carrying 1e308 or NaN would park the
+        # retry gate or break allow_nan=False JSON. ``from_dict`` sets the
+        # attribute without this constructor, so a replay is not clamped.
         # Compare before float() so a huge int caps instead of overflowing.
         if (
             retry_after is None
