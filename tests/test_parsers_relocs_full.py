@@ -524,3 +524,14 @@ def test_reloc_name_decodes_a_legacy_encoded_symbol() -> None:
 
     reloc = SimpleNamespace(symbol=SimpleNamespace(name=b"initCaf\xe9"))
     assert _extract_reloc_name(reloc) == "initCafé"
+
+
+def test_bcc50_use32_segment_infers_rel32_slots() -> None:
+    """A USE32 code segment (SEGDEF ACBP P bit) decodes as 32-bit code: the
+    near call's 4-byte displacement is the relocation slot, not 2 bytes."""
+    from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+    _code, relocs, _records = parse_obj_symbol_and_relocs(
+        _FIXTURES / "tg_bcc50.obj", "_fcn_0046733d"
+    )
+    assert relocs == {10: "rel32"}

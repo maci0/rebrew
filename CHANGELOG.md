@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** relocation slots in `borland-5.0` objects are inferred from 32-bit code. The OMF reader decoded the USE32 code segment as 16-bit, so a near call masked 2 of its 4 displacement bytes (`rel16`); it now reads the SEGDEF USE32 bit and reports `rel32`. `rebrew.formats.omf16.Omf16Module` gains a `use32` field.
 - **Fixed:** `rebrew test` and `rebrew verify` no longer report `SIZE_MISMATCH` one byte long for every `borland-5.0` function. Borland C++ 5.0 writes a zero OMF checksum, which the LEDATA reader kept as a trailing code byte (`00`); code now ends at the segment length its SEGDEF declares.
 - **Fixed:** `rebrew doctor` and `rebrew toolchain detect` accept every packaged Borland/Turbo C profile for a binary detected as `borlandc`. The family listed only `borland-2.0`, `borland-3.1` and `borland-5.5`, so a project on `borland-5.0` (or `borland-1.0`, `borland-tcpp-1.0`, `borland-5.6`, the decomp.me repacks) failed the toolchain alignment check against a Borland-built binary.
 - **Breaking:** `rebrew.toolchain_detect.PROFILE_COMPAT` (and `rebrew.toolchain_detect.tables.PROFILE_COMPAT`) maps `borlandc` to all nine packaged Borland/Turbo C profiles instead of three. Code that treated that set as exactly `borland-2.0`, `borland-3.1` and `borland-5.5` must expect the others.

@@ -22,6 +22,9 @@ overflow) and LIEF cannot parse.  Empirically mapped (docs/OMF_NOTES.md):
   - Name records (0xCA then 0x96) appear in the same order as their
     0xC2 code records, so function ``i`` maps to code record ``i``.
 
+Borland C++ 5.0 uses the unoptimized record layout for 32-bit code: its code
+SEGDEF sets the ACBP P bit (USE32), so relocation slots decode as 32-bit.
+
 This parser extracts function bytes and public offsets. :func:`code_relocs`
 infers relocation slots from decoded operands. The parser skips OMF fixup records.
 """
@@ -57,6 +60,7 @@ class Omf16Module:
     # order; ``code_records[i]`` holds function ``i``'s bytes.
     names: list[str] = field(default_factory=list)
     code_records: list[bytes] = field(default_factory=list)
+    use32: bool = False  # a code SEGDEF sets the ACBP P bit (Borland C++ 5.0)
 
 
 def _record_len(data: bytes, pos: int) -> int:
@@ -92,9 +96,9 @@ def _omf_index(body: bytes, i: int) -> tuple[int, int]:
     return (body[i] if i < len(body) else 0), i + 1
 
 
-def _segment_def(body: bytes, t: int, lnames: list[str]) -> tuple[str, int]:
-    """The class name (``""`` when unreadable) and byte length a SEGDEF (0x98)
-    or SEGDEF32 (0x99) body declares."""
+def _segment_def(body: bytes, t: int, lnames: list[str]) -> tuple[str, int, bool]:
+    """The class name (``""`` when unreadable), byte length and USE32 flag a
+    SEGDEF (0x98) or SEGDEF32 (0x99) body declares."""
     i = 1
     if body and body[0] >> 5 == 0:  # absolute segment: frame number and offset follow
         i += 3
@@ -105,7 +109,8 @@ def _segment_def(body: bytes, t: int, lnames: list[str]) -> tuple[str, int]:
     i += width
     _name, i = _omf_index(body, i)
     cls, _ = _omf_index(body, i)
-    return (lnames[cls - 1] if 0 < cls <= len(lnames) else ""), length
+    use32 = bool(body and body[0] & 0x01)
+    return (lnames[cls - 1] if 0 < cls <= len(lnames) else ""), length, use32
 
 
 def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
@@ -145,7 +150,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
     c2_bodies: list[bytes] = []
     grp_names: list[str] = []
     lnames: list[str] = []
-    segments: list[tuple[str, int]] = []  # (class, length) per SEGDEF
+    segments: list[tuple[str, int, bool]] = []  # (class, length, use32) per SEGDEF
 
     def is_code_segment(index: int) -> bool:
         if not segments:
@@ -161,7 +166,10 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 lnames.append(body[i + 1 : i + 1 + body[i]].decode("ascii", "replace"))
                 i += 1 + body[i]
         elif t in (0x98, 0x99):
-            segments.append(_segment_def(body, t, lnames))
+            segment_def = _segment_def(body, t, lnames)
+            segments.append(segment_def)
+            if segment_def[2] and segment_def[0].upper() == "CODE":
+                mod.use32 = True
         if t == 0xA0:
             saw_code = True
             segment, start = _omf_index(body, 0)
@@ -312,7 +320,7 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
             for other in mod.publics.values():
                 if other > off and other < end:
                     end = other
-            return mod.code[off:end], code_relocs(mod.code, off, end)
+            return mod.code[off:end], code_relocs(mod.code, off, end, use32=mod.use32)
         if mod.names:  # optimized dialect: order-mapped records
             if name_index is None:
                 name_index = {}
@@ -321,7 +329,7 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
             idx = name_index.get(name)
             if idx is not None and idx < len(mod.code_records):
                 rec = mod.code_records[idx]
-                return rec, code_relocs(rec, 0, len(rec))
+                return rec, code_relocs(rec, 0, len(rec), use32=mod.use32)
     return None, {}
 
 
@@ -355,6 +363,7 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
                 publics=dict(cached.publics),
                 names=list(cached.names),
                 code_records=list(cached.code_records),
+                use32=cached.use32,
             )
     mod = parse_omf16(data)
     with _OBJECT_MEMO_LOCK:
@@ -367,6 +376,7 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
         publics=dict(mod.publics),
         names=list(mod.names),
         code_records=list(mod.code_records),
+        use32=mod.use32,
     )
 
 
