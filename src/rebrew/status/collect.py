@@ -1415,6 +1415,9 @@ def collect_status(
     starts = sorted((size_by_va.keys() | existing.keys()) - pseudo_vas)
     inventory_starts = sorted(size_by_va)
 
+    text_lo = text_section.va if text_section is not None else 0
+    text_hi = (text_section.va + text_section.size) if text_section is not None else 0
+
     def _span(va: int, info: dict[str, str]) -> tuple[int, int]:
         """Start and size of *va*, clipped to .text and the next function.
 
@@ -1427,15 +1430,19 @@ def collect_status(
         # Bare int() truncates a hand-edited float size (12.9 -> 12) and
         # invents 1 from a bool; try_parse_int rejects both and OverflowError
         # on inf, so a corrupt size reads as unknown instead of moving bytes.
-        annotated = try_parse_int(info.get("size") or 0) or 0
+        raw_size = info.get("size")
+        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+            annotated = int(raw_size)
+        else:
+            annotated = try_parse_int(raw_size or 0) or 0
         inventory = size_by_va.get(va, 0)
         size = max(inventory, annotated) if va in library_vas else (annotated or inventory)
         # A negative SIZE is truthy, so it would win the selection above and
         # then move matched_bytes the wrong way.
         size = clip_span(starts, va, max(size, 0))
         if text_section is not None:
-            lo = max(va, text_section.va)
-            hi = min(va + size, text_section.va + text_section.size)
+            lo = max(va, text_lo)
+            hi = min(va + size, text_hi)
             va, size = lo, max(0, hi - lo)
         return va, size
 

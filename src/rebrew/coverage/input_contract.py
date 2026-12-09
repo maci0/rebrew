@@ -17,6 +17,8 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 from rebrew.errors import RebrewError
+lazy from rebrew.config import inventory_path_for, load_config
+lazy from rebrew.utils import portable_path_parts
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -43,8 +45,6 @@ class CoverageInputError(RebrewError, ValueError):
 
 def confined_snapshot_config(cfg: Any, root: Path) -> None:
     """Refuse config paths outside the retained snapshot."""
-    from rebrew.config import inventory_path_for
-
     # Library files are found by an unbounded ancestor walk, so any ancestor
     # ``rebrew-libraries.toml`` breaks self-containment. Project-root and
     # metadata walk-ups stop at the nearest project file, so an ancestor
@@ -86,8 +86,6 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
 
 
 def _path(value: Any) -> str:
-    from rebrew.utils import portable_path_parts
-
     if (
         type(value) is not str
         or not portable_path_parts(value)
@@ -163,8 +161,6 @@ def coverage_input_digest(value: Any) -> str:
 
 def _lstat_confined(root: Path, name: str) -> os.stat_result | None:
     """``lstat`` ``name`` under ``root``, refusing any symlink component."""
-    from rebrew.utils import portable_path_parts
-
     parts = portable_path_parts(name)
     if not parts:
         raise CoverageInputError("coverage input contains a symlink")
@@ -212,7 +208,6 @@ def verify_coverage_readset(root: Path, value: Any, required_paths: set[str]) ->
 
 def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
     """Discover Rebrew's current coverage inputs inside a confined snapshot."""
-    from rebrew.config import load_config
     from rebrew.coverage.project import coverage_inputs
 
     root = root.resolve(strict=True)
@@ -421,7 +416,6 @@ def validate_coverage_execution(
             raise CoverageInputError("verified function source differs from the retained source")
     verify_coverage_readset(root, envelope, rebrew_coverage_paths(root, target))
     from rebrew.catalog.loaders import load_function_structure
-    from rebrew.config import inventory_path_for, load_config
 
     root = root.resolve(strict=True)
     cfg = load_config(root, target=target)

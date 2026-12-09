@@ -9,7 +9,7 @@ lazy import math
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-lazy from rebrew.utils import is_racy_stat, read_json_text
+lazy from rebrew.utils import is_racy_stat, posix_child, read_json_text, rel_display_path
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -359,8 +359,6 @@ def display_path(path: Path, base: Path, base_text: str) -> str:
     # base_text is the reversed root plus a trailing separator, and the
     # walk yields host paths.  posix_child slices either spelling; a path
     # with "." or a doubled separator still needs the full walk.
-    from rebrew.utils import posix_child, rel_display_path
-
     root = base_text[:-1] if base_text.endswith(("/", "\\")) else base_text
     relative = posix_child(str(path), root)
     if relative and "//" not in relative and "/./" not in relative:
@@ -526,7 +524,7 @@ def caller_counts(
     """
     from rebrew.c_syntax.parser import find_extern_function_names
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import posix_child, read_source_text, rel_display_path
+    from rebrew.utils import read_source_text
 
     counts: dict[str, int] = {}
     try:
