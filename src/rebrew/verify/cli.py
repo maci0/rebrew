@@ -947,7 +947,7 @@ def main(
     experimental_unshare: bool = typer.Option(
         False,
         "--experimental-unshare",
-        help="Experimental Linux namespace runner for 32-bit MSVC/Wine; no Docker fallback",
+        help="Experimental Linux namespace runner for 32-bit MSVC or Borland Wine; no Docker fallback",
         rich_help_panel="Compilation",
     ),
     instructions: bool = typer.Option(

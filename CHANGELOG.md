@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Changed:** the experimental unshare backend runs image-backed 32-bit Borland Wine profiles (such as `borland-5.0`) as well as MSVC ones. Before, it refused them.
 - **Fixed:** `rebrew build cmake-sources` names the source file when an `ADDRESS` anchor in it fails to parse. Before, it reported only `line N: ...`.
 - **Fixed:** `rebrew build driver` no longer creates a `rebrew-rsp-*` directory in the project root for every tool run. A staging directory is made only when the run writes a response file (an `@file` argument or a Borland link), under `.rebrew/rsp-*`, and removed afterwards. Directories left by interrupted runs of earlier versions can be deleted.
 - **Fixed:** Borland TLINK32 `/m` maps are read for raw-link placement. Before, a TLINK32 map beside the raw link parsed as empty, so `verify --text` reported every function missing. Its section-relative rows take their addresses from the linked image; `build link-providers` and `build check-tu-data` refuse a TLINK32 map, which names no objects. `parse_link_map` gains an `image` keyword.

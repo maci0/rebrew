@@ -135,6 +135,25 @@ class TestUnshareRouting:
                 execution_backend="unshare",
             )
 
+    def test_borland_wine_profile_runs_in_the_namespace(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        images = []
+
+        def direct(image: str, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            images.append(image)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        monkeypatch.setattr(unshare, "run_unshare", direct)
+        result = run_toolchain(
+            TOOLCHAINS["borland-5.0"],
+            ["-c", "f.c"],
+            workdir=tmp_path,
+            image_id=_IMAGE_ID,
+            execution_backend="unshare",
+        )
+        assert (result.returncode, result.backend, images) == (0, "unshare", [_IMAGE_ID])
+
     def test_unsupported_profile_rejected(self, tmp_path: Path) -> None:
         with pytest.raises(ToolchainError, match="32-bit MSVC"):
             run_toolchain(

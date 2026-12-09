@@ -2,7 +2,7 @@
 
 Docker prepares an immutable local image once. Compiler invocations use the
 packaged native namespace helper and a disposable rootless overlay. This is a
-limited MSVC/Wine backend, not a general OCI runtime or a Docker security peer.
+limited MSVC and Borland Wine backend, not a general OCI runtime or a Docker security peer.
 
 Under :func:`serve_sessions` (``rebrew build warm-sessions``), runs that pass a
 ``session`` reuse a long-lived sandbox built from identical inputs instead, so
