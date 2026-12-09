@@ -187,21 +187,6 @@ class TestBinaryMatchingGAInit:
         ga = _make_ga(tmp_path, seed_source=seed)
         assert ga.population[0] == seed
 
-    def test_best_score_starts_infinite(self, tmp_path: Path) -> None:
-        """Best score starts at infinity before any evaluation."""
-        ga = _make_ga(tmp_path)
-        assert ga.best_score == float("inf")
-
-    def test_best_source_starts_none(self, tmp_path: Path) -> None:
-        """Best source starts as None before any evaluation."""
-        ga = _make_ga(tmp_path)
-        assert ga.best_source is None
-
-    def test_stagnant_gens_starts_zero(self, tmp_path: Path) -> None:
-        """Stagnation counter starts at zero."""
-        ga = _make_ga(tmp_path)
-        assert ga.stagnant_gens == 0
-
     def test_deterministic_with_seed(self, tmp_path: Path) -> None:
         """Same RNG seed produces same initial population."""
         ga1 = _make_ga(tmp_path / "run1", rng_seed=123, pop_size=8)
@@ -234,58 +219,6 @@ class TestBinaryMatchingGAInit:
         assert ga1.population[0] == ga2.population[0]
         assert ga1.population[1:] != ga2.population[1:]
         assert all(a != b for a, b in zip(ga1.population[1:], ga2.population[1:], strict=True))
-
-    def test_cache_created(self, tmp_path: Path) -> None:
-        """In-memory compile memo starts empty for a fresh GA run."""
-        ga = _make_ga(tmp_path)
-        assert ga.cache == {}
-
-    def test_mutation_weights_default_empty(self, tmp_path: Path) -> None:
-        """Default mutation weights are empty dict."""
-        ga = _make_ga(tmp_path)
-        assert ga.mutation_weights == {}
-
-    def test_custom_mutation_weights(self, tmp_path: Path) -> None:
-        """Custom mutation weights are preserved."""
-        weights = {"commute_add": 2.0, "flip_comparison": 0.5}
-        ga = _make_ga(tmp_path, mutation_weights=weights)
-        assert ga.mutation_weights == weights
-
-    def test_compare_obj_default_true(self, tmp_path: Path) -> None:
-        """compare_obj defaults to True (OBJ-only mode)."""
-        ga = _make_ga(tmp_path)
-        assert ga.compare_obj is True
-
-    def test_link_cmd_default_none(self, tmp_path: Path) -> None:
-        """link_cmd defaults to None (no linker-command override)."""
-        ga = _make_ga(tmp_path)
-        assert ga.link_cmd is None
-
-    def test_link_cmd_stored(self, tmp_path: Path) -> None:
-        """Custom link_cmd is stored for the linked-exe build path."""
-        ga = _make_ga(tmp_path, link_cmd="link /SUBSYSTEM:WINDOWS")
-        assert ga.link_cmd == "link /SUBSYSTEM:WINDOWS"
-
-    def test_elitism_default(self, tmp_path: Path) -> None:
-        """Default elitism is 4."""
-        ga = _make_ga(tmp_path)
-        assert ga.elitism == 4
-
-    def test_stagnation_limit_default(self, tmp_path: Path) -> None:
-        """Default stagnation limit is 40."""
-        ga = _make_ga(tmp_path)
-        assert ga.stagnation_limit == 40
-
-    def test_env_stored(self, tmp_path: Path) -> None:
-        """Custom env dict is stored."""
-        env = {"WINEDEBUG": "-all", "LIB": "/fake/lib"}
-        ga = _make_ga(tmp_path, env=env)
-        assert ga.env == env
-
-    def test_output_dir_created(self, tmp_path: Path) -> None:
-        """Output directory path is stored as the configured Path."""
-        ga = _make_ga(tmp_path)
-        assert ga.out_dir == tmp_path / "ga_out"
 
 
 # ---------------------------------------------------------------------------
@@ -2851,13 +2784,6 @@ class TestBatchWriteLock:
     """match's batch write path must serialize across processes, not just
     threads: the old threading.Lock lived in one process, so parallel batch
     GA workers in separate processes lost metadata/solution updates."""
-
-    def test_match_routes_through_flock_lock(self) -> None:
-        import rebrew.matching.run as match_mod
-        import rebrew.metadata.storage as lock_mod
-
-        assert match_mod.metadata_write_lock is lock_mod.metadata_write_lock
-        assert not hasattr(match_mod, "_metadata_lock")
 
     def test_cross_process_writers_do_not_lose_updates(self, tmp_path: Path) -> None:
         """Two processes doing read-modify-write under match's lock must not

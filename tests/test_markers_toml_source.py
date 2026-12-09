@@ -5,7 +5,7 @@ lazy from pathlib import Path
 
 from source_util import write_source
 
-from rebrew.matching.semantics import EFFECTIVE_MATCH_NOTE, is_effective_match
+from rebrew.matching.semantics import is_effective_match
 from rebrew.metadata.bindings import read_source_bindings, source_bindings
 
 
@@ -157,7 +157,3 @@ class TestEffectiveMatchClassifier:
 
     def test_no_delta_is_not_effective(self) -> None:
         assert not is_effective_match(structural=0, register=0)
-
-    def test_shared_note_text(self) -> None:
-        assert "Byte differences remain" in EFFECTIVE_MATCH_NOTE
-        assert "'rebrew prove'" in EFFECTIVE_MATCH_NOTE

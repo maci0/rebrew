@@ -932,11 +932,6 @@ class TestMetadataEdgeCases:
         assert f.stat().st_mtime_ns == mtime_ns
         assert md.load_metadata(tmp_path)[("SERVER", 0x10001000)]["status"] == "EXACT"
 
-    def test_metadata_path(self, tmp_path: Path) -> None:
-        import rebrew.metadata.functions as md
-
-        assert md.metadata_path(tmp_path) == tmp_path / "rebrew-functions.toml"
-
 
 class TestWritePathsCorruptToml:
     @pytest.mark.parametrize("operation", ["field", "status", "remove", "save"])

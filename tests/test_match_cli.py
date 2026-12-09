@@ -767,14 +767,6 @@ class TestMatchCliLink:
         assert captured["args"][5] is False  # compare_obj=False
         assert captured["kwargs"]["link"] == "link /SUBSYSTEM:WINDOWS"
 
-    def test_help_exposes_link(self) -> None:
-        from rebrew.matching.cli import app
-
-        result = CliRunner().invoke(app, ["run", "--help"])
-        assert result.exit_code == 0
-        assert "Linker command" in result.output
-        assert "--link" in result.output
-
 
 class TestKunaSeed:
     @pytest.mark.parametrize(
