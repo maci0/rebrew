@@ -18,7 +18,7 @@ lazy from pathlib import Path
 CONTEXT_UNIT_NAME = "ctx.c"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CompileContext:
     """The project-supplied types/prototypes a compile is pinned to.
 

@@ -49,9 +49,17 @@ from rebrew.cli import (
     json_print,
     require_config,
 )
+lazy from rebrew.c_syntax.parser import function_definition_spans
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import TerminalTable, last_change_ns, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    last_change_ns,
+    read_source_text,
+    rel_display_path,
+    untrusted_ident,
+)
 lazy from rebrew.workspace.names import is_placeholder_name
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
@@ -94,7 +102,7 @@ _DRY_RUN_TAG = "[dry-run] "
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class Recommendation:
     """One advisory action."""
 
@@ -844,8 +852,6 @@ def load_layout(
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
-    from rebrew.source.discovery import iter_sources
-    from rebrew.utils import rel_display_path
 
     if sources is None:
         sources = iter_sources(cfg.reversed_dir, cfg)
@@ -913,7 +919,6 @@ def _collect_hygiene(
     unfiltered walk it came from. Every lane reads the same tree, so the walk
     runs once instead of once per lane.
     """
-    from rebrew.source.discovery import iter_sources
 
     if sources is None:
         sources = iter_sources(cfg.reversed_dir, cfg)
@@ -923,12 +928,10 @@ def _collect_hygiene(
     with _lane("link-order"):
         from rebrew.buildsys.link_order import find_sources_block, normalize_listed, order_sources
         from rebrew.source.discovery import source_exts
-        from rebrew.utils import rel_display_path, resolved_path
+        from rebrew.utils import resolved_path
 
         cmake = cfg.root / "CMakeLists.txt"
         if cmake.is_file():
-            from rebrew.utils import read_source_text
-
             text, _ = read_source_text(cmake)
             ordered, _ = order_sources(list(sources), target_module_name=cfg.module)
             # resolved_path memoizes on lstat identity; Path.resolve()
@@ -1039,9 +1042,6 @@ def _collect_hygiene(
         recs.extend(recommend_stale_addresses(stale))
 
     with _lane("shared-twins"):
-        from rebrew.c_syntax.parser import function_definition_spans
-        from rebrew.utils import read_source_text
-
         bodies: dict[str, list[str]] = {}
         for cfile in sources:
             try:
@@ -1118,7 +1118,6 @@ def _collect_hygiene(
 
     with _lane("missing-externs"):
         from rebrew.c_syntax.parser import find_extern_function_names
-        from rebrew.utils import read_source_text, rel_display_path
 
         refs: list[tuple[str, str]] = []
         # ``recommend_missing_externs`` expands the C name. Stripping every
@@ -1169,7 +1168,6 @@ def _collect_hygiene(
     with _lane("foreign-sources"):
         from rebrew.config import target_module
         from rebrew.source.selection import collect_target_sources
-        from rebrew.utils import rel_display_path
 
         target_module_name = target_module(cfg) or cfg.target_name
         _own, foreign = collect_target_sources(cfg, target_module_name, sources=sources)
@@ -1245,7 +1243,7 @@ def main(
     from rebrew.catalog import build_function_registry, cached_function_list
     from rebrew.cu_map import cluster_functions
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.source.discovery import iter_sources, scan_files
+    from rebrew.source.discovery import scan_files
 
     funcs = cached_function_list(cfg)
     if not funcs:
@@ -1343,39 +1341,26 @@ def _new_twins_path(shared_dir: Path, stem: str, inputs: Sequence[Path] = ()) ->
     """
     bodies: set[bytes] = set()
     if inputs:
-        from rebrew.c_syntax.parser import function_definition_spans
-        from rebrew.utils import read_source_text
-
         for path in inputs:
-            try:
-                text, _ = read_source_text(path)
-            except OSError:
-                continue
-            encoded = text.encode("utf-8", errors="surrogateescape")
-            for _name, start, end in function_definition_spans(text):
-                bodies.add(encoded[start:end].strip())
+            bodies.update(_definition_bodies(path) or ())
     candidate = shared_dir / f"{stem}_twins.c"
     n = 2
     while candidate.exists():
-        if bodies and _twins_file_holds(candidate, bodies):
+        if bodies and _definition_bodies(candidate) == bodies:
             return candidate
         candidate = shared_dir / f"{stem}_twins_{n}.c"
         n += 1
     return candidate
 
 
-def _twins_file_holds(path: Path, bodies: set[bytes]) -> bool:
-    """Whether *path*'s definitions are exactly the twin *bodies* sought."""
-    from rebrew.c_syntax.parser import function_definition_spans
-    from rebrew.utils import read_source_text
-
+def _definition_bodies(path: Path) -> set[bytes] | None:
+    """Return stripped function-definition byte bodies in *path*, or ``None`` on OSError."""
     try:
         text, _ = read_source_text(path)
     except OSError:
-        return False
+        return None
     encoded = text.encode("utf-8", errors="surrogateescape")
-    found = {encoded[start:end].strip() for _name, start, end in function_definition_spans(text)}
-    return found == bodies
+    return {encoded[start:end].strip() for _name, start, end in function_definition_spans(text)}
 
 
 def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool) -> None:

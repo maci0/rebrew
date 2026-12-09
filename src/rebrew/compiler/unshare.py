@@ -905,7 +905,7 @@ _SESSION_ANSWER_DEADLINE_GRACE_S = _SESSION_ANSWER_GRACE_S
 _LOG_TAIL_CHARS = 2000
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _SessionKey:
     """Every input a warm sandbox is built from; runs share one only when all are equal."""
 
@@ -916,7 +916,7 @@ class _SessionKey:
     env: tuple[tuple[str, str], ...]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _SessionRequest:
     """One run for a warm sandbox: its key and what may differ per run."""
 

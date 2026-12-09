@@ -25,7 +25,7 @@ class Delphi16Error(RebrewError, RuntimeError):
     """The Delphi image is unavailable or compilation did not produce valid NE output."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Delphi16Result:
     """Artifacts from one fresh whole-program compilation."""
 

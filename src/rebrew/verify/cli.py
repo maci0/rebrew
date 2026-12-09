@@ -69,7 +69,6 @@ from rebrew.cli import (
     require_config,
     source_targets_run,
 )
-from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_source_bindings
 lazy from rebrew.binary.analysis import is_function_opener
 lazy from rebrew.buildsys.linked_exact import linked_image_current
 lazy from rebrew.call_progress import ProgressReporter
@@ -86,6 +85,7 @@ lazy from rebrew.compiler.compile import (
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.matching.semantics import EFFECTIVE_MATCH_NOTE, is_effective_match
+lazy from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_source_bindings
 lazy from rebrew.metadata.document import canonical_va_key
 lazy from rebrew.metadata.functions import canonical_status, should_promote_status
 lazy from rebrew.source.discovery import contained_path, source_roots
@@ -215,11 +215,12 @@ def _fenced_naked_note(cfile: Path) -> str:
         st = cfile.stat()
     except OSError:
         return ""
+    from rebrew.utils import is_racy_stat, sha256_file
+
     try:
-        path_key = str(cfile.resolve())
+        path_key = str(resolved_path(cfile))
     except OSError:
         path_key = str(cfile)
-    from rebrew.utils import is_racy_stat, sha256_file
 
     digest = ""
     if is_racy_stat(st.st_mtime_ns):
@@ -1746,7 +1747,7 @@ def _promote_linked(
     return report
 
 
-@dataclass
+@dataclass(slots=True)
 class BatchResult:
     """Verdict bundle from the shared batch pipeline (no display, no files)."""
 

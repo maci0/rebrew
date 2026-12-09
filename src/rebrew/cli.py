@@ -2102,7 +2102,6 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     if va_int is not None:
         tm = target_module(cfg)
         from rebrew.function_providers import bind_compiled_source
-        from rebrew.metadata.bindings import SourceBinding
         from rebrew.utils import preset_module_key, resolved_path
 
         tm_key = preset_module_key(tm or "")

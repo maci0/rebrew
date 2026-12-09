@@ -50,8 +50,8 @@ lazy import typer
 lazy from rich.console import Console
 lazy from rich.markup import escape
 
-from rebrew.errors import ComponentError
 lazy from rebrew.cli import EXIT_ERROR, error_exit, json_mode_active
+lazy from rebrew.errors import ComponentError
 lazy from rebrew.registry import Registration, RegistryError, import_registration
 lazy from rebrew.utils import remove_identity
 
@@ -175,7 +175,7 @@ class Panel:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class _Effect:
     """One tracked context transformation: its inverse, and the key it binds.
 
@@ -526,7 +526,7 @@ class Component(Protocol):
         """Install this component's effects on its scoped context."""
 
 
-@dataclass
+@dataclass(slots=True)
 class _Entry:
     """A registered component and the effects of its current activation."""
 
@@ -1125,7 +1125,7 @@ def _app_epilog(app: typer.Typer) -> str | None:
     return epilog if isinstance(epilog, str) else None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CliComponent(Component):
     """One CLI tool, mounted as a Typer command or group.
 

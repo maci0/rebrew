@@ -90,7 +90,7 @@ def source_layout_from_str(value: object) -> SourceLayout:
     return cast("SourceLayout", layout)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ToolchainSpec:
     """How to invoke one compiler version."""
 
@@ -167,7 +167,7 @@ class ToolchainSpec:
         return self.name
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ToolchainSource:
     """Pinned assembly source for one toolchain.
 

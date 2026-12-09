@@ -2230,7 +2230,7 @@ def project_report(
             paths: set[str] = set()
             for value in row.files:
                 if value not in resolved_files:
-                    path = resolved_path(source_dir / value)
+                    path = (source_dir / value).resolve()
                     resolved_files[value] = (
                         path.relative_to(project_root).as_posix()
                         if path.is_relative_to(project_root) and path.is_file()

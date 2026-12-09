@@ -603,7 +603,6 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     target = target_module(cfg)
     # Load once read-only. Otherwise read_source_bindings and library_bindings_for_file
     # fingerprint the same store per source and library header.
-    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import scan_files
 

@@ -173,7 +173,7 @@ def withdrawn_refusal(spec: ToolchainSpec) -> CompilerNotOffered | None:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class RunResult:
     """Outcome of a toolchain invocation."""
 
@@ -1815,7 +1815,7 @@ def run_compiler_container(
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _ToolchainRun:
     """Prepared inputs shared by the compiler execution adapters."""
 
