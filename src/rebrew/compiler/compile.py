@@ -3523,7 +3523,10 @@ _DECORATION_TAIL = re.compile(r"(?<!@)@+\d+$")
 
 
 def _demangled_c_name(symbol: str) -> str:
-    """C name behind a COFF decoration (``_f``, ``_f@8``, ``@f@4``, ``f@@8``)."""
+    """C name behind a COFF decoration (``_f``, ``_f@8``, ``@f@4``, ``f@@8``) or a
+    Borland C++ free function (``@f$qpii``)."""
+    if symbol.startswith("@") and "$q" in symbol:
+        return symbol[1 : symbol.index("$q")]
     name = symbol[1:] if symbol.startswith("_") else symbol
     name = _DECORATION_TAIL.sub("", name)
     return name.lstrip("@")

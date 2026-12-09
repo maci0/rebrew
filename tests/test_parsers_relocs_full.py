@@ -535,3 +535,22 @@ def test_bcc50_use32_segment_infers_rel32_slots() -> None:
         _FIXTURES / "tg_bcc50.obj", "_fcn_0046733d"
     )
     assert relocs == {10: "rel32"}
+
+
+def test_bcc50_cpp_mangled_symbol_matches_its_c_name() -> None:
+    """``bcc -P`` (C++) emits ``@fcn_0046733d$qpii``; the stored C symbol
+    ``_fcn_0046733d`` must still find it.
+
+    Fixture: the ``tg_bcc50.obj`` source compiled as ``f.cpp`` with ``bcc -c -P``.
+    """
+    from rebrew.compiler.compile import _extract_and_compare
+
+    target = bytes.fromhex("558bec ff750c ff7508 e88d080000 83c408 5d c3")
+    result = _extract_and_compare(
+        str(_FIXTURES / "tg_bcc50_cpp.obj"),
+        "_fcn_0046733d",
+        target,
+        name_to_va={"_fcn_00467bd8": 0x467BD8},
+        section_va=0x46733D,
+    )
+    assert result.status == "RELOC", result

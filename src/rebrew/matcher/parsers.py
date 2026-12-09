@@ -746,10 +746,18 @@ def parse_obj_symbol_bytes(
 def list_obj_symbols(obj_path: str | Path) -> list[str]:
     """List all public symbols in an object file.
 
-    Supports COFF ``.obj``, ELF ``.o``, and Mach-O ``.o`` files.
+    Supports COFF ``.obj``, ELF ``.o``, Mach-O ``.o``, and the OMF dialects
+    :mod:`rebrew.formats.omf16` decodes.
     """
     path_str = str(obj_path)
     fmt = detect_obj_format(path_str)
+    if fmt == "omf":
+        from rebrew.formats.omf16 import Omf16Error, omf_symbols
+
+        try:
+            return omf_symbols(path_str)
+        except Omf16Error:
+            return []
 
     if fmt == "coff":
         return _list_coff_symbols(path_str)

@@ -380,6 +380,16 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
     )
 
 
+def omf_symbols(obj_path: str | Path) -> list[str]:
+    """Public and named code symbols of an OMF object, in record order.
+
+    Raises :class:`Omf16Error` when the object has no decodable code records.
+    """
+    path = Path(obj_path)
+    mod = _parse_object_memoized(path, path.read_bytes())
+    return [*mod.publics, *(name for name in mod.names if name not in mod.publics)]
+
+
 def parse_obj_omf16(
     obj_path: str | Path, symbol: str, *, data: bytes | None = None
 ) -> tuple[bytes | None, dict[int, str]]:
@@ -406,6 +416,7 @@ __all__ = [
     "clear_object_memo",
     "code_relocs",
     "is_omf16",
+    "omf_symbols",
     "parse_obj_omf16",
     "parse_omf16",
 ]
