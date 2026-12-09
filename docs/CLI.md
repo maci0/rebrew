@@ -8193,8 +8193,8 @@ answer what a resemblance score cannot.
 `--submatch` reports *where* two functions agree, not *how much*: it
 disassembles both, normalizes each instruction (registers to `R`, immediates
 to `IMM`), and reports every maximal common run of at least `--min-run`
-instructions as `(left_va, right_va, length)` with the matched text. The LCS
-alignment (rapidfuzz `LCSseq`, difflib-shaped opcodes) is quadratic in the
+instructions as `(left_va, right_va, length)` with the matched text. The run
+search (`difflib` matching blocks, longest run first) is quadratic in the
 instruction counts, so it runs per pair and refuses a pair above 5000
 instructions either side. No common run yields an empty list, not an error.
 

@@ -54,6 +54,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+lazy import difflib
 lazy import hashlib
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -455,9 +456,11 @@ def find_common_runs(
 ) -> list[MatchRun]:
     """Ordered runs of matching normalized instructions between two streams.
 
-    rapidfuzz ``LCSseq`` opcodes (difflib-shaped) select contiguous matching
-    blocks of normalized keys. Only blocks of at least *min_run* instructions
-    are reported. When no block qualifies, the result is empty.
+    ``difflib`` matching blocks of normalized keys: the longest common run
+    first, then recursively on each side of it. An LCS alignment does not fit
+    here, as it splits a contiguous run to gain scattered single matches. Only
+    blocks of at least *min_run* instructions are reported. When no block
+    qualifies, the result is empty.
 
     Raises:
         ValueError: either side exceeds :data:`MAX_SUBMATCH_INSTRUCTIONS`.
@@ -472,12 +475,14 @@ def find_common_runs(
     if not left or not right:
         return []
 
-    from rapidfuzz.distance import LCSseq
-
+    matcher = difflib.SequenceMatcher(
+        None,
+        [insn.key for insn in left],
+        [insn.key for insn in right],
+        autojunk=False,
+    )
     runs: list[MatchRun] = []
-    for a, b, size in LCSseq.opcodes(
-        [insn.key for insn in left], [insn.key for insn in right]
-    ).as_matching_blocks():
+    for a, b, size in matcher.get_matching_blocks():
         if size < min_run:
             continue
         chunk = left[a : a + size]

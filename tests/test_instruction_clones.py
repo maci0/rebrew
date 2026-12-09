@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 from cli_json import cli_payload
+from hypothesis import given
+from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 import rebrew.app.main
@@ -31,6 +33,10 @@ UNRELATED = b"\xb8\x01\x00\x00\x00\xbb\x02\x00\x00\x00\x31\xc9\xc3"
 
 def _insns(code: bytes) -> list[NormalizedInsn]:
     return normalized_instructions(code, 0x1000)
+
+
+def _keyed(keys: str, base: int) -> list[NormalizedInsn]:
+    return [NormalizedInsn(va=base + i, size=1, text=k, key=k) for i, k in enumerate(keys)]
 
 
 class TestNormalization:
@@ -68,6 +74,41 @@ class TestFindCommonRuns:
         short = find_common_runs(left, right, min_run=2)
         assert len(short) == 1
         assert short[0].length == 2
+
+    def test_contiguous_run_beats_scattered_matches(self) -> None:
+        # Six scattered matches outnumber the four-instruction run; the run must still be found.
+        left = _keyed("ABCD123456", 0x1000)
+        right = _keyed("1x2x3x4x5x6ABCD", 0x2000)
+        runs = find_common_runs(left, right, min_run=4)
+        assert [(run.left_va, run.right_va, run.length) for run in runs] == [(0x1000, 0x200B, 4)]
+
+    @given(
+        st.text(alphabet="abc", max_size=24),
+        st.text(alphabet="abc", max_size=24),
+        st.integers(1, 4),
+    )
+    def test_longest_run_is_the_longest_common_substring(
+        self, left: str, right: str, min_run: int
+    ) -> None:
+        longest = max(
+            (
+                k
+                for i in range(len(left))
+                for j in range(len(right))
+                for k in range(1, min(len(left) - i, len(right) - j) + 1)
+                if left[i : i + k] == right[j : j + k]
+            ),
+            default=0,
+        )
+        runs = find_common_runs(_keyed(left, 0), _keyed(right, 0x100), min_run=min_run)
+        assert max((run.length for run in runs), default=0) == (
+            longest if longest >= min_run else 0
+        )
+        for run in runs:
+            assert (
+                left[run.left_va : run.left_va + run.length]
+                == right[run.right_va - 0x100 : run.right_va - 0x100 + run.length]
+            )
 
     def test_empty_side_yields_no_runs(self) -> None:
         assert find_common_runs([], _insns(EPILOGUE)) == []
