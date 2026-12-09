@@ -2474,16 +2474,16 @@ def _read_project_config(config: Path) -> dict[str, Any]:
     return load_tomllib(config)
 
 
-def _config_relpaths(root: Path, key: str, *, want_dir: bool, required: bool = False) -> list[Path]:
+def _config_relpaths(
+    root: Path, key: str, *, want_dir: bool | None, required: bool = False
+) -> list[Path]:
     """Project-relative paths named by *key* under ``[targets.*]`` at *root*.
 
-    Only relative, in-tree entries that exist as the requested kind are
-    returned (directory for BinSync state dirs, file for target binaries).
-    A missing config yields no paths. An unparseable config yields no paths
-    only for probe callers (doctor listing); a *required* caller (backup,
-    restore) raises, because returning ``[]`` there would publish a bundle
-    silently missing the target binary and BinSync state the manifest
-    claims to carry.
+    When *want_dir* is ``True``/``False``, only relative in-tree entries that
+    exist as a directory/file are returned; ``None`` keeps all relative
+    ``..``-free entries whether present on disk or not.  A missing config
+    yields no paths. An unparseable config yields no paths only for probe
+    callers (doctor listing); a *required* caller (backup, restore) raises.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
@@ -2499,7 +2499,7 @@ def _config_relpaths(root: Path, key: str, *, want_dir: bool, required: bool = F
     targets = raw.get("targets")
     if not isinstance(targets, dict):
         return []
-    rels: list[Path] = []
+    rels: set[Path] = set()
     for table in targets.values():
         if not isinstance(table, dict):
             continue
@@ -2509,13 +2509,12 @@ def _config_relpaths(root: Path, key: str, *, want_dir: bool, required: bool = F
         rel = Path(entry.strip())
         if rel.is_absolute() or ".." in rel.parts:
             continue
-        if want_dir:
-            if not (root / rel).is_dir():
-                continue
-        elif not (root / rel).is_file():
+        if want_dir is True and not (root / rel).is_dir():
             continue
-        rels.append(rel)
-    return sorted(set(rels))
+        if want_dir is False and not (root / rel).is_file():
+            continue
+        rels.add(rel)
+    return sorted(rels)
 
 
 def binsync_state_relpaths(root: Path, *, required: bool = False) -> list[Path]:
@@ -2524,52 +2523,17 @@ def binsync_state_relpaths(root: Path, *, required: bool = False) -> list[Path]:
 
 
 def _configured_binary_relpaths(root: Path) -> list[Path]:
-    """Project-relative target binaries the config names, present or not.
-
-    Unlike :func:`target_binary_relpaths` (which unions in an existence
-    test), these are the paths a backup bundle *should* carry: every
-    ``[targets.*].binary`` entry that is project-relative and
-    ``..``-free.  A backup taken while such a binary was missing from
-    disk publishes without it, and a restore drill that only re-checks
-    files the bundle happens to contain passes that bundle as
-    restorable — the restored tree then cannot verify against the
-    binary it has no copy of.  Absolute/parent-relative entries are
-    excluded: the bundle never carries them and doctor names them as
-    separately backed up instead.
-    """
-    config = root / _PROJECT_CONFIG_NAME
-    if not config.is_file():
-        return []
+    """Project-relative target binaries the config names, present or not."""
     try:
-        raw = _read_project_config(config)
-    except (ValueError, OSError) as exc:
-        # Unreadable: the bundle cannot prove it carries the configured
-        # binary. Log and raise (as ``_config_relpaths(required=True)``):
-        # ``[]`` would read as "no binary configured" to probe callers
-        # (doctor, the drill's missing-binary check) and pass an incomplete
-        # bundle. ``_warn_uncarried_backup_references`` catches for its
-        # never-fail warning; backup already raised via
-        # ``_refuse_pgsql_config``/``required=True``.
+        return _config_relpaths(root, "binary", want_dir=None, required=True)
+    except MetadataStorageError as exc:
+        config = root / _PROJECT_CONFIG_NAME
         logger.warning(
             "%s: cannot read configured target binaries (completeness unknown): %s",
             config,
             exc,
         )
         raise MetadataStorageError(f"{config}: cannot read configured binaries: {exc}") from exc
-    targets = raw.get("targets")
-    if not isinstance(targets, dict):
-        return []
-    rels: list[Path] = []
-    for table in targets.values():
-        if not isinstance(table, dict):
-            continue
-        entry = table.get("binary")
-        if not isinstance(entry, str) or not entry.strip():
-            continue
-        rel = Path(entry.strip())
-        if not rel.is_absolute() and ".." not in rel.parts and rel not in rels:
-            rels.append(rel)
-    return sorted(rels)
 
 
 def _missing_configured_binaries(root: Path, verified: set[Path]) -> list[Path]:

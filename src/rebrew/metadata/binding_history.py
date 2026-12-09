@@ -331,6 +331,44 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return value
 
 
+def _matches_retired_source(
+    entry: dict[str, Any],
+    name: str,
+    filepath: Path,
+    metadata_dir: Path,
+    project_root: Path,
+    *,
+    validated: list[dict[str, Any]] | None,
+    same_file: bool,
+) -> bool:
+    if not entry.get("binding_history"):
+        return False
+    path = filepath.resolve()
+    # Resolve each root once: per-event resolve() re-walks the same parents
+    # for every history event (and every anchor sharing this entry).
+    resolved_roots: dict[Path, Path] = {}
+    current_file = str(entry.get("file") or "")
+    current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
+    if (
+        current_file
+        and resolved_path(_resolved_root(resolved_roots, current_root) / current_file) == path
+        and entry.get("name") == name
+    ):
+        return False
+    for event in validated if validated is not None else validated_history(entry):
+        previous = event["previous"]
+        if previous.get("name") not in (None, "", name):
+            continue
+        previous_file = str(previous.get("file") or "")
+        if not previous_file:
+            continue
+        root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
+        previous_path = resolved_path(_resolved_root(resolved_roots, root) / previous_file)
+        if (previous_path == path) == same_file:
+            return True
+    return False
+
+
 def historical_source_anchor(
     entry: dict[str, Any],
     filepath: Path,
@@ -345,30 +383,9 @@ def historical_source_anchor(
     *validated* lets a caller that already validated *entry*'s history reuse
     it instead of re-validating the same events per anchor.
     """
-    if not entry.get("binding_history"):
-        return False
-    path = filepath.resolve()
-    # Resolve each root once: per-event resolve() re-walks the same parents
-    # for every history event (and every anchor sharing this entry).
-    resolved_roots: dict[Path, Path] = {}
-
-    current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-    if (
-        entry.get("file")
-        and resolved_path(_resolved_root(resolved_roots, current_root) / entry["file"]) == path
-        and entry.get("name") == name
-    ):
-        return False
-    for event in validated if validated is not None else validated_history(entry):
-        previous = event["previous"]
-        root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        if (
-            previous.get("file")
-            and (not previous.get("name") or previous.get("name") == name)
-            and resolved_path(_resolved_root(resolved_roots, root) / previous["file"]) == path
-        ):
-            return True
-    return False
+    return _matches_retired_source(
+        entry, name, filepath, metadata_dir, project_root, validated=validated, same_file=True
+    )
 
 
 def retired_source_elsewhere(
@@ -391,37 +408,9 @@ def retired_source_elsewhere(
     *validated* lets a caller that already validated *entry*'s history reuse
     it instead of re-validating the same events per anchor.
     """
-    if not entry.get("binding_history"):
-        return False
-    # Resolve each root once: per-event resolve() re-walks the same parents
-    # for every history event (and every anchor sharing this entry).
-    resolved_roots: dict[Path, Path] = {}
-
-    current_file = str(entry.get("file") or "")
-    current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-    current_path = (
-        resolved_path(_resolved_root(resolved_roots, current_root) / current_file)
-        if current_file
-        else None
+    return _matches_retired_source(
+        entry, name, filepath, metadata_dir, project_root, validated=validated, same_file=False
     )
-    resolved_filepath = filepath.resolve()
-    if current_path == resolved_filepath and entry.get("name") == name:
-        return False
-    for event in validated if validated is not None else validated_history(entry):
-        # A retirement and a rebind both end this file's claim; the second is
-        # how a project body gives way to a library identity.
-        previous = event["previous"]
-        if previous.get("name") not in (None, "", name):
-            continue
-        previous_file = str(previous.get("file") or "")
-        if not previous_file:
-            continue
-        root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        previous_path = resolved_path(_resolved_root(resolved_roots, root) / previous_file)
-        if previous_path == resolved_filepath:
-            continue
-        return True
-    return False
 
 
 def _validate_change(
@@ -566,6 +555,74 @@ def _binding_fields() -> frozenset[str]:
     return METADATA_FIELDS | {key.upper() for key in FUNCTION_IDENTITY_FIELDS}
 
 
+def _resolve_project_root(directory: Path, project_root: Path | None) -> Path:
+    if project_root is not None:
+        return project_root
+    from rebrew.workspace.config import walk_up_to_root
+
+    return walk_up_to_root(directory) or directory
+
+
+def _load_binding_doc(
+    path: Path,
+    fields: frozenset[str],
+    expected_digest: str | None,
+    expected_inputs: dict[Path, str] | None,
+    *,
+    allow_absent_input: bool = False,
+) -> tuple[Any, str | None]:
+    for input_path, expected in (expected_inputs or {}).items():
+        actual = (
+            (input_digest(input_path) if input_path.is_file() else "")
+            if allow_absent_input
+            else input_digest(input_path)
+        )
+        if actual != expected:
+            raise ValueError(f"binding review input changed: {input_path}")
+    before = metadata_store(path).snapshot()
+    digest = metadata_store(path).digest()
+    if expected_digest is not None and digest != expected_digest:
+        raise ValueError("function metadata changed since preview; review a new preview")
+    doc = load_metadata_for_write(path, "function metadata", known_fields=fields)
+    if metadata_store(path).snapshot() != before:
+        raise ValueError("function metadata changed while reading; retry")
+    return doc, digest
+
+
+def _already_applied_record(
+    module: str,
+    va: int,
+    reason: str,
+    identity: dict[str, str] | None,
+    counterpart_va: int | None,
+    now: datetime | None,
+) -> dict[str, Any]:
+    return {
+        "module": module,
+        "va": f"0x{va:x}",
+        "already_applied": True,
+        "action": "rebind" if identity is not None else "retire",
+        "reason": reason.strip(),
+        "changed_at": stamp_now(now),
+        "previous": {},
+        "replacement": identity or {},
+        "counterpart_va": counterpart_va or 0,
+    }
+
+
+def _run_binding_write(directory: Path, path: Path, dry_run: bool, prepare: Any) -> dict[str, Any]:
+    if dry_run:
+        _, report = prepare()
+        return report
+    with metadata_write_lock(directory, METADATA_FILENAME):
+        doc, report = prepare()
+        if not report.get("already_applied"):
+            stamp_format(doc)
+            metadata_store(path).write(doc, "metadata")
+        # The normal reader's stat fingerprint notices the atomic replacement.
+    return report
+
+
 def change_source_binding(
     directory: Path | str | Any,
     module: str,
@@ -590,30 +647,18 @@ def change_source_binding(
     _validate_change(module, va, reason, identity, counterpart_va)
     _validate_digest(expected_digest)
     directory = resolve_metadata_dir(directory)
-    if project_root is None:
-        from rebrew.workspace.config import walk_up_to_root
-
-        project_root = walk_up_to_root(directory) or directory
+    root = _resolve_project_root(directory, project_root)
     if identity is not None:
-        identity = _normalise_identity(identity, directory=directory, project_root=project_root)
+        identity = _normalise_identity(identity, directory=directory, project_root=root)
     path = directory / METADATA_FILENAME
     fields = _binding_fields()
 
     def prepare() -> tuple[Any, dict[str, Any]]:
-        for input_path, expected in (expected_inputs or {}).items():
-            if input_digest(input_path) != expected:
-                raise ValueError(f"binding review input changed: {input_path}")
-        before = metadata_store(path).snapshot()
-        digest = metadata_store(path).digest()
-        if expected_digest is not None and digest != expected_digest:
-            raise ValueError("function metadata changed since preview; review a new preview")
-        doc = load_metadata_for_write(path, "function metadata", known_fields=fields)
-        if metadata_store(path).snapshot() != before:
-            raise ValueError("function metadata changed while reading; retry")
+        doc, digest = _load_binding_doc(path, fields, expected_digest, expected_inputs)
         event = _apply_change(
             doc,
             directory,
-            project_root,
+            root,
             module,
             va,
             reason=reason,
@@ -626,15 +671,7 @@ def change_source_binding(
             return doc, {
                 "dry_run": dry_run,
                 "input_digest": digest,
-                "module": module,
-                "va": f"0x{va:x}",
-                "already_applied": True,
-                "action": "rebind" if identity is not None else "retire",
-                "reason": reason.strip(),
-                "changed_at": stamp_now(now),
-                "previous": {},
-                "replacement": identity or {},
-                "counterpart_va": counterpart_va or 0,
+                **_already_applied_record(module, va, reason, identity, counterpart_va, now),
             }
         return doc, {
             "dry_run": dry_run,
@@ -644,16 +681,7 @@ def change_source_binding(
             **event,
         }
 
-    if dry_run:
-        _, report = prepare()
-    else:
-        with metadata_write_lock(directory, METADATA_FILENAME):
-            doc, report = prepare()
-            if not report.get("already_applied"):
-                stamp_format(doc)
-                metadata_store(path).write(doc, "metadata")
-            # The normal reader's stat fingerprint notices the atomic replacement.
-    return report
+    return _run_binding_write(directory, path, dry_run, prepare)
 
 
 def change_source_bindings_batch(
@@ -678,11 +706,8 @@ def change_source_bindings_batch(
     if not isinstance(changes, list) or not changes:
         raise ValueError("batch binding changes require at least one change")
     _validate_digest(expected_digest)
-    directory = resolve_metadata_dir(directory)
-    if project_root is None:
-        from rebrew.workspace.config import walk_up_to_root
-
-        project_root = walk_up_to_root(directory) or directory
+    metadata_dir = resolve_metadata_dir(directory)
+    root = _resolve_project_root(metadata_dir, project_root)
     prepared: list[dict[str, Any]] = []
     for change in changes:
         module = change.get("module") or ""
@@ -704,7 +729,7 @@ def change_source_bindings_batch(
                 "va": va,
                 "reason": reason,
                 "identity": (
-                    _normalise_identity(identity, directory=directory, project_root=project_root)
+                    _normalise_identity(identity, directory=metadata_dir, project_root=root)
                     if identity is not None
                     else None
                 ),
@@ -712,24 +737,13 @@ def change_source_bindings_batch(
                 "native_size": native_size,
             }
         )
-    path = directory / METADATA_FILENAME
+    path = metadata_dir / METADATA_FILENAME
     fields = _binding_fields()
 
-    metadata_dir: Path = directory
-    root: Path = project_root
-
     def prepare() -> tuple[Any, dict[str, Any]]:
-        for input_path, expected in (expected_inputs or {}).items():
-            actual = input_digest(input_path) if input_path.is_file() else ""
-            if actual != expected:
-                raise ValueError(f"binding review input changed: {input_path}")
-        before = metadata_store(path).snapshot()
-        digest = metadata_store(path).digest()
-        if expected_digest is not None and digest != expected_digest:
-            raise ValueError("function metadata changed since preview; review a new preview")
-        doc = load_metadata_for_write(path, "function metadata", known_fields=fields)
-        if metadata_store(path).snapshot() != before:
-            raise ValueError("function metadata changed while reading; retry")
+        doc, digest = _load_binding_doc(
+            path, fields, expected_digest, expected_inputs, allow_absent_input=True
+        )
         retired: dict[Any, bool] = {}
         raw_events = [
             _apply_change(
@@ -752,43 +766,27 @@ def change_source_bindings_batch(
             for change, event in zip(prepared, raw_events, strict=True)
             if event is not None
         ]
-        applied = len(events) != len(raw_events)
         already = [
-            {
-                "module": change["module"],
-                "va": f"0x{change['va']:x}",
-                "already_applied": True,
-                "action": "rebind" if change["identity"] is not None else "retire",
-                "reason": change["reason"].strip(),
-                "changed_at": stamp_now(now),
-                "previous": {},
-                "replacement": change["identity"] or {},
-                "counterpart_va": change["counterpart_va"] or 0,
-            }
+            _already_applied_record(
+                change["module"],
+                change["va"],
+                change["reason"],
+                change["identity"],
+                change["counterpart_va"],
+                now,
+            )
             for change, event in zip(prepared, raw_events, strict=True)
             if event is None
         ]
         return doc, {
             "dry_run": dry_run,
             "input_digest": digest,
-            "already_applied": applied and not events,
+            "already_applied": bool(already) and not events,
             "changes": [
-                {
-                    "module": change["module"],
-                    "va": f"0x{change['va']:x}",
-                    **event,
-                }
+                {"module": change["module"], "va": f"0x{change['va']:x}", **event}
                 for change, event in events
             ],
             **({"already_applied_changes": already} if already else {}),
         }
 
-    if dry_run:
-        _, report = prepare()
-    else:
-        with metadata_write_lock(directory, METADATA_FILENAME):
-            doc, report = prepare()
-            if not report.get("already_applied"):
-                stamp_format(doc)
-                metadata_store(path).write(doc, "metadata")
-    return report
+    return _run_binding_write(metadata_dir, path, dry_run, prepare)

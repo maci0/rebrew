@@ -391,59 +391,25 @@ def _definitely_inactive(src: ParsedSource, node: Any) -> bool:
     return False
 
 
-def definitions(src: ParsedSource, name: str) -> list[Definition]:
-    """File-scope function and variable definitions of *name* in *src*.
-
-    ``extern`` declarations and prototypes are declarations, not definitions.
-    """
-    found: list[Definition] = []
-    if not name_regex(name).search(src.data):
+def _iter_file_definitions(
+    src: ParsedSource, target_name: str | None = None
+) -> list[tuple[str, Definition]]:
+    found: list[tuple[str, Definition]] = []
+    if target_name is not None and not name_regex(target_name).search(src.data):
         return found
     for node in _walk(src.tree.root_node):
         if node.type == "function_definition":
-            declarator = node.child_by_field_name("declarator")
-            if declarator_name(declarator, src) == name:
+            decl_name = declarator_name(node.child_by_field_name("declarator"), src)
+            if decl_name and (target_name is None or decl_name == target_name):
                 found.append(
-                    Definition(
-                        "function",
-                        "static" in _storage_classes(node, src),
-                        src.line_col(node.start_byte)[0],
-                        definitely_inactive=_definitely_inactive(src, node),
-                    )
-                )
-        elif node.type == "declaration" and _at_file_scope(node):
-            storage = _storage_classes(node, src)
-            for declarator in node.children_by_field_name("declarator"):
-                if "extern" in storage and declarator.type != "init_declarator":
-                    continue
-                if _declares_function(declarator):
-                    continue
-                if declarator_name(declarator, src) == name:
-                    found.append(
+                    (
+                        decl_name,
                         Definition(
-                            "variable",
-                            "static" in storage,
+                            "function",
+                            "static" in _storage_classes(node, src),
                             src.line_col(node.start_byte)[0],
                             definitely_inactive=_definitely_inactive(src, node),
-                        )
-                    )
-    return found
-
-
-def all_definitions_by_name(src: ParsedSource) -> dict[str, list[Definition]]:
-    """Index all file-scope function and variable definitions in *src* by name in one AST pass."""
-    by_name: dict[str, list[Definition]] = {}
-    for node in _walk(src.tree.root_node):
-        if node.type == "function_definition":
-            declarator = node.child_by_field_name("declarator")
-            decl_name = declarator_name(declarator, src)
-            if decl_name:
-                by_name.setdefault(decl_name, []).append(
-                    Definition(
-                        "function",
-                        "static" in _storage_classes(node, src),
-                        src.line_col(node.start_byte)[0],
-                        definitely_inactive=_definitely_inactive(src, node),
+                        ),
                     )
                 )
         elif node.type == "declaration" and _at_file_scope(node):
@@ -453,24 +419,33 @@ def all_definitions_by_name(src: ParsedSource) -> dict[str, list[Definition]]:
             line_no: int | None = None
             inactive: bool | None = None
             for declarator in node.children_by_field_name("declarator"):
-                if is_extern and declarator.type != "init_declarator":
-                    continue
-                if _declares_function(declarator):
+                if (is_extern and declarator.type != "init_declarator") or _declares_function(
+                    declarator
+                ):
                     continue
                 decl_name = declarator_name(declarator, src)
-                if decl_name:
+                if decl_name and (target_name is None or decl_name == target_name):
                     if line_no is None:
                         line_no = src.line_col(node.start_byte)[0]
                     if inactive is None:
                         inactive = _definitely_inactive(src, node)
-                    by_name.setdefault(decl_name, []).append(
-                        Definition(
-                            "variable",
-                            is_static,
-                            line_no,
-                            definitely_inactive=inactive,
-                        )
-                    )
+                    found.append((decl_name, Definition("variable", is_static, line_no, inactive)))
+    return found
+
+
+def definitions(src: ParsedSource, name: str) -> list[Definition]:
+    """File-scope function and variable definitions of *name* in *src*.
+
+    ``extern`` declarations and prototypes are declarations, not definitions.
+    """
+    return [defn for _, defn in _iter_file_definitions(src, target_name=name)]
+
+
+def all_definitions_by_name(src: ParsedSource) -> dict[str, list[Definition]]:
+    """Index all file-scope function and variable definitions in *src* by name in one AST pass."""
+    by_name: dict[str, list[Definition]] = {}
+    for decl_name, defn in _iter_file_definitions(src):
+        by_name.setdefault(decl_name, []).append(defn)
     return by_name
 
 

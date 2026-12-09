@@ -369,6 +369,17 @@ def _record_written_sidecar(cache_path: Path, token: list[Any]) -> None:
             _WRITTEN_DOC_CACHES.popitem(last=False)
 
 
+def _write_sidecar(cache_path: Path, token: list[Any], rows: list[list[Any]], label: str) -> bool:
+    payload = {"version": _DOC_CACHE_VERSION, "fingerprint": token, "rows": rows}
+    try:
+        atomic_write_bytes(cache_path, msgspec.json.encode(payload), durable=False)
+    except OSError as exc:
+        logger.debug("%s write skipped for %s: %s", label, cache_path, exc)
+        return False
+    _record_written_sidecar(cache_path, token)
+    return True
+
+
 def _write_slim_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
@@ -379,27 +390,17 @@ def _write_slim_doc_cache(
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
     if digest is None or path.name != "rebrew-functions.toml":
         return
-    slim_path = _slim_doc_cache_file(path)
-    token = _fingerprint_token(fingerprint, known_fields, digest)
     omit = _SLIM_OMIT_FIELDS
-    slim_payload = {
-        "version": _DOC_CACHE_VERSION,
-        "fingerprint": token,
-        "rows": [
-            [module, va, {k: v for k, v in fields.items() if k not in omit}]
-            for (module, va), fields in result.items()
-        ],
-    }
-    try:
-        atomic_write_bytes(
-            slim_path,
-            msgspec.json.encode(slim_payload),
-            durable=False,
-        )
-    except OSError as exc:
-        logger.debug("slim metadata doc cache write skipped for %s: %s", slim_path, exc)
-        return
-    _record_written_sidecar(slim_path, token)
+    rows = [
+        [module, va, {k: v for k, v in fields.items() if k not in omit}]
+        for (module, va), fields in result.items()
+    ]
+    _write_sidecar(
+        _slim_doc_cache_file(path),
+        _fingerprint_token(fingerprint, known_fields, digest),
+        rows,
+        "slim metadata doc cache",
+    )
 
 
 def _write_doc_cache(
@@ -418,24 +419,14 @@ def _write_doc_cache(
     """
     if digest is None:
         return
-    cache_path = _doc_cache_file(path)
-    token = _fingerprint_token(fingerprint, known_fields, digest)
-    payload = {
-        "version": _DOC_CACHE_VERSION,
-        "fingerprint": token,
-        "rows": [[module, va, fields] for (module, va), fields in result.items()],
-    }
-    try:
-        atomic_write_bytes(
-            cache_path,
-            msgspec.json.encode(payload),
-            durable=False,
-        )
-    except OSError as exc:
-        logger.debug("metadata doc cache write skipped for %s: %s", cache_path, exc)
-        return
-    _record_written_sidecar(cache_path, token)
-    _write_slim_doc_cache(path, fingerprint, known_fields, result, digest)
+    rows = [[module, va, fields] for (module, va), fields in result.items()]
+    if _write_sidecar(
+        _doc_cache_file(path),
+        _fingerprint_token(fingerprint, known_fields, digest),
+        rows,
+        "metadata doc cache",
+    ):
+        _write_slim_doc_cache(path, fingerprint, known_fields, result, digest)
 
 
 def _publish_doc_cache(

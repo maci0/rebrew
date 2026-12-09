@@ -546,6 +546,25 @@ def _name_cover_remember(cover: dict[str, Any], cfile: Path, stamp: list[int] | 
         cover["dirty"] = True
 
 
+def _flush_json_cache(
+    record: dict[str, Any], filename: str, payload: dict[str, Any], label: str
+) -> None:
+    cache_path = Path(record["dir"]) / ".rebrew" / filename
+    try:
+        # A cache needs no fsync: the rename keeps it whole, and a copy a crash loses or garbles
+        # is refused by its stamp check and rebuilt.
+        atomic_write_text(
+            cache_path,
+            msgspec.json.encode(payload).decode("utf-8"),
+            encoding="utf-8",
+            durable=False,
+        )
+    except (OSError, UnicodeError) as exc:
+        log.debug("%s write skipped for %s: %s", label, cache_path, exc)
+        return
+    record["dirty"] = False
+
+
 def _flush_name_cover(cover: dict[str, Any]) -> None:
     """Write the cover for the next process. A failure leaves the scan result.
 
@@ -557,28 +576,12 @@ def _flush_name_cover(cover: dict[str, Any]) -> None:
     with cover["lock"]:
         if not cover.get("dirty"):
             return
-        cache_path = Path(cover["dir"]) / ".rebrew" / "name-map-cover.json"
-        payload = {
-            "version": _NAME_COVER_VERSION,
-            "stamp": cover["stamp"],
-            "files": cover["files"],
-        }
-        try:
-            # A cache needs no fsync: the rename keeps it whole, and a copy a crash loses or garbles
-            # is refused by its stamp check and rebuilt.
-            atomic_write_text(
-                cache_path,
-                msgspec.json.encode(payload).decode("utf-8"),
-                encoding="utf-8",
-                durable=False,
-            )
-        except (OSError, UnicodeError) as exc:
-            # A stamp or ``fname`` carrying surrogateescape code points must
-            # not abort the scan that already finished; the cache is
-            # rebuildable, so record the skip and stay dirty.
-            log.debug("name-map cover write skipped for %s: %s", cache_path, exc)
-            return
-        cover["dirty"] = False
+        _flush_json_cache(
+            cover,
+            "name-map-cover.json",
+            {"version": _NAME_COVER_VERSION, "stamp": cover["stamp"], "files": cover["files"]},
+            "name-map cover",
+        )
 
 
 # Bump when the recorded fact shape or the parser inputs change.
@@ -744,26 +747,17 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
     with cache["lock"]:
         if not cache.get("dirty"):
             return
-        cache_path = Path(cache["dir"]) / ".rebrew" / "data-scan-roles.json"
-        payload = {
-            "version": cache["version"],
-            "stamp": cache["stamp"],
-            "identity": cache["identity"],
-            "files": cache["files"],
-        }
-        try:
-            # A cache needs no fsync: the rename keeps it whole, and a copy a crash loses or garbles
-            # is refused by its stamp check and rebuilt.
-            atomic_write_text(
-                cache_path,
-                msgspec.json.encode(payload).decode("utf-8"),
-                encoding="utf-8",
-                durable=False,
-            )
-        except (OSError, UnicodeError) as exc:
-            log.debug("data-scan role cache write skipped for %s: %s", cache_path, exc)
-            return
-        cache["dirty"] = False
+        _flush_json_cache(
+            cache,
+            "data-scan-roles.json",
+            {
+                "version": cache["version"],
+                "stamp": cache["stamp"],
+                "identity": cache["identity"],
+                "files": cache["files"],
+            },
+            "data-scan role cache",
+        )
 
 
 def _collect_scan_file_facts(

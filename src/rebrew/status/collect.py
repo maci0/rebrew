@@ -1191,26 +1191,16 @@ def initialized_data_ranges(
             return []
         _path, info = loaded
     ranges: list[tuple[int, int]] = []
-    rdata_end = 0
     for name in (".data", ".rdata"):
         sec = info.sections.get(name)
         if sec is None:
             continue
         extent = min(int(sec.size), int(sec.raw_size))
-        if extent <= 0:
-            continue
-        start = int(sec.va)
-        ranges.append((start, start + extent))
-        if name == ".rdata":
-            rdata_end = start + extent
-    iat_va, iat_size = pe_data_directory(info, "IAT")
-    imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
-    if iat_size:
-        ranges = cut_range(ranges, iat_va, iat_va + iat_size)
-    # An image with no import directory (a static link) has no import tail
-    # to drop: imp_va is 0 there, and cutting from 0 would empty every range.
-    if imp_va and rdata_end:
-        ranges = cut_range(ranges, imp_va, rdata_end)
+        if extent > 0:
+            start = int(sec.va)
+            ranges.append((start, start + extent))
+    for cut_start, cut_end in postlink_copied_ranges(cfg, info=info):
+        ranges = cut_range(ranges, cut_start, cut_end)
     return ranges
 
 

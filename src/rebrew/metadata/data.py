@@ -115,9 +115,7 @@ def data_file_index(
     When *data_entries* is supplied, it is indexed directly without re-reading
     or hashing the store on disk.  An empty store returns an empty index.
     """
-    cached = (
-        data_entries if data_entries is not None else load_data_metadata(directory, deepcopy=False)
-    )
+    cached = data_entries if data_entries is not None else _load_data_doc(directory, deepcopy=False)
     if not cached:
         return {}
     key = id(cached)
@@ -589,6 +587,12 @@ def load_data_metadata(
             ``False`` only for read-only consumers that must not mutate it.
 
     """
+    return _load_data_doc(directory, deepcopy=deepcopy)
+
+
+def _load_data_doc(
+    directory: Path | str | Any, *, deepcopy: bool
+) -> dict[tuple[str, int], dict[str, Any]]:
     dir_path = resolve_metadata_dir(directory)
     path = resolved_path(dir_path / DATA_METADATA_FILENAME)
     return load_metadata_doc(
@@ -618,7 +622,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
         module: Target module name (e.g. ``"SERVER"``).
 
     """
-    cached = load_data_metadata(directory, deepcopy=False)
+    cached = _load_data_doc(directory, deepcopy=False)
     entry = cached.get((unicodedata.normalize("NFC", module), va))
     return clone_plain(entry) if entry is not None else {}
 
