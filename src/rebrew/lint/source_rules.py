@@ -1129,6 +1129,15 @@ def source_headers(lines: list[str]) -> list[tuple[dict[str, str], dict[str, boo
 _DEFERRED_TLS = threading.local()
 
 
+def _restore_keys[K, V](seen: dict[K, V], prior: dict[K, V | None]) -> None:
+    """Put back each key's prior value; None means the key was absent (no map stores None)."""
+    for key, value in prior.items():
+        if value is None:
+            seen.pop(key, None)
+        else:
+            seen[key] = value
+
+
 def lint_file_deferred(filepath: Path, **kwargs: Any) -> tuple[LintResult, dict[str, Any]]:
     """Run :func:`lint_file` with cross-file E013/W021 checks deferred for parallel batches."""
     bucket: dict[str, Any] = {"e013": [], "w021": None}
@@ -1152,9 +1161,24 @@ def replay_cross_file_checks(
 
     Returns True if a collision emitted a diagnostic onto a file that already
     had other errors/warnings so the caller can re-lint that single file to
-    preserve exact intra-file diagnostic ordering.
+    preserve exact intra-file diagnostic ordering. On True the three maps are
+    back as they stood before this file, so the re-lint does not meet the
+    file's own keys and report a false E013.
     """
     had_existing = bool(result.errors or result.warnings)
+    e013_keys = [
+        (mod, va_int) if mod else va_int
+        for va_int, _, mod, *_ in bucket["e013"]
+        if va_int is not None
+    ]
+    prior_vas = {key: seen_vas.get(key) for key in e013_keys}
+    prior_defines = {key: seen_va_defines.get(key) for key in e013_keys}
+    global_keys = (
+        [f"{binding.module}:{binding.name}" for binding in bucket["w021"][0]]
+        if bucket["w021"] is not None
+        else []
+    )
+    prior_globals = {key: seen_globals.get(key) for key in global_keys}
     emitted = False
     saved_line = result.binding_line
     saved_prefix = result.context_prefix
@@ -1193,7 +1217,12 @@ def replay_cross_file_checks(
         )
         if len(result.errors) > before_e or len(result.warnings) > before_w:
             emitted = True
-    return had_existing and emitted
+    if not (had_existing and emitted):
+        return False
+    _restore_keys(seen_vas, prior_vas)
+    _restore_keys(seen_va_defines, prior_defines)
+    _restore_keys(seen_globals, prior_globals)
+    return True
 
 
 def lint_file(

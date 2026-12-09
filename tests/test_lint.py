@@ -308,6 +308,61 @@ class TestDuplicateVA:
         r = lint_file(f, seen_vas=seen_vas)
         assert any((c == "E001" for _, c, _ in r.errors))
 
+    def test_a_parallel_batch_reports_what_a_serial_one_does(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A W021 replayed onto a file with warnings re-lints it; the re-lint must not
+        meet the file's own VAs and report them as E013 duplicates."""
+        import os
+
+        from typer.testing import CliRunner
+
+        from rebrew.lint import app
+
+        monkeypatch.chdir(tmp_path)
+        shared = tmp_path / "a_globals.c"
+        write_source(
+            shared,
+            "/* ADDRESS: SERVER 0x10050000 */\nint g_shared = 1;\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x10050000": {"kind": "DATA", "size": 4}},
+        )
+        files = [shared]
+        for i in range(70):
+            va = 0x10010000 + i * 0x100
+            path = tmp_path / f"f{i:03d}.c"
+            write_source(
+                path,
+                f"/* ADDRESS: SERVER 0x{va:08x} */\nint f{i}(void) {{ return {i}; }}\n",
+                encoding="utf-8",
+                metadata_fields={
+                    f"SERVER.0x{va:08x}": {"kind": "FUNCTION", "status": "EXACT", "size": 8}
+                },
+            )
+            files.append(path)
+        later = tmp_path / "z_user.c"
+        write_source(
+            later,
+            "/* ADDRESS: SERVER 0x10060000 */\nint g_shared = 1;\n"
+            "/* ADDRESS: SERVER 0x10090000 */\nint user_a(void) { return 2; }\n",
+            encoding="utf-8",
+            metadata_fields={
+                "SERVER.0x10060000": {"kind": "DATA", "size": 4},
+                "SERVER.0x10090000": {"kind": "FUNCTION", "status": "EXACT", "size": 8},
+            },
+        )
+        files.append(later)
+        payloads = []
+        for cpus in (1, 4):
+            monkeypatch.setattr(os, "cpu_count", lambda cpus=cpus: cpus)
+            result = CliRunner().invoke(app, ["--json", *map(str, files)])
+            payloads.append(cli_payload(result))
+        serial, parallel = payloads
+        assert parallel == serial
+        user = next(entry for entry in parallel["files"] if entry["file"] == "z_user.c")
+        assert user["errors"] == []
+        assert [w["code"] for w in user["warnings"]].count("W021") == 1
+
 
 class TestWarnings:
     def test_w001_missing_symbol(self, tmp_path: Path) -> None:
