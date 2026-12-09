@@ -118,8 +118,8 @@ def scan_files(directory: Path | str) -> list[Path]:
     flag from the same ``getdents`` batch, so the per-file syscall is gone
     and one directory costs one read instead of one per entry.
     """
-    files: list[Path] = []
-    stack: list[Path] = [Path(directory)]
+    files: list[str] = []
+    stack: list[str] = [os.fspath(Path(directory))]
     while stack:
         current = stack.pop()
         try:
@@ -128,7 +128,7 @@ def scan_files(directory: Path | str) -> list[Path]:
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             if not dir_is_excluded(entry.name):
-                                stack.append(Path(entry.path))
+                                stack.append(entry.path)
                             continue
                         if entry.is_symlink():
                             # Symlinked files are out of scope; a symlinked
@@ -145,17 +145,18 @@ def scan_files(directory: Path | str) -> list[Path]:
                             exc,
                         )
                         continue
-                    files.append(Path(entry.path))
+                    files.append(entry.path)
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
     if os.name == "posix":
         # Same order as sorting by ``Path.parts``, which re-parses the path on
         # each access in CPython 3.15 (~3.7x the sort step on a 10k-file tree).
-        # ``fspath`` returns the cached string. Mapping "/" to NUL (below any
-        # filename byte; ``os.scandir`` names never contain NUL) makes string
-        # order match tuple-of-parts order ("a/b" before "a-b.c").
-        return sorted(files, key=lambda p: os.fspath(p).replace("/", "\x00"))
-    return sorted(files)
+        # Mapping "/" to NUL (below any filename byte; ``os.scandir`` names
+        # never contain NUL) makes string order match tuple-of-parts order
+        # ("a/b" before "a-b.c") without constructing Path.__str__ per file.
+        files.sort(key=lambda s: s.replace("/", "\x00"))
+        return [Path(s) for s in files]
+    return sorted(Path(s) for s in files)
 
 
 def _files_matching(
