@@ -771,10 +771,36 @@ _TRIGRAPHS = {
 
 #: Characters that can change the masking state outside comments and literals.
 #: emit() already tracks the last newline in a run of ordinary text.
-_MASK_SIGNIFICANT_RE = re.compile(r"[/\"'<]")
+_MASK_SIGNIFICANT_RE = re.compile(r"//|/\*|[\"'<]")
 _MASK_QUOTE_END_RE = {'"': re.compile(r'[\\"]'), "'": re.compile(r"[\\']")}
 _MASK_COMMENT_CHAR_RE = re.compile(r"[^\r\n]")
 _INCLUDE_ANGLE_PREFIX_RE = re.compile(r"\s*+#\s*+include(?:_next)?\s*+")
+_INCLUDE_LINE_RE = re.compile(
+    r"^[ \t]*(?:#|%:)[\t ]*include(_next)?\b([^\n]*)",
+    re.MULTILINE,
+)
+
+
+def _mask_block_comment(comment: str) -> str:
+    """Replace non-newline characters in a block comment body with spaces."""
+    if "\n" not in comment and "\r" not in comment:
+        return " " * len(comment)
+    if "\r" not in comment:
+        return "\n".join(" " * len(part) for part in comment.split("\n"))
+    return _MASK_COMMENT_CHAR_RE.sub(" ", comment)
+
+
+def _current_line_prefix(out: list[str]) -> str:
+    """Reconstruct the current line accumulated in *out* since the last newline."""
+    parts: list[str] = []
+    for chunk in reversed(out):
+        nl = chunk.rfind("\n")
+        if nl >= 0:
+            parts.append(chunk[nl + 1 :])
+            break
+        parts.append(chunk)
+    parts.reverse()
+    return "".join(parts)
 
 
 def mask_preprocessor_comments(text: str) -> str:
@@ -791,15 +817,9 @@ def mask_preprocessor_comments(text: str) -> str:
     if "/*" not in text and "//" not in text:
         return text
     out: list[str] = []
-    line: list[str] = []  # output of the current line, for the include-angle check
-
-    def emit(chunk: str) -> None:
-        out.append(chunk)
-        newline = chunk.rfind("\n")
-        if newline < 0:
-            line.append(chunk)
-        else:
-            line[:] = [chunk[newline + 1 :]]
+    out_append = out.append
+    sig_search = _MASK_SIGNIFICANT_RE.search
+    angle_match = _INCLUDE_ANGLE_PREFIX_RE.fullmatch
 
     size = len(text)
     block = False
@@ -809,58 +829,58 @@ def mask_preprocessor_comments(text: str) -> str:
         if block:
             close = text.find("*/", i)
             if close < 0:
-                emit(_MASK_COMMENT_CHAR_RE.sub(" ", text[i:]))
+                out_append(_mask_block_comment(text[i:]))
                 break
-            emit(_MASK_COMMENT_CHAR_RE.sub(" ", text[i:close]) + "  ")
+            out_append(_mask_block_comment(text[i:close]) + "  ")
             block = False
             i = close + 2
         elif quote == ">":
             close = text.find(">", i)
             if close < 0:
-                emit(text[i:])
+                out_append(text[i:])
                 break
-            emit(text[i : close + 1])
+            out_append(text[i : close + 1])
             quote = ""
             i = close + 1
         elif quote:
             match = _MASK_QUOTE_END_RE[quote].search(text, i)
             if match is None:
-                emit(text[i:])
+                out_append(text[i:])
                 break
             at = match.start()
             if text[at] == "\\":
-                emit(text[i : at + 2])
+                out_append(text[i : at + 2])
                 i = at + 2
             else:
-                emit(text[i : at + 1])
+                out_append(text[i : at + 1])
                 quote = ""
                 i = at + 1
         else:
-            match = _MASK_SIGNIFICANT_RE.search(text, i)
+            match = sig_search(text, i)
             if match is None:
-                emit(text[i:])
+                out_append(text[i:])
                 break
             at = match.start()
             if at > i:
-                emit(text[i:at])
+                out_append(text[i:at])
             char = text[at]
-            pair = text[at : at + 2]
-            if pair == "/*":
-                emit("  ")
-                block = True
-                i = at + 2
-            elif pair == "//":
-                end = text.find("\n", at)
-                if end < 0:
-                    end = size
-                emit(" " * (end - at))
-                i = end
+            if char == "/":
+                if text[at + 1] == "*":
+                    out_append("  ")
+                    block = True
+                    i = at + 2
+                else:
+                    end = text.find("\n", at)
+                    if end < 0:
+                        end = size
+                    out_append(" " * (end - at))
+                    i = end
             else:
                 if char in "\"'":
                     quote = char
-                elif char == "<" and _INCLUDE_ANGLE_PREFIX_RE.fullmatch("".join(line)):
+                elif char == "<" and angle_match(_current_line_prefix(out)):
                     quote = ">"
-                emit(char)
+                out_append(char)
                 i = at + 1
     return "".join(out)
 
@@ -900,6 +920,8 @@ def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
 def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:
     if "#" not in text and "??=" not in text and "%:" not in text:
         return
+    if "include" not in text and "??" not in text and "\\" not in text:
+        return
     if len(text) <= _INCLUDE_SPECS_MAX_TEXT:
         yield from _cached_include_specs(text)
     else:
@@ -921,7 +943,39 @@ def _scan_include_specs(text: str) -> Iterator[tuple[str, str]]:
     # U+FEFF, which ``lstrip()`` does not remove, so a first-line ``#include``
     # after a BOM would be missed.  Only the first line can carry one.
     text = text.removeprefix("\ufeff")
-    for raw in split_source_lines(mask_preprocessor_comments(text)):
+    masked = mask_preprocessor_comments(text)
+    if "include" not in masked:
+        return
+    if (
+        "\r" not in masked
+        and "\x0b" not in masked
+        and "\x0c" not in masked
+        and "\x1c" not in masked
+        and "\x1d" not in masked
+        and "\x1e" not in masked
+        and masked.isascii()
+    ):
+        for m in _INCLUDE_LINE_RE.finditer(masked):
+            is_next = m.group(1) is not None
+            tail = m.group(2).lstrip()
+            if tail.startswith('"'):
+                end = tail.find('"', 1)
+                yield (
+                    (("next" if is_next else "quote"), tail[1:end])
+                    if end != -1
+                    else ("nonliteral", "")
+                )
+            elif tail.startswith("<"):
+                end = tail.find(">")
+                yield (
+                    (("next" if is_next else "angle"), tail[1:end])
+                    if end != -1
+                    else ("nonliteral", "")
+                )
+            else:
+                yield ("nonliteral", "")
+        return
+    for raw in split_source_lines(masked):
         line = raw.lstrip()
         if line.startswith("%:"):
             line = "#" + line[2:]
@@ -2026,7 +2080,15 @@ def scan_include_closure(
                 misses.append((name, include_dirs[current_root + 1 :]))
         return has_includes
 
-    _scan(source_content, source_path)
+    dir_tok = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_tok = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    try:
+        _scan(source_content, source_path)
+    finally:
+        if dir_tok is not None:
+            _CALL_DIR_CACHE.reset(dir_tok)
+        if rp_tok is not None:
+            _CALL_REALPATH_CACHE.reset(rp_tok)
     paths = tuple(sorted(reached))
     stats = tuple(observed.get(p, (-1, -1, -1, -1, "unreadable")) for p in paths)
     return paths, fallback, stats, consistent
