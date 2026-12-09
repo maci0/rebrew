@@ -3426,6 +3426,42 @@ class TestDockerBuildProcessGroup:
         assert "--provenance=false" in calls[0]["argv"]
         assert "--sbom=false" in calls[0]["argv"]
 
+    @pytest.mark.parametrize(
+        ("runtime", "attestation_flags"),
+        [
+            ("docker", True),
+            ("/usr/local/bin/docker", True),
+            ("podman", False),
+            ("/usr/bin/podman", False),
+            ("nerdctl", False),
+        ],
+    )
+    def test_attestation_flags_reach_only_docker(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        runtime: str,
+        attestation_flags: bool,
+    ) -> None:
+        """`--provenance`/`--sbom` are buildx flags: `podman build` refuses
+        `--provenance` and reads `--sbom` as a preset name."""
+        from rebrew.toolchain_cli import smoke
+
+        calls: list[list[str]] = []
+
+        def _run(argv: list[str], **_kwargs: Any) -> _FakeProc:
+            calls.append(argv)
+            return _FakeProc(0)
+
+        monkeypatch.setattr(smoke, "run_process_group", _run)
+        rc, _log = smoke.docker_build(
+            "rebrew/base:latest", tmp_path, stream=True, runtime_fn=lambda: runtime
+        )
+        assert rc == 0
+        assert calls[0][:2] == [runtime, "build"]
+        assert ("--provenance=false" in calls[0]) is attestation_flags
+        assert ("--sbom=false" in calls[0]) is attestation_flags
+
 
 class TestGeneratedBaseDependency:
     @pytest.mark.parametrize("base", ["base", "base-noble", "base-dosemu"])

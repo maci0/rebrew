@@ -51,6 +51,7 @@
 - **Fixed:** an include-resolution error (`OSError`, `AttributeError`, `TypeError` or `ValueError`) while checking one row's stored similarity leaves that row without a similarity, as before 6.119.0, instead of aborting `rebrew status`, the catalog and the naming scan. (D-engines15-331)
 - **Breaking:** recorded late: since 6.119.0 `rebrew toolchain check-updates` exits 1 after printing its report, `--json` included, when any pin drifted, failed its check (a network error included) or is unpinned, and it checks every profile in the vendored manifest, image-only ones included. A script that reads the JSON under `set -e` must accept exit 1. (D-engines15-009)
 - **Fixed:** docs/CLI.md documents `rebrew toolchain check-updates` exit codes and its `--json` fields `toolchains` and `drifted`. Pinned in `tests/test_toolchain.py::TestToolchainSources::test_cli_reference_names_check_updates_exit_codes_and_fields`. (D-engines15-009)
+- **Fixed:** `rebrew toolchain build` passes `--provenance=false --sbom=false` only to a docker frontend. With `REBREW_CONTAINER_RUNTIME=podman` (the documented way to build images for Podman) every image build failed on `podman build`'s argument parsing ("unknown flag: --provenance"); nerdctl got the same buildx-only flags. Pinned in `tests/test_toolchain.py::TestDockerBuildProcessGroup::test_attestation_flags_reach_only_docker`. (D-engines15-010)
 
 ## [6.142.0] - 2026-12-09
 

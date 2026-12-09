@@ -2536,16 +2536,21 @@ def docker_build(
     attestations embed builder id, timestamps and input digests that vary
     per build host, defeating the epoch/locale pins above. These toolchain
     images are local build inputs, not shipped artifacts, so no attestation
-    is recorded here; reproducibility is the layer bytes themselves.
+    is recorded here; reproducibility is the layer bytes themselves.  Only
+    docker (buildx) is given them: ``podman build`` refuses ``--provenance``
+    and reads ``--sbom`` as a preset name, and nerdctl's support varies by
+    version.
     """
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
     epoch = source_date_epoch() or "0"
+    runtime = get_runtime()
+    docker = Path(runtime).stem == "docker"
+    attestation = ["--provenance=false", "--sbom=false"] if docker else []
     argv = [
-        get_runtime(),
+        runtime,
         "build",
-        "--provenance=false",
-        "--sbom=false",
+        *attestation,
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",
         "--build-arg",
