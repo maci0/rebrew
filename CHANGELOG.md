@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew ops serve` hands `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to a compiling op's supervised child. Without it, an op with `REBREW_RECOMPILE_API_KEY` and an `http://` in-cluster `REBREW_RECOMPILE_URL` reported NOT_RUN (`authenticated recompile service requires HTTPS`) and sent no compile.
+
 ## [6.122.0] - 2026-12-09
 
 - **Changed:** Markdown docs, code comments, and docstrings are condensed without changing meaning.

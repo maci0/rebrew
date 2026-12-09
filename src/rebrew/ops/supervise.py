@@ -592,12 +592,13 @@ SWEEP_EXIT_SECONDS = 5.0
 #: that call ``resource-limit`` as for any SIGKILL it did not send.
 CHILD_OOM_SCORE_ADJ = 1000
 #: The variables that hand recompile's address and credential (or the job owner's
-#: compile socket) to a compile: a compiling op's child gets the worker's, no other
-#: child does.
+#: compile socket) to a compile, and the in-cluster host that credential may reach
+#: over plain HTTP: a compiling op's child gets the worker's, no other child does.
 COMPILE_ENVIRONMENT = (
     "REBREW_RECOMPILE_URL",
     "REBREW_RECOMPILE_API_KEY",
     "REBREW_JOB_COMPILE_SOCKET",
+    "REBREW_RECOMPILE_INSECURE_CLUSTER_HOST",
 )
 
 
