@@ -186,16 +186,20 @@ def _is_call_target(binary: Path, va: int) -> bool:
             if not np.any(targets == va_masked):
                 continue
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
+        # An undecodable byte ends the section's scan, as one md.disasm pass
+        # would: past it no instruction boundary is known (a false-negative limit).
         mv = memoryview(data)
         pos = 0
         while pos < sec_len:
             end = min(pos + chunk_size, sec_len)
             is_final = end >= sec_len
-            next_pos = end
+            next_pos = pos
+            carried = False
             for addr, size, mnem, op_str in md.disasm_lite(mv[pos:end], section.va + pos):
                 off = int(addr) - section.va
                 if not is_final and off + 15 > end:
-                    next_pos = off
+                    # Re-decode this instruction at the start of the next chunk.
+                    carried = True
                     break
                 if mnem == "call" and op_str.startswith("0x"):
                     try:
@@ -204,7 +208,9 @@ def _is_call_target(binary: Path, va: int) -> bool:
                     except ValueError:
                         pass
                 next_pos = off + int(size)
-            pos = end if next_pos <= pos else next_pos
+            if next_pos <= pos or (next_pos < end and not carried):
+                break
+            pos = next_pos
     return False
 
 

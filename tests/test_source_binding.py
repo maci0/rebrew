@@ -573,6 +573,33 @@ class TestRebindRejectingControls:
         monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
         assert not _is_call_target(Path("x.exe"), 0x403000)
 
+    def test_call_scan_stops_at_an_undecodable_byte(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Past an undecodable byte no instruction boundary is known.
+
+        A ``call`` that would decode one 64 KiB chunk past that byte is not
+        proof: that offset need not be an instruction start.
+        """
+        import struct
+        from types import SimpleNamespace
+
+        from rebrew.source.binding import _is_call_target
+
+        va = 0x401000
+        resume = 100 + 65536
+        code = b"\x90" * 100 + b"\xff\xff" + b"\x90" * (resume - 102)
+        code += b"\xe8" + struct.pack("<i", 0x403000 - (va + resume + 5)) + b"\xc3"
+        text = SimpleNamespace(
+            name=".text",
+            va=va,
+            size=len(code),
+            file_offset=0,
+            raw_size=len(code),
+            is_code_section=True,
+        )
+        info = SimpleNamespace(arch="x86_32", sections={".text": text}, data=code)
+        monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+        assert not _is_call_target(Path("x.exe"), 0x403000)
+
     def test_undiscoverable_destination_is_rejected(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
 
