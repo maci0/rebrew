@@ -68,6 +68,7 @@
 - **Fixed:** `rebrew.data.ownership.resolve_backing_owners` walks a backing chain with its own stack. A chain deeper than the interpreter recursion limit (about 1000 aliases) raised `RecursionError`. (D-engines15-332)
 - **Fixed:** `rebrew.compiler.result.matched_byte_count` recovers the byte count from a `floored_match_percent` value when a result carries no `match_count`. The six-decimal floor sits up to one step below the share and the reconstruction floored again, so 1 of 3 read 0 bytes, 2 of 3 read 1 and 999 of 1001 read 998. (D-engines15-326)
 - **Fixed:** `rebrew.utils.floor_pct` floors a float share as the decimal its shortest repr names, as it already did for a stored percent. A share computed as `k / n` sits an ulp below that decimal, so 7 of 10 edges read 69.9% in `cfg_similarity`'s `edge_sim` and 249/250 read 99.5%; a float share now floors like its counts. (D-engines15-002)
+- **Fixed:** `rebrew todo`'s new-function lane counts only the items it emits toward its 50-item cap again. It took the 50 largest candidates before the tiny, unmatchable and difficulty checks, so each skipped one among them shrank the lane (ten unmatchable giants left 40 items) and the next largest functions were never offered. (D-engines15-005)
 
 ## [6.142.0] - 2026-12-09
 

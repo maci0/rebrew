@@ -2000,6 +2000,26 @@ class TestCollectNewFunctionsExtended:
         # Sizes tie, so address order breaks it: the first 50 by VA survive.
         assert {item.va for item in items} == {0x1000 + i * 0x20 for i in range(50)}
 
+    def test_fifty_item_cap_counts_only_emitted_items(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Skipped large functions leave room for the next largest.
+
+        The cap took the 50 largest before the unmatchable check, so ten
+        unmatchable giants shrank the lane to 40 items.
+        """
+        cfg = self._cfg_with_binary(tmp_path)
+        ghidra_funcs = [
+            FunctionEntry(va=0x1000 + i * 0x200, size=200 - i, name=f"f{i}") for i in range(60)
+        ]
+        giants = {func.va for func in ghidra_funcs[:10]}
+        monkeypatch.setattr(
+            "rebrew.todo.collectors.detect_unmatchable",
+            lambda va, *a, **k: "SEH frame" if va in giants else None,
+        )
+        items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
+        assert [item.size for item in items] == list(range(190, 140, -1))
+
     def test_library_existing_skipped(self, tmp_path: Path) -> None:
 
         func = SimpleNamespace(va=0x1000, size=50, name="x", module="MSVCRT")

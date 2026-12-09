@@ -69,6 +69,9 @@ lazy from .models import (
 
 log = logging.getLogger(__name__)
 
+#: Most start-function and identify-library items the new-function lane emits.
+_NEW_FUNCTION_CAP = 50
+
 
 def _default_angr_available() -> bool:
     """Fallback ``find_spec`` probe matching ``rebrew.angr_analysis.angr_available``.
@@ -620,7 +623,8 @@ def collect_new_functions(
 
     *skip_vas* are never candidates: attributed library code and pseudo-
     functions found against rows the caller has already removed from
-    *existing*.  Skipping them first keeps them out of the 50-item cap.
+    *existing*.  The 50-item cap counts emitted items, largest first: a
+    candidate skipped as tiny, unmatchable or impossible lets the next in.
     """
     ignored = ignored_symbols(cfg)
     iat_set: set[int] = set(getattr(cfg, "iat_thunks", None) or [])
@@ -694,7 +698,8 @@ def collect_new_functions(
 
     items: list[TodoItem] = []
     # Largest first: the lane is ranked by affected extent, so the cap keeps
-    # the 50 largest eligible candidates, not the first 50 by address.
+    # the 50 largest emitted candidates, not the first 50 by address. The heap
+    # pops lazily, so a candidate skipped below lets the next largest in.
     eligible = [
         func
         for func in ghidra_funcs
@@ -703,7 +708,10 @@ def collect_new_functions(
         and func.va not in pseudo_vas
         and (func.name or f"FUN_{func.va:08x}") not in ignored
     ]
-    for func in heapq.nsmallest(50, eligible, key=lambda f: (-f.size, f.va)):
+    order = [(-func.size, func.va, index) for index, func in enumerate(eligible)]
+    heapq.heapify(order)
+    while order and len(items) < _NEW_FUNCTION_CAP:
+        func = eligible[heapq.heappop(order)[2]]
         va = func.va
         size = func.size
         name = func.name or f"FUN_{va:08x}"
