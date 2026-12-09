@@ -26,7 +26,9 @@ lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
+    library_basename_key,
     library_bindings_for_file,
+    library_rows_by_basename,
     min_valid_va_for,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
@@ -385,12 +387,12 @@ def load_data(
         own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
         if module_name:
             own_modules.add(_mod_key(module_name))
-        lib_by_name = _library_metadata_by_name(metadata)
+        lib_by_name = library_rows_by_basename(metadata)
         for hfile in lib_headers:
             lib_entries = library_bindings_for_file(
                 hfile,
                 metadata_dir=metadata_root,
-                function_entries=lib_by_name.get(hfile.name.casefold(), {}),
+                function_entries=lib_by_name.get(library_basename_key(hfile.name), {}),
                 inventory_only=True,
             )
             for entry in lib_entries:
@@ -458,21 +460,6 @@ def load_data(
                     filtered.append(func)
             ghidra_funcs = filtered
     return ghidra_funcs, existing, covered_vas
-
-
-def _library_metadata_by_name(
-    metadata: dict[tuple[str, int], dict[str, Any]],
-) -> dict[str, dict[tuple[str, int], dict[str, Any]]]:
-    """Bucket LIBRARY metadata rows by casefolded file basename for O(1) per-header lookup."""
-    by_name: dict[str, dict[tuple[str, int], dict[str, Any]]] = {}
-    for key, row in metadata.items():
-        if row.get("kind") != "LIBRARY":
-            continue
-        stored = row.get("file")
-        if isinstance(stored, str) and stored:
-            base = stored.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].casefold()
-            by_name.setdefault(base, {})[key] = row
-    return by_name
 
 
 def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) -> None:
@@ -673,14 +660,16 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     lib_headers = list(iter_library_headers(src_path, cfg, scanned=tree))
     if lib_headers:
         lib_by_name = (
-            _library_metadata_by_name(function_entries) if function_entries is not None else None
+            library_rows_by_basename(function_entries) if function_entries is not None else None
         )
         for hfile in lib_headers:
             lib_entries = library_bindings_for_file(
                 hfile,
                 metadata_dir=metadata_dir,
                 function_entries=(
-                    lib_by_name.get(hfile.name.casefold(), {}) if lib_by_name is not None else None
+                    lib_by_name.get(library_basename_key(hfile.name), {})
+                    if lib_by_name is not None
+                    else None
                 ),
                 inventory_only=True,
                 project_root=project_root,

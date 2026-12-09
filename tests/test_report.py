@@ -61,7 +61,7 @@ def _write_project(tmp_path: Path, pe_bytes: bytes | None = None) -> None:
     write_source(src / "func_b.c", _FUNC_B, encoding="utf-8")
 
 
-def _write_library_header_project(tmp_path: Path) -> Any:
+def _write_library_header_project(tmp_path: Path, header: str = "library_msvcrt.h") -> Any:
     """A game function plus a library_*.h row, as ``rebrew library identify`` writes it."""
     from types import SimpleNamespace
 
@@ -75,7 +75,7 @@ def _write_library_header_project(tmp_path: Path) -> Any:
         metadata_dir=tmp_path,
     )
     write_source(
-        src / "library_msvcrt.h",
+        src / header,
         "\n// _malloc\n\n",
         encoding="utf-8",
         metadata_fields={
@@ -604,6 +604,29 @@ class TestLibraryHeaderRows:
         nodes, _edges, _dispatch = build_graph(cfg.reversed_dir, cfg=cfg)
         assert "va:0x00002000" in nodes
         assert nodes["va:0x00002000"]["file"] == "library_msvcrt.h"
+
+    def test_a_header_listed_nfd_keeps_its_library_rows(self, tmp_path: Path) -> None:
+        """Stored identities are NFC; a header listed NFD must still find its row in
+        the table, the call graph and the status cards."""
+        import unicodedata
+
+        from rebrew.coverage.report import _collect_functions
+        from rebrew.depgraph import build_graph
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.status.collect import collect_status
+
+        header = unicodedata.normalize("NFD", "library_café.h")
+        cfg = _write_library_header_project(tmp_path, header)
+        assert [path.name for path in cfg.reversed_dir.iterdir() if path.suffix == ".h"] == [
+            header
+        ]
+        entries = load_metadata(tmp_path, deepcopy=False)
+        assert any(row["va"] == 0x2000 for row in _collect_functions(cfg))
+        nodes, _edges, _dispatch = build_graph(
+            cfg.reversed_dir, cfg=cfg, function_entries=entries
+        )
+        assert "va:0x00002000" in nodes
+        assert collect_status(cfg).total_functions == 2
 
 
 class TestReportPayloadShape:

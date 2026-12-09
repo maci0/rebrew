@@ -2107,6 +2107,30 @@ def remove_binding_field(
     )
 
 
+def library_basename_key(name: str) -> str:
+    """Basename of a stored ``file`` or listed header name, NFC-normalized and casefolded.
+
+    Stored identities are NFC while a directory listing may return NFD, so both
+    sides of a LIBRARY header lookup go through this key.
+    """
+    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    return (base if base.isascii() else unicodedata.normalize("NFC", base)).casefold()
+
+
+def library_rows_by_basename(
+    rows: dict[tuple[str, int], dict[str, Any]],
+) -> dict[str, dict[tuple[str, int], dict[str, Any]]]:
+    """Bucket LIBRARY rows by :func:`library_basename_key` of their stored ``file``."""
+    by_name: dict[str, dict[tuple[str, int], dict[str, Any]]] = {}
+    for key, row in rows.items():
+        if row.get("kind") != "LIBRARY":
+            continue
+        stored = row.get("file")
+        if isinstance(stored, str) and stored:
+            by_name.setdefault(library_basename_key(stored), {})[key] = row
+    return by_name
+
+
 def library_bindings_for_file(
     filepath: Path,
     metadata_dir: Path | None = None,
@@ -2177,8 +2201,10 @@ __all__ = [
     "has_skip_annotation",
     "iter_source_bindings",
     "kind_for_module",
+    "library_basename_key",
     "library_bindings_for_file",
     "library_inventory_bindings",
+    "library_rows_by_basename",
     "min_valid_va_for",
     "module_for_va",
     "note_skipped_records",

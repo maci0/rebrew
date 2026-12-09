@@ -312,8 +312,10 @@ def build_graph(
     from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
     from rebrew.metadata.bindings import (
         iter_source_bindings,
+        library_basename_key,
         library_bindings_for_file,
         library_inventory_bindings,
+        library_rows_by_basename,
         min_valid_va_for,
     )
     from rebrew.source.discovery import iter_library_headers, scan_files
@@ -491,23 +493,18 @@ def build_graph(
     min_va = min_valid_va_for(cfg)
     lib_headers = list(iter_library_headers(reversed_dir, cfg, scanned=scanned))
     if lib_headers:
-        lib_by_name: dict[str, dict[tuple[str, int], dict[str, Any]]] | None = None
-        if function_entries is not None:
-            lib_by_name = {}
-            for row_key, row in function_entries.items():
-                if row.get("kind") != "LIBRARY":
-                    continue
-                stored = row.get("file")
-                if isinstance(stored, str) and stored:
-                    base = stored.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].casefold()
-                    lib_by_name.setdefault(base, {})[row_key] = row
+        lib_by_name = (
+            library_rows_by_basename(function_entries) if function_entries is not None else None
+        )
         for header in lib_headers:
             header_rel = rel_display_path(header, reversed_dir)
             for entry in library_bindings_for_file(
                 header,
                 metadata_dir=metadata_dir,
                 function_entries=(
-                    lib_by_name.get(header.name.casefold(), {}) if lib_by_name is not None else None
+                    lib_by_name.get(library_basename_key(header.name), {})
+                    if lib_by_name is not None
+                    else None
                 ),
                 inventory_only=True,
                 project_root=project_root,
