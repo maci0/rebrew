@@ -3644,7 +3644,10 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
     # ``line=`` lookup reuses it instead of re-walking the tree per anchor.
     by_line_all: dict[int, dict[str, str]] = {}
     sites: set[tuple[str, int]] = set()
-    for tree, parsed, _regions in _function_trees(source):
+    parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
+    for tree, parsed, _regions in _function_trees(
+        parse_input if parse_input is not None else source
+    ):
         pending = [tree.root_node]
         while pending:
             node = pending.pop()

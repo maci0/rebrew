@@ -180,6 +180,101 @@ def _sig_queries() -> tuple[Any, Any]:
     return _sig_queries_for_lang(pair[1])
 
 
+_SIG_BODY_SCAN_RE = re.compile(
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
+    r"|([{}])",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _blank_bodies_for_signatures(source: str) -> str | None:
+    """Blank top-level function bodies and large initializers while keeping headers/prototypes intact."""
+    if "{" not in source:
+        return source
+    depth = 0
+    body_start = -1
+    body_pp_depth = 0
+    body_pp_ok = True
+    is_init = False
+    out: list[str] = []
+    last = 0
+    pp_stack: list[tuple[int, list[int], bool]] = []
+    for match in _SIG_BODY_SCAN_RE.finditer(source):
+        li = match.lastindex
+        if li is None:
+            continue
+        if li == 1:
+            kw = match.group(1)
+            if kw in ("if", "ifdef", "ifndef"):
+                pp_stack.append((depth, [], False))
+            elif kw in ("elif", "else") and pp_stack:
+                entry_d, ends, _has_else = pp_stack[-1]
+                ends.append(depth)
+                if kw == "else":
+                    pp_stack[-1] = (entry_d, ends, True)
+                depth = entry_d
+                if len(pp_stack) <= body_pp_depth:
+                    body_pp_ok = False
+            elif kw == "endif" and pp_stack:
+                entry_d, ends, has_else = pp_stack.pop()
+                ends.append(depth)
+                if not has_else:
+                    ends.append(entry_d)
+                if len(set(ends)) != 1 or len(pp_stack) < body_pp_depth:
+                    body_pp_ok = False
+                depth = ends[0]
+            continue
+        if match.group(2) == "{":
+            if depth == 0:
+                idx = match.start() - 1
+                while idx >= 0 and source[idx] in " \t\r\n":
+                    idx -= 1
+                if idx >= 0 and source[idx] == ")":
+                    body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
+                    is_init = False
+                elif idx >= 0 and source[idx] == "=":
+                    body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
+                    is_init = True
+                else:
+                    body_start = -1
+            depth += 1
+        else:
+            if depth <= 0:
+                return None
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                end = match.start()
+                if not body_pp_ok or len(pp_stack) != body_pp_depth:
+                    body_start = -1
+                    continue
+                body = source[body_start:end]
+                if is_init:
+                    if len(body) <= 32 or "," not in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    out.append("1")
+                else:
+                    if "#" in body or "extern" in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    out.append(" ")
+                last = end
+                body_start = -1
+    if depth != 0:
+        return None
+    if not out:
+        return source
+    out.append(source[last:])
+    return "".join(out)
+
+
 def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
     """Read and parse *filepath* into ``(code_bytes, encoding, root_node)``.
 
@@ -197,11 +292,24 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
         # does not vanish silently.
         log.warning("could not read %s for signature extraction: %s", filepath, exc)
         return None
-    encoding = detect_source_encoding(code_bytes)
-    masked_str = mask_msvc_syntax(code_bytes.decode("utf-8", errors="surrogateescape"))
+    encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+    raw_str = code_bytes.decode("utf-8", errors="surrogateescape")
+    skeleton = _blank_bodies_for_signatures(raw_str) if len(raw_str) > 512 else None
+    parse_str = skeleton if skeleton is not None else raw_str
+    masked_str = mask_msvc_syntax(parse_str)
     if "RBW_" in masked_str:
         masked_str = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked_str)
     tree, _ = parse_c_source(masked_str)
+    if skeleton is not None and skeleton is not raw_str:
+        if tree.root_node.has_error:
+            masked_full = mask_msvc_syntax(raw_str)
+            if "RBW_" in masked_full:
+                masked_full = _RBW_RE.sub(
+                    lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked_full
+                )
+            tree, _ = parse_c_source(masked_full)
+            return code_bytes, encoding, tree.root_node
+        return parse_str.encode("utf-8", errors="surrogateescape"), encoding, tree.root_node
     return code_bytes, encoding, tree.root_node
 
 
