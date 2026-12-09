@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+lazy from collections.abc import Generator
 
 import pytest
 import tomlkit
@@ -2172,7 +2173,6 @@ class TestConfigWriteLock:
         """
         import contextlib
         import threading
-        from collections.abc import Iterator
 
         from rebrew.binary import cfg as cfg_mod
 
@@ -2190,7 +2190,7 @@ class TestConfigWriteLock:
         real_lock = cfg_mod.project_toml_lock
 
         @contextlib.contextmanager
-        def _signalling_lock(root: Path | str) -> Iterator[Path]:
+        def _signalling_lock(root: Path | str) -> Generator[Path]:
             if threading.current_thread().name == "second":
                 second_arrived.set()
             with real_lock(root) as held:

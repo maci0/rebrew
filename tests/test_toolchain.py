@@ -3239,7 +3239,7 @@ class TestVendorRetryAfterPartialFailure:
                 real_lock.__exit__(*exc)
 
         @contextlib.contextmanager
-        def signalling_file_lock(path: Path, **kwargs: Any) -> Iterator[Any]:
+        def signalling_file_lock(path: Path, **kwargs: Any) -> Generator[Any]:
             if extracting.is_set():
                 second_arrived.set()
             with real_file_lock(path, **kwargs) as held:

@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
+lazy from collections.abc import Generator
 
 import httpx
 import pytest
@@ -2386,7 +2387,6 @@ class TestCountedOnlyWhenStored:
         """
         import contextlib
         import threading
-        from collections.abc import Iterator
 
         from rebrew.compiler.compile import RemoteCompiles
 
@@ -2415,7 +2415,7 @@ class TestCountedOnlyWhenStored:
                 real_lock.__exit__(*exc)
 
         @contextlib.contextmanager
-        def signalling_append_lock(path: Path) -> Iterator[None]:
+        def signalling_append_lock(path: Path) -> Generator[None]:
             note_closer()
             with real_append_lock(path):
                 yield
