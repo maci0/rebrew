@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.132.0] - 2026-12-09
+
+- **Changed:** eliminated lazy-import leaks at startup: stopped `c_syntax/parser.py` and `verify/hash.py` from eagerly importing `rebrew.utils` via `BYTES_PER_MIB`, deferred `_STDLIB_JSON_LOADS` in `todo/models.py`, and wrapped `_git` in `source/check_symbol_rewrites.py`.
+- **Changed:** optimized runtime hotpaths with precompiled `struct.Struct.unpack_from` outside hot loops in `formats/{coff,ne_loader}.py` and `binary/{discover,switch}.py`, single-pass counts in `library/presence.py`, and `str`-keyed `Path` caches across `binsync/{importer,overlay}.py`, `todo/collectors.py`, `utils.py:watch_files` (with hoisted `safe_cutoff_ns`), `verify/cli.py`, and `compiler/compile.py`.
+- **Changed:** removed 103 net lines in `tests/test_compile.py` via shared batch and toolchain test helpers.
+
 ## [6.131.0] - 2026-12-09
 
 - **Changed:** sped up path-heavy loops with `str`-keyed `Path` caches and O(1) lookups across `coverage/report.py` (-15k `Path.__hash__` calls), `source/{contracts,organization}.py`, and `metadata/sqlite.py`, and deferred `ipaddress.IPv6Network` construction in `ops/staging.py` so `lazy import ipaddress` stays truly lazy.
