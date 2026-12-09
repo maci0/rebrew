@@ -199,7 +199,7 @@ class TestFindDispatchTables:
         data_va = 0x10020000
         data_offset = 0x1000
 
-        # Only 2 pointers — below min_entries=3
+        # Only 2 pointers, below min_entries=3
         ptrs = [text_va + 0x100, text_va + 0x200]
         binary = self._make_binary(text_va, text_size, data_va, data_offset, ptrs)
 
@@ -406,9 +406,8 @@ class TestNeDispatchTables:
 
         from rebrew.formats.binary_loader import load_binary
 
-        # Code segment: 3 functions with push bp prologs (so enumeration is
-        # not even needed — the dispatch scan just needs pointer targets in
-        # the code segment's range).
+        # Code segment: 3 functions with push bp prologs; the dispatch scan
+        # needs only pointer targets in the code segment range, not enumeration.
         code = (
             b"\x01\x00"
             + bytes.fromhex("55 8b ec 5d c3")  # fn @ 0x2
@@ -457,7 +456,7 @@ class TestNeDispatchTables:
         )
         # No 2-byte Borland marker before the VMT: the far pointers start at
         # the segment start.  A pointer value of 0x0001 (off=1, seg=0) at the
-        # skipped position would decode to VA 1 — outside code — so an
+        # skipped position would decode to VA 1 (outside code), so an
         # unconditional skip would shift the scan and lose the table.
         vmt = b"\x00\x00\x02\x00\x10\x00\x01\x00\x1e\x00\x01\x00\x02\x00\x01\x00"
         data = vmt + b"\x00" * 32

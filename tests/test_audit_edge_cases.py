@@ -16,7 +16,7 @@ from rebrew.metadata.bindings import __all__ as annotation_all
 
 class TestSmartRelocCompareEdgeCases:
     def test_both_empty(self) -> None:
-        """Empty inputs are a vacuous match — zero length, zero mismatches."""
+        """Empty inputs are a vacuous match: zero length, zero mismatches."""
         matched, count, total, valid, invalid = smart_reloc_compare(b"", b"")
         assert matched is True
         assert count == 0
@@ -129,7 +129,7 @@ class TestSmartRelocCompareEdgeCases:
         assert valid == [4]
 
     def test_zero_span_unaligned_not_masked(self) -> None:
-        """An unaligned zero dword is coincidental data, not a reloc slot —
+        """An unaligned zero dword is coincidental data, not a reloc slot:
         the aligned-only rule must mismatch instead of masking."""
         obj = b"\x90\x00\x00\x00\x00\x91"
         tgt = b"\x90\x01\x02\x03\x04\x91"
@@ -246,7 +246,7 @@ class TestSmartRelocCompareEdgeCases:
     def test_dir32_iat_slot_masked_despite_wrong_catalog(self) -> None:
         """DIR32 whose target value lands in the IAT region is masked even
         when the catalog maps the symbol to a different VA (swapped ordinal
-        import names — the guild-rebrew WS2_32 regression)."""
+        import names: the guild-rebrew WS2_32 regression)."""
         import struct
 
         iat_slot = 0x10024178
@@ -318,7 +318,7 @@ class TestSmartRelocCompareEdgeCases:
 
     def test_typed_dir32_record_iat_slot_masked(self) -> None:
         """The typed CoffRelocRecord branch (the preferred path) must also
-        mask DIR32 values landing in the IAT region — same as the dict path."""
+        mask DIR32 values landing in the IAT region, same as the dict path."""
         import struct
 
         from rebrew.matcher.parsers import CoffRelocRecord
@@ -492,7 +492,7 @@ class TestIatRegionBuild:
         assert build_iat_region(cfg) == expected
 
     def test_dir32_jmp_stub_masked(self) -> None:
-        """call [jmp_stub] vs recompiled call [__imp__] — masked by position."""
+        """call [jmp_stub] vs recompiled call [__imp__]: masked by position."""
         import struct
 
         from rebrew.compare.coff_reloc import smart_reloc_compare

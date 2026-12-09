@@ -1,9 +1,8 @@
-"""Tests for rebrew binary function — per-function recon dossier.
+"""Tests for rebrew binary function (per-function recon dossier).
 
-Builds a synthetic PE (via ``bin_util.make_pe``) whose .text contains a probe
-function with a direct call, a string push, a string mov, and an IAT call,
-plus a caller function that calls the probe.  The temp rebrew project carries
-annotations and a function list so the dossier can resolve names.
+A synthetic PE (``bin_util.make_pe``) holds a probe function (direct call,
+string push, string mov, IAT call) and its caller; the temp project carries
+annotations and a function list so the dossier resolves names.
 """
 
 from __future__ import annotations
@@ -359,8 +358,8 @@ class TestDescribeCli:
         }
         assert data["unread"] == []
         # Exact values, not just types: the fixture pins every field, so a
-        # stale-status or wrong-size dossier must fail here too, not only
-        # in test_known_function_dossier.
+        # stale-status or wrong-size dossier fails here too, not only in
+        # test_known_function_dossier.
         assert data["va"] == PROBE_VA
         assert data["name"] == "my_func"
         assert data["status"] == "EXACT"
@@ -457,11 +456,11 @@ class TestDescribeCli:
 
     def test_globals_section(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A mov [global] ref into .data is reported in the globals section."""
-        # Empty source tree — the probe has no annotation (fallback sizing).
+        # Empty source tree: the probe has no annotation (fallback sizing).
         _make_project(tmp_path, source="", functions="")
         code = b"\x8b\x05\x00\x00\x00\x00\xc3"  # mov eax, [global]; ret
-        # Pad to the file alignment so LIEF does not warn about unreadable
-        # section padding (CliRunner mixes stderr into result.output).
+        # Pad to file alignment so LIEF does not warn about unreadable section
+        # padding (CliRunner mixes stderr into result.output).
         data = b"\x11\x22\x33\x44" + b"\x00" * 508
         proto_path = tmp_path / "proto.exe"
         proto_path.write_bytes(append_pe_section(make_pe(code), ".data", data))

@@ -19,10 +19,9 @@ from rebrew.ghidra import McpApplyAborted, McpError
 from rebrew.registry import RegistryError
 from rebrew.workspace import WorkspaceNotFound
 
-# Stdlib exception bases a rebrew error may carry besides RebrewError.  A class
-# deriving from one of these is part of the raise hierarchy regardless of what
-# it is named: `McpApplyAborted` and `WorkspaceNotFound` both escaped an
-# earlier `*Error`-suffix scan.
+# Stdlib exception bases a rebrew error may carry besides RebrewError. A subclass
+# is in the raise hierarchy whatever its name (`McpApplyAborted` and
+# `WorkspaceNotFound` escaped an `*Error`-suffix scan).
 _STDLIB_EXCEPTION_BASES = {
     "Exception",
     "FileNotFoundError",
@@ -298,9 +297,8 @@ class TestSerializationRoundTrip:
         assert payload["files"] == ["src/a.c", "src/b.c"]
         rebuilt = RebrewError.from_dict(payload)
         assert isinstance(rebuilt, RenameError)
-        # ``from_dict`` assigns the JSON payload as-is, so ``files`` is a
-        # list of ``str`` on a rebuilt error (the declared ``list[Path]``
-        # describes the raised one). Both name the same sources.
+        # ``from_dict`` assigns JSON as-is: ``files`` is ``list[str]`` on a
+        # rebuilt error, ``list[Path]`` on the raised one; same sources.
         assert [str(f) for f in rebuilt.files] == ["src/a.c", "src/b.c"]
 
     def test_a_nonfinite_float_field_serializes_as_absent(self) -> None:

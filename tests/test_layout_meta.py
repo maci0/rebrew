@@ -1,4 +1,4 @@
-"""Tests for rebrew.buildsys.layout_meta — PE layout extraction.
+"""Tests for rebrew.buildsys.layout_meta: PE layout extraction.
 
 Layout extraction handles missing PE sections according to their role. An
 older section lookup raised StopIteration on stripped images such as Notepad,
@@ -91,7 +91,7 @@ def _make_pe(section_names: list[bytes], opt_chars: int = 0x0102) -> bytes:
 
 class TestExtractLayoutMissingSection:
     def test_missing_reloc_yields_empty_bytes(self) -> None:
-        """A PE without .reloc (relocations stripped — notepad.exe has only
+        """A PE without .reloc (relocations stripped; notepad.exe has only
         .text/.data/.rsrc, Europa1400Gold has no .reloc) extracts fine with
         empty reloc bytes; the fixer has nothing to converge."""
         pe = _make_pe(
@@ -144,9 +144,8 @@ class TestExtractLayoutMissingSection:
     def test_missing_section_is_not_stopiteration(self) -> None:
         pe = _make_pe([b".text\x00\x00\x00"])
         # ValueError (handled by rebrew build layout's error_exit) must name the
-        # missing section; a bare StopIteration used to escape as a traceback.
-        # pytest.raises(ValueError) already fails on StopIteration, and a bare
-        # next(..., StopIteration) regression would surface as RuntimeError here.
+        # missing section; a bare StopIteration regression fails pytest.raises
+        # (or surfaces as RuntimeError).
         with pytest.raises(ValueError, match=r"missing section '\.data'"):
             extract_layout(pe)
 
@@ -250,7 +249,7 @@ class TestSparseMapBounds:
 
     def test_last_call_site_is_scanned(self) -> None:
         pe = bytearray(_make_pe(_SECTIONS))
-        # E8 at index 505, its 4-byte rel32 at 506..509, suffix at 510..511 —
+        # E8 at index 505, its 4-byte rel32 at 506..509, suffix at 510..511:
         # the last call site that fits entirely in .text.
         struct.pack_into("<B", pe, 0x200 + 505, 0xE8)
         struct.pack_into("<I", pe, 0x200 + 506, 0x00000010)
@@ -365,7 +364,7 @@ class TestExportNameOffsets:
 
     def test_forwarder_export_is_dropped(self) -> None:
         """An export whose RVA points inside the export directory is a
-        forwarder string, not code — pe_image.parse_pe drops those, and
+        forwarder string, not code; pe_image.parse_pe drops those, and
         recording one would claim a function at a .rdata VA."""
         meta = extract_layout(self._pe_with_one_export(0x3000, b"Fwd"), "t.dll")
         assert meta.exports == []
@@ -399,7 +398,7 @@ class TestNoExportsBookkeeping:
 
 class TestExportTableCaps:
     """Forged NumberOfNames/NumberOfFunctions must not hang or raise
-    ``struct.error`` — the same contract as the import-slot caps."""
+    ``struct.error``, the same contract as the import-slot caps."""
 
     def test_huge_export_counts_degrade_cleanly(self) -> None:
         """A forged count must not hang, raise ``struct.error``, or emit one
@@ -429,7 +428,7 @@ class TestExportTableCaps:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — PE layout parsers on untrusted binary bytes
+# Hypothesis fuzz: PE layout parsers on untrusted binary bytes
 # ---------------------------------------------------------------------------
 
 
@@ -452,7 +451,7 @@ def _assert_layout_shape(meta: object) -> None:
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=512))
 def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
-    """Arbitrary bytes: pe_header returns a 5-tuple or ValueError — never
+    """Arbitrary bytes: pe_header returns a 5-tuple or ValueError, never
     IndexError/struct.error."""
     with suppress(ValueError):
         out = pe_header(blob)
@@ -466,7 +465,7 @@ def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[m
 @given(st.binary(min_size=0, max_size=768))
 def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary PE-ish bytes: extract_layout succeeds with a shaped
-    LayoutMetadata or raises ValueError — never an unexpected crash."""
+    LayoutMetadata or raises ValueError, never an unexpected crash."""
     with suppress(ValueError):
         _assert_layout_shape(extract_layout(blob, "fuzz.dll"))
 

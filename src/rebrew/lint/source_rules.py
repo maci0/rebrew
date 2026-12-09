@@ -110,7 +110,7 @@ DATA_SECTION_NAMES: dict[int, frozenset[str]] = {}
 _DATA_SECTION_NAMES_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
 _DATA_SECTION_NAMES_MAX = 4
 # The owner hit, the two eviction clears, and the two stores are one
-# check-then-act over two parallel dicts — the same discipline as
+# check-then-act over two parallel dicts: the same discipline as
 # ``rebrew.metadata.bindings._metadata_file_index``.  Held only for the dict work; the name
 # set is built outside it.
 _DATA_SECTION_NAMES_LOCK = threading.Lock()
@@ -290,7 +290,7 @@ def check_W028_stale_annotation(
         if host_size and host[0] + host_size <= va_int:
             return
     # Append the staleness fix hint only to the first stale address in the
-    # file — repeating it per binding would drown the signal.
+    # file: repeating it per binding would drown the signal.
     hint = staleness_fix(cfg) if not any(c == "W028" for _, c, _ in result.warnings) else ""
     if host is not None:
         result.warning(
@@ -818,7 +818,7 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
     never match code patterns.
     """
     # Fast path: outside a block comment, a line without `"`, `'` or `/`
-    # cannot open or close a comment or literal — return it untouched.
+    # cannot open or close a comment or literal: return it untouched.
     if not in_block_comment and '"' not in line and "'" not in line and "/" not in line:
         return line, False
     out: list[str] = []
@@ -837,7 +837,7 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
         if state in (_STRIP_STR, _STRIP_CHR):
             # Literal: ordinary chars and the closing quote become one space
             # each; a backslash escape (and the char it escapes) emits
-            # nothing — the oracle's exact behaviour, quirks included.
+            # nothing: the oracle's exact behaviour, quirks included.
             special = _STRIP_STR_RE if state == _STRIP_STR else _STRIP_CHR_RE
             start = i
             while True:
@@ -1579,7 +1579,7 @@ def lint_file(
 
             if kind not in DATA_KINDS:
                 # A stacked shared-source block for ANOTHER target answers to
-                # its own target's defaults, not this one's — flagging it for
+                # its own target's defaults, not this one's: flagging it for
                 # missing CFLAGS here is misattribution (ADR-010).
                 _mod_key = preset_module_key(mod) if mod else ""
                 if not (
@@ -1642,7 +1642,7 @@ def lint_file(
             )
 
     result.context_prefix = ""
-    # Names of globals annotated section=".data" in rebrew-data.toml — W022
+    # Names of globals annotated section=".data" in rebrew-data.toml: W022
     # exemption (the original binary stored the zero-init data in .data).
     _data_section_names = (
         preloaded_data_section_names

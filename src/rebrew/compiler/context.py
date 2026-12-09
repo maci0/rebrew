@@ -12,9 +12,9 @@ from dataclasses import dataclass
 lazy import hashlib
 lazy from pathlib import Path
 
-#: Name a compile unit gives the context's declarations when they are merged
-#: into the source (``compile.contextualized_source``), and the name the
-#: generated document gives itself.  One constant, so the two cannot drift.
+#: Name of the context's declarations when merged into the source
+#: (``compile.contextualized_source``) and of the generated document; shared so
+#: they cannot drift.
 CONTEXT_UNIT_NAME = "ctx.c"
 
 
@@ -26,13 +26,12 @@ class CompileContext:
         path: File the context was read from.
         text: Exact text the compile prepends (empty means "no declarations",
             which leaves the compile unit and its cache key unchanged).
-        sha256: Hex digest of ``text``, encoding with
-            ``errors="surrogateescape"``.  A legacy-encoded context is read
-            the same way, so the digest covers the file's original bytes and
-            a context the loader could not decode still pins a compile
-            instead of erroring.  Recorded beside a compile verdict so a
-            stored result names the context it was earned under; a changed
-            digest is a different compile input, not a still-valid match.
+        sha256: Hex digest of ``text`` encoded with
+            ``errors="surrogateescape"`` (also used to read it), so it covers
+            the file's original bytes and an undecodable legacy context still
+            pins a compile instead of erroring.  Recorded beside a verdict to
+            name the context it was earned under; a changed digest is a
+            different compile input, not a still-valid match.
     """
 
     path: Path
@@ -43,10 +42,10 @@ class CompileContext:
 def context_sha256(text: str) -> str:
     """SHA-256 hex digest of a context document.
 
-    Encodes with ``errors="surrogateescape"``, the same scheme
-    :func:`load_compile_context` decodes with, so the read/write pair is
-    lossless for a legacy-encoded context and the digest names the bytes the
-    compile consumed. Strict UTF-8 encoding would reject the preserved surrogate bytes.
+    Encodes with ``errors="surrogateescape"``, matching
+    :func:`load_compile_context`, so a legacy-encoded context round-trips and
+    the digest names the bytes the compile consumed; strict UTF-8 would reject
+    the preserved surrogates.
     """
     return hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
 
@@ -54,12 +53,10 @@ def context_sha256(text: str) -> str:
 def load_compile_context(path: Path | None) -> CompileContext | None:
     """Read *path* as the compile context, or return ``None``.
 
-    ``None`` only when *path* is ``None`` (no context asked for).  A file
-    that exists but holds nothing yields a :class:`CompileContext` with an
-    empty ``text``: its digest still pins "a context was supplied and it was
-    empty", while the compile unit stays byte-identical to the bare source.
-    A named file that does not exist fails loud rather than silently
-    compiling without the context the user asked for.
+    ``None`` only when *path* is ``None``.  An empty file yields an empty
+    ``text``: its digest pins "an empty context was supplied" while the
+    compile unit stays byte-identical to the bare source.  A missing named
+    file fails loud instead of compiling without the requested context.
     """
     if path is None:
         return None

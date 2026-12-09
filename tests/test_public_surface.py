@@ -153,12 +153,11 @@ class TestSurfaceGate:
             "CONTRIBUTING.md requires at least a minor release for a Python API break. "
             "Name the affected symbol and describe the migration in a **Breaking:** entry."
         )
-        # The bullet naming a broken symbol must itself carry the flag: a
-        # removal documented as a plain Changed/Fixed bullet beside an
-        # unrelated ``**Breaking:**`` entry elsewhere passed the name check
-        # while ``release_check``'s patch gate counted zero breaks for it,
-        # so the removal could ship in a patch. A bullet runs until the
-        # next ``- `` item or heading, so wrapped entries stay together.
+        # The bullet naming a broken symbol must carry the flag itself: a
+        # removal in a plain Changed/Fixed bullet beside an unrelated
+        # ``**Breaking:**`` entry passed the name check while
+        # ``release_check``'s patch gate counted zero breaks, so the removal could ship in a patch. A bullet runs to the
+        # next ``- `` item or heading, keeping wrapped entries together.
         breaking_notes = _breaking_bullets(notes)
         leaves: dict[str, set[str]] = {}
         for module, names in added.items():
@@ -400,9 +399,9 @@ class TestBreakClassification:
     def _classify(self, before: str, after: str) -> tuple[bool, bool]:
         old, new = self._surface(f=before), self._surface(f=after)
         removed, changed, added = diff_surfaces(old, new)
-        # A break must land on the one name whose shape moved — a classified
-        # delta on any other name (or a spurious removal/addition of `f`) is
-        # the gate crying wolf or missing the real break.
+        # A break must land only on the name whose shape moved; a delta on
+        # another name (or a spurious removal/addition of `f`) is a false
+        # alarm or a missed break.
         if removed:
             assert set(removed) == {"utils"} and set(removed["utils"]) == {"f"}, removed
         if changed:
@@ -764,10 +763,9 @@ class TestDashboardRoutes:
         source = (PKG / "coverage" / "dashboard.py").read_text(encoding="utf-8")
         routes = dashboard_routes(source)
         assert routes is not None
-        # The removal gate above skips whenever nothing was dropped, so the
-        # table's own contents are checked here against what the handler
-        # actually dispatches: a route that vanishes from the literal table
-        # without leaving the dispatch is a silent drop.
+        # The removal gate above skips when nothing was dropped, so check the
+        # table against the handler's dispatch: a route gone from the literal
+        # table but still dispatched is a silent drop.
         dispatched = set(re.findall(r'path == "(/[^"]*)"', source))
         assert dispatched, "no literal route dispatch found in dashboard.py"
         assert dispatched <= routes, sorted(dispatched - routes)

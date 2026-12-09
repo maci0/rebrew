@@ -122,10 +122,9 @@ def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) 
 @settings(max_examples=200, deadline=None)
 @given(_op())
 def test_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: ignore[misc]
-    # Determinism alone passes for any fixed wrong translation; the
-    # sibling harness pins the head/length, so here also pin that a
-    # known tool with mapping args never collapses to ``None`` and an
-    # unknown/non-mapping op never fabricates an argv.
+    # Determinism passes any fixed wrong translation (the sibling harness
+    # pins head/length), so also pin: a known tool with mapping args never yields
+    # ``None``, and an unknown/non-mapping op never fabricates an argv.
     first = _op_to_args(op)
     assert first == _op_to_args(op)
     if op.get("tool") in _HEAD and isinstance(op.get("args"), dict):

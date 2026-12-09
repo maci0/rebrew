@@ -1,12 +1,11 @@
 # Project tooling consolidation
 
 The October 2026 audit covered Guild, Holidaydecomp, and `rebrew-test-projects`
-using sibling `rebrew`, `recoverage`, and `recompile-toolchains` under
-`relumea/repos`. `Holiday` paths below are in the Holidaydecomp checkout,
-not this repo's `tools/`. This ledger includes Guild's December 6.97.1 migration.
-Keep project-specific reconstruction facts and acceptance checks in their
-projects, and reusable operations in Rebrew. See [Guild findings](IDEAS-GUILD.md)
-for follow-up.
+with sibling `rebrew`, `recoverage`, and `recompile-toolchains` under
+`relumea/repos`. `Holiday` paths below are in the Holidaydecomp checkout, not
+this repo's `tools/`. The ledger includes Guild's December 6.97.1 migration.
+Project-specific reconstruction facts and acceptance checks stay in their
+projects; reusable operations go in Rebrew. Follow-up: [Guild findings](IDEAS-GUILD.md).
 
 ## Audit and migration ledger
 
@@ -35,8 +34,8 @@ for follow-up.
 
 ## Guild tooling shipped in 6.97.1
 
-Guild adopted the published wheel, switched its gate and documentation to
-the commands below, and removed 13 scripts.
+Guild adopted the published wheel, moved its gate and docs to the commands
+below, and removed 13 scripts.
 
 | Previous scripts | Rebrew commands |
 | --- | --- |
@@ -51,55 +50,55 @@ the commands below, and removed 13 scripts.
 | `progress_svg.py` | [`coverage progress-svg`](CLI.md#rebrew-coverage-progress-svg) |
 
 Both Guild clients linked with the published wheel. The server gate matched
-316 functions and 652 data comparisons, the raw DLL was byte-identical, and
-Wine resolved both required exports. All five targets passed lint without
+316 functions and 652 data comparisons, the raw DLL was byte-identical, Wine
+resolved both required exports, and all five targets passed lint without
 warnings. [Guild migration](https://github.com/maci0/guild-rebrew/commit/40d4acde9f2ab6f96371df81e4ede01386c4caa6)
 
 ## Holidaydecomp follow-up
 
 - `binary ne-compare --range SEG:OFFSET:SIZE` measures procedure-sized content
-  overlap from plain stored bytes. It reuses the whole-image window index.
-- `binary forms --pack-res OUT.RES` preserves verified form stream bytes.
-  The Win16 resource writer also accepts explicit names, ordinal identifiers
-  and flags. Holiday's icon and form-model policy stays in its generator.
-- `binary xrefs` reports internal NE calls proven by typed fixups, including
-  chained call sites. Shared readers expose one-based segment numbers.
+  overlap from plain stored bytes, reusing the whole-image window index.
+- `binary forms --pack-res OUT.RES` preserves verified form stream bytes; the
+  Win16 resource writer also takes explicit names, ordinal identifiers and
+  flags. Holiday's icon and form-model policy stays in its generator.
+- `binary xrefs` reports internal NE calls proven by typed fixups, chained call
+  sites included. Shared readers expose one-based segment numbers.
 
 ## Existing Guild proposals
 
-`IDEAS-GUILD.md` records historical evidence as well as outstanding proposals.
-Verify current code and tests before treating an unchecked box as missing.
-CMake pins, target defines, strict relocation comparison, library callee
-resolution, source split, source-only assembly provenance, type bindings, and
-staged include search already have upstream implementations. Their remaining
-local scripts should be retired only after callers and supported replacements
-are checked. Historical scratch receipts remain evidence.
+`IDEAS-GUILD.md` records historical evidence and outstanding proposals; check
+current code and tests before treating an unchecked box as missing. CMake pins,
+target defines, strict relocation comparison, library callee resolution, source
+split, source-only assembly provenance, type bindings, and staged include search
+are already implemented upstream; their remaining local scripts should retire only
+after callers and supported replacements are checked. Historical scratch
+receipts remain evidence.
 
-Do not generalize hardcoded addresses, copied reference bytes, inferred
-ownership, or compiler-specific accidents into default policy. A feature must
-preserve the distinction between a byte comparison, relocation-masked source
-agreement, native operand proof, and a linked provider.
+Never generalize hardcoded addresses, copied reference bytes, inferred
+ownership, or compiler-specific accidents into default policy. Features must
+keep byte comparison, relocation-masked source agreement, native operand proof,
+and a linked provider distinct.
 
 ## Validation and scope
 
 In October 2026, an independent Guild CMake build reproduced all 286,720
-reference bytes. The final Holiday Docker build and map preserved the 482,560-byte
-program. Native import anchors survived the LIEF/ordinal repair. Six installed
-or project interpreters imported the canonical Rebrew checkout. Both Recoverage
-interpreters imported the canonical sibling.
+reference bytes; the final Holiday Docker build and map preserved the
+482,560-byte program; native import anchors survived the LIEF/ordinal repair.
+Six installed or project interpreters imported the canonical Rebrew checkout,
+and both Recoverage interpreters the canonical sibling.
 
 Holiday's parent project passed 416 Python tests; its broader `make check` failed
 at the unrelated GELD.HIS web smoke assertion (251×251 versus expected 128×192).
-No game-data repair is included in this tooling consolidation. Historical
-content-overlap receipts retain the former counter's scope; current reports
-count complete matching-window spans, including the tail, once per byte.
+This consolidation includes no game-data repair. Historical content-overlap
+receipts keep the former counter's scope; current reports count complete
+matching-window spans, tail included, once per byte.
 
 The project-only BSS generator truncates overlapping metadata rows into a
-server-specific storage recipe. The audit left its emitted storage intact.
+server-specific storage recipe; the audit left its emitted storage intact.
 
 At that October 2026 validation, Rebrew passed its full suite plus lint, types,
-cycles/layering, CLI contracts and fixture drift; the coverage floor then
-was 88% (`COV_FLOOR` is now 85 in the Makefile). Wheel/sdist equivalence,
-isolated wheel smoke, and distribution provenance passed then, with a
-122-component SBOM. For the current release checks, see
+cycles/layering, CLI contracts and fixture drift, with a coverage floor of 88%
+(`COV_FLOOR` is now 85 in the Makefile). Wheel/sdist equivalence, isolated wheel
+smoke, and distribution provenance passed, with a 122-component SBOM. Current
+release checks:
 [`make build-repro` and package CI](CI.md#package-ci-this-repo).

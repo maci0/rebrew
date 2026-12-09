@@ -1,8 +1,8 @@
 """Tests for rebrew.coverage.toml: the clear-text TOML coverage writer.
 
-The tests compare written TOML with catalog data and the shared normalizers
-in :mod:`rebrew.coverage.db`. Literal assertions also check values where the
-writer and the reference use the same normalizer.
+Compares written TOML with catalog data and the :mod:`rebrew.coverage.db`
+normalizers; literal assertions cover values where writer and reference share
+a normalizer.
 """
 
 import copy
@@ -54,9 +54,8 @@ from rebrew.utils import atomic_write_text, floor_pct
 
 TARGET = "server.dll"
 
-#: One cell per known state, so an unmapped or renamed state cannot pass.
-#: Distinct starts: two cells sharing one are deduped, and the whole class
-#: would then be asserting nothing.
+#: One cell per known state, so an unmapped or renamed state fails. Starts
+#: are distinct: shared starts dedupe and the class would assert nothing.
 STATE_CELLS: list[dict[str, Any]] = [
     {
         "start": index * 64,
@@ -147,11 +146,10 @@ SAMPLE_DATA: dict[str, Any] = {
             "updated_by": "tester",
             "updated_at": "2026-01-01T00:00:00+00:00",
         },
-        # Key unparseable, vaStart usable.  No markerType, fileOffset or
-        # similarity: exercises the "" half of every optional field.
+        # Key unparseable, vaStart usable; no markerType/fileOffset/similarity
+        # exercises "" for every optional field.
         "zzz": {"vaStart": "0x10001100", "name": "crc32", "size": 16, "status": "STUB"},
-        # Neither key nor vaStart parseable: skipped, with a warning.
-        # ("0xdead" would not do — it is a valid hex address.)
+        # Neither key nor vaStart parses: skipped with a warning ("0xdead" would be valid).
         "not_a_va": {"name": "no_va", "size": 4},
         "0x10001200": {"name": "a_lib", "size": 4, "status": "RELOC", "markerType": "LIBRARY"},
         # Store the data row, then exclude it when deriving function statistics.
@@ -175,8 +173,8 @@ def write(
 ) -> Callable[[dict[str, Any]], list[Path]]:
     """Return a writer that runs the real entry point over a faked catalog read.
 
-    Patch the writer's own ``load_coverage_datasets`` binding so output path
-    resolution, previous-document reads, normalization and atomic writes still run.
+    Patches only the writer's ``load_coverage_datasets`` binding; path
+    resolution, previous-document reads, normalization and atomic writes run.
     """
     (tmp_path / "db").mkdir()
 
@@ -216,8 +214,8 @@ class TestParityWithBuildDb:
     def test_top_level_and_metadata(self, written: dict[str, Any]) -> None:
         assert written["version"] == _TOML_VERSION
         assert written["target"] == TARGET
-        # `paths` is a fact from catalog.  `function_stats` is NOT here: it is a
-        # pure function of the rows below it and is derived at load instead.
+        # `paths` comes from catalog. `function_stats` is absent: derived from
+        # the rows at load.
         assert written["metadata"] == {"paths": SAMPLE_DATA["paths"]}
 
     def test_sections_round_trip(self, written: dict[str, Any]) -> None:
@@ -253,9 +251,8 @@ class TestParityWithBuildDb:
             assert row["functions"] == json.loads(want[6])
             assert row["label"] == (want[7] or "")
             assert row["parent_function"] == (want[8] or "")
-        # _reference_cell_rows runs the same normalizer the writer runs, so a
-        # regression there moves both sides at once.  One row is pinned to
-        # literals from SAMPLE_DATA to keep the comparison honest.
+        # _reference_cell_rows shares the writer's normalizer, so a regression
+        # moves both; one row is pinned to SAMPLE_DATA literals.
         labelled = next(row for row in got if row["start"] == 4224)
         assert labelled == {
             "section": ".text",
@@ -306,8 +303,8 @@ class TestParityWithBuildDb:
         assert got[0x10001200]["markerType"] == "LIBRARY"
         assert got[0x10001300]["markerType"] == "DATA"
         assert got[0x10001400]["markerType"] == "FUNCTION"
-        # Absent optional fields become "", not 0 — a fabricated 0 would read
-        # as a real size/offset.
+        # Absent optional fields become "", not 0: a fabricated 0 reads as a
+        # real size/offset.
         assert got[0x10001100]["fileOffset"] == ""
         assert got[0x10001100]["similarity"] == ""
 
@@ -363,8 +360,7 @@ class TestSkippedRows:
         data: dict[str, Any],
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        # The write happens here, not in a fixture: the warnings go to the
-        # Rich stderr console and this is the read that sees them.
+        # Written here, not in a fixture, so this read sees the Rich stderr warnings.
         doc = tomllib.loads(write(data)[0].read_text(encoding="utf-8"))
         out = re.sub(r"\s+", " ", capsys.readouterr().err)
         assert "skipped 1 function row(s) with unparseable VA (no valid key or vaStart)" in out
@@ -426,8 +422,7 @@ class TestHistory:
     def test_retention_cap(self, data: dict[str, Any]) -> None:
         previous = {
             "version": _TOML_VERSION,
-            # A previous STUB for a function the fixture now reports EXACT, so
-            # this build contributes one delta of its own.
+            # Previous STUB now reported EXACT: this build adds one delta.
             "functions": [{"va": 0x10001000, "status": "STUB"}],
             "history": [
                 {
@@ -440,9 +435,9 @@ class TestHistory:
                 for i in range(HISTORY_RETENTION + 50)
             ],
         }
-        # Pin *now* after every carried stamp: the default fresh stamp is
-        # wall-clock (or SOURCE_DATE_EPOCH under bare pytest), which can
-        # sort before the seed and be dropped as the oldest row instead.
+        # Pin *now* after every carried stamp: the default (wall clock, or
+        # SOURCE_DATE_EPOCH under bare pytest) can sort before the seed and
+        # be dropped as oldest.
         fresh_now = datetime.fromisoformat(_minute_stamp(HISTORY_RETENTION + 50))
         doc = tomllib.loads(
             render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous, now=fresh_now)
@@ -482,10 +477,10 @@ class TestHistory:
         assert stamps == ["2026-01-01T02:00:00+02:00", "2026-01-01T01:00:00+00:00"]
 
     def test_retry_replay_within_window_dedupes(self, data: dict[str, Any]) -> None:
-        # Partial-write retry: history already holds STUB->EXACT for a VA
-        # whose previous functions snapshot still says STUB. The retry stamps
-        # its copy minutes later (new wall clock), so exact-row dedup misses
-        # it; the replay window keeps the transition once, earliest stamp.
+        # Partial-write retry: history holds STUB->EXACT for a VA whose
+        # previous snapshot still says STUB. The retry stamps minutes later,
+        # evading exact-row dedup; the replay window keeps one transition,
+        # earliest stamp.
         previous = {
             "version": _TOML_VERSION,
             "functions": [{"va": 0x10001000, "status": "STUB"}],
@@ -509,8 +504,7 @@ class TestHistory:
         )
         assert doc["history"] == previous["history"]
 
-        # Outside the window the same delta is a genuine return to EXACT
-        # (flap), so a fresh event is recorded.
+        # Outside the window it is a real return to EXACT (flap): recorded.
         doc = tomllib.loads(
             render_coverage_toml(
                 TARGET,
@@ -526,8 +520,8 @@ class TestHistory:
         self, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """History records when a transition happened. Under a pinned clock
-        every repeat of a transition stamped at the epoch fell inside the
-        replay window and was dropped, so a real regression went unrecorded."""
+        every epoch-stamped repeat fell inside the replay window and was
+        dropped, losing real regressions."""
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
         previous = {
             "version": _TOML_VERSION,
@@ -565,12 +559,9 @@ class TestHistory:
         assert _read_previous(broken) == {}
 
     def test_status_spelling_only_change_is_not_a_transition(self, data: dict[str, Any]) -> None:
-        # The stored column already holds the canonical spelling, so a
-        # previous document that spells it any other way records no change:
-        # "exact" and "EXACT" are one status, and a history row claiming a
-        # transition that did not happen makes every later read count an
-        # extra delta.  _function_rows canonicalizes on the way in, so the
-        # stored spelling is canonical; this pins the comparison to match.
+        # _function_rows stores the canonical spelling; a previous document
+        # spelled differently ("exact" vs "EXACT") records no change, since a
+        # phantom transition adds a delta to every later read.
         previous = {
             "version": _TOML_VERSION,
             "functions": [{"va": 0x10001000, "status": "exact"}],
@@ -610,9 +601,8 @@ def _cache_stamp(path: Path) -> str:
 class TestVerifyResults:
     """A first run publishes the cache's rows instead of writing none.
 
-    The whole defect: the writer only ever carried ``verify_results`` forward
-    from a previous file, so a project whose TOML was written once — every
-    project, the first time — shipped an empty table and the dashboard's
+    The writer only carried ``verify_results`` forward from a previous file,
+    so every first-written TOML shipped an empty table and the dashboard's
     ``last_verify`` panel had nothing to read.
     """
 
@@ -665,9 +655,8 @@ class TestVerifyResults:
     ) -> None:
         """A cache measured for another target must not overwrite this file.
 
-        The identity guard is the one ``rebrew verify`` uses, so a stale cache
-        left by a rebuild of a different binary cannot be republished as this
-        target's current verdicts.
+        ``rebrew verify``'s identity guard stops a stale cache from another
+        binary's rebuild being republished as this target's verdicts.
         """
         _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         path = write(data)[0]
@@ -684,16 +673,15 @@ class TestVerifyResults:
     ) -> None:
         """A table whose every VA is unusable is not an empty table.
 
-        The distinction the shared importer draws with ``None`` vs ``[]``: one
-        corrupt cache entry must not wipe a target's verdicts.
+        The shared importer's ``None`` vs ``[]``: one corrupt entry must not
+        wipe a target's verdicts.
         """
         _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         path = write(data)[0]
         first = tomllib.loads(path.read_text(encoding="utf-8"))["verify_results"]
 
-        # TOML has no null: a missing va would fall back to the table key and
-        # read as usable, so the unusable row spells a va that cannot parse,
-        # which is the same rejected entry the JSON-era null produced.
+        # TOML has no null and a missing va falls back to the usable table
+        # key, so the row spells an unparseable va (as the JSON-era null did).
         _write_cache(tmp_path, TARGET, {"0x10001000": {"va": "not-a-va", "delta": 3}})
         second = tomllib.loads(write(data)[0].read_text(encoding="utf-8"))["verify_results"]
         assert second == first
@@ -701,7 +689,7 @@ class TestVerifyResults:
     def test_an_empty_entries_table_prunes(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
-        """The target was fully unverified, so its rows go — it IS an answer."""
+        """The target was fully unverified, so its rows go: it IS an answer."""
         _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         path = write(data)[0]
         assert len(tomllib.loads(path.read_text(encoding="utf-8"))["verify_results"]) == 1
@@ -715,16 +703,15 @@ class TestVerifyResults:
     ) -> None:
         """``verified_at`` is when the verdict was measured, not when it was read.
 
-        The cache's mtime moves on every verify run, so stamping it on every
-        rebuild would relabel an unchanged verdict as freshly measured.
+        The cache mtime moves every verify run; stamping it would relabel an
+        unchanged verdict as fresh.
         """
         cache = _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         path = write(data)[0]
         first = tomllib.loads(path.read_text(encoding="utf-8"))["verify_results"][0]
         assert first["verified_at"] == _cache_stamp(cache)
 
-        # Change cache mtime explicitly to prevent a false pass from
-        # same-second resolution. The unchanged verdict keeps its time.
+        # Bump mtime explicitly (same-second resolution); the verdict keeps its time.
         cache = _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         bumped = cache.stat().st_mtime_ns + 10**9
         os.utime(cache, ns=(bumped, bumped))
@@ -791,9 +778,8 @@ class TestDeterminism:
     def test_the_appended_row_replays_from_its_instant(self, data: dict[str, Any]) -> None:
         """A replayed build stamps its delta from the instant it is given.
 
-        The wall clock is the one input a driver cannot reproduce, so the row a
-        build appends is the only part of the document that could differ
-        between two runs of the same scan.
+        The wall clock is the one irreproducible input, so the appended row is
+        the only part that could differ between runs of the same scan.
         """
         previous = {
             "version": _TOML_VERSION,
@@ -848,9 +834,8 @@ class TestAtomic:
 def _minute_stamp(minutes: int) -> str:
     """A strictly increasing ISO-8601 stamp *minutes* after 2026-01-01T00:00Z.
 
-    Retention sorts the stamps as text, which is only chronological because
-    they are zero-padded ISO instants — the property `_merge_history` relies
-    on and this seed has to actually have.
+    Retention sorts stamps as text, chronological only for zero-padded ISO
+    instants; `_merge_history` relies on this and the seed must have it.
     """
     day, rest = divmod(minutes, 24 * 60)
     hour, minute = divmod(rest, 60)
@@ -883,8 +868,8 @@ _NULLABLE_FUNCTION_COLUMNS = frozenset(
 
 
 def _stored(value: Any) -> Any:
-    """The reader's shape for a stored TOML value: arrays become tuples, tables
-    become read-only mappings, scalars stay as written."""
+    """Reader shape of a stored TOML value: arrays to tuples, tables to
+    read-only mappings, scalars as written."""
     if isinstance(value, list):
         return tuple(value)
     if isinstance(value, dict):
@@ -909,10 +894,9 @@ class TestRoundTrip:
             section = snap.sections[name]
             assert section.name == name
             assert section.size == table["size"]
-            # `file_offset` and `va` keep the None: a `.bss` has no file offset
-            # at all, and reading that back as 0 is what let `/asm` and
-            # `/bytes` serve bytes from the start of the file for a section
-            # that has none.  The scalars below have no absent value to spell.
+            # `file_offset` and `va` keep None: a `.bss` has no file offset,
+            # and 0 let `/asm` and `/bytes` serve file-start bytes for it.
+            # The scalars below have no absent spelling.
             assert section.file_offset == (table["fileOffset"] or None)
             assert section.unit_bytes == table["unitBytes"]
             assert section.columns == table["columns"]
@@ -929,15 +913,13 @@ class TestRoundTrip:
                 assert cell.parent_function == row["parent_function"]
                 assert cell.size == row["end"] - row["start"]
 
-        # The concrete rows, not just the frozen ones: a NaN-ish default would
-        # still compare equal to a table that stored the same wrong value.
+        # Concrete rows too: a NaN-ish default equals a table storing the same wrong value.
         text = snap.sections[".text"]
         assert (text.va, text.size, text.file_offset) == (0x10001000, 4096, 0x1000)
         assert text.unit_bytes == 64 and text.columns == 64
         assert snap.sections[".bss"].va is None
-        # An absent fileOffset stays absent: a `.bss` has no file offset at
-        # all, and collapsing it to 0 is what made a section with no file
-        # bytes indistinguishable from one starting at offset 0.
+        # Absent fileOffset stays absent: 0 made a `.bss` indistinguishable
+        # from a section at offset 0.
         assert snap.sections[".bss"].file_offset is None
         assert snap.sections[".data"].unit_bytes == 64  # 0 fell back, as the writer does
         labelled = next(cell for cell in text.cells if cell.label)
@@ -954,8 +936,7 @@ class TestRoundTrip:
         doc = tomllib.loads(path.read_text(encoding="utf-8"))
         snap = load_coverage_from(tmp_path / "db", TARGET)
 
-        # The class IS the writer's column list: a column added, dropped or
-        # renamed there fails here rather than being silently omitted.
+        # The class is the writer's column list: any column change fails here.
         assert tuple(Function.__slots__) == _FUNCTION_COLUMNS
         assert sorted(snap.functions_by_va) == sorted(row["va"] for row in doc["functions"])
         assert [fn.va for fn in snap.functions] == [row["va"] for row in doc["functions"]]
@@ -1036,9 +1017,8 @@ class TestRoundTrip:
     ) -> None:
         """Nothing derivable is written, and the reader derives it anyway.
 
-        `function_stats` is a pure function of the function rows, so a stored
-        copy would be a second thing to keep in step on every rebuild.  It is
-        not in the file, and the snapshot carries it regardless.
+        `function_stats` derives from the function rows, so it is not stored
+        (a copy to keep in step), yet the snapshot carries it.
         """
         path = write(data)[0]
         doc = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -1056,8 +1036,8 @@ class TestDerivedAtLoad:
     def test_buckets_covered_bytes_and_pct(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
-        # A 'none' cell, so covered is neither 0 nor the whole section and a
-        # formula that ignored the state would pass.
+        # A 'none' cell makes covered neither 0 nor the whole section, so a
+        # state-blind formula fails.
         data["sections"][".data"]["cells"].append(
             {"start": 32, "end": 64, "span": 2, "state": "none", "functions": []}
         )
@@ -1084,8 +1064,7 @@ class TestDerivedAtLoad:
     ) -> None:
         """One unaccounted byte in 20000 reads 99.99, not the 100.0 rounding gives.
 
-        ``catalog.grid`` floors its coverage figure for exactly this reason, so
-        a rounding percentage here would disagree with the CLI beside it.
+        ``catalog.grid`` floors too; rounding would disagree with the CLI.
         """
         cells = data["sections"][".data"]["cells"]
         cells.clear()
@@ -1119,25 +1098,22 @@ class TestDerivedAtLoad:
     ) -> None:
         """The derived stats equal arithmetic done in the test, not a rerun of it.
 
-        The fixture stores six functions.  ``not_a_va`` has no parseable VA and
-        is skipped; ``a_data`` carries markerType DATA and is data, so four
-        FUNCTION rows remain.  Each size is then cut at the next row's start,
-        which bites only adler32: it stores 304 but crc32 starts 0x100 later, so
-        it contributes 256 and the other three contribute their stored sizes.
+        Six functions stored: ``not_a_va`` (no parseable VA) is skipped,
+        ``a_data`` (markerType DATA) is data, leaving four FUNCTION rows. Sizes
+        are cut at the next row's start, which only affects adler32 (stores
+        304, crc32 starts 0x100 later, so 256); the others keep stored sizes.
         """
         write(data)
         stats = load_coverage_from(tmp_path / "db", TARGET).function_stats
 
         assert stats["total"] == 4  # adler32, crc32, a_lib, a_nope
         assert dict(stats["by_status"]) == {"EXACT": 1, "RELOC": 1, "STUB": 2}
-        # 256 + 16 + 4 + 2 = 278 identified bytes: a STUB placeholder's span
-        # counts, which is why this figure is not the headline.
+        # 256 + 16 + 4 + 2 = 278 identified bytes; STUB spans count, so not the headline.
         assert stats["covered_bytes"] == 278
         # 260 = 256 (EXACT adler32) + 4 (RELOC a_lib); the two STUB spans
         # (crc32 16, a_nope 2) are bytes no compiled source claims.
         assert stats["matched_bytes"] == 260
-        # A blank module stays "", so crc32, a_lib and a_nope do not share
-        # GAME's bucket, which holds adler32 alone.
+        # Blank module stays "": GAME's bucket holds adler32 alone.
         assert dict(stats["by_module_counts"]) == {"": 3, "GAME": 1}
         assert stats["total_bytes"] == clamp_nonneg_int(data["sections"][".text"]["size"])
 
@@ -1235,8 +1211,8 @@ class TestMemo:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A cold burst parses the directory once and every caller gets that
-        scan's objects, so no request can key a cache on an equal-valued copy."""
+        """A cold burst parses once and every caller gets that scan's objects,
+        so no request keys a cache on an equal-valued copy."""
         import threading
         from concurrent.futures import ThreadPoolExecutor
 
@@ -1268,11 +1244,10 @@ class TestMemo:
             with ThreadPoolExecutor(max_workers=4) as executor:
                 futures = [executor.submit(load) for _ in range(4)]
                 assert entered.wait(5)
-                # All four callers are past the barrier and the leader is inside
-                # the scan; the other three must be parked on its in-flight
-                # event.  Wait on that registry instead of sleeping: a fixed
-                # delay either flakes (thread not yet parked -> it becomes a
-                # second leader) or wastes wall time every run.
+                # Past the barrier, the leader scans and the other three must
+                # park on its in-flight event. Wait on that registry: a fixed
+                # sleep flakes (unparked thread becomes a second leader) or
+                # wastes time.
                 next(iter(coverage_toml._ALL_INFLIGHT))
                 release.set()
                 results = [future.result(timeout=5) for future in futures]
@@ -1293,8 +1268,8 @@ class TestMemo:
     ) -> None:
         """Renderers that miss together all get the same, correct key spelling.
 
-        ``write_coverage_toml`` locks per target, so a dashboard can render two
-        targets at once and both reach the shared bare-key memo.
+        ``write_coverage_toml`` locks per target, so two targets can render
+        concurrently into the shared bare-key memo.
         """
         import threading
         from concurrent.futures import ThreadPoolExecutor
@@ -1347,9 +1322,8 @@ class TestMemo:
             os.replace(staged, path)
             replaced.set()
             assert list(pending.result(timeout=5)) == [TARGET]
-        # Three globs: the interrupted (empty) one, then two agreeing
-        # enumerations — acceptance now requires a stable repeat, which is
-        # what catches a rename-over on a coarse-timestamp filesystem.
+        # Three globs: the interrupted (empty) one, then two agreeing; a stable
+        # repeat catches a rename-over on coarse-timestamp filesystems.
         assert calls == 3
         path.unlink()
         assert load_all_coverage_from(path.parent) == {}
@@ -1386,8 +1360,7 @@ class TestMemo:
 
         data["functions"]["0x10001000"]["status"] = "RELOC"
         write(data)
-        # The write moved the mtime already; bump it explicitly so the test
-        # cannot depend on a clock tick landing inside one build.
+        # Bump mtime explicitly; do not rely on a clock tick within one build.
         st = path.stat()
         os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
 
@@ -1405,8 +1378,7 @@ class TestMemo:
         assert before.sections[".data"].buckets == {"exact": 16, "thunk": 16}
 
         text = path.read_text(encoding="utf-8")
-        # Same length both sides ("exact" -> "reloc"), so the byte count is
-        # unchanged and only mtime_ns can report the rebuild.
+        # Same length ("exact" -> "reloc"): only mtime_ns reports the rebuild.
         edited = text.replace('"exact"', '"reloc"')
         assert len(edited) == len(text) and edited != text
         path.write_text(edited, encoding="utf-8", newline="\n")
@@ -1422,10 +1394,9 @@ class TestMemo:
     ) -> None:
         """A replace-in-place with the stat fields restored still invalidates.
 
-        The mtime-only key cannot see this: a ``cp -p`` restore, a git checkout
-        of a restored file, or a coarse-timestamp filesystem all land a new
-        inode at the same byte count and the same mtime_ns.  Only the inode
-        distinguishes the two documents, so it is part of the key.
+        A ``cp -p`` restore, a git checkout of a restored file, or a
+        coarse-timestamp filesystem lands a new inode with equal size and
+        mtime_ns; only the inode differs, so it is in the key.
         """
         path = write(data)[0]
         before = load_all_coverage_from(tmp_path / "db")
@@ -1435,8 +1406,7 @@ class TestMemo:
         edited = text.replace('"exact"', '"reloc"')
         assert len(edited) == len(text) and edited != text
         st = path.stat()
-        # Stage the new content beside the target and rename it over, so the
-        # path keeps its name and size but lands a fresh inode.
+        # Rename staged content over the target: same name and size, new inode.
         staged = path.with_name(path.name + ".staged")
         staged.write_text(edited, encoding="utf-8", newline="\n")
         os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -1473,9 +1443,8 @@ class TestMemo:
     ) -> None:
         """A second directory's scan must not be served as the first directory.
 
-        The memo used to keep one slot for the process.  Loading directory B
-        replaced it, and the next read of A returned B's mapping until A's own
-        parse finished.
+        With one process-wide memo slot, loading B made the next read of A
+        return B's mapping until A's parse finished.
         """
         first_dir = tmp_path / "one"
         second_dir = tmp_path / "two"
@@ -1500,10 +1469,9 @@ class TestMemo:
     ) -> None:
         """A decomposed filename still keys the snapshot under the NFC name.
 
-        macOS hands back the NFD spelling of a filename from a decomposing
-        volume, while the writer spells the file from the NFC config target
-        name and every lookup arrives NFC. Keying the snapshot on the raw
-        filename made an NFC `?target=` miss a document that was on disk.
+        macOS decomposing volumes return NFD filenames; the writer and every
+        lookup use NFC, so a raw-filename key made `?target=` miss an existing
+        document.
         """
         nfc = "café.dll"
         nfd = unicodedata.normalize("NFD", nfc)
@@ -1624,8 +1592,8 @@ class TestReaderFailures:
     def test_target_with_a_path_separator_is_refused(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
-        """A target id reaches this reader from a request path; a filename does
-        not get to escape the db directory."""
+        """Target ids come from request paths; a filename cannot escape the
+        db directory."""
         write(data)
         for bad in ("../coverage-server.dll", "sub/server.dll", "", "."):
             with pytest.raises(CoverageTomlError, match="is not a target name"):
@@ -1637,15 +1605,14 @@ def test_load_coverage_from_accepts_nfd_target_spelling(
 ) -> None:
     """An NFD target argument names the NFC file the writer stored.
 
-    ``snapshot_from_document`` already compared NFC; the filename lookup in
-    ``load_coverage_from`` did not, so a decomposing volume's listing missed.
+    ``snapshot_from_document`` compared NFC but ``load_coverage_from``'s
+    filename lookup did not, missing decomposing volumes' listings.
     """
     write(data)
     nfd = unicodedata.normalize("NFD", TARGET.replace("server", "café"))
     nfc = unicodedata.normalize("NFC", nfd)
     assert nfd != nfc
-    # Rename the stored document to the NFC accented spelling the writer
-    # would have used for that target, then load it by the NFD spelling.
+    # Store under the writer's NFC spelling, then load by NFD.
     stored = tmp_path / "db" / f"coverage-{TARGET}.toml"
     atomic_write_text(stored, render_coverage_toml(nfc, data, previous={}), encoding="utf-8")
     stored.rename(tmp_path / "db" / f"coverage-{nfc}.toml")
@@ -1656,8 +1623,8 @@ def test_load_coverage_from_accepts_nfd_target_spelling(
 def test_lone_surrogate_in_a_name_still_renders_a_parsable_document() -> None:
     """A cp1252 byte read with surrogateescape must not poison the whole file.
 
-    ``json.dumps`` escapes U+DC80 as ``\\udc80``, which TOML has no escape for,
-    so the document would be written and then rejected by every reader.
+    ``json.dumps`` escapes U+DC80 as ``\\udc80``, which TOML cannot express,
+    so every reader would reject the document.
     """
     from rebrew.coverage.toml import render_coverage_toml
 
@@ -1672,8 +1639,8 @@ def test_lone_surrogate_in_a_name_still_renders_a_parsable_document() -> None:
 def test_lone_surrogate_in_a_list_cell_still_renders() -> None:
     """List columns serialize through msgspec, which refuses surrogates outright.
 
-    A disk-derived ``files`` entry carrying surrogateescape bytes must land
-    as U+FFFD, like the plain name column above, not abort the export.
+    A disk-derived ``files`` entry with surrogateescape bytes becomes U+FFFD
+    (like the name column), not an aborted export.
     """
     from rebrew.coverage.toml import render_coverage_toml
 
@@ -1688,8 +1655,8 @@ def test_lone_surrogate_in_a_list_cell_still_renders() -> None:
 def test_text_outside_the_bmp_and_del_round_trip(
     write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
 ) -> None:
-    """``json.dumps`` writes a non-BMP character as a surrogate pair TOML rejects, and
-    leaves DEL raw, which TOML forbids; a second export must still read the first
+    """``json.dumps`` writes non-BMP characters as surrogate pairs and DEL raw,
+    both invalid TOML; a second export must still read the first
     (D-engines10-2001)."""
     key = next(iter(data["functions"]))
     name = "draw_\U0001f600\x7f"

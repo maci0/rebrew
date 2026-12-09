@@ -114,10 +114,9 @@ class TestParseImports:
         parser degrades to module names only."""
         raw = make_ne(segments=[(_CODE, 0x00)], modules=["KERNEL"])
         hdr = parse_ne_header(raw, 0x100)
-        # Give the entry table a nonzero length so the "import table" position
-        # lands past the module ref + imported names tables, then overwrite it
-        # with a Pascal string ("Ski Free") whose first two bytes 0x08 0x53
-        # read as an absurd import count (0x5308).
+        # A nonzero entry-table length puts the "import table" past the
+        # module ref + imported names tables; overwrite it with Pascal
+        # "Ski Free", whose bytes 0x08 0x53 read as import count 0x5308.
         blob = bytearray(raw)
         blob[0x106:0x108] = (0x10).to_bytes(2, "little")  # entry table length
         pos = 0x100 + hdr.entry_table_offset + 0x10
@@ -284,14 +283,14 @@ class TestProbeIsCode:
         assert probe_is_code(b"\x02\x00" + _DATA, 0, len(_DATA) + 2) is False
 
     def test_markerless_code_segment(self) -> None:
-        # MSVC 16-bit NE segments have no [index\x00] marker — code starts
-        # directly at offset 0 (e.g. ``push ds/pop ax/nop/inc bp``).
+        # MSVC 16-bit NE segments have no [index\x00] marker; code starts at
+        # offset 0 (e.g. ``push ds/pop ax/nop/inc bp``).
         entry = bytes.fromhex("1e 58 90 45 55 8b ec") + _CODE
         assert probe_is_code(entry, 0, len(entry)) is True
 
     def test_marker_only_skipped_with_index(self) -> None:
-        # With the segment index supplied, the [index\x00] marker is skipped
-        # so a data segment that merely resembles the marker is not code.
+        # With the segment index supplied, the [index\x00] marker is skipped,
+        # so a data segment resembling it is not code.
         assert probe_is_code(b"\x01\x00" + _DATA, 0, len(_DATA) + 2, index=1) is False
 
 
@@ -326,9 +325,9 @@ class TestEnumerateFunctions:
             assert insns and insns[-1].mnemonic in ("ret", "retf", "retn")
 
     def test_markerless_segment_entry_recovered(self, tmp_path: Path) -> None:
-        # An MSVC-style segment (no Borland marker) starts directly with the
-        # entry function, even when it opens with push ds/pop ax/nop/inc bp
-        # rather than a push bp prolog.  The entry function must be found.
+        # An MSVC-style segment (no Borland marker) starts with the entry
+        # function, which must be found even when it opens with
+        # push ds/pop ax/nop/inc bp instead of a push bp prolog.
         from rebrew.formats.binary_loader import load_binary
         from rebrew.formats.ne_loader import enumerate_ne_functions
 
@@ -340,9 +339,9 @@ class TestEnumerateFunctions:
         info = load_binary(p)
         funcs = enumerate_ne_functions(info)
         # re-anchored on base_va: the VA number itself is not the claim.
-        # Exact (offset, size) pairs: the markerless entry at 0 (12 bytes,
-        # to its ret) and the push-bp function after 4 NOPs at 16 (21
-        # bytes).  A stray extra/wrong-size function passes `any(...)`.
+        # Exact (offset, size): markerless entry at 0 (12 bytes, to its ret)
+        # and the push-bp function at 16 after 4 NOPs (21 bytes). A stray or
+        # wrong-size function passes `any(...)`.
         assert [(f.offset, f.size) for f in funcs] == [(0, len(entry)), (16, len(_CODE))]
 
     def test_segment_past_eof_clamps_raw_size(self, tmp_path: Path) -> None:
@@ -469,9 +468,8 @@ def test_enumerate_ne_functions_invariants(body: bytes) -> None:
     ]
 
     funcs = enumerate_ne_functions(info)
-    # Non-vacuity: the appended prolog+ret guarantees a hit; an empty
-    # sweep (regression returning []) otherwise passed every invariant
-    # below without executing an iteration.
+    # Non-vacuity: the appended prolog+ret guarantees a hit; an empty sweep
+    # (regression returning []) passed every invariant vacuously.
     assert funcs, "sweep found no functions despite the appended prolog+ret"
     previous: NeFunction | None = None
     for func in funcs:
@@ -530,9 +528,9 @@ def test_enumerate_ne_functions_sweep_is_bounded(
 
     monkeypatch.setattr(capstone.Cs, "disasm", counting)
     assert isinstance(enumerate_ne_functions(info), list)
-    # The sweep stops at SWEEP_DECODE_BUDGET. Dedup then disassembles a
-    # truncated outer body, which is outside that budget. Twice the budget
-    # still rejects an uncapped sweep, whose cost is candidates times length.
+    # The sweep stops at SWEEP_DECODE_BUDGET; dedup's truncated outer body
+    # is outside it. Twice the budget still rejects an uncapped sweep
+    # (cost: candidates times length).
     assert fed <= _SWEEP_TEST_BUDGET * 2
 
 

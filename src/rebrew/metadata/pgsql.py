@@ -28,14 +28,14 @@ _PGSQL_PARSED_DOCS: OrderedDict[tuple[tuple[str, str], str, int, str], dict[str,
 _PGSQL_PARSED_DOCS_MAX = 8
 _PGSQL_PARSED_LOCK = threading.Lock()
 _TABLE = "public.rebrew_metadata_documents"
-#: Canonical-key CHECK on ``path``: the writer emits
+#: Canonical-key CHECK on ``path``, matching the writer's
 #: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
-#: ``..`` segment); mirror the SQLite CHECK and the isolated-database
-#: reader so a hand-inserted key cannot surface through ``documents()``.
+#: ``..`` segment), the SQLite CHECK and the isolated-database reader, so a
+#: hand-inserted key cannot surface through ``documents()``.
 #: ``_V4_PATH_CHECK`` is the previous form; the trailing-segment tests close
-#: the ``a/.``/``a/..`` hole its ``%/``-anchored conjuncts missed.  They use
-#: ``right``: PostgreSQL's ``substr`` with a negative start is not a tail
-#: (``substr('a/..', -3)`` is the whole string), unlike SQLite's.
+#: its ``a/.``/``a/..`` hole. They use ``right`` because PostgreSQL's
+#: negative-start ``substr`` is not a tail (``substr('a/..', -3)`` is the
+#: whole string), unlike SQLite's.
 _V4_PATH_CHECK = (
     "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
     "AND position('//' IN path) = 0 AND path NOT LIKE '%/./%' "
@@ -43,9 +43,8 @@ _V4_PATH_CHECK = (
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
 _PATH_CHECK = _V4_PATH_CHECK + " AND right(path, 2) <> '/.' AND right(path, 3) <> '/..'"
-#: CHECK names and source text.  The names are the ones PostgreSQL gave the
-#: unnamed column CHECKs of tables created before they were spelled out, so
-#: an upgrade finds old and new tables' constraints under the same names.
+#: CHECK names and source text. The names are those PostgreSQL gave the
+#: unnamed column CHECKs of older tables, so upgrades find both under one name.
 _PATH_CHECK_NAME = "rebrew_metadata_documents_path_check"
 _CHECKS = {
     _PATH_CHECK_NAME: f"CHECK ({_PATH_CHECK})",
@@ -62,31 +61,28 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
         CONSTRAINT rebrew_metadata_documents_schema_version_check CHECK (schema_version = 1),
     PRIMARY KEY (project, path)
 )"""
-#: Prefix-search support for ``documents()``: the primary key's btree serves
-#: ``LIKE 'prefix/%'`` only under a C collation; under any other collation
-#: PostgreSQL cannot derive a range from LIKE, so the listing scans the
-#: project's rows.  ``text_pattern_ops`` indexes byte order regardless of
-#: collation, which is what the prefix and range predicates need.
+#: Prefix search for ``documents()``: the primary key btree serves
+#: ``LIKE 'prefix/%'`` only under C collation (otherwise the listing scans the
+#: project). ``text_pattern_ops`` indexes byte order under any collation, as
+#: the prefix and range predicates need.
 _INDEX_NAME = "rebrew_metadata_documents_path_prefix"
 _INDEX = f"CREATE INDEX IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops)"
-#: Partial index for the root-level listing (``documents()`` at the project
-#: root, non-recursive): ``position('/' in path) = 0`` is not a range on
-#: ``path``, so the listing scanned every project row (SQLite parity:
-#: ``metadata_documents_path_root``).  ``_ensure_prefix_index`` verifies
-#: and rebuilds it alongside the prefix index.
+#: Partial index for the non-recursive root listing of ``documents()``:
+#: ``position('/' in path) = 0`` is no range on ``path``, so it scanned every
+#: project row (SQLite parity: ``metadata_documents_path_root``).
+#: ``_ensure_prefix_index`` verifies and rebuilds it with the prefix index.
 _ROOT_INDEX_NAME = "rebrew_metadata_documents_path_root"
 _ROOT_INDEX = (
     f"CREATE INDEX IF NOT EXISTS {_ROOT_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops) "
     "WHERE position('/' IN path) = 0"
 )
 #: Expression indexes on the last ``len(name) + 1`` characters of ``path``
-#: for each managed document name, mirroring the SQLite path-tail indexes
-#: (``metadata/sqlite.py`` ``_TAIL_LENGTHS``, pinned by test against
-#: ``METADATA_FILENAMES``).  ``provisioned_documents_named`` filters on
-#: ``right(path, len(name) + 1) = '/' || name`` (plus ``path = name`` for
-#: the root case); without an index on that expression the lookup scans
-#: every row of the project on each call.  The leading ``project`` column
-#: keeps the lookup inside one tenant namespace, like the primary key.
+#: per managed document name, mirroring the SQLite path-tail indexes
+#: (``metadata/sqlite.py`` ``_TAIL_LENGTHS``, test-pinned to
+#: ``METADATA_FILENAMES``). ``provisioned_documents_named`` filters on
+#: ``right(path, len(name) + 1) = '/' || name`` (plus ``path = name`` at root),
+#: which otherwise scans the project per call. The leading ``project`` column
+#: scopes the lookup to one tenant, like the primary key.
 _TAIL_LENGTHS = (17, 18, 22)
 _TAIL_INDEXES = tuple(
     (f"rebrew_metadata_documents_path_tail{length}", f"right(path, {length})")
@@ -96,12 +92,11 @@ _TAIL_INDEX_DDLS = tuple(
     f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}))"
     for name, expr in _TAIL_INDEXES
 )
-# Literal SQL per tail length (no interpolation into the query text):
-# each form is the exact expression the matching tail index carries, so
-# the planner can use it.  Mirrors ``sqlite.py`` ``_NAMED_DIGESTS_SQL``
-# apart from the digest: the server hashes ``content`` (as ``_revision``
-# already does), so a remote lookup transfers only ``(path, digest)``
-# rows, never every matching document body to re-hash locally.
+# Literal SQL per tail length (no interpolation), each the exact expression
+# its tail index carries so the planner uses it. Mirrors ``sqlite.py``
+# ``_NAMED_DIGESTS_SQL`` except the server hashes ``content`` (as
+# ``_revision`` does), so lookups transfer ``(path, digest)`` rows, never
+# document bodies.
 _NAMED_DIGESTS_SQL: dict[int, LiteralString] = {
     17: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
@@ -132,9 +127,8 @@ _INDEXES = (
 )
 #: Serializes DDL on the shared table across every project in the database.
 _DDL_LOCK = 7354829341
-#: Same-name copy of the table in the session's temporary schema.  The schema
-#: check compares the live table against this copy, built from the same DDL,
-#: so neither side depends on how a server version deparses an expression.
+#: Same-name table copy in the session's temporary schema, built from the same
+#: DDL, so the schema check is independent of the server's expression deparse.
 _REFERENCE_TABLE = "pg_temp.rebrew_metadata_documents"
 _V4_REFERENCE_NAME = "rebrew_metadata_documents_v4_path_check"
 _COLUMNS_SQL = (
@@ -149,10 +143,10 @@ _DEFAULTS_SQL = (
     "WHERE attrelid = to_regclass(%s) AND attname IN ('revision', 'schema_version') "
     "ORDER BY attname"
 )
-# indkey is the key in index order; attnum is table order.  Ordering by attnum
-# would accept PRIMARY KEY (path, project), which ON CONFLICT (project, path)
-# does not infer.  indisvalid rejects a key left invalid by a failed build;
-# attnotnull rejects a key over a nullable column.
+# indkey is index order, attnum table order; ordering by attnum would accept
+# PRIMARY KEY (path, project), which ON CONFLICT (project, path) does not
+# infer. indisvalid rejects a key a failed build left invalid; attnotnull a
+# key over a nullable column.
 _PRIMARY_KEY_SQL = (
     "SELECT a.attname FROM pg_index i "
     "JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true "
@@ -167,15 +161,14 @@ _VALID_CHECKS_SQL = (
     "WHERE conrelid = to_regclass(%s) AND contype = 'c' AND convalidated "
     "ORDER BY pg_get_constraintdef(oid)"
 )
-# The expression alone: ``pg_get_constraintdef`` appends " NOT VALID" to an
-# unvalidated CHECK, which the upgrade validates rather than refuses.
+# Expression only: ``pg_get_constraintdef`` appends " NOT VALID" to an
+# unvalidated CHECK, which the upgrade validates instead of refusing.
 _NAMED_CHECKS_SQL = (
     "SELECT conname, pg_get_expr(conbin, conrelid) FROM pg_constraint "
     "WHERE conrelid = to_regclass(%s) AND contype = 'c'"
 )
-# One row per index on the table: validity, access method, each key's
-# definition (a column name or the deparsed expression), each key's operator
-# class, and the partial-index predicate.
+# One row per table index: validity, access method, each key's definition
+# (column name or deparsed expression) and operator class, partial predicate.
 _INDEX_SHAPES_SQL = (
     "SELECT c.relname, i.indisvalid, i.indisunique, am.amname, "
     "ARRAY(SELECT pg_get_indexdef(i.indexrelid, k, true) "
@@ -198,8 +191,8 @@ class _Reference(NamedTuple):
     indexes: dict[str, tuple[Any, ...]]
 
 
-#: Keyed by DSN and server version: the deparse can change between releases,
-#: and the DSN can carry session settings (``search_path``) that change it too.
+#: Keyed by DSN and server version: releases and DSN session settings
+#: (``search_path``) can both change the deparse.
 _REFERENCES: dict[tuple[str, int], _Reference] = {}
 
 
@@ -398,9 +391,9 @@ class PgsqlStore:
                 connection.execute("SET statement_timeout = '30s'")
                 yield connection
         except driver.OperationalError as exc:
-            # Keep the exception type as the cause (not its message, which can
-            # carry DSN/password text) so callers can distinguish a refused
-            # connection from an auth/schema failure without leaking secrets.
+            # Chain the exception type, not its message (may hold DSN/password
+            # text), so callers tell refused connections from auth/schema
+            # failures without leaking secrets.
             raise MetadataUnavailableError(
                 f"PostgreSQL metadata backend unavailable ({type(exc).__name__})"
             ) from exc
@@ -411,20 +404,17 @@ class PgsqlStore:
             ) from exc
 
     def _present(self, connection: Any) -> bool:
-        # Schema validation runs four catalog queries; cache the verdict per
-        # connection so every _row() does not re-validate. Within a
-        # transaction the advisory lock serializes DDL, so the verdict
-        # cannot go stale mid-transaction; outside one, a fresh connection
-        # re-validates. Keyed by connection id to avoid pinning objects.
+        # Validation costs four catalog queries; cache the verdict per
+        # connection id (no object pinning) so _row() skips it. The advisory
+        # lock serializes DDL, so it cannot go stale mid-transaction; a fresh
+        # connection re-validates.
         cache: dict[int, bool] = getattr(connection, "_rebrew_present_cache", None) or {}
         if id(connection) in cache:
             return cache[id(connection)]
         result = self._present_uncached(connection)
-        # Cache only a present, validated schema.  Caching False would turn a
-        # failed catalog read (the connection aborts the statement and the
-        # caller turns that into "unavailable") into a remembered miss: the
-        # next call on this connection would skip validation and treat a bad
-        # or not-yet-visible schema as an empty store.
+        # Cache only a validated schema. Caching False would remember a failed
+        # catalog read ("unavailable"), and the next call would skip
+        # validation and read a bad or not-yet-visible schema as empty.
         if result:
             cache[id(connection)] = result
             with contextlib.suppress(AttributeError, TypeError):
@@ -434,18 +424,17 @@ class PgsqlStore:
     def _present_uncached(self, connection: Any) -> bool:
         if connection.execute("SELECT to_regclass(%s)", (_TABLE,)).fetchone()[0] is None:
             return False
-        # Mirror the SQLite backend's exact DDL comparison: the columns (in
-        # order), the defaults ``write_text`` relies on, the (project, path)
-        # primary key backing ON CONFLICT, and the validated CHECKs must be
-        # what this module's DDL produces on this server, read from a copy
-        # built from that DDL.  Counts alone would accept a key on the wrong
-        # columns or a CHECK like ``revision < 0``; a table predating the
-        # current path CHECK is rejected here and upgraded by ``transaction``.
+        # Exact DDL comparison, as in SQLite: ordered columns, the defaults
+        # ``write_text`` relies on, the (project, path) primary key behind
+        # ON CONFLICT and the validated CHECKs must equal a copy built from
+        # this DDL on this server. Counts alone would accept a wrong-column
+        # key or ``revision < 0``; a table predating the current path CHECK
+        # is rejected here and upgraded by ``transaction``.
         reference = _reference(connection, self.dsn)
         if _table_shape(connection, _TABLE) != reference.table:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema")
-        # The indexes are a performance aid, not an integrity boundary: a
-        # missing or invalid one must not brick reads, so writers repair them.
+        # Indexes aid performance, not integrity: a missing or invalid one
+        # must not brick reads; writers repair them.
         return True
 
     def _upgrade_schema(self, connection: Any) -> None:
@@ -550,8 +539,8 @@ class PgsqlStore:
         """Read and validate without creating tables or rows."""
         if not roundtrip:
             cache_key: tuple[tuple[str, str], str, int, str] | None = None
-            # Only consult/populate the cross-call cache outside an active
-            # transaction so uncommitted writes are never served or cached.
+            # Use the cross-call cache only outside a transaction, so
+            # uncommitted writes are never served or cached.
             if self.identity not in _connections():
                 meta = self._revision()
                 if meta is None:
@@ -563,9 +552,8 @@ class PgsqlStore:
                     if hit is not None:
                         _PGSQL_PARSED_DOCS.move_to_end(cache_key)
                 if hit is not None:
-                    # Never hand out the cached parse: like the SQLite
-                    # backend, a concurrent reader mutating its copy must
-                    # not corrupt the entry others validate.
+                    # Never hand out the cached parse (as in SQLite): a
+                    # reader mutating it would corrupt others' entry.
                     doc = cast("dict[str, Any]", clone_plain(hit))
                     if validate is not None:
                         validate(doc)
@@ -579,16 +567,15 @@ class PgsqlStore:
                 parsed = lazydoc.loads(row[0])
             except (tomllib.TOMLDecodeError, ParseError) as exc:
                 raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
-            # A commit between the probe and the content read (a delete and
-            # recreate can return to the same revision) must not be cached
-            # under the probe's key.
+            # Do not cache under the probe's key if a commit landed between
+            # probe and read (delete + recreate can reuse the revision).
             if (
                 cache_key is not None
                 and hashlib.sha256(row[0].encode("utf-8")).hexdigest() == cache_key[3]
             ):
                 with _PGSQL_PARSED_LOCK:
-                    # Another thread may have stored this key while we
-                    # parsed; keep one cache-owned object, as SQLite does.
+                    # A peer may have stored this key meanwhile; keep one
+                    # cache-owned object, as SQLite does.
                     retained = _PGSQL_PARSED_DOCS.get(cache_key)
                     if retained is None:
                         _PGSQL_PARSED_DOCS[cache_key] = parsed
@@ -615,14 +602,12 @@ class PgsqlStore:
         self.write_text(render(doc) or "\n")
 
     def _provisioned(self, connection: Any) -> bool:
-        # Mirror ``SqliteStore._provisioned``: only internal ``.rebrew/``
-        # rows (replication state) do not count as a populated store, so a
-        # never-migrated project reads as unprovisioned instead of
-        # authoritatively empty.  The C-collation range is the exact
-        # complement of the ``.rebrew/`` prefix and rides the
-        # ``text_pattern_ops`` prefix index (``path < '.rebrew/'`` catches
-        # shorter/less paths; ``>= '.rebrew0'`` catches paths diverging
-        # above ``/`` at the prefix position), case-sensitively.
+        # As ``SqliteStore._provisioned``: internal ``.rebrew/`` rows
+        # (replication state) alone do not make a populated store, so a
+        # never-migrated project reads as unprovisioned, not authoritatively
+        # empty. The case-sensitive C-collation range is the exact complement
+        # of ``.rebrew/`` on the ``text_pattern_ops`` index (``< '.rebrew/'``
+        # catches lesser paths, ``>= '.rebrew0'`` those above ``/`` there).
         row = connection.execute(
             "SELECT 1 FROM public.rebrew_metadata_documents WHERE project = %s "
             'AND (path COLLATE "C" < %s OR path COLLATE "C" >= %s) LIMIT 1',
@@ -735,16 +720,15 @@ class PgsqlStore:
                 try:
                     present = self._present(connection)
                 except MetadataStorageError:
-                    # A table predating the current path CHECK, carrying its
-                    # v4 form, or missing a default: upgrade in place under
-                    # the DDL lock, then re-validate; other drift still raises.
+                    # A table predating the current path CHECK, with its v4
+                    # form, or missing a default: upgrade under the DDL lock
+                    # and re-validate; other drift raises.
                     self._upgrade_schema(connection)
                     present = self._present(connection)
                 if present:
-                    # ``_present`` ignores the indexes (a performance aid, not
-                    # integrity), so a missing or invalid one would degrade
-                    # ``documents()`` to a scan forever.  Correct indexes cost
-                    # one catalog read and take no lock.
+                    # ``_present`` ignores indexes, so a missing or invalid one
+                    # would leave ``documents()`` scanning forever. Checking
+                    # correct ones costs one catalog read, no lock.
                     _ensure_prefix_index(connection, _reference(connection, self.dsn))
                 else:
                     # Serialize first-use DDL across projects sharing the same database.
@@ -782,17 +766,15 @@ class PgsqlStore:
             if not self._present(connection):
                 return ()
             prefix = self.path.parent.relative_to(self.root).as_posix()
-            # Half-open ranges on the (project, path) key, SQLite-branch
-            # parity: ``path`` in [``prefix``/ , ``prefix``0) is exactly the
-            # paths under ``prefix/`` (``/`` is 0x2F, ``0`` 0x30), case-
-            # sensitive and wildcard-free — no LIKE, so no escaping.  The
-            # adjacency holds only in byte (C) order: under a linguistic
-            # collation punctuation is ignorable at primary strength, so
-            # ``my_dir-…``/``my_dir0…`` can enter the range and
-            # ``my_dir/…`` leave it.  Spell the collation on both sides of
-            # every comparison and on ORDER BY (SQLite's BINARY default
-            # gives this for free); the ``text_pattern_ops`` index serves
-            # these C-order ranges, unlike the column-collation PK.
+            # Half-open ranges on (project, path), as in SQLite:
+            # [``prefix``/ , ``prefix``0) is exactly the paths under
+            # ``prefix/`` (``/`` 0x2F, ``0`` 0x30), case-sensitive, no LIKE so
+            # no escaping. This holds only in byte (C) order: linguistic
+            # collations ignore punctuation at primary strength, letting
+            # ``my_dir-…``/``my_dir0…`` in and ``my_dir/…`` out. Spell the
+            # collation on every comparison and ORDER BY (SQLite's BINARY
+            # default does this); the ``text_pattern_ops`` index serves these
+            # ranges, unlike the column-collation PK.
             if prefix == ".":
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
@@ -824,9 +806,9 @@ class PgsqlStore:
             if key == ".rebrew/metadata-replication.toml":
                 continue
             path = self.root / key
-            # SQLite branch parity: writer keys are canonical — nonempty, no
-            # empty/``.``/``..`` segment.  ``""`` has ``position('/' in '') = 0``
-            # and surfaced as the project root on a flat listing.
+            # As in SQLite: writer keys are nonempty with no empty/``.``/``..``
+            # segment. ``""`` (``position('/' in '') = 0``) surfaced as the
+            # project root on a flat listing.
             if (
                 not key
                 or any(part in ("", ".", "..") for part in key.split("/"))

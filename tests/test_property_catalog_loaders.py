@@ -51,10 +51,9 @@ _known_entry = st.fixed_dictionaries(
 #: Half arbitrary keys, half real export keys.
 _entry = st.one_of(_json_entry, _known_entry)
 
-#: A loadable label row (nonzero va, positive size) whose ``label`` is not a
-#: string: the shape that reached ``_classify_ghidra_label`` and raised
-#: ``AttributeError`` on ``.lower()``.  The generic strategies above almost
-#: never land on it, so it is spelled out here.
+#: A loadable label row (nonzero va, positive size) with a non-string
+#: ``label``, which raised ``AttributeError`` on ``.lower()`` in
+#: ``_classify_ghidra_label``. Spelled out: the generic strategies rarely draw it.
 _bad_label_entry = st.builds(
     lambda va, size, label: {"va": va, "size": size, "label": label},
     st.integers(min_value=1, max_value=0xFFFFFFFF),
@@ -68,9 +67,9 @@ _bad_label_entry = st.builds(
     ),
 )
 
-# The loaders look for a fixed filename, and they memoize a decode per path
-# (stat-fingerprinted), so each example gets its own directory under one
-# temporary root: a rewritten file alone would not defeat the cache.
+# Loaders read a fixed filename and memoize decodes per path (stat
+# fingerprint), so each example gets its own directory under one temporary root: rewriting
+# the file would not defeat the cache.
 _case_counter = itertools.count()
 
 
@@ -137,24 +136,19 @@ def test_ghidra_data_labels_reject_non_string_label(
         warnings.simplefilter("ignore")
         labels = load_ghidra_data_labels(src)
 
-    # Every row here is loadable (va > 0, size > 0) but carries a
-    # non-string label, so `_coerce_str` must drop it to "" (never
-    # stringify it: 123 -> "123" would reach `_classify_ghidra_label` and
-    # render as a real label) and the loader must keep the row with that
-    # empty label and default state (mirrors the unit test
+    # Every row is loadable (va > 0, size > 0) with a non-string label:
+    # `_coerce_str` must drop it to "", never stringify it (123 -> "123"
+    # would reach `_classify_ghidra_label` as a real label), and the row
+    # stays with that empty label and default state (mirrors
     # `test_non_string_label_does_not_crash` in test_catalog_loaders.py).
-    # Only `isinstance(str)` would also pass if the label were kept raw
-    # (non-string labels are checked by isinstance, but a stringified
-    # non-empty label would pass too) — pin the exact coercion instead.
+    # `isinstance(str)` would pass a stringified label; pin the coercion.
     for gdl in labels.values():
         assert gdl.label == "", gdl
         assert gdl.state == "data", gdl
-    # Non-finite float labels (inf/-inf/NaN) are written by `json.dumps`
-    # as bare `Infinity`/`NaN`, which strict msgspec decoding rejects for
-    # the whole document — the loader then returns {} with a corrupt
-    # warning. That document-level outcome is legitimate, not a dropped
-    # row: assert the finite-label rows exactly when no non-finite label
-    # is present, and only the per-survivor coercion above otherwise.
+    # `json.dumps` writes non-finite labels as bare `Infinity`/`NaN`;
+    # strict msgspec rejects the whole document and the loader returns {}
+    # with a corrupt warning, a legitimate outcome. So assert the rows
+    # exactly only when every label is finite, else just the coercion above.
 
     def _finite(label: Any) -> bool:
         import math

@@ -278,9 +278,8 @@ class TestPreserveDisplacedConcurrency:
         restore_ga_runs(backup, tmp_path)
         join_all(threads)
         assert errors == []
-        # A win recorded before the restore was displaced into the sidecar;
-        # one recorded after landed on the restored log.  Either way it
-        # survives somewhere in the tree.
+        # A win before the restore lands in the sidecar, one after on the
+        # restored log; either way it survives in the tree.
         final = log.read_text(encoding="utf-8")
         sidecar = (tmp_path / ".rebrew" / "ga_runs.jsonl.before-restore").read_text(
             encoding="utf-8"
@@ -329,10 +328,9 @@ class TestPreserveDisplacedConcurrency:
         from thread_util import join_all
 
         other = tmp_path.parent / f"{tmp_path.name}-other"
-        # Beside tmp_path (so pytest cannot collect it as part of this
-        # test's tree), but removed afterwards: an uncleaned sibling
-        # leaks into the shared parent and its bare ``mkdir`` fails a
-        # rerun that reuses the name.
+        # Beside tmp_path (outside the tree pytest collects) and removed after: a
+        # leftover sibling leaks into the shared parent and fails a rerun's bare
+        # ``mkdir`` of the same name.
         handed_off = _off_tree(tmp_path, "shared-backup")
         try:
             other.mkdir()
@@ -404,12 +402,10 @@ class TestSqliteBackup:
         assert "rebrew-project.toml" in verify_backup_manifest(backup.parent)
 
     def test_toml_empty_tree_restore_recovers_everything(self, tmp_path: Path) -> None:
-        # The disaster case for the TOML backend: the whole tree is gone and
-        # restore starts from an empty directory.  The SQLite empty-tree
-        # restore above has covered this since the drill; the TOML path
-        # (config first, then stores, binary, BinSync, extras) had only
-        # in-place round-trips, so a restore-order regression would surface
-        # only during a real tree loss.
+        # TOML disaster case: the tree is gone and restore starts empty. The
+        # SQLite case is covered above; without this, a TOML restore-order
+        # regression (config, stores, binary, BinSync, extras) would surface
+        # only in a real tree loss.
         _project(tmp_path, backend="toml")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         binary = tmp_path / "game.exe"

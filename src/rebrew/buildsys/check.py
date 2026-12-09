@@ -1035,7 +1035,7 @@ def check(
                 "message": f"{build_make} does not exist -- {build_dir} is not configured",
             }
         # CMake writes UTF-8; never decode with the platform default (cp1252 on
-        # Windows, etc.) — a non-ASCII path in build.make would mojibake or raise.
+        # Windows, etc.): a non-ASCII path in build.make would mojibake or raise.
         build_text = build_make.read_text(encoding="utf-8", errors="replace")
 
         # A source renamed or deleted since configure leaves stale build rules.

@@ -1,4 +1,4 @@
-"""Tests for rebrew.skeleton — utility functions for skeleton generation."""
+"""Tests for rebrew.skeleton, utility functions for skeleton generation."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -263,7 +263,7 @@ class TestListUncovered:
 
 
 # -------------------------------------------------------------------------
-# generate_skeleton — library_modules flow
+# generate_skeleton, library_modules flow
 # -------------------------------------------------------------------------
 
 
@@ -386,7 +386,7 @@ class TestFindNeighborFile:
 
     def test_left_neighbor_within_gap(self) -> None:
         existing = {0x10001000: "func_a.c"}
-        # 0x100 bytes away — well within default 0x1000 gap
+        # 0x100 bytes away, well within default 0x1000 gap
         assert find_neighbor_file(0x10001100, existing) == "func_a.c"
 
     def test_right_neighbor_within_gap(self) -> None:
@@ -395,7 +395,7 @@ class TestFindNeighborFile:
 
     def test_no_neighbor_beyond_gap(self) -> None:
         existing = {0x10001000: "func_a.c"}
-        # 0x2000 bytes away — beyond default 0x1000 gap
+        # 0x2000 bytes away, beyond default 0x1000 gap
         assert find_neighbor_file(0x10003000, existing) is None
 
     def test_closest_neighbor_wins(self) -> None:
@@ -503,7 +503,7 @@ class TestSkeletonListFallback:
 
         cfg = self._cfg(tmp_path)
         monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
-        # No function_structure.json exists — the fallback must kick in.
+        # No function_structure.json exists, the fallback must kick in.
         result = CliRunner().invoke(sk.app, ["0x10001000"])
         assert result.exit_code == 0
         # Without the fallback this exits 1 with "not found in function_structure.json".
@@ -973,7 +973,7 @@ class TestDecompBody:
 
 
 class TestThunkFilter:
-    """list_uncovered skips import/jump/call thunks — they have no
+    """list_uncovered skips import/jump/call thunks, they have no
     decompilable body and waste batch skeleton slots."""
 
     def _cfg(self, tmp_path: Path) -> ProjectConfig:
@@ -1038,7 +1038,7 @@ class TestThunkFilter:
 
 class TestConventionStub:
     """rebrew skeleton emits a calling-convention-aware signature instead of
-    the generic `int __cdecl f(void)` — thiscall/stdcall shapes from rebrew
+    the generic `int __cdecl f(void)`; thiscall/stdcall shapes from rebrew
     asm's inference."""
 
     def _cfg(self, tmp_path: Path) -> Any:
@@ -1128,7 +1128,7 @@ class TestConventionStub:
         )
         monkeypatch.setattr("rebrew.binary.asm.next_function_va", lambda cfg, va: 0x1010)
         sig, note = _convention_stub(self._cfg(tmp_path), 0x1000, "f")
-        assert sig is None  # cdecl — not the neighbour's __stdcall
+        assert sig is None  # cdecl, not the neighbour's __stdcall
         assert note is None
 
     def test_non_x86_arch_default(self, tmp_path: Path) -> None:
@@ -1143,10 +1143,10 @@ class TestConventionStub:
     def test_long_function_with_branch_merge_jmp(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A function whose real body extends past the old 48-byte flat window
         (extent walk terminated on a mid-function branch-merge jmp) must still
-        get the correct thiscall stub — the window is padded past the jmp."""
+        get the correct thiscall stub: the window is padded past the jmp."""
         from rebrew.skeleton import _convention_stub
 
-        # mov esi,ecx; (NOPs); ...; ret 0x10  — 60 bytes total, real thiscall
+        # mov esi,ecx; (NOPs); ...; ret 0x10 , 60 bytes total, real thiscall
         code = bytes.fromhex("8b f1") + b"\x90" * 56 + bytes.fromhex("c2 10 00")
         assert len(code) > 48  # the old window would have truncated before ret
         monkeypatch.setattr(
@@ -1227,7 +1227,7 @@ class TestConventionStub:
         assert note is not None and "_fcn@0" in note and "0 stack arg(s)" in note
 
     def test_tail_call_thunk_stays_exact(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """A small jmp-terminated region (≤16 B) is a real tail-call thunk —
+        """A small jmp-terminated region (≤16 B) is a real tail-call thunk:
         the window must NOT be padded past it (would misread the next
         function's epilogue as ours)."""
         from rebrew.skeleton import _convention_stub
@@ -1248,7 +1248,7 @@ class TestConventionStub:
 
 class TestLooksLikeFragment:
     """Data regions / misaligned discovery entries start with non-code
-    bytes — the opt-in --skip-fragments filter flags them so batch skeleton
+    bytes, the opt-in --skip-fragments filter flags them so batch skeleton
     slots are not wasted on non-code."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:

@@ -280,7 +280,7 @@ class TestPeLayout:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — PE header read/patch on untrusted binary bytes
+# Hypothesis fuzz: PE header read/patch on untrusted binary bytes
 # ---------------------------------------------------------------------------
 
 
@@ -318,29 +318,27 @@ def _exercise_pe_headers(blob: bytes) -> None:
 
     e_lfanew = pe_lfanew(blob)
     assert e_lfanew is None or e_lfanew >= 0
-    # A table that fits was parsed: layout must agree with that verdict, so a
-    # regression returning None for every input cannot pass vacuously.
+    # A fitting table must parse, so always-None cannot pass vacuously.
     if e_lfanew is not None and e_lfanew + 0x18 <= len(blob):
         assert pe_layout(blob) is not None
 
     layout = pe_layout(blob)
     if layout is not None:
         _assert_pe_layout_shape(layout)
-        # pe_layout clips to NumberOfSections; asking for that count again
-        # must reproduce the same table (pair assertion on the section reader).
+        # pe_layout clips to NumberOfSections; re-reading that count must
+        # reproduce the table.
         again = sections_at(blob, layout.section_table_offset, layout.number_of_sections)
         assert again == layout.sections
-        # find_section must agree with the layout table: a named section that
-        # the layout lists is found, an empty name never matches a clipped
-        # section, and a hit is the exact section entry.
+        # find_section agrees with the layout: a listed name is found as the
+        # exact entry; an empty name never matches a clipped section.
         for name in (".text", ""):
             hit = find_section(blob, name)
             listed = next((s for s in layout.sections if s.name == name), None)
             assert hit == listed, (name, hit, listed)
 
     fields = read_pe_header_fields(blob)
-    # fields is None exactly when there is no PE signature: a reader that
-    # started returning None for valid PEs would skip every assertion below.
+    # None exactly without a PE signature, so None-for-valid cannot skip the
+    # assertions below.
     assert (fields is None) == (e_lfanew is None)
     if fields is not None:
         assert type(fields) is dict
@@ -371,12 +369,11 @@ def _exercise_pe_headers(blob: bytes) -> None:
             written = again_fields.get(label)
             assert written is not None
             size = next(s for _o, s, lab in _FIELD_SPECS if lab == label)
-            # Patch masks to the field width — a 4-byte write would clobber neighbours.
+            # Patch masks to the field width: a 4-byte write would clobber neighbours.
             assert written == patch_map[label] & ((1 << (8 * size)) - 1)
 
-    # Checksum must match the spec computed independently (16-bit LE words,
-    # checksum field zeroed, folded, plus file length) — recomputing with
-    # _pe_checksum on both sides would pass for any deterministic wrong value.
+    # Checksum matches an independent spec computation (16-bit LE words,
+    # checksum field zeroed, folded, plus file length), not _pe_checksum twice.
     def _spec_checksum(data: bytes) -> int:
         from rebrew.formats.pe_headers import pe_lfanew
 
@@ -393,8 +390,7 @@ def _exercise_pe_headers(blob: bytes) -> None:
 
     assert _pe_checksum(blob) == _spec_checksum(blob)
     patched_fields = read_pe_header_fields(patched)
-    # patch_pe_headers recomputes the checksum whenever the field fits, so a
-    # readable checksum on the patched copy must equal the spec value.
+    # patch_pe_headers recomputes the checksum when the field fits.
     if patched_fields is not None and e_lfanew + 0x58 + 4 <= len(patched):
         assert "checksum" in patched_fields
         assert patched_fields["checksum"] == _spec_checksum(patched)
@@ -403,8 +399,7 @@ def _exercise_pe_headers(blob: bytes) -> None:
     # Parity is empty exactly when either side has no readable fields.
     assert (rows == []) == (fields is None or patched_fields is None)
     if fields is not None and patched_fields is not None:
-        # Parity must agree with a direct field comparison, not merely be
-        # shaped: each row's match flag is the equality of the two maps.
+        # Each row's match flag equals a direct comparison of the two maps.
         assert {row["field"] for row in rows} == set(fields) & set(patched_fields)
         for row in rows:
             label = row["field"]  # type: ignore[assignment]

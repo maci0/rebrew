@@ -233,9 +233,9 @@ class TestGetEntry:
         assert entry["size"] == 80
 
     def test_nfd_filename_matches_nfc_stored_file(self, tmp_path: Path) -> None:
-        # A decomposing volume hands back scan_files paths in NFD; stored
-        # identities are NFC. The file index must key both sides NFC or the
-        # row for cafe.c (NFC) never binds to the file on disk.
+        # A decomposing volume yields NFD scan_files paths; stored identities
+        # are NFC. Unless the file index keys both NFC, the cafe.c row never
+        # binds to the file on disk.
         import unicodedata
 
         from rebrew.metadata.bindings import read_source_bindings
@@ -528,9 +528,7 @@ class TestUpdateField:
             update_source_status(tmp_path, "EXACT", "", 0x1000)
 
     def test_batch_rejects_malformed_rows(self, tmp_path: Path) -> None:
-        # A malformed row must not be dropped in silence while the rest of the
-        # batch lands — the batch is all-or-nothing, so the caller sees a
-        # failure and none of the rows are written.
+        # All-or-nothing: a malformed row fails the call and no row is written.
         for bad in (
             {"module": "T", "new_status": "STUB"},
             {"module": "", "va": 0x2000, "new_status": "STUB"},
@@ -1656,11 +1654,9 @@ class TestUpdateFieldTomlSafe:
         update_field(tmp_path, 0x1000, "note", "a\x07b", module="SERVER")
         assert path.stat().st_mtime_ns == before
         assert path.read_bytes() == before_bytes
-        # Control: the rewrite really lands, so the equality above is the
-        # short-circuit and not a write that silently did nothing. The control
-        # compares the bytes it changed, not the mtime: two writes microseconds
-        # apart land in the same tick on a filesystem with coarse timestamps,
-        # and the comparison would then fail on correct code.
+        # Control: a real rewrite lands, so the equality above is the
+        # short-circuit, not a no-op write. Compare changed bytes, not mtime:
+        # coarse-timestamp filesystems put writes microseconds apart in one tick.
         update_field(tmp_path, 0x1000, "note", "other", module="SERVER")
         assert get_entry(tmp_path, 0x1000, "SERVER")["note"] == "other"
         assert path.read_bytes() != before_bytes

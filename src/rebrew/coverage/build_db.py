@@ -1,8 +1,7 @@
 """The ``rebrew coverage export`` command.
 
-The CLI delegates to :func:`rebrew.coverage.db.write_coverage`.
-The TOML writer uses the normalizers, catalog loaders, and verify-cache
-reader in :mod:`rebrew.coverage.db`.
+Delegates to :func:`rebrew.coverage.db.write_coverage`, which uses that
+module's normalizers, catalog loaders, and verify-cache reader.
 """
 
 from __future__ import annotations

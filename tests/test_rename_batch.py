@@ -47,9 +47,8 @@ def test_plan_line_windows_path_keeps_backslashes(
 ) -> None:
     """A plan line carrying ``--file=sub\\dir\\new.c`` keeps its separators.
 
-    POSIX ``shlex.split`` read the value as ``subdirname.c`` and the rename
-    wrote the wrong file; comments and unbalanced-quote refusal must keep
-    their existing semantics alongside the backslash preservation.
+    POSIX ``shlex.split`` read ``subdirname.c`` and the rename wrote the wrong
+    file; comments and unbalanced-quote refusal keep their semantics.
     """
     root = _project(tmp_path)
     plan = "srv_Tick srv_Step --file=sub\\new.c # put it beside the original\nGOLDTL.0x00402100 tl_Apply --shared-definition 'unclosed\n"

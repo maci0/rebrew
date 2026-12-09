@@ -1,55 +1,44 @@
 """check_shell_syntax.py — parse-check the shell no other gate parses.
 
-Four shell bodies in this tree are read by no syntax gate today:
+Four shell bodies no other syntax gate reads:
 
-* ``tools/*.sh`` gate scripts. The ``shellcheck`` hook reaches them
-  only when shellcheck is installed; without it the hook names a skip
-  and passes, so an unbalanced conditional in a CI helper surfaced
-  only when that helper next ran in CI. This whole-file parse runs
-  regardless of shellcheck (``bash -n`` whenever bash exists, the
-  file's declared interpreter), so the defect class fails locally too.
-* ``Makefile`` recipes. The ``shellcheck`` hook selects
-  ``types: [shell]``, and ``identify`` tags the Makefile ``makefile``,
-  not ``shell``, so a recipe edit (an unbalanced ``if``, a missing
-  ``fi``) runs no hook locally and no CI step parses it either — the
-  defect surfaces only when that target happens to run.
+* ``tools/*.sh`` gate scripts. The ``shellcheck`` hook reaches them only
+  when shellcheck is installed (otherwise it names a skip and passes).
+  This parse runs regardless (``bash -n``, the declared interpreter,
+  whenever bash exists), so the defect fails locally.
+* ``Makefile`` recipes. The ``shellcheck`` hook selects ``types: [shell]``
+  and ``identify`` tags the Makefile ``makefile``, so a recipe edit (an
+  unbalanced ``if``, a missing ``fi``) runs no local hook and no CI parse;
+  it surfaces only when that target runs.
 * ``.github/actions/uv-env/action.yml`` ``run:`` blocks. ``yamllint``
-  judges the YAML, never the shell inside it, and the action file has
-  no ``shell`` type tag for the shellcheck hook.
-* ``.github/workflows/*.yml`` ``run:`` blocks. Same gap as the action
-  file, at larger scale: every CI gate's shell lives there, and an
-  unbalanced conditional otherwise surfaces only when that job runs.
+  judges only the YAML, and the file has no ``shell`` tag for shellcheck.
+* ``.github/workflows/*.yml`` ``run:`` blocks. Same gap, holding every CI
+  gate's shell; a defect surfaces only when that job runs.
 
-Full ShellCheck on any of these bodies is not sound: recipes rely on
-make word-splitting idioms (``set -- $(find ...)``, unquoted
-``$(UV_RUN)``) that ``enable=all`` flags by design, and ``${{...}}``
-expressions are not shell at all. What is sound, and what catches the
-defect class that breaks a target or job outright, is a parse:
-extract each logical recipe / ``run:`` block, reduce make and GitHub
-expressions to inert words, and run ``sh -n`` (``bash -n`` for
-``shell: bash`` blocks). A missing ``fi`` fails here instead of at
-the next ``make`` of that target or CI run of that job. Blocks whose
-declared (or defaulted) shell is not ``sh``/``bash`` — e.g. a future
-``shell: pwsh`` step — are skipped by name, never mangled into a
-false parse.
+Full ShellCheck is not sound here: recipes use make word-splitting idioms
+(``set -- $(find ...)``, unquoted ``$(UV_RUN)``) that ``enable=all`` flags
+by design, and ``${{...}}`` is not shell. A parse is sound and catches what
+breaks a target or job outright: extract each logical recipe / ``run:``
+block, reduce make and GitHub expressions to inert words, run ``sh -n``
+(``bash -n`` for ``shell: bash``). Blocks whose declared or default shell is
+not ``sh``/``bash`` (e.g. ``shell: pwsh``) are skipped by name, never
+mangled into a false parse.
 
 Fail-closed contract:
 
-* An unreadable or unparsable input file is an error, never a pass.
-* A recipe group that extracts to nothing checks nothing and is
-  reported as such by the caller (see ``check_files``); a file with
-  zero groups is an error, so a selector drift cannot read as green.
-* The shell binary is resolved on PATH (``sh``, ``bash``); when
-  neither exists the caller names the skip (``SKIPPED-shell-syntax``)
-  rather than passing silently — the same posture as the optional
-  tool hooks.
+* An unreadable or unparsable input file is an error.
+* A recipe group extracting to nothing is reported by the caller (see
+  ``check_files``); a file with zero groups is an error, so selector drift
+  cannot read as green.
+* ``sh``/``bash`` resolve on PATH; when neither exists the caller names the
+  skip (``SKIPPED-shell-syntax``), like the optional tool hooks.
 
 Run from the repo root::
 
     python tools/check_shell_syntax.py [--check] [files...]
 
-With no files, both gate files are checked. ``--check`` is kept for
-callers that spell it (the pre-commit hook passes filenames only).
+With no files, both gate files are checked. ``--check`` is accepted for
+callers that pass it (the pre-commit hook passes filenames only).
 Also importable for tests::
 
     from tools.check_shell_syntax import (
@@ -84,10 +73,9 @@ def _is_target_header(line: str) -> bool:
 def extract_makefile_groups(text: str) -> list[tuple[str, str]]:
     """Return ``(target, shell_text)`` per logical recipe line.
 
-    A logical line joins backslash continuations the way make feeds
-    them to the shell: backslash-newline pairs are kept verbatim, so
-    a ``# comment \\`` line keeps its newline (the comment ends there
-    for the shell, exactly as in a real run). Leading recipe prefixes
+    Backslash continuations join as make feeds them to the shell:
+    backslash-newline pairs stay verbatim, so a ``# comment \\`` line keeps
+    its newline (the comment ends there, as in a real run). Recipe prefixes
     (``@``, ``-``, ``+``) are stripped from each physical line's start.
     """
     lines = text.splitlines()
@@ -126,9 +114,8 @@ def extract_makefile_groups(text: str) -> list[tuple[str, str]]:
 def reduce_make_expressions(shell: str) -> str:
     """Make *shell* parseable: ``$(VAR)`` → ``$VAR``, other ``$(...)`` → ``x``.
 
-    ``$$`` → ``$`` (shell dollars), ``$@``/``$<``/... (make automatic
-    variables) → ``x``, ``$1``-``$9`` stay (shell positional). Nested
-    parentheses inside ``$(...)`` are balanced, so ``$(shell ...)``
+    ``$$`` → ``$``, make automatic variables (``$@``/``$<``/...) → ``x``,
+    ``$1``-``$9`` stay. Nested parentheses balance, so ``$(shell ...)``
     with inner calls reduces whole.
     """
     out: list[str] = []
@@ -199,21 +186,17 @@ def _precommit_entry_steps(doc: dict[object, object], path: Path) -> list[object
 def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]:
     """Return ``(label, shell, script)`` per ``run:`` step in *text*.
 
-    ``${{ ... }}`` GitHub expressions reduce to ``x`` (they are
-    substituted before the shell runs, so the substituted text is
-    what must parse). The declared ``shell:`` picks the parser:
-    ``bash`` steps parse with bash, the default (``sh`` on Linux,
-    ``pwsh`` elsewhere — every current step declares ``bash`` or
-    relies on the Linux default) parses with sh, and any other
-    declared shell (``pwsh``, ``python``) is skipped by name in
-    ``check_files`` rather than parsed as POSIX shell.
+    ``${{ ... }}`` reduces to ``x`` (substituted before the shell runs).
+    The declared ``shell:`` picks the parser: ``bash`` → bash; the default
+    (``sh`` on Linux, ``pwsh`` elsewhere; every current step declares
+    ``bash`` or uses the Linux default) → sh; any other (``pwsh``,
+    ``python``) is skipped by name in ``check_files``.
 
-    A pre-commit config (``.github``-free top level with ``repos:``)
-    carries its shell in hook ``entry:`` bodies instead: entries that
-    wrap a quoted program (``bash -c '…' --``) parse the quoted body,
-    bare entries parse whole, and entries naming a non-shell program
-    (``rebrew …``, ``uv run … python …``) are skipped by parser name
-    in ``check_files`` — the wrapper's own parse is what gates here.
+    A pre-commit config (top-level ``repos:``, no ``.github``) carries
+    shell in hook ``entry:`` bodies: a wrapped quoted program
+    (``bash -c '…' --``) parses the quoted body, bare entries parse whole,
+    and non-shell programs (``rebrew …``, ``uv run … python …``) are
+    skipped by parser name in ``check_files``; the wrapper's parse gates.
     """
     import yaml
 
@@ -258,9 +241,8 @@ def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]
 def _parser_for(shell_name: str) -> str | None:
     """Resolve the ``-n`` parser for *shell_name*, or None if absent.
 
-    Only ``sh``/``bash`` bodies parse here; any other declared shell
-    (``pwsh``, ``python``, ...) returns ``""`` — a named skip in the
-    caller, never a POSIX parse of a foreign grammar.
+    Any shell other than ``sh``/``bash`` (``pwsh``, ``python``, ...) returns
+    ``""``: a named skip in the caller, never a POSIX parse.
     """
     if shell_name == "bash":
         return shutil.which("bash") or shutil.which("sh")
@@ -282,10 +264,9 @@ def _syntax_ok(parser: str, script: str, tmpdir: Path) -> str | None:
 def check_files(paths: list[Path], root: Path) -> list[str]:
     """Check *paths* (relative to *root*); return error lines ([] = pass).
 
-    Every input must yield at least one group and parse. An
-    unreadable file, an unparsable YAML file, a file with no shell
-    bodies, and a missing parser are each an error naming the file —
-    never a silent pass.
+    Every input must yield at least one group and parse. An unreadable
+    file, unparsable YAML, no shell bodies, or a missing parser is an
+    error naming the file.
     """
     errors: list[str] = []
     for rel in paths:
@@ -322,8 +303,7 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
             for label, shell_name, script in groups:
                 parser = _parser_for(shell_name)
                 if parser == "":
-                    # stderr, not stdout: pre-commit shows only stderr
-                    # of a passing hook (stdout is verbose-only), so a
+                    # stderr: pre-commit hides a passing hook's stdout, so a
                     # stdout skip reads as a silent pass in `make check`.
                     print(
                         f"SKIPPED-shell-syntax: {label}: shell {shell_name!r} is not "

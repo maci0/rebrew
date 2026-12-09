@@ -13,23 +13,17 @@ lazy from pathlib import Path
 TOOLCHAINS_REPO_URL = "https://github.com/maci0/recompile-toolchains"
 
 TOOLCHAINS_DIR_ENV = "REBREW_TOOLCHAINS_DIR"
-"""Env var overriding the toolchains checkout location.  Unset means the
-sibling directory next to this repo."""
+"""Env var overriding the toolchains checkout location (unset: sibling of this repo)."""
 
 
 def toolchains_repo() -> Path:
-    """Root of the standalone toolchains docker build source.
+    """Root of the toolchains docker build source (Dockerfiles, shared base, wrappers).
 
-    Defaults to the sibling checkout (same workspace as this repo),
-    overridable via REBREW_TOOLCHAINS_DIR for other layouts.  The external
-    repo is the canonical source of the docker-image build files
-    (Dockerfiles, the shared base, wrapper scripts); the 16-bit media
-    tarballs are expected next to their Dockerfile there.
-
-    Without an override or locatable checkout, return a non-existent sentinel
-    path. An override with an unresolvable home directory can raise.
-    Callers that merely probe (``.exists()``, ``host_path``) degrade
-    gracefully; commands that consume the build source go through
+    REBREW_TOOLCHAINS_DIR overrides the sibling checkout. 16-bit media tarballs
+    sit next to their Dockerfile there. Without an override or locatable
+    checkout, returns a non-existent sentinel; an override with an unresolvable
+    home directory can raise. Probing callers (``.exists()``, ``host_path``)
+    degrade gracefully; consumers call
     :func:`rebrew.compiler.toolchain.require_toolchains_repo`, which raises the
     actionable error.
     """
@@ -43,10 +37,8 @@ def toolchains_repo() -> Path:
 def _sibling_toolchains_repo() -> Path:
     """The checkout next to the one this module was imported from.
 
-    Cache a found checkout once per process so status can look it up per
-    compiled entry without repeatedly resolving this file and statting its
-    parents.  A missing checkout is not memoized: cloning it mid-process
-    is picked up on the next call.
+    A found checkout is cached per process (status looks it up per compiled
+    entry). A missing one is not memoized, so a mid-process clone is seen next call.
     """
     for parent in Path(__file__).resolve().parents:
         if (parent / "pyproject.toml").is_file():

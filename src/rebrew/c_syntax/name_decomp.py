@@ -449,17 +449,17 @@ def apply_known_names(
     elem_widths = pointer_element_widths(text)
     pointer_vars = _pointer_vars(text, parsed=(tree, masked_bytes))
 
-    # Anonymous pointer vars → evidence offsets (temps excluded already).
-    # Only vars with pointer evidence are rewritten: a bare ``int`` loop
-    # counter used in ``var + N`` address arithmetic must not be renamed.
+    # Anonymous pointer vars → evidence offsets (temps already excluded).
+    # Rewrite only vars with pointer evidence: never rename a bare ``int``
+    # loop counter used in ``var + N`` arithmetic.
     parsed = parse_decomp_for_structs(text, cast_index=False)
 
     raw_bytes = text.encode("utf-8", errors="surrogateescape")
 
     func_name, fn_params = _first_function_params(tree.root_node, raw_bytes)
 
-    # Only rewrite cast-index parameters when no other use could change meaning
-    # after the parameter's type changes from a primitive pointer to a struct.
+    # Rewrite cast-index parameters only when no other use changes meaning
+    # once the type goes from primitive pointer to struct.
     if pointer_width in (4, 8):
         ptr_params = {
             var for _idx, var, base, is_ptr in fn_params if is_ptr and _is_primitive_base(base)
@@ -587,7 +587,7 @@ def apply_known_names(
     else:
         code = raw_bytes.decode("utf-8", errors="surrogateescape")
 
-    # Rewrite matched parameter types in the function signature via types.rewrite_param_type.
+    # Rewrite matched signature parameter types via types.rewrite_param_type.
     if func_name is not None:
         for idx, var, base, _is_ptr in fn_params:
             struct = var_structs.get(var)

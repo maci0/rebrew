@@ -8,5 +8,5 @@ Externals (the only allowed imports from other Rebrew packages): `binary.gate`, 
 
 ## Contracts
 
-- Protect configured `raw_link` destinations. Compare complete files for whole-file equality. Record the measurement stage in residue baselines.
-- Build generators and link-order/postlink helpers stay cycle-free and respect `PACKAGE_EXTERNALS`.
+- Protect configured `raw_link` destinations; check whole-file equality on complete files; record the measurement stage in residue baselines.
+- Build generators and link-order/postlink helpers stay cycle-free within `PACKAGE_EXTERNALS`.

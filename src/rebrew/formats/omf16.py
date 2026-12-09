@@ -8,7 +8,7 @@ overflow) and LIEF cannot parse.  Empirically mapped (docs/OMF_NOTES.md):
   - ``0x90`` PUBDEF carries the public symbols: ``[len][name][offset:2 LE]``
     (verified: `_main` @ 0x1a lands exactly at the second function in the
     concatenated code stream of a real compile_c object).
-- **Optimized dialect** (/O1 etc. — the GA flag sweep's default):
+- **Optimized dialect** (/O1 etc., the GA flag sweep's default):
   - ``0xC2`` records carry the code: ``[header][code...][checksum:1]``
     (one record per function, trailing byte makes the record sum ≡ 0 mod 256).
     The header length depends on the **code model**: near-code models
@@ -52,9 +52,8 @@ class Omf16Module:
     code: bytes = b""
     publics: dict[str, int] = field(default_factory=dict)  # name -> code offset
     # Optimized dialect: one code record per function, in name-record order.
-    # ``names`` is the concatenation of the 0xCA (static) and 0x96 (public)
-    # name lists in stream order; ``code_records[i]`` is function ``i``'s
-    # code bytes.
+    # ``names`` joins the 0xCA (static) and 0x96 (public) lists in stream
+    # order; ``code_records[i]`` holds function ``i``'s bytes.
     names: list[str] = field(default_factory=list)
     code_records: list[bytes] = field(default_factory=list)
 
@@ -124,7 +123,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
     Handles both the unoptimized (0xA0 code + 0x90 publics) and the
     optimized (0xC2 code + 0x96/0xCA name lists) dialects, and both code
     models within the optimized dialect (near-code 9-byte 0xC2 header vs
-    far-code 7-byte — the GRPDEF code-segment name ``_TEXT``/``SRC_TEXT``
+    far-code 7-byte; the GRPDEF code-segment name ``_TEXT``/``SRC_TEXT``
     picks the length).
 
     LEDATA and PUBDEF records count only for segments of class ``CODE``
@@ -169,11 +168,9 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 continue
             off = int.from_bytes(body[start : start + 2], "little")
             code_chunk = body[start + 2 :]
-            # TCC/wcc16 end their LEDATA records with an OMF checksum byte
-            # (whole record incl. type+length ≡ 0 mod 256); MSVC 1.52 does
-            # not.  Detect by the record sum and drop it — otherwise the
-            # code slice carries a spurious trailing byte that breaks
-            # byte-matching.
+            # TCC/wcc16 end LEDATA with an OMF checksum byte (whole record
+            # incl. type+length ≡ 0 mod 256); MSVC 1.52 does not. Drop it
+            # when the sum says so, or a spurious byte breaks matching.
             if code_chunk and ((sum(body) + t + (ln & 0xFF) + ((ln >> 8) & 0xFF)) % 256 == 0):
                 code_chunk = code_chunk[:-1]
             end = off + len(code_chunk)
@@ -183,7 +180,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
         elif t == 0xC2:  # optimized dialect: one code record per function
             saw_code = True
             c2_bodies.append(body)
-        elif t == 0x90:  # PUBDEF — public name/offset pairs (unoptimized)
+        elif t == 0x90:  # PUBDEF: public name/offset pairs (unoptimized)
             i = 0
             if segment_classes:
                 _group, i = _omf_index(body, 0)
@@ -211,7 +208,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
             # starts with a 00 group-index byte).
             mod.names.extend(_parse_name_list(body))
         elif t == 0x96 and body and body[0] == 0x00:
-            # GRPDEF — capture the code-segment name to pick the 0xC2
+            # GRPDEF, capture the code-segment name to pick the 0xC2
             # header length (near "_TEXT" -> 9B, far "SRC_TEXT" -> 7B).
             grp_names.extend(_parse_name_list(body[1:]))
         elif t == 0xCA:  # optimized dialect: static (local) name list
@@ -255,7 +252,7 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
         try:
             md = capstone.Cs(capstone.CS_ARCH_X86, mode)
             md.detail = True
-        except Exception:  # pragma: no cover — capstone is a core dep
+        except Exception:  # pragma: no cover: capstone is a core dep
             logging.getLogger(__name__).warning(
                 "capstone unavailable; OMF relocation inference at 0x%x..0x%x skipped",
                 start,
@@ -300,9 +297,8 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
         candidates += [symbol[1:], symbol[1:] + "_"]
     else:
         candidates += ["_" + symbol, symbol + "_"]
-    # Borland pascal convention: the symbol is emitted UPPERCASE without a
-    # leading underscore (``void far *pascal f(...)`` → ``F``), while the
-    # C-level name is lowercase — match that dialect too.
+    # Borland pascal convention emits the lowercase C name UPPERCASE with no
+    # underscore (``void far *pascal f(...)`` → ``F``); match it too.
     candidates += [symbol.strip("_").upper()]
     # First occurrence wins, matching list.index() on duplicate names.
     name_index: dict[str, int] | None = None
@@ -326,11 +322,9 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
     return None, {}
 
 
-#: Parsed objects kept for repeated symbol lookups, keyed by path.  A compile
-#: writes one object per translation unit and comparison asks for every
-#: function in it, so without this each function re-walks the whole object.
-#: Entries are validated by comparing the bytes read now with the bytes that
-#: produced the cached module, so a rewritten object never serves stale code.
+#: Parsed objects by path, so comparing every function of one translation
+#: unit's object does not re-walk it each time. Entries are validated against
+#: the bytes read now, so a rewritten object never serves stale code.
 _OBJECT_MEMO_MAX = 8
 _OBJECT_MEMO: dict[str, tuple[bytes, Omf16Module]] = {}
 _OBJECT_MEMO_LOCK = threading.Lock()

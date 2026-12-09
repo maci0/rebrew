@@ -52,20 +52,20 @@ lazy from rebrew.cli import console
 
 log = logging.getLogger(__name__)
 
-#: Serializes in-process appends to ``--collect-pairs`` JSONL.  Parallel
-#: ``match batch -j N`` stubs share one pairs file; each record embeds the
-#: full source plus hex obj bytes and routinely exceeds PIPE_BUF, so bare
-#: O_APPEND can interleave lines into corrupt JSON.  Concurrent processes
-#: are serialized by a ``flock`` on a ``.lock`` sidecar (see ``_write_pair``).
+#: Serializes in-process ``--collect-pairs`` JSONL appends: ``match batch -j N``
+#: stubs share one file, and records (full source plus hex obj bytes) exceed
+#: PIPE_BUF, so bare O_APPEND can interleave into corrupt JSON. Processes
+#: serialize via ``flock`` on a ``.lock`` sidecar (see ``_write_pair``).
 _COLLECT_PAIRS_LOCK = threading.Lock()
 
-#: Cache parsed ``--collect-pairs`` fingerprints per path. A ``match batch`` process parses each
-#: corpus once across stubs. Keep just its latest stat generation: collect appends a fingerprint
-#: per stub. Bound paths too, or multi-project batches and long-lived processes retain every
-#: corpus until exit. Evict FIFO by insertion order like the other per-path memos.
+#: Parsed ``--collect-pairs`` fingerprints per path, so a ``match batch``
+#: process parses each corpus once. Only the latest stat generation is kept
+#: (collect appends per stub); paths are bounded too, or multi-project and
+#: long-lived processes retain every corpus. FIFO eviction like other per-path
+#: memos.
 #:
-#: Fingerprint ``(mtime_ns, size, inode, ctime_ns)``. Inode detects same-size rename-over within
-#: one mtime tick. Change time detects in-place rewrites restoring the old mtime.
+#: Fingerprint ``(mtime_ns, size, inode, ctime_ns)``: inode catches same-size
+#: rename-over within one mtime tick, ctime in-place rewrites restoring mtime.
 _PAIR_KEYS_MEMO: dict[str, tuple[int, int, int, int, frozenset[str]]] = {}
 _PAIR_KEYS_MEMO_MAX = 8
 _PAIR_KEYS_MEMO_LOCK = threading.Lock()
@@ -159,16 +159,15 @@ _NEAR_MATCHING_RE = re.compile(r"NEAR_MATCHING — (REGISTER|EQUIVALENT|STRUCTUR
 #: redoes at most this many generations of deterministic work).
 _CHECKPOINT_INTERVAL = 5
 
-#: Tournament selection: how many members compete to become a parent.  The
-#: best (lowest fitness) of the drawn members wins.  Parents come from the
-#: whole scored population rather than the elite alone, so breeding is not
-#: bottlenecked on `elitism` members and the gene pool keeps its spread.
+#: Tournament size; the lowest-fitness draw becomes a parent. Drawing from the
+#: whole scored population, not just the elite, keeps breeding from
+#: bottlenecking on `elitism` members and preserves gene-pool spread.
 _TOURNAMENT_SIZE = 3
 
-#: Adaptive mutation rate: each generation without a new best adds
-#: `_MUTATION_PROB_STEP` to the per-child mutation probability, clamped to a
-#: `_MUTATION_PROB_BOOST_CAP` increase and never past `_MUTATION_PROB_MAX`.
-#: On a plateau the search widens instead of replaying one neighbourhood.
+#: Adaptive mutation: each generation without a new best adds
+#: `_MUTATION_PROB_STEP` to per-child mutation probability, capped at a
+#: `_MUTATION_PROB_BOOST_CAP` increase and `_MUTATION_PROB_MAX`, widening the
+#: search on plateaus.
 _MUTATION_PROB_STEP = 0.05
 _MUTATION_PROB_BOOST_CAP = 0.25
 _MUTATION_PROB_MAX = 0.95
@@ -199,23 +198,20 @@ def _clamp_probability(value: float) -> float:
         return 0.0
 
 
-#: Stagnation restart: once half the stagnation budget has elapsed with no
-#: improvement, this fraction of the population is replaced by fresh random
-#: walks from the seed.  Capped at `_MAX_STAGNATION_RESTARTS` per run, so a
-#: restart buys a second basin without making the run unbounded.
+#: Stagnation restart: after half the stagnation budget without improvement,
+#: this population fraction is replaced by fresh random walks from the seed;
+#: at most `_MAX_STAGNATION_RESTARTS` per run, so the run stays bounded.
 _IMMIGRANT_DIVISOR = 4
 _MAX_STAGNATION_RESTARTS = 2
 
-#: Random-walk length (mutation steps) of an immigrant.  Wider than the
-#: initial population's 1-4 steps: a restart should land further out than a
-#: cold start, not repeat it.
+#: Immigrant random-walk length (mutation steps), beyond the initial 1-4 so a
+#: restart lands further out than a cold start.
 _IMMIGRANT_MIN_STEPS = 2
 _IMMIGRANT_MAX_STEPS = 6
 
-#: Cap on the per-run in-memory compile cache / fitness memo.  Full mutation
-#: diversity reaches ~300k unique sources; retaining every BuildResult (and
-#: its error_msg) until ``close()`` dominated long-GA RSS.  Sized for several
-#: generations of elites + recent mutants; LRU eviction (touch on hit).
+#: Cap on the per-run in-memory compile cache / fitness memo (LRU, touch on
+#: hit), sized for several generations of elites + recent mutants. Keeping all
+#: ~300k unique BuildResults (and error_msg) until ``close()`` dominated RSS.
 _GA_MEMO_MAX_FLOOR = 1024
 _GA_MEMO_MAX_FACTOR = 32
 
@@ -347,9 +343,8 @@ def _find_function_range(source: str, symbol: str) -> tuple[int, int] | None:
             if wanted in (ident, bare):
                 return node.start_byte, node.end_byte
     except Exception as exc:
-        # An unscoped range scores the whole file, so a mutated sibling can
-        # earn the target's fitness and the GA will drift it.  Worth a line
-        # on the run, since the result still looks like a normal search.
+        # Unscoped, the whole file is scored and the GA may drift a mutated
+        # sibling; warn, since the result looks like a normal search.
         log.warning(
             "could not locate %s in the source (%s); GA mutations are scored against the whole file",
             symbol,
@@ -374,10 +369,9 @@ def _ga_header_digest(src: str, inc_dir: str, extra_include_dirs: list[str] | No
     from rebrew.matcher.mutations.basic import split_preamble_body
 
     preamble, body = split_preamble_body(src)
-    # GA mutations only edit the function body; when the body contains no
-    # ``include`` token, hashing just the shared preamble produces the exact
-    # same include closure while hitting ``_INCLUDE_CLOSURE_MEMO`` on every
-    # candidate.
+    # GA mutations edit only the body; without an ``include`` token there,
+    # hashing the shared preamble gives the same include closure and hits
+    # ``_INCLUDE_CLOSURE_MEMO`` every candidate.
     unit = preamble if "include" not in body else src
     return header_dependency_hash(
         unit,
@@ -416,9 +410,8 @@ def _ga_cache_key(
     docker).
     """
 
-    # Incremental hashing: no per-candidate material buffer.
-    # Path-like fields use surrogateescape so a non-UTF-8 include dir from
-    # the filesystem (Linux surrogate filenames) does not raise here.
+    # Incremental hashing (no per-candidate buffer). Path fields use
+    # surrogateescape so non-UTF-8 include dirs do not raise.
     def _enc(s: str) -> bytes:
         return s.encode("utf-8", errors="surrogateescape")
 
@@ -431,16 +424,14 @@ def _ga_cache_key(
     h.update(b"\x00profile=" + _enc(profile))
     for d in sorted(extra_include_dirs or []):
         h.update(b"\x00" + _enc(d))
-    # Reached-header contents: the disk tier keys on this same digest via
-    # compile_cache_key, so the in-memory tier must too, or a header edit
-    # mid-run serves the pre-edit BuildResult/fitness for identical source.
+    # Reached-header contents, as the disk tier keys via compile_cache_key;
+    # else a mid-run header edit serves stale BuildResult/fitness.
     h.update(b"\x00headers=" + _enc(_ga_header_digest(src, inc_dir, extra_include_dirs)))
     for d in sorted(defines or []):
         h.update(b"\x00defines=" + _enc(d))
     if link_mode is not None:
         # Linked-exe mode (compare_obj=False): lib_dir/ldflags/link_cmd/env
-        # change the linked bytes, so a cache shared across sweeps must not
-        # hand back a result linked with different link inputs.
+        # change linked bytes, so a cross-sweep cache must key on them.
         lib_dir, ldflags, link_cmd, env = link_mode
         h.update(b"\x00lib=" + _enc(lib_dir or ""))
         h.update(b"\x00ldflags=" + _enc(ldflags or ""))
@@ -499,9 +490,8 @@ class BinaryMatchingGA:
         # (16-bit for DOS/NE); an explicit *cs_mode* overrides the mode.
         self.cs_arch, cfg_mode = capstone_target_config(cfg)
         self.cs_mode = cs_mode if cs_mode is not None else cfg_mode
-        # Toolchain-backed profiles (borland-3.1/borland-2.0/watcom-2.0-win16/...) route GA
-        # compiles through compile_to_obj (DOSBox); without these the GA
-        # ran the DOS compiler binary natively.
+        # Toolchain-backed profiles (borland-3.1/borland-2.0/watcom-2.0-win16/...)
+        # compile via compile_to_obj (DOSBox), not the DOS binary natively.
         self.profile = profile
         self.cfg = cfg
         self._mips_bindings: dict[str, int] | None = None
@@ -519,28 +509,24 @@ class BinaryMatchingGA:
         self.out_dir = Path(out_dir)
         self.pop_size = pop_size
         self.num_generations = num_generations
-        # Clamp to [0, 1] before the args hash and every draw: a NaN
-        # probability makes ``rng.random() < prob`` silently False
-        # (crossover/mutation never fire) while ``min(cap, nan + boost)``
-        # order-dependently saturated mutation to the cap; a negative
-        # never fires and >1 always fires, none of which the caller asked
-        # for. Non-finite reads as unmeasured (0.0), like the other
-        # probability clamps; bool is not a probability.
+        # Clamp to [0, 1] before the args hash and draws: NaN makes
+        # ``rng.random() < prob`` always False while ``min(cap, nan + boost)``
+        # order-dependently saturated to the cap; negative never fires, >1
+        # always does. Non-finite reads as 0.0 like other probability clamps;
+        # bool is not a probability.
         mutation_prob = _clamp_probability(mutation_prob)
         crossover_prob = _clamp_probability(crossover_prob)
         self.mutation_prob = mutation_prob
         self.crossover_prob = crossover_prob
         self.elitism = elitism
-        # ThreadPoolExecutor(max_workers=0) raises ValueError, so a --jobs 0
-        # reaching the GA (the CLI bypasses config validation) clamps to the
-        # serial result instead of aborting the run; see flag_sweep.
+        # ThreadPoolExecutor(max_workers=0) raises; --jobs 0 (CLI bypasses
+        # config validation) clamps to serial, as in flag_sweep.
         self.num_jobs = max(1, num_jobs)
         self.stagnation_limit = stagnation_limit
         self.verbose = verbose
-        # Draw unseeded runs' ``self.rng`` seed for replay with ``--seed``.
-        # ``args_hash`` keeps the caller's value for checkpoint resume.
-        # A private Random keeps parallel batches and other modules from
-        # assigning seeds through a shared generator.
+        # Unseeded runs draw a ``self.rng`` seed replayable with ``--seed``;
+        # ``args_hash`` keeps the caller's value for resume. A private Random
+        # keeps parallel batches and other modules off a shared generator.
         self.rng_seed: int = (
             rng_seed
             if rng_seed is not None
@@ -554,10 +540,9 @@ class BinaryMatchingGA:
         self.compile_timeout = compile_timeout
         self.collect_pairs_path = collect_pairs_path
         if collect_pairs_path is not None:
-            # ``rebrew metadata backup`` only carries ``.rebrew/<name>.jsonl``
-            # corpora (see ``extra_durable_sources``); a corpus anywhere else
-            # rides nowhere and no later check can name it. Say so once here,
-            # while the operator still chooses the path.
+            # ``rebrew metadata backup`` carries only ``.rebrew/<name>.jsonl``
+            # corpora (``extra_durable_sources``); warn once while the path is
+            # still the operator's choice, since nothing later can.
             path = Path(collect_pairs_path)
             parts = path.parts
             in_rebrew = ".rebrew" in parts and parts[-1].casefold().endswith(".jsonl")
@@ -577,12 +562,10 @@ class BinaryMatchingGA:
         self._pair_keys_stat: tuple[int, int, int, int] | None = None
         # Appends since the last corpus-memo publish (see _refresh_pair_keys_memo).
         self._pair_keys_dirty = False
-        # ``pairs_count`` increments under ``_COLLECT_PAIRS_LOCK`` in
-        # ``_write_pair_locked``; ``_target_hex`` is lazily set under the
-        # same lock there, so scoring workers racing one instance share
-        # one check-then-set instead of double-hexing.
-        # Lazily hexed target bytes — every pair record repeats them, and
-        # re-hexing per candidate dominated --collect-pairs overhead.
+        # ``pairs_count`` and lazy ``_target_hex`` are set under
+        # ``_COLLECT_PAIRS_LOCK`` in ``_write_pair_locked``, so racing workers
+        # hex once. Every pair repeats the target bytes; re-hexing per
+        # candidate dominated --collect-pairs overhead.
         self._target_hex: str | None = None
 
         self.rng = random.Random(self.rng_seed)  # noqa: S311 -- seeded GA, replayable by design
@@ -601,19 +584,17 @@ class BinaryMatchingGA:
         self.restarts: int = 0
         self.elapsed_sec: float = 0.0
         #: Mutation operators applied during this run (tracked for solution
-        #: provenance — see SolutionEntry.mutations).  Filled by _mutate().
+        #: provenance; see SolutionEntry.mutations).  Filled by _mutate().
         self.applied_mutations: set[str] = set()
 
         self.cache: dict[str, BuildResult] = {}
         self.compile_cache = compile_cache
         self.extra_seeds = extra_seeds or []
 
-        # Process-local fitness memo keyed by source hash.  A fresh
-        # BuildResult carries fitness=None (it is populated after scoring),
-        # so the warm-scoring path in _compute_fitness needs this memo.
-        # Unchanged elite sources reuse their scores without another disk write.
-        # Guarded: ``num_jobs`` workers read/write this dict and ``self.cache``
-        # concurrently; compound check-then-act without a lock races.
+        # Process-local fitness memo by source hash: fresh BuildResults have
+        # fitness=None until scored, so _compute_fitness's warm path needs it;
+        # unchanged elites reuse scores without a disk write. Locked, since
+        # ``num_jobs`` workers check-then-act on it and ``self.cache``.
         # Bounded (LRU): see :data:`_GA_MEMO_MAX_FLOOR` / ``_GA_MEMO_MAX_FACTOR``.
         self._fitness_memo: dict[str, float] = {}
         self._memo_lock = threading.Lock()
@@ -621,23 +602,21 @@ class BinaryMatchingGA:
         # by duplicate sources in one generation (see _compute_fitness).
         self._result_lock = threading.Lock()
         self._memo_max = max(_GA_MEMO_MAX_FLOOR, pop_size * _GA_MEMO_MAX_FACTOR)
-        #: ``_cache_key`` memo, created here under no race: workers read it
-        #: concurrently, and a lazy create-or-replace publish could orphan
-        #: one dict and double-evict on a free-threaded interpreter.
-        #: Guarded by ``_memo_lock`` like the other memos.
+        #: ``_cache_key`` memo, created here race-free (a lazy publish could
+        #: orphan a dict and double-evict under free threading). Guarded by
+        #: ``_memo_lock`` like the other memos.
         self._cache_key_memo: dict[Any, str] = {}
 
         # Pre-compute target normalization and mnemonics once for scoring hot path
         from rebrew.matcher import precompute_target
 
-        # Score in the SAME disassembly mode as the candidate: a 16-bit
-        # target precomputed in 32-bit mode has instruction boundaries and
-        # mnemonics that differ from the candidate's 16-bit disassembly.
+        # Score in the candidate's disassembly mode: a 16-bit target decoded
+        # as 32-bit has different boundaries and mnemonics.
         self._pre_norm_target, self._pre_target_mnems = precompute_target(
             target_bytes, cs_arch=self.cs_arch, cs_mode=self.cs_mode
         )
 
-        # Stable fingerprint of the GA parameters — rejects stale checkpoints.
+        # Stable fingerprint of the GA parameters: rejects stale checkpoints.
         self.args_hash = _ga_args_hash(
             seed_source,
             target_bytes,
@@ -785,9 +764,8 @@ class BinaryMatchingGA:
         )
         memo_key = (src, self.cflags, self.symbol, self.profile, link_mode)
         with self._memo_lock:
-            # Instances built without ``__init__`` (pickles, test doubles)
-            # may lack the memo; ``setdefault`` publishes one dict even
-            # when two workers race the create.
+            # Instances built without ``__init__`` (pickles, test doubles) may
+            # lack the memo; ``setdefault`` publishes one dict under races.
             key_memo = self.__dict__.setdefault("_cache_key_memo", {})
             hit = key_memo.get(memo_key)
             if hit is not None:
@@ -804,9 +782,8 @@ class BinaryMatchingGA:
             link_mode=link_mode,
         )
         with self._memo_lock:
-            # Re-check under the lock: a peer may have stored this key while
-            # this thread computed outside it.  Evict only for a new key, so
-            # racing stores never pop two entries for one slot.
+            # Re-check under the lock (a peer may have stored the key); evict
+            # only for a new key so racing stores never pop two for one slot.
             key_memo = self.__dict__.setdefault("_cache_key_memo", {})
             existing = key_memo.get(memo_key)
             if existing is not None:
@@ -840,19 +817,15 @@ class BinaryMatchingGA:
 
     def compile_source(self, src: str, *, use_memo: bool = True) -> BuildResult:
         """Compile *src* to a build result; memo hits carry no ``obj_bytes``."""
-        # Same-run memo (plain dict): elites persist across generations
-        # unchanged, and a resumed run replays its population.  Only the
-        # native raw path persists across runs (`self.compile_cache`); image
-        # candidates compile in a fresh directory and skip the disk cache.
-        # The key must cover everything that changes the .obj, not just
-        # the source, so a sweep-then-GA or CFLAGS-metadata change never
-        # reuses the previous flag combination's .obj.
+        # Same-run memo (plain dict) for unchanged elites and resumed
+        # populations. Only the native raw path persists across runs
+        # (`self.compile_cache`); image candidates compile in a fresh directory
+        # without the disk cache. The key covers everything changing the .obj,
+        # so a sweep-then-GA or CFLAGS-metadata change never reuses stale flags.
         #
-        # The memo stores results with ``obj_bytes`` stripped (see
-        # ``_compute_fitness``) to bound RSS, so a memo hit carries no code
-        # bytes.  A consumer that needs them must pass ``use_memo=False``:
-        # this skips memo reads and writes. Rebuilding the result still hits the
-        # shared on-disk compile cache, so it costs one lookup.
+        # Memo results have ``obj_bytes`` stripped (``_compute_fitness``) to
+        # bound RSS; consumers needing bytes pass ``use_memo=False`` (no memo
+        # reads or writes), costing one shared on-disk cache lookup.
         src_hash = self._cache_key(src)
         if use_memo:
             with self._memo_lock:
@@ -878,9 +851,8 @@ class BinaryMatchingGA:
         else:
             if not self.lib_dir or not self.ldflags:
                 raise ValueError("lib dir and ldflags must be set when compare_obj is False")
-            # The linked-exe GA path drives a host subprocess (self.cl_cmd) —
-            # execution is docker-only for every shipped profile, so this mode
-            # is only available to a profile with no registry image.
+            # The linked-exe path runs a host subprocess (self.cl_cmd); shipped
+            # profiles are docker-only, so only image-less profiles get it.
             if self.profile:
                 from rebrew.compiler.toolchain import TOOLCHAINS
 
@@ -903,64 +875,53 @@ class BinaryMatchingGA:
                 timeout=self.compile_timeout * 2,
             )
 
-        # No disk write for successes here: the result carries no fitness yet,
-        # and _compute_fitness stores the scored result with one put —
-        # writing now would double every candidate's writes.
-        # Failures never reach that put (they return early there), so they
-        # are stored here instead: one write per candidate either way.
+        # One write per candidate: successes are stored scored by
+        # _compute_fitness's put; failures return early before it, so they are
+        # stored here.
         if not res.ok and use_memo:
             with self._memo_lock:
                 self._lru_put(self.cache, src_hash, res)
         return res
 
     def _compute_fitness(self, res: BuildResult, src_hash: str, src: str) -> float:
-        # Per-candidate prints are gated behind self.verbose: in batch mode
-        # (verbose=0, -j N workers) an unconditional Rich print per candidate
-        # serialized all workers on the Console lock and flooded stderr with
-        # pop_size × generations × stubs formatted lines.
+        # Gated on self.verbose: in batch mode (verbose=0, -j N) per-candidate
+        # Rich prints serialized workers on the Console lock and flooded
+        # stderr with pop_size × generations × stubs lines.
         def _log(line: str) -> None:
             if self.verbose:
                 console.print(line)
 
-        # Warm-scoring fast path: a source hash already scored in this
-        # process (same stub, same flags → same obj bytes → same score)
-        # skips re-disassembly + re-scoring entirely.  Without it,
-        # ~2.8s went to each 300k-candidate warm batch of elite/unchanged sources
-        # that persist across generations.
+        # Warm path: a source hash already scored in-process (same stub and
+        # flags → same bytes and score) skips re-disassembly and re-scoring,
+        # saving ~2.8s per 300k-candidate warm batch of persisting elites.
         with self._memo_lock:
             memoized = self._lru_get(self._fitness_memo, src_hash)
         if memoized is not None:
             return cast("float", memoized)
-        # Snapshot the payload fields under ``_result_lock``: a peer worker
-        # scoring this same shared ``BuildResult`` (duplicate source)
-        # publishes ``fitness`` then strips ``obj_bytes`` under that lock.
-        # Reading ``res.obj_bytes``/``res.reloc_offsets`` unlocked below
-        # could observe the strip mid-score (bytes gone, relocs still
-        # present) or score against a half-published pair.  The snapshot
-        # is taken with the same lock the publisher holds, so the pair is
-        # either both-live or both-stripped (the latter takes the peer
-        # re-check below and returns the published fitness).  The cached
-        # fitness is read inside the same snapshot so the warm path and
-        # the payload path agree on one generation of the result.
+        # Snapshot payload under ``_result_lock``: a peer scoring this shared
+        # ``BuildResult`` (duplicate source) publishes ``fitness`` then strips
+        # ``obj_bytes`` under it, so unlocked reads of ``res.obj_bytes`` /
+        # ``res.reloc_offsets`` could see a half-stripped pair. Locked, the pair
+        # is both-live or both-stripped (the latter takes the peer re-check
+        # below). Cached fitness is read in the same snapshot so warm and
+        # payload paths agree on one generation.
         with self._result_lock:
             snapshot_obj = res.obj_bytes
             snapshot_reloc_offsets = res.reloc_offsets
             snapshot_typed_relocs = res.typed_relocs
             snapshot_fitness = res.fitness
         if res.ok and snapshot_fitness is not None:
-            # A corrupt cached fitness (NaN sorts first and wins best.c;
-            # a huge int raises OverflowError in float()) saturates to
-            # the worst score instead of poisoning selection.
+            # Corrupt cached fitness (NaN sorts first and wins best.c; huge
+            # int overflows float()) saturates to the worst score.
             fitness = _saturate_fitness(snapshot_fitness)
             with self._memo_lock:
                 self._lru_put(self._fitness_memo, src_hash, fitness)
             return fitness
         if not res.ok or snapshot_obj is None:
-            # A peer scoring this same shared BuildResult (duplicate source
-            # in one generation) sets ``fitness`` then strips ``obj_bytes``
-            # under ``_result_lock``: re-check fitness before reporting a
-            # compile error, or a good candidate reads as a 1e7 failure in
-            # that window.
+            # A peer scoring this shared BuildResult sets ``fitness`` then
+            # strips ``obj_bytes`` under ``_result_lock``: re-check fitness
+            # before reporting a compile error, else a good candidate reads as
+            # a 1e7 failure.
             with self._result_lock:
                 peer_fitness = res.fitness
             if res.ok and peer_fitness is not None:
@@ -972,17 +933,15 @@ class BinaryMatchingGA:
             return 10000000.0
         obj_bytes = snapshot_obj
 
-        # Size-ratio floor: reject candidates that are far too small.
-        # The GA sometimes "optimizes" by deleting large code blocks;
-        # this guard prevents it from exploring that neighbourhood.
+        # Size-ratio floor: reject far-too-small candidates so the GA cannot
+        # "optimize" by deleting large code blocks.
         target_len = len(self.target_bytes)
         if target_len > 0 and len(obj_bytes) < target_len * 0.5:
             _log(f"[{src_hash[:8]}] Too small: {len(obj_bytes)}B < 50% of target {target_len}B")
             return 5000000.0
 
-        # Proportional penalty for oversized candidates instead of silent
-        # truncation.  Score the overlapping region normally but add a
-        # penalty proportional to the excess — teaches the GA to avoid bloat.
+        # Oversized candidates: score the overlap normally plus a penalty
+        # proportional to the excess (not silent truncation), discouraging bloat.
         excess = max(0, len(obj_bytes) - target_len)
         if excess > 0:
             _log(
@@ -1012,7 +971,7 @@ class BinaryMatchingGA:
             cs_arch=self.cs_arch,
             cs_mode=self.cs_mode,
             reloc_widths=reloc_widths,
-            # 16-bit targets carry 2-byte reloc slots (omf16 rel16/disp16) —
+            # 16-bit targets carry 2-byte reloc slots (omf16 rel16/disp16):
             # the 4-byte default would mask the bytes after every slot.
             pointer_size=4
             if self._mips_bindings is not None
@@ -1020,46 +979,35 @@ class BinaryMatchingGA:
         )
         excess_penalty = excess * 1500.0  # per-byte penalty comparable to byte_score weight
         total = sc.total + excess_penalty
-        # Score.total saturates non-finite components, but a saturated
-        # float-max total plus a positive excess penalty overflows to
-        # inf; keep the memo/checkpoint fitness finite for JSON.
+        # A saturated float-max Score.total plus excess penalty overflows to
+        # inf; keep memo/checkpoint fitness finite for JSON.
         if math.isnan(total):
             total = sys.float_info.max
         elif math.isinf(total):
             total = math.copysign(sys.float_info.max, total)
         if not mips_match:
             total = max(total, EXACT_SCORE_THRESHOLD)
-        # Memoize the fitness on the BuildResult so a warm-cache rerun (same
-        # stub, same source hash → same obj bytes → same score) skips the
-        # re-disassembly + re-scoring entirely (~2.8s per
-        # 300k-candidate warm batch).
+        # Memoize fitness on the BuildResult so warm reruns skip
+        # re-disassembly and re-scoring (~2.8s per 300k-candidate warm batch).
         if self.collect_pairs_path is not None:
             self._write_pair(src, obj_bytes, total)
         cache_key = self._cache_key(src)
-        # Publish + strip + memo-store atomically w.r.t. a peer worker
-        # scoring this same shared BuildResult (duplicate source in one
-        # generation): the peer's obj-None re-check must see either the
-        # memo/fitness or live bytes, never the stripped-but-unpublished
-        # window where it would report a good candidate as a 1e7 failure.
+        # Publish + strip + memo-store atomically against a peer scoring this
+        # shared BuildResult: its obj-None re-check must see memo/fitness or
+        # live bytes, never stripped-but-unpublished (a false 1e7 failure).
         # Lock order: ``_result_lock`` before ``_memo_lock`` (only here).
         with self._result_lock:
             res.fitness = total
-            # Drop the .obj payload before the in-memory store: warm hits
-            # take the fitness memo / res.fitness path and never re-read
-            # obj_bytes.  Keeping every unique variant's bytes unboundedly
-            # (pop × gens) dominated long GA RSS; failures still store
-            # without bytes above.
+            # Drop the .obj payload before storing: warm hits never re-read
+            # obj_bytes, and keeping every variant's bytes (pop × gens)
+            # dominated RSS. Failures already store without bytes above.
             res.obj_bytes = None
             with self._memo_lock:
                 self._lru_put(self._fitness_memo, src_hash, total)
-                # One memo store per candidate: compile_source skipped the
-                # store on a miss (it defers to the scored result here), so
-                # this put persists the scored result with fitness set — a
-                # later generation takes the warm-cache skip.  Keyed on the
-                # compile configuration (``_cache_key``), NOT the
-                # ``src_hash`` argument: the caller passes the bare source
-                # digest for memoization, and a digest-keyed entry is never
-                # read by ``compile_source``.
+                # The one memo store per candidate (compile_source defers on a
+                # miss): persists the scored result for later warm skips. Keyed
+                # on ``_cache_key``, NOT ``src_hash`` (the bare source digest),
+                # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
         _log(
             f"[{src_hash[:8]}] SUCCESS. Score={total:.2f} (len_bytes={len(obj_bytes)}, excess={excess})"
@@ -1126,12 +1074,10 @@ class BinaryMatchingGA:
         try:
             self._write_pair_locked(src, obj_bytes, score)
         except (OSError, ValueError) as exc:
-            # The corpus is a side record; an unwritable path (read-only
-            # dir, disk full) must not discard the scored candidate or
-            # surface as a compile failure in the worker path. Warn once.
-            # The check-then-set rides ``_COLLECT_PAIRS_LOCK``: scoring
-            # workers reach here concurrently, and an unguarded pair can
-            # both pass the read and warn twice for one failure.
+            # The corpus is a side record: an unwritable path (read-only dir,
+            # disk full) must not drop the candidate or read as a compile
+            # failure. Warn once; check-then-set under ``_COLLECT_PAIRS_LOCK``
+            # so concurrent workers never warn twice.
             with _COLLECT_PAIRS_LOCK:
                 first_failure = not getattr(self, "_pairs_warned", False)
                 if first_failure:
@@ -1145,10 +1091,9 @@ class BinaryMatchingGA:
 
     def _write_pair_locked(self, src: str, obj_bytes: bytes, score: float) -> None:
         assert self.collect_pairs_path is not None
-        # Legacy-encoded source text arrives with surrogateescape code
-        # points that ``msgspec.json.encode`` refuses; store U+FFFD instead
-        # (as the metadata writers do) and fingerprint the stored text, so
-        # a re-scan of the corpus dedups against the record as written.
+        # surrogateescape code points (legacy-encoded source) break
+        # ``msgspec.json.encode``: store U+FFFD like the metadata writers and
+        # fingerprint the stored text so re-scans dedup against it.
         src = replace_lone_surrogates(src)
         key = _pair_fingerprint(
             src,
@@ -1165,19 +1110,15 @@ class BinaryMatchingGA:
                 self._pair_keys = self._load_pair_keys()
                 self._pair_keys_stat = self._corpus_stat()
             elif key not in self._pair_keys and self._pair_keys_stale():
-                # A sibling stub sharing this corpus may have appended the
-                # pair since this instance loaded its keys; revalidate
-                # against disk under the same locks that serialize appends,
-                # or every overlapping stub re-appends the duplicates the
-                # load was meant to skip. ``_load_pair_keys`` serves the
-                # stat-validated memo, so the re-scan is spent only when
-                # the file actually changed under this instance.
+                # A sibling stub may have appended this pair since keys
+                # loaded: revalidate under the append locks, or overlapping
+                # stubs re-append duplicates. ``_load_pair_keys``'s
+                # stat-validated memo re-scans only when the file changed.
                 fresh = self._load_pair_keys()
                 self._pair_keys_stat = self._corpus_stat()
-                # Union, never replace: this run's own appends are durable
-                # on disk, so ``fresh`` already contains them, but a memo
-                # row published mid-scan by another writer must not drop a
-                # key this instance has written and not yet republished.
+                # Union, never replace: ``fresh`` holds this run's durable
+                # appends, but a memo row another writer published mid-scan
+                # must not drop a key written here and not yet republished.
                 self._pair_keys |= fresh
                 if key in self._pair_keys:
                     return
@@ -1189,28 +1130,22 @@ class BinaryMatchingGA:
                 "source": src,
                 "compiled_bytes": obj_bytes.hex(),
                 "target_bytes": self._target_hex,
-                # A non-finite fitness (NaN/inf from a corrupt scorer) would
-                # persist as ``null`` via msgspec and poison every downstream
-                # training row that reads it back as a number; omit it
-                # (``None``) so readers skip the score instead of the pair.
-                # Floored, not round(): round(0.09997, 4) == 0.1 flips an
-                # exact (< EXACT_SCORE_THRESHOLD) candidate to inexact in
-                # the persisted corpus, and round(0.10004, 4) == 0.1 reads
-                # inexact as at-threshold.
+                # Non-finite fitness (corrupt scorer) would persist as
+                # ``null`` and poison training rows reading a number; store
+                # ``None`` so readers skip the score, not the pair. Floored,
+                # not round(): round(0.09997, 4) == 0.1 flips exact
+                # (< EXACT_SCORE_THRESHOLD) to inexact, and round(0.10004, 4)
+                # == 0.1 reads inexact as at-threshold.
                 "score": floor_places(score, 4) if math.isfinite(score) else None,
                 "cflags": replace_lone_surrogates(self.cflags),
                 "symbol": replace_lone_surrogates(self.symbol),
             }
             line = msgspec.json.encode(record) + b"\n"
-            # Durable append: this corpus is the only record of the compile
-            # results a training run collected, so acking the write before
-            # it reaches disk loses the pair on a power cut.  fsync before
-            # the in-memory key/count advance; a crash mid-write can still
-            # leave a torn tail, which the JSONL readers skip line-wise.
-            # The append first terminates a torn tail left by that crash:
-            # without the separator the retried record fuses onto the
-            # fragment as one undecodable line, so the retry silently loses
-            # the pair it just appended (and every re-run repeats the loss).
+            # Durable append: the corpus is the only record of collected
+            # compile results, so fsync before advancing in-memory key/count.
+            # A crash can leave a torn tail (readers skip it line-wise); the
+            # append first terminates it, else the retried record fuses onto
+            # the fragment as one undecodable line and every retry loses it.
             import os
 
             fd = os.open(self.collect_pairs_path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
@@ -1293,10 +1228,9 @@ class BinaryMatchingGA:
         now = clock if clock is not None else time.monotonic
 
         def _charge_generation(gen_start: float) -> None:
-            # An injected virtual clock need not be monotonic (tests replay
-            # tick lists); a backwards step must not make elapsed_sec
-            # negative. Charge only a finite positive delta, saturating
-            # like the JSON writer at the reporting site.
+            # Injected clocks need not be monotonic (tests replay tick
+            # lists): charge only finite positive deltas so elapsed_sec never
+            # goes negative, saturating like the reporting-site JSON writer.
             import math
 
             delta = now() - gen_start
@@ -1312,13 +1246,10 @@ class BinaryMatchingGA:
                     break
                 gen_start = now()
                 scored_pop = []
-                # Consult the in-process fitness memo BEFORE
-                # submitting — elite/unchanged sources keep their score across
-                # generations, so skipping compile_source entirely avoids a
-                # cache lookup per generation for every surviving member.
-                # Key on the full SHA-256 hex: a 32-bit truncation gives ~10
-                # collision pairs at ~300k unique sources (birthday bound),
-                # silently mixing their scores.
+                # Check the fitness memo BEFORE submitting: surviving members
+                # skip compile_source and its per-generation cache lookup.
+                # Full SHA-256 hex key: 32-bit truncation gives ~10 collision
+                # pairs at ~300k sources (birthday bound), mixing scores.
                 futures: dict[Future[BuildResult], tuple[str, str]] = {}
                 for src in self.population:
                     src_hash = source_digest(src)
@@ -1328,9 +1259,9 @@ class BinaryMatchingGA:
                         scored_pop.append((memoized, src))
                         continue
                     futures[executor.submit(self.compile_source, src)] = (src, src_hash)
-                # Collect in submission order, not completion order: scoring
-                # appends --collect-pairs lines and updates the LRU memo, so
-                # thread timing must not decide their order under one seed.
+                # Collect in submission order: scoring appends --collect-pairs
+                # lines and updates the LRU memo, so thread timing must not
+                # order them under one seed.
                 for fut, (src, src_hash) in futures.items():
                     try:
                         res = fut.result()
@@ -1348,10 +1279,8 @@ class BinaryMatchingGA:
 
                 scored_pop.sort()
                 if not scored_pop:
-                    # An empty population still cost a full generation's
-                    # scheduling and dispatch; charging it keeps elapsed_sec
-                    # a true total instead of under-reporting exactly the
-                    # generation that produced nothing.
+                    # An empty population still cost a generation's
+                    # scheduling and dispatch; charge it to elapsed_sec.
                     _charge_generation(gen_start)
                     continue
                 best_score, best_src = scored_pop[0]
@@ -1387,13 +1316,10 @@ class BinaryMatchingGA:
                 next_pop = list(dict.fromkeys(s for _, s in scored_pop))[: self.elitism]
                 next_pop_set = set(next_pop)
 
-                # Stagnation restart: once half the stagnation budget has
-                # elapsed without a new best, reseed a quarter of the
-                # population from the seed instead of breeding yet another
-                # generation from the same gene pool.  A flat search is
-                # usually sitting in a basin its own mutants cannot leave;
-                # fresh arrivals can start one elsewhere.  Bounded by
-                # _MAX_STAGNATION_RESTARTS so the run still terminates.
+                # Stagnation restart: after half the stagnation budget without
+                # a new best, reseed a quarter of the population from the seed
+                # (a flat search sits in a basin its mutants cannot leave).
+                # Bounded by _MAX_STAGNATION_RESTARTS so the run terminates.
                 restart_after = max(1, self.stagnation_limit // 2)
                 if (
                     self.stagnant_gens >= restart_after
@@ -1443,15 +1369,14 @@ class BinaryMatchingGA:
 
                 self.population = next_pop
 
-                # Accumulate the FULL generation time (scoring + mutation +
-                # crossover) — stopping at the break above under-reported GA
-                # time by ~99% on cache-warm runs (mutation dominates).
+                # Charge the FULL generation (scoring + mutation + crossover);
+                # stopping at the break above under-reported cache-warm runs
+                # by ~99% (mutation dominates).
                 _charge_generation(gen_start)
 
-                # Persist a checkpoint every _CHECKPOINT_INTERVAL generations so
-                # an interrupted batch resumes from here instead of restarting
-                # the stub.  The full-population JSON write is not free; an
-                # interrupted run only redoes the skipped generations' work.
+                # Checkpoint every _CHECKPOINT_INTERVAL generations (the
+                # full-population JSON write is not free) so an interrupted
+                # batch redoes only the generations since, not the stub.
                 if (gen + 1) % _CHECKPOINT_INTERVAL == 0:
                     self._save_checkpoint(gen + 1)
                 last_generation = gen + 1
@@ -1490,9 +1415,8 @@ class BinaryMatchingGA:
                 encoding="utf-8",
             )
         except OSError, TypeError, ValueError:
-            # Best-effort, but a persistent failure silently disables
-            # --resume for this run (hours of GA lost on interruption) —
-            # warn once so the user knows resume will restart from scratch.
+            # Best-effort, but persistent failure silently disables --resume
+            # (hours of GA lost on interruption): warn once.
             if not self._checkpoint_warned:
                 self._checkpoint_warned = True
                 log.warning(
@@ -1577,9 +1501,8 @@ def _ga_args_hash(
                 "elitism": elitism,
                 "num_jobs": num_jobs,
                 "stagnation_limit": stagnation_limit,
-                # Compile-side identity, matching _ga_cache_key: a checkpoint
-                # resumed under a different compiler or disassembler carries a
-                # best_score measured on the previous one's output.
+                # Compile-side identity, as in _ga_cache_key: a different
+                # compiler or disassembler invalidates the stored best_score.
                 "profile": profile,
                 "compare_obj": compare_obj,
                 "cs_mode": cs_mode,
@@ -1591,10 +1514,9 @@ def _ga_args_hash(
                 # Reached-header contents (seed source): a header edit must
                 # not resume a checkpoint scored against the old headers.
                 "headers_hash": _ga_header_digest(seed_source, inc_dir, extra_include_dirs),
-                # Loop-shape constants.  They come from the module rather than
-                # the call, but a release that changes selection, the
-                # mutation-rate ramp, or the restart policy must not resume a
-                # checkpoint produced by the previous loop.
+                # Loop-shape module constants: a release changing selection,
+                # the mutation-rate ramp, or restart policy must not resume an
+                # older loop's checkpoint.
                 "tournament_size": _TOURNAMENT_SIZE,
                 "mutation_prob_step": _MUTATION_PROB_STEP,
                 "mutation_prob_boost_cap": _MUTATION_PROB_BOOST_CAP,

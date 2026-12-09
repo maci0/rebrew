@@ -1,20 +1,15 @@
-# See https://pre-commit.com for more information
+# See https://pre-commit.com
 # Install hooks and sync the full dev environment (extras + similarity):
 #   make setup
-# Run all hooks with the pinned environment (make check names any hook it
-# skips for a missing sibling/extras instead of failing it late):
+# Run all hooks pinned (names hooks skipped for a missing sibling/extras):
 #   make check
 
-# `default_install_hook_types` makes plain `pre-commit install`
-# (`make setup`) install the pre-push hook. Without this key only the
-# pre-commit type is installed, and the pytest and idempotency hooks below never run.
-# Every hook entry that runs Python drops ambient PYTHONOPTIMIZE
-# (`env -u PYTHONOPTIMIZE ...`): `make check` scrubs it before
-# `pre-commit run`, but a direct `pre-commit run` / installed hook
-# (the documented local path) inherits the caller's export, so
-# `PYTHONOPTIMIZE=1` would strip asserts and `__debug__` branches
-# from the gate tools — the same silent mode mix the Makefile scrubs.
-# Ruff/agentskills binaries are not Python, so they need no scrub.
+# `default_install_hook_types` makes plain `pre-commit install` (`make setup`)
+# also install pre-push; otherwise the pytest and idempotency hooks never run.
+# Python hook entries drop ambient PYTHONOPTIMIZE (`env -u PYTHONOPTIMIZE ...`):
+# `make check` scrubs it, but direct `pre-commit run` or installed hooks
+# inherit it, and `PYTHONOPTIMIZE=1` strips asserts and `__debug__` branches
+# from gate tools. Ruff/agentskills are not Python; no scrub.
 default_install_hook_types: [pre-commit, pre-push]
 
 repos:
@@ -76,13 +71,11 @@ repos:
           --python 3.15.2 --no-default-groups --group dev agentskills validate "$f" || exit 1; done' --
         language: system
         pass_filenames: true
-        # Only actual SKILL.md files — the broader dir pattern matched
-        # references/*.md too, which agentskills validate rejects ("Not a
-        # directory"), failing `pre-commit run --all-files` (CI) on a
-        # valid tree. The rendered `.agents/skills/` copies are SKILL.md
-        # files this repo checks in and edits (test_skills_sync pins them
-        # to the canonical tree), so they validate here too instead of
-        # only at the pre-push pytest hook.
+        # Only SKILL.md files: a dir pattern also matched references/*.md,
+        # which agentskills validate rejects ("Not a directory"), failing
+        # CI's `pre-commit run --all-files` on a valid tree. The checked-in
+        # `.agents/skills/` SKILL.md copies (pinned by test_skills_sync)
+        # validate here too, not only at the pre-push pytest hook.
         files: ^(src/rebrew/agent-skills/[^/]+/SKILL\.md|\.agents/skills/[^/]+/SKILL\.md)$
 
       - id: ruff-check
@@ -137,19 +130,15 @@ repos:
         language: system
         types_or: [python, pyi]
 
-      # pyproject.toml carries the [tool.ruff] and [tool.ruff.format]
-      # config both hooks above read, but it is not a python file, so a
-      # config-only edit triggers neither locally (pre-commit runs them
-      # on "(no files to check) Skipped"); a typo'd key then reaches CI,
-      # where `make lint` (`ruff check .`) fails on the parse. This hook
-      # runs both commands on the whole tree, mirroring the
-      # .shellcheckrc hook below: the config is checked as config, and
-      # ruff parses it the same way it does for a code file (exit 2 on
-      # an unknown field or bad type), so a broken edit fails here.
-      # Whole-tree because a tightening edit (a newly selected rule, a
-      # dropped per-file ignore) is only judged against the files it
-      # newly flags; judging the config file alone passes every edit
-      # that parses, and the findings surface only in CI's lint job.
+      # pyproject.toml holds the [tool.ruff] and [tool.ruff.format] config
+      # both hooks above read, but is not a python file, so a config-only
+      # edit triggers neither locally ("(no files to check) Skipped") and a
+      # typo'd key first fails in CI's `make lint` (`ruff check .`). Like
+      # the .shellcheckrc hook below, this runs both commands on the whole
+      # tree (ruff exits 2 on an unknown field or bad type). Whole-tree
+      # because a tightening edit (a newly selected rule, a dropped
+      # per-file ignore) only shows in the files it newly flags; checking
+      # the config file alone passes every edit that parses.
       - id: ruff-config
         name: Ruff config (pyproject.toml)
         entry: >-

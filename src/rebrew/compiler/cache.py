@@ -91,18 +91,14 @@ logger = logging.getLogger(__name__)
 # Bump on key semantics changes to invalidate stale entries.
 CACHE_SCHEMA_VERSION = 19
 
-# Warn once per process *and per operation*: a corrupt/contended store
-# degrades every get/put, and one line per lookup would flood a GA batch's
-# log without adding info.  Keying on the op keeps the repeat-suppression
-# while still surfacing a failure mode the process has not reported yet (a
-# close that fails long after the first get).  A GA batch has every worker
-# hitting the same store, so the latch is a check-then-act and needs the
-# lock to admit exactly one of them.
+# Warn once per process per operation: a corrupt/contended store degrades
+# every get/put, and per-lookup lines would flood a GA batch log. Keying on
+# the op still surfaces new failure modes (a close failing after the first
+# get). GA workers share one store, so the check-then-act latch needs the lock.
 _degraded_lock = threading.Lock()
-#: Bounded like the other process memos: the ``open (<dir>)`` op carries a
-#: path, so a long-lived worker handed many project roots would otherwise
-#: retain one string per root for the process life.  FIFO eviction: an
-#: evicted op may warn once more, which costs a line, never correctness.
+#: Bounded: the ``open (<dir>)`` op carries a path, one string per project
+#: root retained for the process life. FIFO eviction may repeat a warning,
+#: never affecting correctness.
 _DEGRADED_LOGGED_MAX = 32
 _degraded_logged: dict[str, None] = {}
 
@@ -246,11 +242,9 @@ class CompileCache:
         """
         self.hits: int = 0
         self.misses: int = 0
-        # ``CompileCache`` instances are shared across worker threads in
-        # ``flag_sweep`` and ``BinaryMatchingGA``; the underlying diskcache is
-        # thread-safe, but ``hits``/``misses`` are plain Python ints whose
-        # ``+= 1`` is not atomic across the GIL — protect the increments so
-        # stats are not silently undercounted under contention.
+        # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
+        # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
+        # is not atomic, so lock the increments to avoid undercounting.
         self._counter_lock = threading.Lock()
         # diskcache is thread-safe except for ``close()``, which releases SQLite and clears
         # ``self._cache``, potentially during another target's ``get()``. At _CACHES_MAX project roots, LRU
@@ -460,13 +454,11 @@ class CacheBackend(Protocol):
         ...
 
 
-#: setuptools entry-point group whose members register compile-cache
-#: backends.  A member is a factory ``(cache_dir: Path, size_limit: int) ->
-#: CacheBackend``; the packaged ``diskcache`` backend is the default, and a
-#: project selects one through ``[cache] backend`` in rebrew-project.toml.
-#: The factory contract takes the cache directory + size cap even for
-#: remote/shared stores — the directory doubles as the per-project
-#: namespace the backend keys under.
+#: Entry-point group of compile-cache backend factories
+#: ``(cache_dir: Path, size_limit: int) -> CacheBackend``. Default: packaged
+#: ``diskcache``; projects select via ``[cache] backend`` in
+#: rebrew-project.toml. Remote/shared stores also take both arguments; the
+#: directory is the per-project key namespace.
 CACHE_BACKEND_ENTRY_POINT_GROUP = "rebrew.cache_backends"
 
 #: Backend used when rebrew-project.toml has no ``[cache] backend``.
@@ -494,13 +486,11 @@ def _discover_cache_backends() -> dict[str, Callable[[Path, int], CacheBackend]]
 
 _CACHE_BACKENDS: dict[str, Callable[[Path, int], CacheBackend]] = _discover_cache_backends()
 
-#: Held across the rebind of :data:`_CACHE_BACKENDS`.
-#: ``verify --jobs N`` and the GA pool call :func:`get_compile_cache` from worker
-#: threads, so a refresh running alongside them must publish the new snapshot in
-#: one section; a reader either sees the whole old dict or the whole new one.
-#: Discovery stays outside it: it imports plugin modules, and a plugin whose
-#: body calls back into :func:`available_cache_backends` would otherwise wait
-#: on this non-reentrant lock forever.
+#: Held across the rebind of :data:`_CACHE_BACKENDS` so worker threads
+#: (``verify --jobs N``, GA pool) calling :func:`get_compile_cache` see the
+#: whole old or whole new dict. Discovery runs outside it: a plugin calling
+#: :func:`available_cache_backends` on import would deadlock this
+#: non-reentrant lock.
 _CACHE_BACKENDS_LOCK = threading.Lock()
 
 
@@ -529,15 +519,12 @@ def available_cache_backends() -> list[str]:
 
 
 # Path-list memo for :func:`include_fingerprint`:
-# ``dir → (((subdir, mtime_ns, ctime_ns, ino), ...), paths)``.  The list is reused only while
-# the identity of the root AND every subdirectory is unchanged: a create /
-# delete / rename bumps only the immediate parent's mtime, so a header added
-# under ``sys/`` must invalidate although the root mtime is stable.  Change
-# time and inode catch a subdirectory replaced by a rename-over that restores
-# the old mtime (``cp -a``), which would otherwise keep a path list missing the
-# headers the replacement added.  Each call still re-stats every listed header
-# so an edit that preserves the directory identity still changes the digest.
-# Bounded + locked: verify -j N and GA workers share this map.
+# ``dir → (((subdir, mtime_ns, ctime_ns, ino), ...), paths)``. Reused only
+# while the root and every subdirectory keep their identity: create/delete/
+# rename bumps only the immediate parent's mtime (a header added under
+# ``sys/``), and ctime/inode catch a rename-over restoring the old mtime
+# (``cp -a``). Each call re-stats every listed header, so in-place edits
+# still change the digest. Bounded + locked: verify -j N and GA workers share it.
 _INCLUDE_FP_PATHS: dict[str, tuple[tuple[tuple[str, int, int, int], ...], tuple[str, ...]]] = {}
 _INCLUDE_FP_PATHS_MAX = 64
 _INCLUDE_FP_LOCK = threading.Lock()
@@ -707,12 +694,10 @@ def include_fingerprint(include_dir: str) -> str:
 include_fingerprint.__dict__["cache_clear"] = _clear_include_fingerprint_cache
 
 
-#: Retained source text for :func:`source_digest`, bounded by BYTES.  One
-#: entry pins a whole source body, so an entry-count cap made the real limit
-#: the heap: a full-tree verify keys every compile in the tree, and 1024
-#: multi-hundred-KB sources stayed resident until exit.  Same discipline as
-#: ``rebrew.verify.hash._SOURCE_MEMO``.  The value carries its own byte cost so
-#: eviction never re-encodes the key it is dropping.
+#: Retained source text for :func:`source_digest`, bounded by BYTES, not
+#: entries (1024 multi-hundred-KB sources stayed resident through a full-tree
+#: verify). Same as ``rebrew.verify.hash._SOURCE_MEMO``. Values carry their
+#: byte cost so eviction never re-encodes the key.
 _SOURCE_DIGEST_MAX_BYTES = 64 * BYTES_PER_MIB
 _SOURCE_DIGEST_LOCK = threading.Lock()
 _source_digest_memo: OrderedDict[str, tuple[int, str]] = OrderedDict()
@@ -880,10 +865,9 @@ def mask_preprocessor_comments(text: str) -> str:
     return "".join(out)
 
 
-#: Byte-bounded (by character count) memo for include specs.  An entry-count
-#: cap of 128 with 256 Ki-char texts pinned ~32 Mi characters of source for the
-#: process life; the real bound was the heap, not the count.  8 Mi chars
-#: retains the hot working set of repeated GA/verify texts.
+#: Include-spec memo bounded by character count (an entry cap of 128 with
+#: 256 Ki-char texts pinned ~32 Mi chars). 8 Mi chars holds the hot set of
+#: repeated GA/verify texts.
 _INCLUDE_SPECS_MAX_CHARS = 8 * BYTES_PER_MIB
 _INCLUDE_SPECS_MAX_TEXT = 256 * 1024
 _include_specs_memo: OrderedDict[str, tuple[tuple[str, str], ...]] = OrderedDict()
@@ -1190,13 +1174,10 @@ type _Closure = tuple[
 # Include-closure memo for :func:`_resolve_include_paths`:
 # ``(source, source_dir, include_dirs, dir_mtimes) →
 #   (paths, fallback, header_stats, unresolved, shadow_probes, cost)``.
-# Bounded + locked: verify -j N and GA workers share this map.
-#
-# The bound is on retained source CHARACTERS, not entries: the key carries
-# the whole translation unit, so an entry count left the real limit the heap
-# (a full-tree verify pins every source it ever keyed).  Same discipline as
-# the source-digest memo below and ``rebrew.verify.hash._SOURCE_MEMO``.  The value
-# carries its own cost so eviction never re-measures the key it is dropping.
+# Bounded + locked: verify -j N and GA workers share this map. The bound is
+# retained source CHARACTERS (keys hold whole translation units), as in the
+# source-digest memo below and ``rebrew.verify.hash._SOURCE_MEMO``. Values
+# carry their cost so eviction never re-measures the key.
 _INCLUDE_CLOSURE_MEMO: dict[
     tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
     tuple[
@@ -1852,12 +1833,9 @@ def scan_include_closure(
                         fallback = True
                         return True
                 if found is None:
-                    # Creating a header bumps the mtime of its immediate parent,
-                    # which may sit below a searched directory and so never reach
-                    # the directory mtimes the memo is keyed on.  Record the miss
-                    # instead: re-running these lookups is a few stats per
-                    # unresolved include, and it makes a header added
-                    # mid-run invalidate the memo.
+                    # A new header bumps only its parent's mtime, possibly below
+                    # the keyed search dirs. Record the miss: re-checking costs a
+                    # few stats and invalidates the memo when it appears mid-run.
                     if kind != "next":
                         misses.append((name, tuple(str(d) for d in dirs)))
                     elif probes is not None:

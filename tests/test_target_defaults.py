@@ -28,7 +28,7 @@ from rebrew.cli import all_targets_run, run_for_each_target
 from rebrew.config import load_config
 
 # Commands that legitimately take no --target, keyed (component, command).
-# Rationale lives on the tuple — keep it next to the exemption.
+# Rationale stays on the tuple, next to the exemption.
 TARGETLESS_EXEMPT: set[tuple[str, str]] = {
     ("build", "postlink"),
     ("binary", "pdb show"),
@@ -239,10 +239,10 @@ class TestRunForEachTarget:
         assert code == 2  # infrastructure error, sweep still finished
 
     def test_markup_in_target_name_is_literal(self, capsys: pytest.CaptureFixture[str]) -> None:
-        # A target name from project config is untrusted terminal text:
-        # unbalanced Rich markup must not abort the sweep, and balanced
-        # markup must not restyle the banner or swallow following output.
-        # The shared console writes to stderr.
+        # Config target names are untrusted terminal text: unbalanced Rich
+        # markup must not abort the sweep; balanced markup must not restyle
+        # the banner or swallow later output. The shared console writes to
+        # stderr.
         def run(n: str) -> None:
             if n == "bad[/]":
                 raise RuntimeError("boom [bold]injected[/bold]")

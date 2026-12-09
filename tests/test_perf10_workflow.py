@@ -38,9 +38,8 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Planted slowdown end to end: baseline tight at 1s, current row
-    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
-    # its verdicts to exit 0 would pass a doubled median unseen.
+    # Planted slowdown: baseline tight at 1s, current row tight at 2s.
+    # ``--compare`` must exit 1, or a doubled median passes unseen.
     import hashlib
     import platform as _platform
     import sys
@@ -236,8 +235,8 @@ class TestBenchmarkInputs:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # A cold-per-sample claim must clear the parse memo too: a type-size
-        # miss folds its bound through a tree-sitter parse, so clearing only
-        # the size memo left every timed run after the first parse-warm.
+        # miss parses with tree-sitter, so a size-only clear leaves later runs
+        # parse-warm.
         from rebrew.c_syntax import parser as parser_mod
         from rebrew.data.layout import estimate_type_size
 
@@ -254,9 +253,9 @@ class TestBenchmarkInputs:
     def test_todo_rank_rejects_shortcut_on_timed_repeats_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # A shortcut emptied on exactly the warm-up/timed repeats (correct
-        # pre-check run) must fail, not read as a speedup. Full-size inputs
-        # keep the pinned digest; a stubbed measure bounds the run count.
+        # A shortcut correct on the pre-check run but empty on warm-up/timed
+        # repeats must fail, not read as a speedup. Full-size inputs keep the
+        # pinned digest; a stubbed measure bounds the run count.
         import rebrew.todo as todo_mod
 
         monkeypatch.setattr(bench, "REPEAT", 1)
@@ -274,9 +273,8 @@ class TestBenchmarkInputs:
             bench.bench_todo_rank()
 
     def test_todo_rank_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Canned from call 1: repeats compared to the pre-check run's own
-        # summary made the canned ranking the reference; pinning timed
-        # repeats to EXPECTED refuses it.
+        # Canned from call 1 makes the pre-check run the reference; pinning
+        # timed repeats to EXPECTED refuses it.
         import rebrew.todo as todo_mod
 
         monkeypatch.setattr(bench, "REPEAT", 1)
@@ -315,9 +313,8 @@ class TestBenchmarkInputs:
     def test_data_inventory_summarize_stays_outside_timed_window(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # summarize() json-dumps every global; inside run() it charged harness
-        # hashing (~half the sample) to the inventory kernel. Pin raw sink:
-        # no json.dumps at all may run while the workload callable runs.
+        # summarize() json-dumps every global, charging ~half the sample to the
+        # kernel if run inside run(): no json.dumps may run during the workload.
         monkeypatch.setattr(bench, "REPEAT", 1)
         state = {"in_run": False, "dumps_in_run": 0}
         real_dumps = json.dumps

@@ -180,13 +180,10 @@ def _build_lookup(
             va, size = parsed_va, parsed_size
             name = str(f["name"])
         except TypeError, ValueError, KeyError:
-            # ``cached_function_list`` already warns when the file cannot be
-            # read, so reaching here means the inventory parsed but holds a
-            # malformed entry.  Without the function list, containing-function
-            # resolution degrades to annotation ranges only, and every range
-            # ending at an annotation boundary is user-visible: name the entry
-            # and say the rest of the inventory was skipped, rather than
-            # dropping them at a log level the default configuration hides.
+            # ``cached_function_list`` warns on an unreadable file, so here the
+            # inventory parsed with a malformed entry. Containing-function
+            # resolution then degrades to annotation ranges, visibly; name the
+            # entry and the skipped rest at a level the default config shows.
             logger.warning(
                 "describe: function inventory entry %d is malformed (%r); skipped the "
                 "remaining %d entries, so dossier ranges are limited to annotations",
@@ -367,7 +364,7 @@ def _compute_callees(
         if key in seen:
             continue
         seen.add(key)
-        # Resolve the target like the caller side does — an exact function
+        # Resolve the target like the caller side does; an exact function
         # start wins, otherwise the enclosing function range (thunks /
         # mid-function targets would otherwise show name=None).
         name = (
@@ -535,7 +532,7 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
             return None
         return from_refs("imports", lambda refs: compute(refs, table))
 
-    # Function-level pattern + calling convention (rebrew binary asm show's inference) —
+    # Function-level pattern + calling convention (rebrew binary asm show's inference);
     # the skip-vs-decompile decision at a glance.
     pattern: str | None = None
     convention: str | None = None

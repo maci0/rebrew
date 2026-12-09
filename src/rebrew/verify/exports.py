@@ -26,9 +26,8 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.binary_loader import ExportParseError, parse_exports
 
-#: Names printed per direction before the listing is cut; a fully renamed
-#: export table is thousands of lines, and the counts above already say how
-#: big it is.
+#: Names printed per direction before truncation; the counts already give the
+#: size of a fully renamed (thousands-line) export table.
 _PRINT_LIMIT = 15
 
 
@@ -88,8 +87,8 @@ def main(
     try:
         result = compare_exports(cfg.target_binary, recomp_binary)
     except ExportParseError as exc:
-        # An unparseable binary has no export set to compare, so reporting
-        # "match" (two empty sets) or a bare traceback would both misstate it.
+        # An unparseable binary has no export set; "match" (two empty sets)
+        # or a traceback would misstate it.
         error_exit(str(exc), json_mode=json_output)
     if json_output:
         json_print(result)

@@ -75,10 +75,9 @@ class _RootGroup(VersionedGroup):
         if not ctx.resilient_parsing:
             _validate_root_output(args, ctx)
             if not args or (_root_command_index(args) is None and _only_root_options(args)):
-                # Bare root (``rebrew`` or only global options) shows help on
-                # stdout, exit 0, in every format: help is not a command
-                # result, so ``-o json`` alone must not turn it into a
-                # Missing-command error envelope.
+                # Bare root (``rebrew`` or only global options): help on
+                # stdout, exit 0, in every format; ``-o json`` alone must not
+                # make it a Missing-command error envelope.
                 args = [*args, "--help"]
             elif (index := _root_command_index(args)) is not None and args[index] == "help":
                 route = args[index + 1 :]
@@ -95,9 +94,8 @@ class _RootGroup(VersionedGroup):
 
 def _accept_output_format(value: str) -> str:
     """Keep a root format of auto, text, or json."""
-    # Click passes the glued value of ``-o=json`` verbatim (``=json``);
-    # strip one leading ``=`` like the long attached form and
-    # ``_validate_root_output`` already do.
+    # Click passes glued ``-o=json`` as ``=json``; strip one leading ``=``
+    # like the long attached form and ``_validate_root_output``.
     value = value.removeprefix("=")
     if value not in _OUTPUT_FORMATS:
         raise typer.BadParameter("must be auto, text, or json")
@@ -137,11 +135,9 @@ def _new_root() -> typer.Typer:
         context_settings={"help_option_names": ["--help", "-h"]},
         epilog=_ROOT_EPILOG,
         # Typer's --install-completion/--show-completion detect the shell
-        # by walking parent processes (shellingham); under a non-shell
-        # parent they fail with exit 1, a code the root exit map reserves
-        # for mismatch outcomes. Project completion scripts come from
-        # `rebrew init --write-completions` (docs/CONFIG.md), so do not
-        # advertise flags that cannot work here.
+        # via parent processes (shellingham) and exit 1 (reserved for
+        # mismatches) under a non-shell parent. Completion scripts come from
+        # `rebrew init --write-completions` (docs/CONFIG.md), so hide the flags.
         add_completion=False,
     )
     root.callback()(_global_options)
@@ -192,8 +188,8 @@ def _version_callback(value: bool) -> None:
         from rebrew import __version__
         from rebrew.cli import json_mode_active, json_print
 
-        # ``-O`` strips asserts repo-wide; name the build mode beside
-        # the version so shipped (standard) output is distinguishable.
+        # ``-O`` strips asserts repo-wide; report the build mode so standard
+        # (shipped) output is distinguishable.
         build_mode = "optimized" if sys.flags.optimize else "standard"
         if json_mode_active():
             json_print({"name": "rebrew", "version": __version__, "build_mode": build_mode})
@@ -203,9 +199,8 @@ def _version_callback(value: bool) -> None:
 
 
 def _global_options(
-    # --output first and eager: its value must be validated before the eager
-    # --version callback fires, or `-o bogus --version` would exit 0 and
-    # silently ignore the invalid format (every other route exits 2).
+    # --output first and eager: validate before eager --version fires, or
+    # `-o bogus --version` exits 0 ignoring the format (others exit 2).
     output_format: str = typer.Option(
         "auto",
         "--output",
@@ -237,8 +232,8 @@ def _global_options(
         help=VERBOSE_HELP,
         rich_help_panel="Global options",
     ),
-    # Logging only. Command tables stay; `lint --quiet` is a different flag.
-    # The default level is already WARNING, so this exists to cancel --verbose.
+    # Logging only (default WARNING), so it cancels --verbose. Command tables
+    # stay; `lint --quiet` is a different flag.
     quiet: bool = typer.Option(
         False,
         "--quiet",
@@ -304,9 +299,9 @@ _COMPOSE_LOCK = threading.Lock()
 def compose() -> tuple[Context, CoeffectScope]:
     """Build the CLI context and activate every component on the umbrella.
 
-    Returns the context and its scope: the scope stays reactive, so a
-    service provided later still activates its dependents — and the
-    caller holds the fiber for teardown instead of dropping it.
+    Returns the context and its scope. The scope stays reactive (a service
+    provided later still activates its dependents); the caller holds the
+    fiber for teardown.
     """
     ctx = _cli_context(_UMBRELLA)
     components, warnings = cli_components()
@@ -315,12 +310,11 @@ def compose() -> tuple[Context, CoeffectScope]:
     return ctx, activate(components, ctx)
 
 
-# `app` and `_COMPOSED` are composed on first access (module __getattr__), so
-# library callers that introspect `app` see every command while a CLI run of
-# one built-in (main) composes nothing else. The module owns the fiber, so the
-# inverse accumulator is held instead of dropped (compose()'s contract).
-# Lifetime is the process: nothing unloads the components before interpreter
-# exit, so no earlier teardown point exists.
+# `app` and `_COMPOSED` compose on first access (module __getattr__): library
+# callers introspecting `app` see every command; a CLI run of one built-in
+# (main) composes nothing else. The module holds the fiber's inverse
+# accumulator (compose()'s contract) for the process lifetime; nothing
+# unloads components before interpreter exit.
 app: typer.Typer
 _COMPOSED: tuple[Context, CoeffectScope]
 
@@ -519,13 +513,13 @@ def _single_domain_command_app(
 
 
 _STARTUP_GC_FROZEN = False
-#: Serializes the once-only freeze: two callers racing the flag could both
-#: call ``gc.freeze()``, freezing the second caller's early allocations too.
+#: Serializes the once-only freeze; racing callers could both call
+#: ``gc.freeze()``, also freezing the second caller's early allocations.
 _STARTUP_GC_FREEZE_LOCK = threading.Lock()
 
-#: Young-generation collection threshold for a CLI run (CPython's is 2000).
-#: Older generations are collected every N young collections, so this also
-#: paces the full collections that traverse every parsed metadata row. On
+#: Young-generation GC threshold for a CLI run (CPython: 2000). Older
+#: generations collect every N young collections, so this also paces full
+#: collections traversing every parsed metadata row. On
 #: guild-rebrew, ``lint`` ran 2,482/225/17 collections at 2000 and 140/11/1
 #: at 20,000: 12% less CPU time, 1.7% fewer instructions, the same peak RSS.
 _GC_YOUNG_THRESHOLD = 20_000
@@ -534,11 +528,10 @@ _GC_YOUNG_THRESHOLD = 20_000
 def _freeze_startup_objects() -> None:
     """Move the import-time CLI graph to the permanent generation, once.
 
-    typer/click/rich and the registries are live for the whole process, but a
-    command that walks thousands of rows triggers full collections that
-    rescan them. Frozen objects are not rescanned; everything allocated after
-    this point stays collectable, so watch and server modes keep collecting
-    their own garbage.
+    typer/click/rich and the registries live for the whole process, but a
+    command walking thousands of rows triggers full collections that rescan
+    them. Frozen objects are not rescanned; later allocations stay
+    collectable, so watch and server modes still collect their garbage.
     """
     global _STARTUP_GC_FROZEN
     if _STARTUP_GC_FROZEN:
@@ -547,20 +540,18 @@ def _freeze_startup_objects() -> None:
         if _STARTUP_GC_FROZEN:
             return
         _STARTUP_GC_FROZEN = True
-        # Freeze without a preceding collect: the collect scanned the whole
-        # import graph for ~30ms. Unreachable startup cycles are retained
-        # for the process lifetime, including watch/server modes; later
-        # allocations stay collectable.
+        # No preceding collect (it scanned the import graph for ~30ms).
+        # Unreachable startup cycles are retained for the process lifetime,
+        # watch/server modes included.
         gc.freeze()
 
 
 def _span_name(argv: list[str]) -> str:
     """Span name from validated command words only; positional args never appear.
 
-    A raw second argv word is a path, address, or other operand; exporting it
-    would send operator-supplied text (a home-directory path, a VA, a name)
-    to the collector. Keep only the declared command and, for a pure domain,
-    its declared subcommand.
+    A raw second argv word is an operand (home-directory path, VA, name);
+    exporting it would send operator text to the collector. Keep only the
+    declared command and, for a pure domain, its declared subcommand.
     """
     index = _root_command_index(argv)
     if index is None:

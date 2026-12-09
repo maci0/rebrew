@@ -13,38 +13,32 @@ lazy from typing import Any
 
 lazy from rebrew.utils import parse_int_literal
 
-#: Maximum table entries to read (the bounds-check count normally bounds it;
-#: this is a safety cap against misreading a data region as a giant table).
+#: Cap on table entries read, beyond the bounds check, so a misread data
+#: region cannot become a giant table.
 MAX_TABLE_ENTRIES = 256
 
 #: Instructions searched back from a dispatch ``jmp`` for its bounds check.
 BOUND_WINDOW = 8
 
-#: ``jmp dword ptr [edx*4 + 0x12345678]`` — capstone renders the scaled
-#: index before the base for ``[base + index*4]`` operands.  64-bit targets
-#: use ``qword ptr [reg*8 + addr]``; 16-bit targets have no SIB byte so the
-#: dispatch is ``word ptr [base + addr]`` (index doubled into the base with
-#: ``add reg,reg``/``shl reg,1`` beforehand).
+#: ``jmp dword ptr [edx*4 + 0x12345678]`` (capstone puts the scaled index
+#: first); 64-bit: ``qword ptr [reg*8 + addr]``. 16-bit has no SIB:
+#: ``word ptr [base + addr]``, index doubled by ``add reg,reg``/``shl reg,1``.
 _INDIRECT_JMP_RE = re.compile(
     r"(dword|qword) ptr \[([a-z0-9]+)\s*\*\s*([48])\s*\+\s*0x([0-9a-fA-F]+)\]"
 )
 _INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]+)\s*\+\s*0x([0-9a-fA-F]+)\]")
 
-#: A bounds check such as ``cmp ecx, 0xb`` needs a decimal or hex immediate.
-#: A register operand such as ``edx`` supplies no bound.
+#: Bounds-check immediate (``cmp ecx, 0xb``), decimal or hex; a register supplies no bound.
 _CMP_IMM_RE = re.compile(r"([a-z0-9]+),\s*(0x[0-9a-fA-F]+|\d+)\s*$")
 
-#: ``and eax, 3`` / ``and rax, 3`` — a register-index mask used as a bounds
-#: check by MSVC's memcpy/memmove byte-tail dispatches
-#: (``and reg, N; jmp [reg*scale + table]``).  The register is checked
-#: against the table index afterwards, so the name is any register, not only
-#: the 32-bit set: a 64-bit ``and rax, 3`` is the same bound.
+#: Index mask as bounds check (MSVC memcpy/memmove byte-tail dispatch:
+#: ``and reg, N; jmp [reg*scale + table]``). Any register name matches
+#: (``and rax, 3`` too); it is checked against the table index afterwards.
 _MASK_RE = re.compile(r"^([a-z0-9]+),\s*(?:0x)?([0-9a-fA-F]+)$")
 
 
-#: Unsigned below/not-below jumps: after ``cmp reg, N`` either one leaves the
-#: dispatch path with ``reg < N`` (``jb`` taken to it, ``jae`` taken away),
-#: so the highest index is ``N - 1``; ``ja``/``jbe`` leave ``reg <= N``.
+#: After ``cmp reg, N``, ``jb`` (taken to dispatch) or ``jae`` (taken away)
+#: leaves ``reg < N``, max index ``N - 1``; ``ja``/``jbe`` leave ``reg <= N``.
 _BELOW_GUARDS = frozenset({"jb", "jc", "jnae", "jae", "jnb", "jnc"})
 
 

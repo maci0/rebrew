@@ -184,10 +184,9 @@ class TestReportCli:
         from rebrew.theme import TOKENS
 
         assert f"<meta name='theme-color' content='{TOKENS['ink']}'>" in index
-        # The description speaks in the mark's voice and names the verdicts,
-        # not a stock "welcome" description a crawler invents from the H1.
-        # No og/twitter block: its og:image was a relative URL, which scrapers
-        # ignore, so every byte of it was dead weight on every report page.
+        # The description names the verdicts in the mark's voice, not a stock
+        # crawler "welcome". No og/twitter block: its relative og:image was
+        # ignored by scrapers, so it was dead weight on every page.
         assert "<meta name='description' content='0x " in index
         assert "byte-matched function verdicts" in index
         assert "property='og:" not in index
@@ -362,14 +361,11 @@ class TestAdjacencyListLabels:
         xrefs = [Xref("push", 0x1000 + i, 0x2000) for i in range(7)]
         row = _string_rows_html([(_ascii_string(0x2000, long_text), xrefs)])
         assert "title=" not in row
-        # Each summary names the string it expands (WCAG 4.1.2): a list of
-        # summaries alone is a list of identical long strings otherwise. The
-        # prefix rides in a visually-hidden span, never aria-label: an
-        # aria-labelled <summary> loses its native expanded/collapsed state in
-        # some AT (the name overrides the button name, state never announced,
-        # WCAG 4.1.2), while name-from-content keeps it and still carries the
-        # visible preview so a voice command naming what is on screen matches
-        # the control (WCAG 2.5.3).
+        # Each summary names the string it expands (WCAG 4.1.2). The prefix
+        # rides in a visually-hidden span, never aria-label: an aria-labelled
+        # <summary> loses its expanded state in some AT (WCAG 4.1.2), while
+        # name-from-content keeps it and the visible preview, so voice
+        # commands naming on-screen text match (WCAG 2.5.3).
         preview = "A" * 80 + "…"
         assert "aria-label" not in row
         assert (
@@ -839,10 +835,9 @@ class TestReportPayloadShape:
     ) -> None:
         """Stubs still reach the page when the import table yields no records.
 
-        ``parse_imports`` and ``find_import_stubs`` read the table with
-        different parsers, so an image one of them cannot read still gets its
-        stub list from the other.  The inline table belongs on imports.html
-        whichever table is the one that produced rows.
+        ``parse_imports`` and ``find_import_stubs`` use different parsers, so
+        an image one cannot read gets its stubs from the other.  The inline
+        table belongs on imports.html whichever table produced rows.
         """
         from types import SimpleNamespace
 
@@ -906,11 +901,10 @@ class TestReportPayloadShape:
     ) -> None:
         """A stub-only Imports page links to the spilled stub pages.
 
-        With no import rows the long-stub shape carries neither the
-        inline table (``extra_first``) nor is reached by the imports
-        pager, so without ``extra_all`` the stub pages are orphaned:
-        generated, linked from nowhere, and the note still sends the
-        reader to fix the binary path the stubs just proved readable.
+        With no import rows the long-stub shape has no inline table
+        (``extra_first``) and no imports pager, so without ``extra_all`` the
+        stub pages are generated but linked from nowhere, and the note sends
+        the reader to fix a binary path the stubs proved readable.
         """
         from types import SimpleNamespace
 
@@ -1272,10 +1266,8 @@ class TestStatusLegend:
     ) -> None:
         """The reversed-directory note must not echo the config key.
 
-        "The project's reversed directory" is a config key, not a place.  The
-        note has to carry the path the loader actually read, so a reader can
-        tell an empty directory from the wrong one.  Both pages that carry the
-        note say the same thing.
+        The note carries the path the loader read, so a reader can tell an
+        empty directory from the wrong one.  Both pages with the note match.
         """
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         write_store_fixture(tmp_path / "rebrew-functions.toml", "format = 3\n", encoding="utf-8")
@@ -1313,10 +1305,9 @@ class TestChromeTokens:
     def test_stylesheet_carries_no_comments(self) -> None:
         """The inlined report stylesheet ships without its template comments.
 
-        ``_stylesheet`` strips them at build, mirroring the dashboard's
-        ``script_for_wire``: the template keeps them for editors, but every
-        report page inlines the stylesheet in its head, so a comment is paid
-        for once per page on the wire.
+        ``_stylesheet`` strips them at build, like the dashboard's
+        ``script_for_wire``: the template keeps them for editors, but every page
+        inlines the stylesheet, paying for each comment per page.
         """
         from rebrew.coverage.report import _stylesheet
 
@@ -1325,12 +1316,10 @@ class TestChromeTokens:
     def test_non_graph_stylesheet_carries_no_graph_only_rules(self) -> None:
         """The mermaid rules ship only on ``graph.html``.
 
-        Every other page inlines the same stylesheet in its head but renders
-        no ``pre.mermaid`` block or ``.mermaid-scroll`` region, so those
-        rules could never match there (364 B raw, 42 B gzip of every paged
-        table page).  The graph page keeps them, and the print block's
-        shared ``.table-scroll,.mermaid-scroll`` rule keeps its
-        table-scroll half on table pages.
+        Other pages render no ``pre.mermaid`` or ``.mermaid-scroll``, so the
+        rules never match there (364 B raw, 42 B gzip per paged table page).
+        The print block's shared ``.table-scroll,.mermaid-scroll`` rule keeps
+        its table-scroll half on table pages.
         """
         from rebrew.coverage.report import _stylesheet
 
@@ -1350,12 +1339,10 @@ class TestChromeTokens:
     def test_plain_table_and_note_stylesheets_drop_unmatched_rules(self) -> None:
         """Strings/imports and note pages carry only rules their body matches.
 
-        The full stylesheet paid 429 gzip B on every strings/imports page
-        for card/legend/status rules those tables never match, and 810
-        gzip B on every note page for table/pager rules a heading plus
-        note matches none of (measured against the full 1733 gzip B).
-        Index continuation pages (2+) drop only the card rules, which
-        ride page 1 only; their legend stays.  Comma lists keep their
+        The full stylesheet (1733 gzip B) cost 429 gzip B per strings/imports
+        page for unmatched card/legend/status rules and 810 gzip B per note
+        page for unmatched table/pager rules.  Index pages 2+ drop only the
+        page-1 card rules; their legend stays.  Comma lists keep their
         surviving half (``td.mono,code`` keeps ``code``).
         """
         from rebrew.compression import precompress
@@ -1404,12 +1391,11 @@ class TestChromeTokens:
     def test_every_stylesheet_variant_keeps_focus_and_target_rules(self) -> None:
         """No variant silently drops the rules keyboard and pointer users need.
 
-        Every report page carries the skip link and focusable links or
-        disclosures, so ``:focus-visible`` (WCAG 2.4.7), the skip-link
-        reveal, and the 2.75rem touch-target floor (WCAG 2.5.8) must
-        survive in the graph, plain-table, note-only, and continuation
-        variants alike; ``_stylesheet`` also fails the build on any
-        unclassified selector loss.
+        Every page has the skip link and focusable links or disclosures, so
+        ``:focus-visible`` (WCAG 2.4.7), the skip-link reveal, and the 2.75rem
+        touch-target floor (WCAG 2.5.8) survive in graph, plain-table,
+        note-only, and continuation variants; ``_stylesheet`` also fails the
+        build on any unclassified selector loss.
         """
         from rebrew.coverage.report import _stylesheet
 
@@ -1429,9 +1415,8 @@ class TestChromeTokens:
         """At phone width the status reference is one column on both shells.
 
         Two columns squeeze the meaning beside a long token such as
-        SIZE_MISMATCH into a narrow column; stacking keeps each meaning
-        readable beside its token on the narrow viewport both surfaces
-        already reflow for.
+        SIZE_MISMATCH; stacking keeps it readable on the narrow viewport both
+        surfaces reflow for.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.dashboard_assets import VIEWS_JS_WIRE
@@ -1462,10 +1447,9 @@ class TestChromeTokens:
     def test_no_colour_or_size_literal_outside_the_token_set(self) -> None:
         """A surface may not hardcode a colour or a font size.
 
-        The token set is the only place chrome values are chosen, so a
-        literal in either surface is a surface that has drifted from it.
-        Status marks are the one exception: they come from
-        ``status_style.STATUS_HEX``, which the CLI and both surfaces share.
+        Chrome values come only from the token set; a literal means drift.
+        Exception: status marks come from ``status_style.STATUS_HEX``, shared
+        by the CLI and both surfaces.
         """
         import re
 
@@ -1545,13 +1529,11 @@ class TestGeneratedMarkup:
     def test_every_page_validates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """One site covering every page shape, validated by W3C Nu.
 
-        The other assertions here match source text, so a misnested table, a
-        stray attribute or a broken inline stylesheet would pass them all and
-        still change the accessibility tree a screen reader is handed.  The
-        fixture is sized to reach every branch that emits different markup:
-        a paginated function table, a string long enough to collapse into a
-        ``<details>`` disclosure, an import table, and the call-graph page in
-        both its inline and spilled forms.
+        The other assertions match source text, so a misnested table, stray
+        attribute or broken inline stylesheet passes them yet changes the
+        accessibility tree.  The fixture reaches every markup branch: a
+        paginated function table, a string collapsing into ``<details>``, an
+        import table, and the call-graph page inline and spilled.
         """
         from html_validate import assert_valid
 
@@ -1687,14 +1669,13 @@ def test_report_write_pool_matches_one_worker_bytes(
     """Banded report writes must equal the one-worker bytes, job for job.
 
     ``generate_report`` fans page writes over a pool sized by
-    ``_available_cpus`` (capped at 8) and merges each worker's declared
-    kinds back on the main thread.  A dropped, duplicated, or misrouted
-    write -- or a worker-local ``declared`` dict leaking across bands --
-    would leave a stale or missing page while the summary still looked
-    plausible.  Both runs target pre-filled sites (noise in every owned
-    file, so an unwritten row shows), compare every output byte, and
-    require the banded run to really use worker threads (else it compares
-    the one-worker path with itself).
+    ``_available_cpus`` (capped at 8), merging each worker's declared kinds on
+    the main thread.  A dropped, duplicated or misrouted write, or a
+    worker-local ``declared`` leaking across bands, leaves a stale or missing
+    page behind a plausible summary.  Both runs target pre-filled sites (noise
+    in every owned file, so an unwritten row shows), compare every byte, and
+    the banded run must use worker threads (else it compares the one-worker
+    path with itself).
     """
     import threading
 
@@ -1767,12 +1748,10 @@ def test_report_write_pool_caps_workers_at_available_cpus(
 def test_available_cpus_falls_through_zero_and_none(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every rung of the affinity ladder falls through on 0 or ``None``.
 
-    ``utils.available_cpus`` (the single sizing source for the report
-    writer pool and the warm-sessions pool) tries
-    ``os.process_cpu_count()``, then ``os.sched_getaffinity``, then
-    ``os.cpu_count``.  A 0 from the first rung must not read as "no
-    CPUs", and a raising ``sched_getaffinity`` must not mask the host
-    count.
+    ``utils.available_cpus`` (sole sizing source for the report writer and
+    warm-sessions pools) tries ``os.process_cpu_count()``,
+    ``os.sched_getaffinity``, then ``os.cpu_count``.  A first-rung 0 is not
+    "no CPUs"; a raising ``sched_getaffinity`` must not mask the host count.
     """
     import os as _os
 

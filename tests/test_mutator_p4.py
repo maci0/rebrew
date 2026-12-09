@@ -110,9 +110,8 @@ class TestIfElseCallToTernaryArg:
     def test_collapses_to_single_call_with_ternary_arg(self) -> None:
         src = "if (flag) {\n    SetText(hwnd, strA);\n} else {\n    SetText(hwnd, strB);\n}"
         res = mut_if_else_call_to_ternary_arg(src, _rng())
-        # Exact output: substring/count checks alone pass with the arms
-        # swapped (strB in the true arm), the condition dropped, or the
-        # ternary rebuilt as ``flag ? strB : strA``.
+        # Exact: substring/count checks pass swapped arms (strB true), a
+        # dropped condition, or ``flag ? strB : strA``.
         assert res == "SetText(hwnd, (flag) ? strA : strB);"
 
     def test_different_functions_no_match(self) -> None:
@@ -155,7 +154,7 @@ class TestHoistCommonTail:
     def test_hoists_common_tail_call(self) -> None:
         src = "if (x) {\n    a = 1;\n    Cleanup();\n} else {\n    b = 2;\n    Cleanup();\n}"
         res = mut_hoist_common_tail(src, _rng())
-        # Exact output: count==1 alone passes even if Cleanup() stays merged inside a branch.
+        # Exact: count==1 passes with Cleanup() still merged in a branch.
         assert res == "if (x) {\n    a = 1;\n} else {\n    b = 2;\n}\n    Cleanup();"
 
     def test_no_common_tail(self) -> None:
@@ -173,7 +172,7 @@ class TestSinkCommonTail:
     def test_sinks_following_call_into_branches(self) -> None:
         src = "void f() {\n    if (x) {\n        a = 1;\n    } else {\n        b = 2;\n    }\n    Cleanup();\n}"
         res = mut_sink_common_tail(src, _rng())
-        # Exact output: count==2 alone passes if both copies land outside the branches.
+        # Exact: count==2 passes with both copies outside the branches.
         assert res == (
             "void f() {\n    if (x) {\n        a = 1;\n        Cleanup();\n"
             "    } else {\n        b = 2;\n        Cleanup();\n    }\n}"

@@ -1,14 +1,14 @@
 # CLI migration: domains and explicit operations
 
-The October 2026 CLI reorganization broke old paths and provides no aliases.
-[ADR 028](adr/028-cli-domains-and-explicit-operations.md) records the decision;
-[CLI.md](CLI.md) documents the current command surface.
+The October 2026 CLI reorganization removed old paths without aliases
+(decision: [ADR 028](adr/028-cli-domains-and-explicit-operations.md); current
+commands: [CLI.md](CLI.md)).
 
 ## Route mapping
 
-Unlisted daily commands retain their root paths. Build protocol callers must
-regenerate their files. Never append command words to an executable pathname.
-Entries with explicit operations appear below.
+Unlisted daily commands keep their root paths. Build protocol callers must
+regenerate their files; never append command words to an executable pathname.
+The table lists entries with explicit operations.
 
 | Previous route (after `rebrew`) | Current route |
 | --- | --- |
@@ -140,7 +140,7 @@ Entries with explicit operations appear below.
 
 ## Options and generated artifacts
 
-The current option names below are breaking changes; no aliases are retained.
+Breaking renames; no aliases remain.
 
 | Previous spelling | Current spelling |
 | --- | --- |
@@ -157,44 +157,43 @@ The current option names below are breaking changes; no aliases are retained.
 
 - `source import-splat` and `library vendor` preview by default and write with
   `--apply`. `types recover --dry-run` previews the header `--output` names.
-- `export decompme --api` overrides the environment. `prove --watch-va` always parses hex, with an optional `0x` prefix.
-- `sync watch` is terminal-only and has no `--json` option. Cache stats/clear
-  and source findings use project `--root`, without a target selector.
-- `coverage serve --print-url` reports the selected URL without serving;
-  combine it with `--json` for structured output. JSON alone is not a serving mode.
-- Removed options that never affected execution are errors. Data layout audit
-  is read-only. `data layout fill --bss-only` selects BSS padding.
-  Layout own no longer accepts that flag, and fix-ownership/converge do not
-  accept a stub-file override.
-  `data fix-bss` has no force flag. Match profile/flag sweeps expose only inputs
-  they use; single-function GA does not accept batch resume/seeding options.
+- `export decompme --api` overrides the environment. `prove --watch-va` always parses hex (optional `0x`).
+- `sync watch` is terminal-only (no `--json`). Cache stats/clear and source
+  findings take project `--root`, no target selector.
+- `coverage serve --print-url` reports the selected URL without serving (add
+  `--json` for structured output); `--json` alone is not a serving mode.
+- Removed options that never affected execution are errors. `data layout audit`
+  is read-only. `data layout fill --bss-only` selects BSS padding; `layout own`
+  no longer accepts that flag, and fix-ownership/converge accept no stub-file
+  override. `data fix-bss` has no force flag. Match profile/flag sweeps expose
+  only inputs they use; single-function GA rejects batch resume/seeding options.
 - The skeleton option rename preserves its provider defaults.
 - Match run/split/ASM output directories use `--output/-o`; data header output is a file.
 - Match profile sweeps use `--toolchains` and `--exclude-toolchains`.
-  `match flags` and `match toolchains` compile and have no `--dry-run` option.
+  `match flags` and `match toolchains` compile (no `--dry-run`).
   `match batch --dry-run` previews selection; `match run --seed-llm --dry-run`
   previews the LLM request.
-- Zero `--limit` displays no rows for todo, both similarity operations, relocation
-  reports, type recovery, and related-source imports. Omitting the type-recovery
-  limit means unlimited functions. `match batch --max-stubs 0` retains its
-  separate meaning of unlimited selected functions.
+- `--limit 0` shows no rows for todo, both similarity operations, relocation
+  reports, type recovery, and related-source imports; omitting the type-recovery
+  limit means unlimited functions. `match batch --max-stubs 0` still means
+  unlimited selected functions.
 - `dev refactor --repository PATH` scans Python without requiring project config.
 
 ### Workspace migration
 
 - Run `rebrew init --refresh-agents`, then `rebrew init --check` in each workspace.
-  Canonical guidance comes from packaged skills and templates; preserve locally
-  customized obsolete skills when the refresh reports them.
+  Packaged skills and templates are canonical; keep locally customized
+  obsolete skills the refresh reports.
 - Regenerate CMake files with `rebrew build cmake-toolchain --toolchain PROFILE
   --output cmake/`. Keep `toolchain-rebrew-msvc.cmake` and
-  `rules-rebrew-msvc.cmake` beside the profile file, then reconfigure CMake.
+  `rules-rebrew-msvc.cmake` beside the profile file, then reconfigure.
   Compiler/linker/archive calls use `rebrew build driver MODE -- ARG...`.
 - Regenerate objdiff files with `rebrew export objdiff`; `custom_args` starts with
   `build`, `objdiff-driver`, and the target name.
-- Recoverage reads canonical project inputs directly; refresh no longer generates
-  coverage documents. The portable document format remains available through
-  `rebrew coverage export --output snapshots/`. Import old exported history before
-  retiring exports, and use `RECOVERAGE_SNAPSHOTS` only for offline Recoverage.
+- Recoverage reads canonical project inputs directly; refresh no longer
+  generates coverage documents. Portable documents come from
+  `rebrew coverage export --output snapshots/`. Import old exported history
+  before retiring exports; use `RECOVERAGE_SNAPSHOTS` only for offline Recoverage.
 
-Historical changelog and ADR examples describe their releases; current guidance
-uses the routes above.
+Historical changelog and ADR examples describe their releases; current
+guidance uses the routes above.

@@ -47,8 +47,8 @@ class ProgressReporter:
         if value is None:
             return cls(None)
         try:
-            # Strict decimal, like the cfg-effective validator: bare int()
-            # reads "1_0"/non-ASCII digits as a descriptor nobody named.
+            # Strict decimal (as in the cfg-effective validator): bare int()
+            # reads "1_0"/non-ASCII digits as an unnamed descriptor.
             from rebrew.utils import parse_decimal_int
 
             fd = parse_decimal_int(value)
@@ -57,8 +57,8 @@ class ProgressReporter:
             raise ConfigError(
                 f"{PROGRESS_FD_ENV} must name an open file descriptor, got {value!r}"
             ) from None
-        # A full pipe drops the update instead of stalling the command: the
-        # reader keeps only the newest count anyway.
+        # A full pipe drops the update rather than stall the command; the
+        # reader keeps only the newest count.
         os.set_blocking(fd, False)
         return cls(fd)
 
@@ -74,8 +74,8 @@ class ProgressReporter:
         except BlockingIOError:
             return
         except OSError:
-            # The reader went away (its call ended or was cancelled): the
-            # command's result does not depend on anyone watching it.
+            # Reader gone (call ended or cancelled); the result does not
+            # depend on a watcher.
             self.fd = None
             return
         self._last = now
@@ -106,8 +106,8 @@ class ProgressPipe:
     def close(self) -> None:
         """Close both ends.  A second close is a no-op: the read number may
         already name another owner's descriptor by then."""
-        # Each end closes even when the other fails: a failed write-end
-        # close must not strand the read fd in a long-lived worker.
+        # Close each end even if the other fails, so a failed write-end close
+        # cannot strand the read fd in a long-lived worker.
         try:
             self.close_write()
         finally:

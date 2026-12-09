@@ -105,7 +105,7 @@ _TOOL_EXES = {"cl": "CL.EXE", "link": "LINK.EXE", "lib": "LIB.EXE"}
 #: CMake's if(MSVC_VERSION) needs a version string; per-toolchain, derived
 #: from the detection tables (linker era + Rich-header compiler build) so
 #: every MSVC profile stamps its own compiler version instead of msvc-6.0's.
-#: Unknown (non-MSVC) profiles stamp "0.0.0" — the generated file already
+#: Unknown (non-MSVC) profiles stamp "0.0.0": the generated file already
 #: hardcodes CMAKE_C_COMPILER_ID MSVC, and the bridge rejects non-wine
 #: profiles before generation (see _resolve_spec).
 _CMAKE_C_COMPILER_VERSION_FALLBACK = "0.0.0"
@@ -391,7 +391,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
             raise
         if r.returncode != 0:
             # A half-initialized prefix makes every later compile fail with
-            # confusing wine errors — fail here where the cause is visible.
+            # confusing wine errors; fail here where the cause is visible.
             stderr = r.stderr.decode("utf-8", errors="replace")[-400:].strip()
             error_exit(f"wineprefix init failed (rc={r.returncode}) at {prefix}: {stderr}")
         # Stamp the initialized prefix while the lock is still held, so the
@@ -725,7 +725,7 @@ def warm_sessions_main(
 
 
 # ---------------------------------------------------------------------------
-# `rebrew build cmake-toolchain` — generate the CMake toolchain file
+# `rebrew build cmake-toolchain`: generate the CMake toolchain file
 # ---------------------------------------------------------------------------
 
 

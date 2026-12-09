@@ -1,17 +1,16 @@
 """c_compile_cost.py: per-source C compile cost for the shipped C files.
 
-Measures each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` with child
-CPU time (``resource.getrusage(RUSAGE_CHILDREN)`` deltas) primary and
-wall time beside it, compiling to a temp dir (installs nothing). Each
-(source, mode) is compiled ``_SAMPLES`` times and its median CPU time
-is the row figure beside every sample, so one quantized or preempted
-compile cannot move the verdict by itself (a single -O2 sample on an
-unchanged tree read +22% here, against a 25% budget).
-``--check BASELINE`` fails when any source's median CPU time grows by
-more than ``--max-growth`` (default 25%) over the baseline record for
-the same mode; new/removed sources are listed, not blocked. Without
-``--check`` it prints the table (JSON with ``--json``). The baseline
-schema mirrors the bench runners' rows (source, mode, cpu seconds).
+Compiles each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` into a temp dir
+(installs nothing); child CPU time (``resource.getrusage(RUSAGE_CHILDREN)``
+deltas) is primary, wall time beside it. Each (source, mode) compiles
+``_SAMPLES`` times; the row figure is the median CPU time, shown beside every
+sample, so one quantized or preempted compile cannot move the verdict (a
+single -O2 sample on an unchanged tree read +22% here, against a 25% budget).
+``--check BASELINE`` fails when any source's median CPU time grows more than
+``--max-growth`` (default 25%) over the same-mode baseline; new/removed
+sources are listed, not blocked. Without ``--check`` prints the table (JSON
+with ``--json``). Baseline schema mirrors the bench runners' rows (source,
+mode, cpu seconds).
 """
 
 from __future__ import annotations
@@ -364,7 +363,7 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
         # so refuse the asymmetry whole. Rows keeping neither carry no
         # recomputation either: their stored median verdicts unchecked
         # (a 10x-inflated sample-less baseline passed a planted growth
-        # here), so refuse those whole too — every row this gate
+        # here), so refuse those whole too; every row this gate
         # verdicts, baseline and current (`collect` writes samples),
         # owes kept samples on both clocks. The checked-in baseline
         # carries them; a median-only record must be re-measured.

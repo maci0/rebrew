@@ -1,4 +1,4 @@
-"""Tests for decompme.py — decomp.me scratch uploader."""
+"""Tests for decompme.py, the decomp.me scratch uploader."""
 
 import json
 import logging

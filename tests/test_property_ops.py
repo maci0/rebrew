@@ -103,10 +103,9 @@ class TestParseRequestNeverCrashes:
             value = parse_request(cls, raw)
         except OpsError:
             return
-        # An accepted value is a detached instance of the request class, and
-        # every present field equals the decoded input. A type-only check
-        # would pass if ``code`` stayed the base64 string or ``va`` was
-        # replaced by a default.
+        # An accepted value is a detached request-class instance whose present
+        # fields equal the decoded input; a type-only check passes ``code``
+        # left as base64 or ``va`` replaced by a default.
         assert isinstance(value, cls)
         _assert_decoded_fields(cls, raw, value)
 
@@ -236,11 +235,10 @@ class TestDisassembleBytesExecution:
         assert isinstance(text, str)
         assert f"org 0x{va:08x}" in text.lower()
         if code:
-            # Instructions are annotated with their bytes (`; VA  hex`) and a
-            # trailing undecodable tail becomes ``db 0x.., ..`` lines, so every
-            # input byte appears in the listing in order.  Rebuild it and
-            # require equality: a listing truncated after byte 0 passes a
-            # first-byte substring check but fails here.
+            # Instructions carry their bytes (`; VA  hex`) and an undecodable
+            # tail becomes ``db 0x.., ..`` lines, so every input byte appears
+            # in order. Rebuild and require equality: a first-byte substring
+            # check passes a listing truncated after byte 0.
             listed: list[int] = []
             for line in text.lower().splitlines():
                 body = line.split(";", 1)[0].strip()
@@ -357,11 +355,10 @@ class TestAllRequestClasses:
     @given(st.sampled_from(_ALL_REQUESTS))
     @settings(max_examples=_MAX_EXAMPLES)
     def test_empty_object_never_crashes(self, cls: type[Any]) -> None:
-        # `{}` is missing every required field, so the only classes that
-        # may decode are all-default ones (ReleaseRequest,
-        # VocabularyRequest today). A class with a required field that
-        # silently accepted `{}` (defaulting it) would pass the bare
-        # isinstance check; pin the refusal to name a missing field.
+        # `{}` lacks every required field, so only all-default classes
+        # (ReleaseRequest, VocabularyRequest today) may decode. A bare
+        # isinstance check passes a class defaulting a required field;
+        # pin the refusal to name the missing field.
         try:
             value = parse_request(cls, {})
         except OpsError as exc:

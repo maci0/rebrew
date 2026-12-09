@@ -8,9 +8,7 @@ Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`
 
 ## Contracts
 
-- **Composition is a sink.** A module-scope import of a `COMPOSITION_LAYER`
-  module must come from within that layer. The set includes
-  `rebrew.coverage.dashboard` and is enforced by `tools/check_layering.py`.
-  The composition layer mounts the `CliComponent` declarations in `builtins.py`.
-- **A run of one built-in mounts only that built-in.** `main()` gives `rebrew <builtin> ...` a root with that component alone, and `builtins.py` composes a domain app on first access of `<domain>_app`. A command must not assume another component is mounted in its process; one that needs the whole command tree (`schema`) reads `rebrew.app.main.app`, which composes the umbrella on first access. `TestSingleCommandEntry` in `tests/test_main.py` checks the selection and the help it renders.
-- **New commands register here, not as console scripts.** Add a `CliComponent` row to `builtins.py`; `[project.scripts]` holds only `rebrew`. The root `AGENTS.md` CLI Conventions section owns the rest of the command rules.
+- **Composition is a sink.** Only `COMPOSITION_LAYER` modules (including
+  `rebrew.coverage.dashboard`) import this layer at module scope (`tools/check_layering.py`). The layer mounts the `CliComponent` declarations in `builtins.py`.
+- **A one-built-in run mounts only that built-in.** `main()` roots `rebrew <builtin> ...` at that component alone; `builtins.py` composes a domain app on first access of `<domain>_app`. Commands must not assume another component is mounted; one needing the whole tree (`schema`) reads `rebrew.app.main.app`, which composes the umbrella on first access. `TestSingleCommandEntry` (`tests/test_main.py`) checks the selection and rendered help.
+- **Register commands here, not as console scripts.** Add a `CliComponent` row to `builtins.py`; `[project.scripts]` holds only `rebrew`. Other command rules: root `AGENTS.md` CLI Conventions.

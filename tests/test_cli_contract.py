@@ -62,7 +62,7 @@ VA_HELP_ALLOWED = frozenset(
         # Class B: direct VA selection, default from the file's annotation.
         "Target VA in hex (default: from metadata)",
         "Target VA in hex (default: from metadata). Excludes --all.",
-        # Class C: kept distinct — bulk/artifact scoping, not target selection.
+        # Class C: kept distinct (bulk/artifact scoping, not target selection).
         "VA in hex (e.g. 0x10009310)",
         "Check a single function VA (hex) instead of the whole .text",
         "Check a single VA (hex) instead of every reversed function.",
@@ -812,9 +812,8 @@ class TestComposedHelp:
             for name, child in getattr(current, "commands", {}).items():
                 pending.append(((*path, name), child))
         assert routes == set(pages)
-        # Typer rebuilds the click tree, and re-inspects every callback, on each
-        # CliRunner.invoke. One build serves every route. The count does not
-        # move when the machine is busy.
+        # Typer rebuilds the click tree and re-inspects callbacks on each
+        # CliRunner.invoke; one build serves every route. The count ignores load.
         assert builds == [1]
 
     def test_help_examples_name_real_operations_flags_and_required_arguments(
@@ -834,9 +833,8 @@ class TestComposedHelp:
             commands.append((path, current))
             for name, child in getattr(current, "commands", {}).items():
                 pending.append(((*path, name), child))
-        # Parse examples without invoking callbacks or requiring their illustrative
-        # paths to exist. Numeric types, choices, option arity and positionals
-        # still use the command's real parser.
+        # Parse examples without invoking callbacks or requiring their paths to
+        # exist; types, choices, option arity and positionals use the real parser.
         for _, current in commands:
             context = typer._click.core.Context(current)
             for param in current.get_params(context):

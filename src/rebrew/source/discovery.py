@@ -131,12 +131,10 @@ def scan_files(directory: Path | str) -> list[Path]:
                                 stack.append(Path(entry.path))
                             continue
                         if entry.is_symlink():
-                            # A symlinked file is out of scope (the contract is
-                            # every non-symlink file), but a symlinked directory
-                            # is a subtree the walk declines to enter, and every
-                            # consumer reads the result as the complete
-                            # inventory. Naming it keeps a linked
-                            # module from looking like an absent one.
+                            # Symlinked files are out of scope; a symlinked
+                            # directory is not entered but is named so consumers, which
+                            # read the result as complete, do not mistake a
+                            # linked module for an absent one.
                             if entry.is_dir():
                                 logger.warning("skipping symlinked source directory %s", entry.path)
                             continue
@@ -151,15 +149,11 @@ def scan_files(directory: Path | str) -> list[Path]:
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
     if os.name == "posix":
-        # ``Path.parts`` is the same componentwise key ``fspath(p).split("/")``
-        # built -- but on CPython 3.15 each ``.parts`` access re-parses the
-        # path string (allocating a fresh ``Path`` per component), which on a
-        # 10k-file tree costs ~3.7x the whole sort step vs the cached string.
-        # ``fspath`` returns the string ``Path`` already holds. Mapping "/"
-        # to NUL -- below every byte a filename can carry (filenames from
-        # ``os.scandir`` never contain NUL) -- makes plain string order match
-        # the tuple-of-parts order exactly ("a/b" before "a-b.c", which the
-        # raw string order would invert).
+        # Same order as sorting by ``Path.parts``, which re-parses the path on
+        # each access in CPython 3.15 (~3.7x the sort step on a 10k-file tree).
+        # ``fspath`` returns the cached string. Mapping "/" to NUL (below any
+        # filename byte; ``os.scandir`` names never contain NUL) makes string
+        # order match tuple-of-parts order ("a/b" before "a-b.c").
         return sorted(files, key=lambda p: os.fspath(p).replace("/", "\x00"))
     return sorted(files)
 
@@ -417,8 +411,7 @@ def iter_sources_and_headers(
     wanted = extensions | {".h"}
 
     def _suffixes(paths: Sequence[Path]) -> list[tuple[Path, str]]:
-        # One suffix parse per file: filtering with it and partitioning on it
-        # used to parse it twice.
+        # One suffix parse per file serves both filtering and partitioning.
         return [(path, suffix) for path in paths if (suffix := fold_suffix(path.suffix)) in wanted]
 
     paired = _suffixes(list(scanned) if scanned is not None else scan_files(dir_path))

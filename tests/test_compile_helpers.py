@@ -1,4 +1,4 @@
-"""Tests for compiler/compile.py pure helpers — CL command resolution and include flags."""
+"""Tests for compiler/compile.py pure helpers: CL command resolution and include flags."""
 
 import os
 import subprocess
@@ -170,7 +170,7 @@ class TestNativeToolchainId:
     """The native compile-cache toolchain id tracks the resolved binary.
 
     Image specs key on the docker content digest; a host compiler has no
-    image, so its resolved path's (mtime, size) must stand in for identity —
+    image, so its resolved path's (mtime, size) must stand in for identity:
     a compiler upgrade must never serve objects cached from the old binary.
     """
 
@@ -183,7 +183,7 @@ class TestNativeToolchainId:
         """The id must track the binary the runner EXECUTES: for an image-less
         spec, `toolchain._resolve_binary` prefers the vendored tree over PATH,
         so hashing only `shutil.which` left watcom-2.0-win16's `wcc` (not on PATH)
-        with a digest-free id — replacing the vendored tree kept serving the
+        with a digest-free id, so replacing the vendored tree kept serving the
         old compiler's objects."""
         from rebrew.compiler.compile import _native_binary_cache, _native_toolchain_id
 
@@ -294,7 +294,7 @@ class TestNativeToolchainId:
         monkeypatch.setattr("rebrew.compiler.compile.shutil.which", lambda name: str(gcc))
         _native_binary_cache.clear()
         id_old = _native_toolchain_id(self._spec("mingw-16.2.0"))
-        # "Upgrade": same path, new content + a later mtime — no clear.
+        # "Upgrade": same path, new content + a later mtime; no clear.
         gcc.write_bytes(b"#!/bin/sh\nexit 0\n# newer compiler\n")
         os.utime(gcc, (1767226000, 1767226000))
         id_new = _native_toolchain_id(self._spec("mingw-16.2.0"))
@@ -303,7 +303,7 @@ class TestNativeToolchainId:
 
     def test_same_stat_different_bytes_changes_id(self, tmp_path: Path, monkeypatch) -> None:
         """A swapped compiler that preserves (mtime, size) still invalidates
-        the cache — the key hashes content, not stat."""
+        the cache: the key hashes content, not stat."""
         import os
 
         from rebrew.compiler.compile import _native_binary_cache, _native_toolchain_id
@@ -516,12 +516,12 @@ class TestInvalidateToolchainDigest:
             "rebrew/msvc:6.0-win32",
         ) not in toolchain_mod._toolchain_digest_cache
         assert cached_image_digest("rebrew/msvc:6.0-win32") == ""
-        assert calls["n"] == 2  # retried — not memoized
+        assert calls["n"] == 2  # retried, not memoized
 
     def test_cached_image_digest_inspect_timeout_warns(
         self, monkeypatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """A timed-out inspect is the fail-closed "" — it must log, not read as malformed."""
+        """A timed-out inspect is the fail-closed "": it must log, not read as malformed."""
         import logging
 
         import rebrew.compiler.toolchain as toolchain_mod

@@ -87,10 +87,8 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
     if include_headers:
         files += list(iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned))
     files += list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
-    # Each view is sorted on its own, so the concatenation is not sorted across
-    # the seam, and the two overlap whenever source_ext takes ".h": a header
-    # would be parsed twice and counted twice.  One dedupe-and-sort keeps the
-    # documented order and makes file_count the number of distinct files.
+    # The views overlap when source_ext is ".h" and are sorted separately:
+    # dedupe and sort once so file_count counts distinct files in order.
     files = sorted(set(files))
     seen: set[str] = set()
     blocks: list[str] = []

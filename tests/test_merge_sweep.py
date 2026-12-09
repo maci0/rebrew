@@ -103,10 +103,10 @@ def _score_of(values: dict[tuple[tuple[int, ...], ...], int], cost: int = 1) -> 
 
 class TestGapClassesCorruptSize:
     def test_corrupt_sizes_read_as_unknown_not_truncated_or_crashing(self) -> None:
-        # int(12.9) truncated to 12 (gap off by one); int(inf/nan/str/None)
-        # raised. try_parse_int reads them as 0 -> gap spans to next VA,
-        # extract fails on the stub info -> unknown. Integral float 16.0
-        # stays a valid size (padding gap).
+        # int() truncated 12.9 to 12 (gap off by one) and raised on
+        # inf/nan/str/None. try_parse_int reads them as 0: gap spans to next
+        # VA, extract fails on the stub -> unknown. Float 16.0 stays a valid
+        # size (padding gap).
         info = SimpleNamespace(
             arch="x86_32", endian="little", text_va=0x1000, text_size=0x2000, sections={}
         )
@@ -271,8 +271,8 @@ class TestSearchPartitions:
         _, _, moves, compiles, _ = search_partitions(
             initial, _score_of(values), {A: {B}, B: {C}}, {}, {}, max_compiles=2
         )
-        # initial + first candidate fit the cap; scoring the second
-        # candidate aborts the search before any move is accepted.
+        # initial + first candidate fit; the second aborts before any move
+        # is accepted.
         assert compiles == 3  # attempted invocations, including the aborting one
         assert moves == []
 

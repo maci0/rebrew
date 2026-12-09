@@ -75,7 +75,7 @@ class TestMutateCode:
         assert quick_validate(src)
 
     def test_idempotent_on_trivial(self) -> None:
-        # Trivial source where most mutations can't apply
+        # Trivial source: most mutations can't apply
         trivial = "int f() {\n  return 0;\n}"
         result = mutate_code(trivial, random.Random(42))
         assert result == trivial
@@ -177,16 +177,16 @@ class TestMutateCode:
 
 class TestAllMutations:
     def test_list_is_populated(self) -> None:
-        # Exact floor + uniqueness: duplicates silently double a mutation's
-        # GA weight, and a dropped entry shrank coverage without failing >30.
+        # Exact floor + uniqueness: duplicates double a mutation's GA weight;
+        # a dropped entry shrank coverage while still passing >30.
         names = [m.__name__ for m in ALL_MUTATIONS]
         assert len(names) == 128
         assert len(set(names)) == len(names), "ALL_MUTATIONS has duplicate entries"
         assert all(n.startswith("mut_") for n in names)
 
     def test_all_callable(self) -> None:
-        # Non-vacuity: an emptied ALL_MUTATIONS passed the loop unchecked
-        # (test_list_is_populated pins the count, this pins every entry).
+        # Non-vacuity: an empty ALL_MUTATIONS skipped the loop
+        # (test_list_is_populated pins the count, this every entry).
         assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
         for m in ALL_MUTATIONS:
             assert callable(m), f"{m} is not callable"
@@ -200,10 +200,8 @@ class TestAllMutations:
         """
         failures: list[str] = []
         applied = 0
-        # Non-vacuity: an emptied ALL_MUTATIONS left `failures` empty and
-        # the final assert passed without running any mutation; likewise
-        # every mutation returning None (a broken dispatch) would pass
-        # the type/unchanged checks without exercising any rewrite.
+        # Non-vacuity: an empty ALL_MUTATIONS, or every mutation returning
+        # None (broken dispatch), passed without exercising any rewrite.
         assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
         for m in ALL_MUTATIONS:
             try:
@@ -490,8 +488,8 @@ class TestRedundantParensKeywords:
                 applied += 1
                 assert "(if)" not in result
                 assert "(return)" not in result
-                # src already contains (x); only the double wrap proves a
-                # paren was added around the condition identifier.
+                # src already has (x); only the double wrap proves a paren
+                # was added.
                 assert "((x))" in result, result
         assert applied >= 1, "redundant-parens must apply at least once over 50 seeds"
 
@@ -513,7 +511,7 @@ class TestSplitCmpChainBalanced:
     def test_two_conditions_balanced(self) -> None:
         src = "if (a && b) {\n  x = 1;\n}"
         result = mut_split_and_condition(src, random.Random(42))
-        # Brace balance alone passes if the split never happens (src is balanced).
+        # Brace balance alone passes without a split (src is balanced).
         assert result == "if (a) {\n        if (b) {\n  x = 1;\n}\n    }"
 
     def test_three_conditions_balanced(self) -> None:
@@ -554,7 +552,7 @@ class TestEarlyReturnNestedCalls:
         assert "return 0;" not in result
 
 
-#: Valid-C corpus for the whole-operator validity property.  Kept small so the
+#: Valid-C corpus for the whole-operator validity property; small so the
 #: sweep stays well under a second.
 _VALID_C_CORPUS = [
     "int f(int x) { return x + 1; }\n",

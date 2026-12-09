@@ -263,9 +263,7 @@ def env_dir_path(name: str, raw: str) -> Path | None:
     if path is None:
         return None
     if not path.is_dir():
-        # Name the path that was actually probed: a ``~`` export reads as a
-        # literal here, and the raw value alone leaves the user guessing where
-        # rebrew looked.
+        # Name the probed path (a ``~`` export reads literally here).
         raise ConfigError(f"{name}={raw.strip()!r} is not a directory (resolved to {path})")
     return path
 
@@ -495,9 +493,8 @@ def check_env_managed_recompile_url(raw: str) -> None:
     validate_http_url(value, "REBREW_MANAGED_RECOMPILE_URL")
     parsed = urlparse(value)
     host = parsed.hostname or ""
-    # Mirror the Go gate exactly: https, or http to 127.0.0.1 / ::1 only
-    # (``localhost`` as a name is not accepted by the mediator, so it is
-    # not accepted here either).
+    # Mirror the Go gate: https, or http to 127.0.0.1 / ::1 only (the
+    # mediator rejects ``localhost``).
     loopback_http = parsed.scheme == "http" and host in ("127.0.0.1", "::1")
     if parsed.scheme != "https" and not loopback_http:
         raise ConfigError(
@@ -587,16 +584,13 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
     if parsed != parsed or abs(parsed) == float("inf"):  # noqa: PLR0124 - NaN check
         raise ConfigError(f"{name}={value!r} must be a finite Unix time")
-    # A negative remaining budget (or a pre-1970 Unix time) names no usable
-    # deadline: writers clamp the remaining spelling at zero, so a negative
-    # value is a malformed knob, not an already-expired budget (that is 0).
+    # Negative values (or pre-1970 times) are malformed: writers clamp the
+    # remaining budget at 0, which is the expired spelling.
     if parsed < 0:
         raise ConfigError(f"{name}={value!r} must not be negative")
-    # Past one year (in seconds) the value is a typo (extra digits), and the
-    # consumer adds it to ``time.monotonic()``: a 10**20 remaining budget
-    # silently disables the child deadline the knob exists to enforce.
-    # ``REBREW_CALL_DEADLINE`` is an absolute Unix time, so its cap is
-    # now+1yr; ``REBREW_CALL_REMAINING`` is a duration, capped at 1yr.
+    # Past one year is a typo that would silently disable the child deadline
+    # (added to ``time.monotonic()``). Caps: ``REBREW_CALL_DEADLINE`` (absolute
+    # Unix time) now+1yr; ``REBREW_CALL_REMAINING`` (duration) 1yr.
     if name == "REBREW_CALL_REMAINING":
         if parsed > 31_536_000:
             raise ConfigError(f"{name}={value!r} must be <= 31536000")
@@ -850,9 +844,8 @@ def source_date_epoch() -> str | None:
 
 def check_env_source_date_epoch(raw: str) -> None:
     """Require nonnegative decimal seconds representable as a UTC datetime."""
-    # Leading zeros are insignificant (``printf %013d`` padding is a valid
-    # epoch): bound the significant digits, so the int() below stays cheap
-    # on an adversarial megabyte of digits without rejecting padded values.
+    # Bound significant digits (``printf %013d`` padding stays valid) so int()
+    # stays cheap on an adversarial megabyte of digits.
     significant = raw.lstrip("0") if raw.isascii() else raw
     if (
         not raw.isascii()
@@ -886,11 +879,10 @@ def check_env_toolchain_pin(raw: str) -> None:
         )
 
 
-#: ``REBREW_*`` knobs whose value is only read at the point of use, so
-#: ``load_config`` never sees them and a typo surfaces as a spawn failure from
-#: inside a compile.  Each parser takes the raw value and returns ``None``; it
-#: raises when the value is unusable.  Kept as data so ``rebrew cfg
-#: effective`` can report them without re-deciding what a valid value is.
+#: ``REBREW_*`` knobs read only at point of use (``load_config`` never sees
+#: them; a typo surfaces as a spawn failure in a compile). Each parser takes the
+#: raw value, returns ``None``, and raises when unusable. Data so ``rebrew cfg
+#: effective`` reports them with the same validity rules.
 def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     """(name, parser) pairs for the lazily-read env knobs.
 
@@ -1054,11 +1046,9 @@ def env_knob_errors(environ: Mapping[str, str] | None = None) -> dict[str, str]:
             parser(env[name])
         except ValueError as exc:  # ConfigError is a ValueError
             errors[name] = str(exc)
-    # Dependent-knob rule the per-knob parsers cannot see: the Go managed
-    # compile owner requires REBREW_MANAGED_COMPILE_LIMIT and a non-blank
-    # REBREW_MANAGED_COMPILERS when REBREW_MANAGED_RECOMPILE_URL is set, and
-    # refuses to start without them. Without this cross-check a valid URL
-    # alone reported no error while the owner died at startup.
+    # Cross-knob rule: with REBREW_MANAGED_RECOMPILE_URL set, the Go managed
+    # compile owner refuses to start without REBREW_MANAGED_COMPILE_LIMIT and a
+    # non-blank REBREW_MANAGED_COMPILERS.
     if env.get("REBREW_MANAGED_RECOMPILE_URL", "").strip():
         for dependent in ("REBREW_MANAGED_COMPILE_LIMIT", "REBREW_MANAGED_COMPILERS"):
             if not env.get(dependent, "").strip():

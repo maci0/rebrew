@@ -110,9 +110,8 @@ class TestMetadataReplication:
     ) -> None:
         _project(tmp_path)
         _raw(tmp_path, "toml").write({"format": 3, "note": "fallback"}, "test")
-        # An available preferred backend that lacks this document is authoritative.
-        # (A database that holds no document at all is unprovisioned; see the
-        # fresh-clone test.)
+        # An available preferred backend lacking this document is authoritative
+        # (one holding no document is unprovisioned; see the fresh-clone test).
         sqlite_data = _raw(tmp_path, "sqlite", "rebrew-data.toml")
         with sqlite_data.transaction():
             sqlite_data.write({"format": 2}, "test")

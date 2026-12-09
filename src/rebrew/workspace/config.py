@@ -50,11 +50,10 @@ class WorkspaceConfigError(RebrewError):
     """
 
 
-#: Memo for :func:`walk_up_to_root`, keyed on the resolved start and a stamp
-#: of every ``rebrew-project.toml`` stat seen on the walk (creation, edit or
-#: removal changes a stamp and re-walks).  Discovery asks per source file
-#: (10,900-file trees call ``address_comments_for_file`` -> walk-up per file);
-#: the walk itself is one ``resolve`` plus one ``stat`` per ancestor.
+#: Memo for :func:`walk_up_to_root`, keyed on the resolved start plus a stamp of
+#: every ``rebrew-project.toml`` stat on the walk (create/edit/remove re-walks).
+#: Discovery walks per source file (10,900-file trees: ``address_comments_for_file``
+#: per file); a walk is one ``resolve`` plus one ``stat`` per ancestor.
 _WALK_UP_MAX = 512
 _WALK_UP_LOCK = threading.Lock()
 _WALK_UP_CACHE: OrderedDict[
@@ -153,11 +152,10 @@ def read_config(root: Path | str) -> dict[str, Any]:
     """
     path = Path(root) / CONFIG_NAME
     try:
-        # Lazy import: utils is the leaf layer and may not import this
-        # package at module scope, but this read_config path may import
-        # the shared stat-fingerprint TOML memo at call time. Without it,
-        # target loops (read_config once, load_config per target) parsed
-        # the same file N+1 times.
+        # Call-time import: utils is the leaf layer, which this package may not
+        # import at module scope.
+        # The stat-fingerprint TOML memo stops target loops (read_config once,
+        # load_config per target) parsing the file N+1 times.
         from rebrew.utils import load_tomllib
 
         return load_tomllib(path)

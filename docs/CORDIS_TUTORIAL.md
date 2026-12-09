@@ -1,12 +1,12 @@
 # Cordis component tutorial
 
 Build a service provider and a command registration, replace the provider,
-then tear down their contributions. Only the public `rebrew.app.plugin` API and an in-memory command book are needed.
-The example runs offline without a binary, project config, or Docker image.
+then tear down their contributions, using only the public `rebrew.app.plugin`
+API and an in-memory command book. Runs offline: no binary, project config, or
+Docker image.
 
-For concepts and exact API behavior, read the [Cordis guide](CORDIS.md).
-The real CLI uses Typer registrations through `CliComponent`; the same
-ownership rule applies to both.
+Concepts and exact API behavior: [Cordis guide](CORDIS.md). The real CLI uses
+Typer registrations through `CliComponent` under the same ownership rule.
 
 - [Run the example](#run-the-example)
 - [Follow the lifetime](#follow-the-lifetime)
@@ -19,8 +19,8 @@ ownership rule applies to both.
 
 Create the example directory with `mkdir -p .scratch`.
 
-From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), save the following block as
-`.scratch/rebrew_cordis_demo.py`, then run:
+From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)),
+save this block as `.scratch/rebrew_cordis_demo.py` and run:
 
 ```bash
 uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_demo.py
@@ -143,47 +143,45 @@ events: mounted:Hello -> unmounted:Hello -> mounted:Welcome back -> unmounted:We
 ## Follow the lifetime
 
 1. The host supplies `commands`. `GreetingCommand` also needs `greeting`, so
-   registration leaves it waiting and performs no command-book mutation.
-2. `GreetingProvider` reserves and installs `greeting`. Its successful
-   activation makes that binding available, allowing the command to mount.
-3. Removing the provider first unmounts its dependent command. The command's
-   inverse can resolve the original greeting during cleanup. Provider
-   retirement then removes the binding and releases its reservation.
-4. Adding the replacement creates a new provider binding and a new command
-   activation. The waiting command uses the replacement's message.
+   registration leaves it waiting, with no command-book mutation.
+2. `GreetingProvider` reserves and installs `greeting`; its successful
+   activation publishes the binding and the command mounts.
+3. Removing the provider first unmounts the dependent command, whose inverse
+   can still resolve the original greeting. Provider retirement then removes
+   the binding and releases its reservation.
+4. The replacement creates a new provider binding and command activation; the
+   waiting command uses the replacement's message.
 5. Closing the scope drains the new command and provider. The unrelated
    registration survives because the inverse removes only its own callable.
    Host disposal then withdraws the host-owned command-book service.
 
-The declarations express the dependency graph; the host does not manually
-call the command's `apply()` when a provider changes. Keeping only `message`
-inside the command callable also avoids using an expired activation context
-after unmounting.
+The declarations express the dependency graph; the host never calls the
+command's `apply()` by hand when a provider changes. Capturing only `message`
+in the command callable avoids using an expired activation context after
+unmounting.
 
 ## Try dependency loss instead of retirement
 
 Insert `host.unprovide("commands")` and `host.provide("commands", book)` just
-before `scope.remove(original)` and rerun the script. The command unmounts
-and remounts while the same greeting provider remains active. The printed
-event sequence gains an unmount and a mount.
+before `scope.remove(original)` and rerun. The command unmounts and remounts
+while the same greeting provider stays active; the event sequence gains an
+unmount and a mount.
 
-Withdrawing `greeting` has different ownership: it is component-owned, so
-`host.unprovide("greeting")` retires its whole provider. Restoring it requires
-registering a provider again. See [lifecycle and ownership](CORDIS.md#lifecycle-and-ownership).
+`greeting` is component-owned, so `host.unprovide("greeting")` retires its
+whole provider; restoring it requires registering a provider again. See [lifecycle and ownership](CORDIS.md#lifecycle-and-ownership).
 
 ## Compose an owned child
 
-Save this independent example as `.scratch/rebrew_cordis_child.py` and run:
+Save this standalone example as `.scratch/rebrew_cordis_child.py` and run:
 
 ```bash
 uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_child.py
 ```
 
-The parent declares
-`prefix`, and the child inherits that committed dependency while declaring
-its own `suffix`. Its fork and nested scope belong to the parent activation.
-Record the parent's cleanup before the child acquisition to get the LIFO
-order shown here.
+The parent declares `prefix`; the child inherits that committed dependency
+and declares its own `suffix`. The fork and nested scope belong to the parent
+activation. Recording the parent's cleanup before the child acquisition gives
+the LIFO order shown.
 
 ```python
 """Demonstrate inherited dependencies and owned nested composition."""
@@ -230,24 +228,23 @@ child off: hello!
 parent off: hello
 ```
 
-Inherited access covers the parent's declared dependencies. If the parent
-publishes a new service, the child instead names it in its own `needs`;
-activation then waits for the parent to commit that provision. See
+Inherited access covers the parent's declared dependencies. For a service the
+parent publishes, the child names it in its own `needs` and waits for the
+parent to commit that provision. See
 [dependency declarations](CORDIS.md#declare-dependencies-and-provisions).
 
 ## Recover from activation failure
 
-Save this independent example as `.scratch/rebrew_cordis_failure.py` and run:
+Save this standalone example as `.scratch/rebrew_cordis_failure.py` and run:
 
 ```bash
 uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_failure.py
 ```
 
-Providing
-`ready` starts the waiting component, but its first activation fails after
-installing a binding and recording cleanup. The partial binding is rolled
-back, the failed registration is removed, and an unrelated change cannot
-retry it. Repairing the object and registering it again starts a new attempt.
+Providing `ready` starts the waiting component, whose first activation fails
+after installing a binding and recording cleanup. The partial binding rolls
+back, the failed registration is removed, and an unrelated change cannot retry
+it. Repairing the object and re-registering starts a new attempt.
 
 ```python
 """Demonstrate rollback and explicit registration after activation failure."""
@@ -305,20 +302,20 @@ after explicit registration: recovered
 cleanup: 2
 ```
 
-`waiting=0` confirms removal of the failed registration. `cleanup: 2` counts
+`waiting=0` confirms the failed registration was removed. `cleanup: 2` counts
 the failed attempt's rollback and the successful attempt's teardown.
 
-See [failure behavior](CORDIS.md#failure-behavior) for failing cleanup callbacks,
-cancellation, circular teardown requests, and startup rollback.
+Failing cleanup callbacks, cancellation, circular teardown requests, startup
+rollback: [failure behavior](CORDIS.md#failure-behavior).
 
 ## Check the examples in CI
 
-[`test_cordis_docs.py`](../tests/test_cordis_docs.py) executes every Python block
-on this page and compares stdout with its transcript. Run the check with:
+[`test_cordis_docs.py`](../tests/test_cordis_docs.py) runs every Python block
+on this page and compares stdout with its transcript:
 
 ```bash
 make test-one T=tests/test_cordis_docs.py
 ```
 
-Continue with the [recipes and API reference](CORDIS.md#public-runtime-api)
-or the [command contributor checklist](ADDING_A_COMMAND.md).
+Next: [recipes and API reference](CORDIS.md#public-runtime-api) or the
+[command contributor checklist](ADDING_A_COMMAND.md).

@@ -963,7 +963,7 @@ def _stock_digests(cache_path: Path) -> dict[str, str]:
         return {}
     except (OSError, ValueError) as exc:
         # Present-but-corrupt cache: {} forces re-extraction/verification
-        # downstream (safe), but log it — silent {} reads as "no cache".
+        # downstream (safe), but log it: silent {} reads as "no cache".
         logging.getLogger(__name__).warning(
             "cannot read stock digest cache at %s (treating as empty): %s", cache_path, exc
         )

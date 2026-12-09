@@ -1,4 +1,4 @@
-"""Tests for ghidra/client.py — SSE parsing and MCP tool calls."""
+"""Tests for ghidra/client.py: SSE parsing and MCP tool calls."""
 
 import contextlib
 import json
@@ -408,8 +408,8 @@ class TestCallMcpToolBranches:
 
 
 class TestMcpResponseSizeLimit:
-    """A tool result is untrusted text rebrew parses and writes into source, so
-    an oversized body is refused instead of parsed and embedded."""
+    """A tool result is untrusted text rebrew parses into source, so an
+    oversized body is refused, not parsed and embedded."""
 
     def test_declared_content_length_over_limit(self) -> None:
         from rebrew.ghidra.client import MAX_MCP_RESPONSE_BYTES
@@ -1395,8 +1395,8 @@ class TestIdempotentSuccess:
         assert is_idempotent_success(op, "create-function 0x1000 already exists") is False
 
     def test_different_operation_space_form_rejected(self) -> None:
-        """The server may spell the other op with a space — it must still be
-        rejected (only the hyphenated slug was matched before)."""
+        """The other op spelled with a space is rejected too (formerly only the
+        hyphenated slug matched)."""
         from rebrew.ghidra.client import is_idempotent_success
 
         op = {"tool": "create-label", "args": {"addressOrSymbol": "0x1000"}}
@@ -1463,8 +1463,8 @@ class TestIdempotentSuccess:
         assert is_idempotent_success(op, "bookmark already exists") is True
 
     def test_prototype_does_not_false_reject_create_function(self) -> None:
-        """``set-function-prototype`` shares the substring ``function`` with
-        ``create-function`` — a valid create-function re-apply must still count."""
+        """``set-function-prototype`` shares ``function`` with ``create-function``;
+        a valid create-function re-apply still counts."""
         from rebrew.ghidra.client import is_idempotent_success
 
         op = {"tool": "create-function", "args": {"address": "0x1000"}}
@@ -1473,7 +1473,7 @@ class TestIdempotentSuccess:
 
 class TestApplyAbort:
     """A transport failure after ops landed raises McpApplyAborted (partial
-    progress) instead of silently returning counts the caller would re-apply."""
+    progress) rather than returning counts the caller would re-apply."""
 
     def _cmd(self, tool: str, **args: object) -> dict:
         return {"tool": tool, "args": args}

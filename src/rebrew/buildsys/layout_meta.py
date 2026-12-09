@@ -1,52 +1,48 @@
 """layout_meta.py — text-only layout metadata for byte-identical post-linking.
 
-Store the header, import, data and relocation facts that
-``rebrew build postlink`` uses to normalize a linked image.
+Header, import, data and relocation facts ``rebrew build postlink`` uses to
+normalize a linked image, under ``layout/<target>/``:
 
-``layout/<target>/rebrew-layout.toml``
-    Structured metadata (TOML): image base, sections (VA/virtual size/raw
-    size/raw pointer/characteristics), exports, imports (with their
-    reference IAT-slot VAs), link options, export-directory stamp pair.
+``rebrew-layout.toml``
+    TOML: image base, sections (VA/virtual size/raw size/raw pointer/
+    characteristics), exports, imports (with reference IAT-slot VAs), link
+    options, export-directory stamp pair.
 
-``layout/<target>/header.hex``
-    Copy of the reference header block, including the DOS stub, PE headers
-    and section table.
+``header.hex``
+    Reference header block: DOS stub, PE headers, section table.
 
-``layout/<target>/iat.hex``
-    Reference IAT bytes. The TOML also records each import's slot VA.
+``iat.hex``
+    Reference IAT bytes (slot VAs are in the TOML).
 
-``layout/<target>/prefix.hex``
-    Reference bytes between the IAT and the import directory. The fixer
-    compares these bytes to detect drift before copying import bookkeeping.
+``prefix.hex``
+    Reference bytes between IAT and import directory; the fixer compares them
+    to detect drift before copying import bookkeeping.
 
-``layout/<target>/bookkeeping.hex``
-    Reference import bookkeeping bytes from the import directory to the
-    export directory.
+``bookkeeping.hex``
+    Reference import bookkeeping bytes, import directory to export directory.
 
-``layout/<target>/data.hex``
-    Raw reference ``.data`` content, used to restore the reference order.
+``data.hex``
+    Raw reference ``.data``, used to restore the reference order.
 
-``layout/<target>/reloc.hex``
-    The reference ``.reloc`` *content* (relocation blocks only, not the
-    zero padding to the section's raw size).
+``reloc.hex``
+    Reference ``.reloc`` *content* (relocation blocks, not the zero padding
+    to raw size).
 
-``layout/<target>/operands.txt``
-    Sparse map of ``.text``-relative offset → reference 32-bit value, for
-    every position where the reference holds an image-relative address
-    (``.rdata``/``.data`` pointer).  The fixer rewrites a built operand
-    only where it differs; the map tells it the reference value.
+``operands.txt``
+    Sparse ``.text``-relative offset → reference 32-bit value wherever the
+    reference holds an image-relative address (``.rdata``/``.data`` pointer).
+    The fixer rewrites a built operand only where it differs.
 
-``layout/<target>/calls.txt``
-    Sparse map of ``.text``-relative offset → (rel32, 2-byte prefix, 2-byte
-    suffix, opcode) for every E8/E9 relative call/jump in the reference.  The
-    fixer rewrites only where the built differs and the instruction
-    context matches.
+``calls.txt``
+    Sparse ``.text``-relative offset → (rel32, 2-byte prefix, 2-byte suffix,
+    opcode) for every reference E8/E9 relative call/jump. The fixer rewrites
+    only where the built differs and the instruction context matches.
 
-All files are plain text (``#`` comment lines allowed in the hex dumps);
-``extract_layout`` derives the package from a binary, ``write_package`` /
-``load_package`` serialize it.  ``rebrew build layout`` emits it;
-``rebrew build postlink --layout <dir>`` consumes it, so the original DLL never needs
-to be present at build time.
+All files are plain text (``#`` comment lines allowed in hex dumps).
+``extract_layout`` derives the package from a binary; ``write_package`` /
+``load_package`` serialize it. ``rebrew build layout`` emits it and
+``rebrew build postlink --layout <dir>`` consumes it, so the original DLL is
+never needed at build time.
 """
 
 from __future__ import annotations

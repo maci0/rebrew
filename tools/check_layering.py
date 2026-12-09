@@ -1,50 +1,43 @@
 """check_layering.py — enforce the import-direction rules ``detect_cycles.py`` cannot see.
 
-``detect_cycles.py`` answers "does the import graph fold back on itself?".
-It says nothing about direction, so a module can stay cycle-free and still
-reach the wrong way across the package.  Four rules are enforced here, all of
-which the tree satisfies today:
+``detect_cycles.py`` finds cycles, not direction: a cycle-free module can still
+reach the wrong way. Four rules, all satisfied by the tree today:
 
-**Leaf helpers stay leaves.**  Any module may import ``rebrew.utils``. Its
-only allowed Rebrew dependency is ``rebrew.errors``.
+**Leaf helpers stay leaves.**  Any module may import ``rebrew.utils``; its only
+allowed Rebrew dependency is ``rebrew.errors``.
 
 **The composition layer is a sink.**  ``app.plugin``, ``app.builtins``,
-``app.main`` and ``dashboard`` build the Typer app and know every command; nothing they import
-depends on them back.  A module that imports one at *module scope* joins the
-app's dependency graph and makes a leaf into a peer of the app, so only the
-layer itself may do it; a PEP 810 `lazy` import defers the load but not that
-edge.
+``app.main`` and ``dashboard`` build the Typer app and know every command;
+nothing they import depends on them. A *module-scope* import of one joins the
+app's dependency graph, making a leaf a peer of the app, so only the layer
+itself may do it; a PEP 810 `lazy` import defers the load, not the edge.
 
-**A subpackage reaches outward only through its declared externals.**  Every
-``src/rebrew/<package>/AGENTS.md`` states the externals that package may
-import, and that line is what keeps ``matcher/`` from becoming a peer of the
-CLI it drives. The allowlists below come from those files.
-``tests/test_check_layering.py`` fails when a name in the tool is no longer
-documented, so the two cannot diverge quietly. This rule counts imports
-inside TYPE_CHECKING blocks as well as runtime imports. The catalog's
-deliberate deferred ``formats.binary_loader`` import is still an edge.  A
-string ``importlib.import_module("rebrew.…")`` load is an edge too, so a
-deferred load cannot hide a direction the graph would forbid; a
-``__getattr__`` loader's own string table is the one exception the packages
-with one cover by listing their own submodule below.
+**A subpackage reaches outward only through its declared externals.**  Each
+``src/rebrew/<package>/AGENTS.md`` lists the externals that package may import
+(keeping e.g. ``matcher/`` from becoming a peer of the CLI it drives); the
+allowlists below mirror those files, and ``tests/test_check_layering.py``
+fails when a name here is no longer documented. Counts TYPE_CHECKING and
+runtime imports. The catalog's deliberate deferred ``formats.binary_loader``
+import is still an edge, as is a string
+``importlib.import_module("rebrew.…")`` load, so deferral cannot hide a
+forbidden direction; the one exception is a ``__getattr__`` loader's own string
+table, covered by listing the package's own submodule below.
 
-**A library does not import a command.**  A module that builds a Typer app or
-defines ``main_entry`` is a command, and a module that does neither is a
-library.  A library reaching into a command inherits that command's console
-surface, so the logic the two share belongs in a module the command imports
-rather than the other way round: ``coverage.toml`` reads the normalizers from
-``coverage.db`` and never from ``coverage.build_db``, which implements the command.  A
-command is detected from the tree (a ``main_entry`` or an ``app = typer.Typer``
-assignment). This rule reads every import that runs, function bodies
-included, and skips ``if TYPE_CHECKING:`` blocks: ``errors`` re-exports the
-command modules' exception types for a type checker, which loads nothing.
-``DEFERRED_LIBRARY_COMMAND_EDGES`` is empty. A new entry is a regression.
+**A library does not import a command.**  A command is a module that builds a
+Typer app or defines ``main_entry`` (detected from the tree: a ``main_entry``
+or an ``app = typer.Typer`` assignment); anything else is a library. A library
+importing a command inherits its console surface, so shared logic belongs in a
+module the command imports: ``coverage.toml`` reads the normalizers from
+``coverage.db``, never from ``coverage.build_db``, which implements the
+command. Reads every import that runs, function bodies included, and skips
+``if TYPE_CHECKING:`` blocks (``errors`` re-exports command exception types
+for a type checker, which loads nothing). ``DEFERRED_LIBRARY_COMMAND_EDGES``
+is empty; a new entry is a regression.
 
-``__main__`` modules are entry leaves: nothing imports them, so importing
-their own package (and, for the top-level ``rebrew.__main__``, the
-composition layer) is the wiring ``python -m`` exists to do, not a
-library reaching into a command. The layering rules therefore skip
-``__main__`` modules entirely.
+``__main__`` modules are entry leaves and skipped entirely: nothing imports
+them, and importing their own package (plus the composition layer, for the
+top-level ``rebrew.__main__``) is the ``python -m`` wiring, not a library
+reaching into a command.
 
 Run from the repo root::
 
@@ -63,15 +56,13 @@ lazy import os
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
-#: Modules that assemble the Typer app.  Nothing outside this set may import
-#: them at module scope.
+#: Modules assembling the Typer app; only these may import each other at module scope.
 COMPOSITION_LAYER = frozenset(
     {"rebrew.app.plugin", "rebrew.app.builtins", "rebrew.app.main", "rebrew.coverage.dashboard"}
 )
 
-#: Modules allowed to import no other rebrew module beyond the error
-#: hierarchy: ``rebrew.errors`` defines ``RebrewError`` and its subclasses
-#: without importing anything from the package, so it sits below every leaf.
+#: Modules that may import only the error hierarchy: ``rebrew.errors`` imports
+#: nothing from the package, so it sits below every leaf.
 LEAF_MODULES = frozenset({"rebrew.utils"})
 LEAF_ALLOWED_IMPORTS = frozenset({"rebrew.errors"})
 
@@ -1070,15 +1061,13 @@ def _is_command_node(node: ast.AST) -> bool:
     return False
 
 
-#: Library modules reaching a command for a name the command does not own, one
-#: edge each, named so the debt is visible rather than implied by a wildcard.
-#: Empty. Adding an edge here would mask a layering violation.
+#: Library-to-command edges for names the command does not own, one per edge so
+#: the debt is visible. Empty; adding one masks a layering violation.
 DEFERRED_LIBRARY_COMMAND_EDGES: frozenset[tuple[str, str]] = frozenset()
 
-#: Composition-sink edges that must stay deferred imports inside functions:
-#: schema needs the composed umbrella to render its document, and
-#: recommend --apply dispatches through it; promoting either to module
-#: scope would cycle back through every command the umbrella mounts.
+#: Composition-sink edges that must stay function-level deferred imports: schema
+#: renders from the composed umbrella and recommend --apply dispatches through
+#: it; at module scope either would cycle through every mounted command.
 COMPOSITION_DEFERRED_EDGES: frozenset[tuple[str, str]] = frozenset(
     {
         ("rebrew.recommend", "rebrew.app.main"),
@@ -1087,9 +1076,9 @@ COMPOSITION_DEFERRED_EDGES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-#: Command-handler submodules split out of :mod:`rebrew.ops` (a command).
-#: Treating them as commands prevents non-command libraries from importing them
-#: while letting the op worker dispatch command modules directly.
+#: Command-handler submodules split out of :mod:`rebrew.ops` (a command), treated
+#: as commands so libraries cannot import them while the op worker dispatches
+#: command modules directly.
 COMMAND_DISPATCH_MODULES = frozenset(
     {"rebrew.ops.handlers_analysis", "rebrew.ops.handlers_project"}
 )
@@ -1107,8 +1096,7 @@ def check_layering(root: str) -> list[Violation]:
     violations: list[Violation] = []
     library_edges: list[Violation] = []
     for module, path, is_package in modules:
-        # ``__main__`` is an entry leaf (see the module docstring): it is
-        # never imported, so its own-package wiring is not a layering edge.
+        # ``__main__`` is an entry leaf (module docstring); its wiring is not an edge.
         if module == "__main__" or module.endswith(".__main__"):
             continue
         try:

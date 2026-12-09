@@ -89,10 +89,9 @@ def _maybe_headless_wine(
     return maybe_headless_wine(cmd, env)
 
 
-# Fallback function size (in bytes) when both LIEF symbol table and MAP
-# heuristics fail to determine the actual size.  1000 bytes is a conservative
-# upper bound that covers most MSVC6 game functions without reading too far
-# past the function boundary — excess bytes are trimmed later by
+# Fallback function size in bytes when LIEF symbols and MAP heuristics both
+# fail: a conservative bound covering most MSVC6 game functions without
+# reading far past the boundary; excess is trimmed by
 # ``rebrew.binary.sections.trim_trailing_padding``.
 _DEFAULT_SYMBOL_SIZE = 1000
 
@@ -116,7 +115,7 @@ def _map_symbol_re(symbol: str) -> re.Pattern[str]:
 
 
 # Map of profiles → synced Flags lists (the packaged base; entry-point
-# providers in rebrew.flag_sets extend/override per profile — see
+# providers in rebrew.flag_sets extend/override per profile: see
 # _merged_flag_sets below).
 _PACKAGED_FLAGS_MAP: dict[str, Flags] = {
     "msvc": COMMON_MSVC_FLAGS,
@@ -181,7 +180,7 @@ def _default_flag_set(profile: str) -> tuple[Flags, dict[str, list[str] | None]]
 #: where *tiers* is ``{tier: [axis ids]}`` (``"full": None`` = all axes).
 #: Flag sets are tuning data, not identity-critical components: unlike
 #: toolchains/decompilers (where a duplicate name is a RegistryError), a
-#: provider may override a packaged profile's axes — that is the point of a
+#: provider may override a packaged profile's axes; that is the point of a
 #: sweep-tuning plugin.
 FLAG_SET_ENTRY_POINT_GROUP = "rebrew.flag_sets"
 
@@ -623,25 +622,23 @@ def build_candidate_obj_only(
                 compiler_includes=inc_dir,
                 base_cflags="",
                 compile_timeout=timeout,
-                # build_name_to_va / scan_globals read these — without them
+                # build_name_to_va / scan_globals read these: without them
                 # DIR32 reloc validation degrades to a silent no-op warning.
                 reversed_dir=Path.cwd(),
                 metadata_dir=Path.cwd(),
             )
         from rebrew.compiler.compile import compile_to_obj
 
-        # The docker workdir must live on a real, container-visible disk:
-        # under sandboxed homes the system temp dir is invisible to docker
-        # and the bind mount silently loses the source (the image wrapper
-        # then reports "no readable source file").  writable_temp_dir
-        # prefers the workspace .cache for exactly this reason.
+        # The docker workdir needs a container-visible disk: under sandboxed
+        # homes the system temp dir is invisible to docker and the bind mount
+        # silently loses the source (the wrapper reports "no readable source
+        # file"). writable_temp_dir prefers the workspace .cache.
         from rebrew.compiler.temp_dirs import writable_temp_dir
 
         base = writable_temp_dir("matcher_")
         try:
-            # Write the source into a *sibling* dir of the compile workdir:
-            # compile_to_obj copies source_path -> workdir, which fails when
-            # they are already the same path.
+            # Sibling of the workdir: compile_to_obj copies source_path ->
+            # workdir, which fails on the same path.
             src_dir = base / "src"
             src_dir.mkdir()
             src_path = src_dir / f"cand{source_ext}"
@@ -657,17 +654,15 @@ def build_candidate_obj_only(
                 src_path,
                 safe_shlex_split(cflags),
                 workdir,
-                # The key hashes this run's temp source dir, so a stored
-                # entry could never be read back; it would only evict others.
+                # The key hashes this run's temp source dir: a stored entry is never
+                # read back and only evicts others.
                 use_cache=False,
                 obj_name="cand.obj",
-                # The source is compiled from a temp copy; the original
-                # source's parent dir must reach the container for relative
-                # #include resolution (rebrew diff / flag sweep).
+                # Compiled from a temp copy: the original's parent dir must
+                # reach the container for relative #include (rebrew diff / flag sweep).
                 extra_include_dirs=candidate_includes,
-                # A `rebrew match toolchains` run swaps the compiler per
-                # iteration — the profile must drive the image, not the project
-                # default.
+                # `rebrew match toolchains` swaps the compiler per iteration:
+                # the profile, not the project default, drives the image.
                 toolchain=profile,
             )
             if obj_file is None:
@@ -681,27 +676,23 @@ def build_candidate_obj_only(
 
     src_name = f"cand{source_ext}"
     all_flags = safe_shlex_split(cflags)
-    # Per-target version defines (targets.<name>.defines) — the raw
-    # subprocess path must compile with the same flags compile_to_obj
-    # applies, or GA/diff results diverge from verify for shared
-    # multi-version sources.  (Docker-backed profiles get them inside
-    # compile_to_obj; this path serves image-less plugin/overlay natives.)
+    # The raw path adds per-target defines (targets.<name>.defines) as compile_to_obj applies
+    # them, or GA/diff diverge from verify for shared multi-version sources.
+    # (Docker-backed profiles get them in compile_to_obj; this path serves
+    # image-less plugin/overlay natives.)
     for define in getattr(cfg, "defines", None) or []:
         all_flags.append(f"{'-D' if posix_style else '/D'}{define}")
-    # Shared sources: a candidate compiled from a shared file includes
-    # sibling shared headers by bare name.  The raw path compiles from a
-    # temp copy, so add the shared root (same rule compile_to_obj applies
-    # via effective_compile_flags) — else GA/diff diverge from verify.
+    # Shared sources include sibling headers by bare name; the temp copy
+    # needs the shared root (as effective_compile_flags adds it), else
+    # GA/diff diverge from verify.
     shared = getattr(cfg, "shared_dir", None) if cfg is not None else None
     if shared is not None and Path(shared).is_dir():
         all_flags.append(f"{'-I' if posix_style else '/I'}{Path(shared).resolve()}")
     extra_inc = extra_include_dirs or []
 
-    # Resolve relative /I paths in the flags (base_cflags often carry e.g.
-    # /Ireferences/zlib-1.1.3). The raw subprocess path compiles from a temp
-    # workdir, so a relative include path would resolve against the wrong
-    # directory and fail on functions that #include those headers. Mirror the
-    # resolution compile_to_obj performs for toolchain-backed profiles.
+    # Resolve relative /I flags (e.g. /Ireferences/zlib-1.1.3 from
+    # base_cflags) as compile_to_obj does: from the temp workdir they would
+    # resolve against the wrong directory and break #includes of those headers.
     src_parent = Path(extra_inc[0]) if extra_inc else Path.cwd()
     if any(f.startswith(("/I", "-I")) for f in all_flags):
         from rebrew.compiler.compile import resolve_include_flags
@@ -873,10 +864,9 @@ def build_candidate(
             )[:400]
             return BuildResult(ok=False, error_msg=err_output)
 
-        # The MAP is written by the linker in its own codepage.  Decoding it
-        # as UTF-8 with ``errors="replace"`` puts U+FFFD where an accented
-        # symbol's byte was, so the lookup below can never match and the build
-        # reports "Symbol not found in MAP" for a symbol that is right there.
+        # The linker writes the MAP in its own codepage; UTF-8 with
+        # ``errors="replace"`` turns accented bytes into U+FFFD and the lookup
+        # reports "Symbol not found in MAP" for a present symbol.
         map_text = read_source_text(map_path)[0]
 
         # MSVC MAP format: "  SSSS:OOOOOOOO  _symbol  VVVVVVVV  f  obj"
@@ -971,7 +961,7 @@ def flag_sweep(
     ) and profile not in _flag_set_snapshot()[1]:
         # The sweep needs a flag database for the profile.  A posix profile
         # WITHOUT one (a plugin toolchain that declared no flag sets) would
-        # sweep the generic GCC fallback — likely invalid for the compiler, so
+        # sweep the generic GCC fallback: likely invalid for the compiler, so
         # refuse loudly instead of silently wasting compiles.
         raise ValueError(
             f"flag sweep: profile {profile!r} uses posix-style flags but has no "
@@ -982,10 +972,9 @@ def flag_sweep(
     combos = generate_flag_combinations(tier=tier, profile=profile)
     log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
 
-    # The CLI -j flag bypasses config's positive_int validation, so `match
-    # flags -j 0` reaches the pool verbatim and
-    # ThreadPoolExecutor(max_workers=0) raises ValueError.  Clamp to a single
-    # worker instead of aborting the sweep; 1 worker is the same serial result.
+    # CLI -j bypasses config's positive_int validation (`match flags -j 0`), and
+    # ThreadPoolExecutor(max_workers=0) raises ValueError: clamp to 1 (same
+    # serial result) instead of aborting.
     n_jobs = max(1, n_jobs)
 
     # Pre-compute target normalization and mnemonics once for all workers.
@@ -1009,8 +998,8 @@ def flag_sweep(
         target_bytes, cs_arch=sweep_cs_arch, cs_mode=sweep_cs_mode
     )
 
-    # First compiler error(s) collected from workers — surfaced when the whole
-    # sweep fails so a broken toolchain is visible, not a silent empty result.
+    # First worker compiler error(s), surfaced when the whole sweep fails so a
+    # broken toolchain is not a silent empty result.
     _compile_errors: list[str] = []
     _compile_errors_lock = threading.Lock()
 
@@ -1084,8 +1073,7 @@ def flag_sweep(
         results = []
         worker_errors = 0
         # Submission order, not a set: with an injected clock the deadline
-        # cut must name the same prefix of combos on every replay, and a
-        # set's completion order would let thread timing choose the cut.
+        # cut must be the same combo prefix on every replay, not chosen by thread timing.
         pending: dict[Any, str] = {}
         combo_iter = iter(combos)
         for _ in range(min(n_jobs, len(combos))):
@@ -1099,14 +1087,13 @@ def flag_sweep(
                     score, flags = fut.result()
                 except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
                     # Environmental failures (missing compiler, cache corruption,
-                    # LIEF parse of a bad .obj).  Never silently swallowed: count
-                    # them so a fully-failed sweep can't masquerade as "no match".
+                    # LIEF parse of a bad .obj): counted so a fully-failed sweep is not "no match".
                     worker_errors += 1
                     if worker_errors <= 3:
                         log.warning("Flag sweep worker failed: %s", exc)
                 except Exception:
-                    # Unexpected exception (e.g. TypeError from scoring pipeline bug):
-                    # log at WARNING so it surfaces in normal runs without crashing the sweep.
+                    # Unexpected (e.g. scoring TypeError): WARNING surfaces it in normal
+                    # runs without crashing the sweep.
                     worker_errors += 1
                     log.warning("Unexpected error in flag_sweep worker", exc_info=True)
                 else:
@@ -1119,9 +1106,8 @@ def flag_sweep(
                     flags = next(combo_iter)
                     pending[executor.submit(_eval_flags, flags)] = flags
 
-    # A sweep where EVERY combo failed is indistinguishable from "no flags
-    # matched" without this: surface the first compiler error so a broken
-    # toolchain / bad source is visible instead of a silent empty result.
+    # Every combo failed: surface the first compiler error so a broken
+    # toolchain / bad source does not read as "no flags matched".
     if not results and (_compile_errors or worker_errors):
         log.warning(
             "Flag sweep produced no matches (%d worker failure(s)); first compiler error(s):\n%s",
@@ -1129,8 +1115,7 @@ def flag_sweep(
             "\n".join(_compile_errors) if _compile_errors else "(none — see warnings above)",
         )
 
-    # Full-tuple sort: results arrive in thread-completion order, and flag
-    # combos that compile to identical bytes tie on score, so a score-only
-    # sort would let thread timing pick the winning flags.
+    # Full-tuple sort: identical-byte combos tie on score, so a score-only
+    # sort would let thread completion order pick the winner.
     results.sort()
     return results

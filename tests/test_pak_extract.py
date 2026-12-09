@@ -114,9 +114,8 @@ class TestMalformedInputs:
             assert 0 <= stream_off <= len(blob)
             for f in files:
                 assert isinstance(f["name"], str) and f["name"]
-        # Non-vacuity: seed 7 mutations of the valid header include
-        # accepted archives, so a parser that rejected every mutant with
-        # ValueError must not pass with the asserts above never running.
+        # Non-vacuity: seed 7 mutations include accepted archives, so a
+        # parser rejecting every mutant cannot pass with no asserts run.
         assert accepted > 0
 
     def test_decompress_rejects_impossible_sizes(self) -> None:
@@ -128,7 +127,7 @@ class TestMalformedInputs:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis property tests — structure-aware fuzzing of the Quantum decoder
+# Hypothesis property tests: structure-aware fuzzing of the Quantum decoder
 # ---------------------------------------------------------------------------
 
 

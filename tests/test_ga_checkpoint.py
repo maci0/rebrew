@@ -141,9 +141,8 @@ class TestGACheckpointData:
         assert h1 != h3  # cflags change invalidates
 
     def test_args_hash_canonical_over_weight_order(self) -> None:
-        """Equal mutation_weights built in different insertion orders must
-        hash identically — the old str(dict) encoding inherited insertion
-        order, so a resume rejected a checkpoint from the same logical run."""
+        """Equal mutation_weights hash identically in any insertion order; the old
+        str(dict) encoding made resume reject a checkpoint from the same run."""
         w1 = {"mut_a": 6.0, "mut_b": 1.0}
         w2 = {"mut_b": 1.0, "mut_a": 6.0}
         assert w1 == w2  # same mapping, different order
@@ -156,9 +155,8 @@ class TestGACheckpointData:
     def test_args_hash_covers_compile_inputs(self) -> None:
         """The compile inputs belong to the checkpoint identity.
 
-        A resumed run continues a population selected by scoring candidates
-        from one compiler with candidates from another; ``best_score`` and
-        ``best.c`` would then describe a compile that never happened.  The
+        Otherwise a resume mixes candidates scored by different compilers, and
+        ``best_score``/``best.c`` describe a compile that never happened. The
         compile cache already keys on all of these (``_ga_cache_key``).
         """
         base = {
@@ -247,8 +245,8 @@ class TestCheckpointIO:
         assert read_ga_checkpoint(tmp_path / "out", "_nope") is None
 
     def test_corrupt_checkpoint_returns_none(self, tmp_path: Path, caplog) -> None:
-        """A truncated/corrupt checkpoint must not raise — but it must warn,
-        because resume silently restarts from scratch (prior generations lost)."""
+        """A truncated/corrupt checkpoint does not raise but warns: resume
+        restarts from scratch, losing prior generations."""
         import logging
 
         ckpt_dir = tmp_path / "out" / "checkpoints"
@@ -260,8 +258,8 @@ class TestCheckpointIO:
         assert any("restarts _f from scratch" in r.message for r in caplog.records)
 
     def test_failed_checkpoint_save_warns_once(self, tmp_path: Path, caplog) -> None:
-        """A persistent checkpoint-save failure (e.g. disk full) silently
-        disables --resume — warn once per run instead of logging at DEBUG."""
+        """A persistent save failure (e.g. disk full) disables --resume: warn
+        once per run, not at DEBUG."""
         import logging
         from unittest.mock import patch
 
@@ -380,9 +378,9 @@ class TestGAConcurrentFitness:
     def test_shared_result_no_stripped_window_failure(self, tmp_path: Path) -> None:
         """Duplicate sources share one BuildResult across workers.
 
-        A peer must never observe the publish/strip window (fitness set,
-        obj stripped, memo not yet stored) as a 1e7 compile failure, nor
-        score the same source twice into divergent fitnesses.
+        A peer never sees the publish/strip window (fitness set, obj stripped,
+        memo unstored) as a 1e7 compile failure, nor scores one source twice
+        into divergent fitnesses.
         """
         import threading
         import time

@@ -199,14 +199,11 @@ def derive_regions(windows: list[DriftWindow]) -> list[DerivedRegion]:
     accounts for all of the outer one's drift, which is a consistency check
     rather than a finding.
     """
-    # Only windows starting at or after outer.lo can be contained in it, so
-    # sort by lo and bisect that tail instead of scanning every window per
-    # outer (O(n^2) on a branch-dense function).  Containment still needs
-    # inner.hi <= outer.hi, checked per candidate.  The widest-inner rule
-    # keeps its original tie-break — first qualifying inner in input order —
-    # carried explicitly as the candidate's index, since the lo-sorted scan
-    # visits equal-width candidates in lo order, not input order, and tied
-    # inners can carry different drift.
+    # Contained windows start at or after outer.lo: sort by lo and bisect
+    # instead of an O(n^2) scan; check inner.hi <= outer.hi per candidate.
+    # Widest-inner ties go to the first in input order, carried as the index
+    # because the lo-sorted scan reorders them and tied inners can differ in
+    # drift.
     from bisect import bisect_left
 
     indexed = list(enumerate(windows))

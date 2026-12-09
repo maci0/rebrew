@@ -94,9 +94,8 @@ class TestPgsqlConfig:
             pgsql._driver()
 
     def test_schema_absence_is_not_cached(self) -> None:
-        # A catalog read that fails is reported as unavailable by the caller;
-        # remembering it as "no table" would make the next call on this
-        # connection skip validation.
+        # The caller reports a failed catalog read as unavailable; caching it
+        # as "no table" would skip validation on this connection's next call.
         from rebrew.metadata import pgsql
 
         class _Empty:
@@ -121,10 +120,9 @@ class TestPgsqlConfig:
 
     def test_fresh_transaction_creates_root_index(self, tmp_path: Path) -> None:
         # A first-use transaction (no table yet) must create every index
-        # ``_ensure_prefix_index`` maintains (prefix, root-partial and the
-        # three path-tail expression indexes).  Creating only the prefix
-        # index left the root-level listing scanning until a later
-        # present-branch transaction repaired it.
+        # ``_ensure_prefix_index`` maintains (prefix, root-partial, three
+        # path-tail expression indexes). Prefix-only left root listings
+        # scanning until a later present-branch transaction repaired it.
         import contextlib
 
         from rebrew.metadata import pgsql
@@ -171,9 +169,9 @@ class TestPgsqlConfig:
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
-        # ``documents`` must push the parent filter into SQL (PK prefix
-        # project=) instead of fetching every project row; the fake
-        # connection records the query and returns the filtered rows.
+        # ``documents`` pushes the parent filter into SQL (PK prefix
+        # project=), not fetching every project row; the fake connection
+        # records the query and returns filtered rows.
         import contextlib
 
         (tmp_path / "my_dir").mkdir()
@@ -204,9 +202,9 @@ class TestPgsqlConfig:
         assert store.documents(recursive=True) == (store.path,)
         # Half-open key ranges, SQLite-branch parity: no LIKE (its escaping
         # and collation-dependent index use).  The range bounds are byte
-        # neighbours (``/`` then ``0``) only under C collation — under a
-        # linguistic collation sibling paths (``my_dir0…``, ``my_dir-…``)
-        # enter the range — so every comparison and ORDER BY spells
+        # neighbours (``/`` then ``0``) only under C collation (under a
+        # linguistic collation sibling paths ``my_dir0…``, ``my_dir-…``
+        # enter the range), so every comparison and ORDER BY spells
         # ``COLLATE "C"`` (the pattern-ops index serves C-order ranges,
         # not the column-collation PK).
         assert "project = %s" in seen[0][0] and "LIKE" not in seen[0][0]
@@ -277,11 +275,10 @@ class TestPgsqlConfig:
         assert store.provisioned() is False
 
     def test_provisioned_gate_ignores_only_internal_rebrew_rows(self, tmp_path: Path) -> None:
-        # SQLite parity: a table holding only internal ``.rebrew/`` state
-        # for this project is unprovisioned (None/False), never an empty
-        # authoritative token; a non-internal row provisions it.  The gate
-        # is the C-order complement of the ``.rebrew/`` prefix, so a
-        # case-variant ``.REBREW/`` row counts, as on SQLite.
+        # SQLite parity: a table with only internal ``.rebrew/`` state for
+        # this project is unprovisioned (None/False), never an empty
+        # authoritative token; a non-internal row provisions it. The gate is
+        # the C-order complement of ``.rebrew/``, so ``.REBREW/`` counts.
         import contextlib
 
         store = PgsqlStore.__new__(PgsqlStore)

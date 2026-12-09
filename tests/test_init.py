@@ -26,7 +26,7 @@ from rebrew.init_profiles import (
 
 @pytest.fixture(scope="module", autouse=True)
 def _skip_tmp_fsync() -> Any:
-    """Skip disk fsync on ephemeral tmp_path writes (58 fsyncs per ``rebrew init``)."""
+    """Skip fsync on ephemeral tmp_path writes (58 per ``rebrew init``)."""
     import rebrew.utils as utils_mod
 
     with pytest.MonkeyPatch.context() as patch:
@@ -520,7 +520,7 @@ class TestInit:
     def test_msvc_6_0_resolves_available_toolchain(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """msvc-6.0 is docker-backed — init writes a docker-native config (empty
+        """msvc-6.0 is docker-backed: init writes a docker-native config (empty
         host command; the image is the compiler), no stale wine path, even
         when a vendored toolchain layout exists on disk."""
         monkeypatch.chdir(tmp_path)
@@ -545,7 +545,7 @@ class TestInit:
     def test_msvc7_resolves_available_toolchain(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """msvc-7.0 is docker-backed — init writes a docker-native config (empty
+        """msvc-7.0 is docker-backed: init writes a docker-native config (empty
         host command; the image is the compiler), no stale wine path."""
         monkeypatch.chdir(tmp_path)
         main(
@@ -605,7 +605,7 @@ class TestInit:
     def test_creates_no_function_list(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """main() creates no functions.txt — discovery writes function_structure.json."""
+        """main() creates no functions.txt; discovery writes function_structure.json."""
         monkeypatch.chdir(tmp_path)
         main(
             target_name="t",
@@ -677,7 +677,7 @@ class TestInit:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """--link-tools-from must accept a master dir that only has the
-        compile-only mirror (no msvc-6.0-win32 master) — link toolchain/msvc/6.0-sp6-win32."""
+        compile-only mirror (no msvc-6.0-win32 master): link toolchain/msvc/6.0-sp6-win32."""
         master = tmp_path / "master"
         # Canonical layout: the actual toolchain nests under source/.
         (master / "msvc" / "6.0-sp6-win32" / "source").mkdir(parents=True)
@@ -746,7 +746,7 @@ class TestInit:
     def test_link_tools_from_path_profiles_skipped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """PATH-based profiles (mingw-16.2.0) have nothing to link — no error."""
+        """PATH-based profiles (mingw-16.2.0) have nothing to link, no error."""
         master = tmp_path / "master"
         master.mkdir()
         monkeypatch.chdir(tmp_path)
@@ -1036,7 +1036,7 @@ class TestInitTemplate:
             compile_timeout=DEFAULT_COMPILE_TIMEOUT,
         )
         # The same substitutions init applies before writing the file, so the
-        # loader sees a document a user would actually get.
+        # loader sees a document a user would get.
         for placeholder, value in (
             ("__COMPILER_RUNNER__", ""),
             ("__TARGET_FORMAT__", "pe"),
@@ -1626,7 +1626,7 @@ class TestInitTc16:
 
 class TestInitDelphi16:
     """rebrew init --toolchain delphi-1.0 must generate a config that loads
-    without an unknown-profile fallback — the profile is advertised in the
+    without an unknown-profile fallback; the profile is advertised in the
     CLI epilog and validated against the registry."""
 
     def test_init_delphi_1_0_project(self, tmp_path: Path, monkeypatch) -> None:

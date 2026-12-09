@@ -1,4 +1,4 @@
-"""bench_perf10_workflow.py — load-independent microbenchmarks of two workflow kernels.
+"""bench_perf10_workflow.py: load-independent microbenchmarks of two workflow kernels.
 
 1. ``todo_rank``: ``rebrew.todo.collectors.collect_active_functions`` then ``rank_by_impact``
    over synthetic metadata rows and verify-cache entries (the aggregation behind

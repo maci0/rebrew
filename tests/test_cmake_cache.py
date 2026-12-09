@@ -323,7 +323,7 @@ def test_replay_rechecks_inputs_after_staging(
     assert project.invoke() == 0
     assert project.output.read_bytes() == expected
     # The recompile republished under the pre-change key, so the next
-    # invoke misses again and recompiles to the same correct bytes —
+    # invoke misses again and recompiles to the same correct bytes;
     # pinning 3 calls (not a cache hit) keeps a stale-restore regression
     # from passing on call count alone.
     assert len(project.state.calls) == 3

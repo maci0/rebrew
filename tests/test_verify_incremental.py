@@ -1363,7 +1363,7 @@ class TestPatchVerifyCacheEntries:
             entries,
             preserve_keys={"0x00001000"},
         )
-        # Prior bytes must survive — writing a truncated cache would erase the
+        # Prior bytes must survive: writing a truncated cache would erase the
         # library VA that preserve_keys was meant to keep.
         assert cache_path.read_text(encoding="utf-8") == prior
 
@@ -1927,7 +1927,7 @@ class TestIncrementalVerify:
 class TestHeadersHash:
     def test_empty_when_no_headers(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
-        # reversed_dir exists but has no .h files — the hash is still a
+        # reversed_dir exists but has no .h files; the hash is still a
         # stable digest (it also covers the external -I include dirs).
         result = headers_hash(cfg)
         assert isinstance(result, str)
@@ -3536,7 +3536,7 @@ class TestPatchPercentExactness:
             source.write_text("int f(void) { return 1; }\n", encoding="utf-8")
         from rebrew.verify.cache import patch_verify_cache_entries
 
-        # PROVEN patches skip the inputs check, leaving measured_path None —
+        # PROVEN patches skip the inputs check, leaving measured_path None,
         # the only lane where the in-sync percent comparison gates the write.
         patch_verify_cache_entries(
             cfg,

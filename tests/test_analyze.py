@@ -1,4 +1,4 @@
-"""Tests for rebrew binary analyze — the one-shot intelligence dossier."""
+"""Tests for rebrew binary analyze: the one-shot intelligence dossier."""
 
 from __future__ import annotations
 
@@ -298,7 +298,7 @@ class TestAnalyzeCli:
     def test_standalone_mode_without_project(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """analyze <binary> works outside a project — binary-driven dossier.
+        """analyze <binary> works outside a project: binary-driven dossier.
 
         The whole point of the dossier is intelligence on an *unknown*
         binary; requiring a project first would force setup before

@@ -340,19 +340,18 @@ def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
 
 
 def test_lone_surrogate_request_is_refused_at_the_door() -> None:
-    # json.loads accepts a lone-surrogate escape and hands back a str no
-    # UTF-8 encoder accepts; it must be a 400, not a UnicodeEncodeError
-    # raised deep inside the op (size checks, msgspec replies, TOML writes).
+    # json.loads yields a lone surrogate no UTF-8 encoder accepts; refuse it
+    # with 400, not a UnicodeEncodeError deep in the op (size checks, msgspec
+    # replies, TOML writes).
     body = b'{"project_dir": "x\\ud800"}'
     refusal = _refusal(WorkerConfig(), "rebrew.fingerprint", body)
     assert refusal["detail"] == "request JSON carries a lone surrogate"
     assert refusal["status"] == 400
 
-    # A paired surrogate escape (astral character) stays accepted input: it
-    # gets past the surrogate gate (this body then fails field validation,
-    # which names the unknown field instead).  ``status != 400 or ...`` would
-    # also pass a 400 refusing the astral character itself, as long as the
-    # wording differed.
+    # A paired surrogate (astral character) passes the surrogate gate; this
+    # body then fails field validation, naming the unknown field.
+    # ``status != 400 or ...`` would also pass a 400 refusing the astral
+    # character under different wording.
     ok = b'{"project_dir": "x\\ud83d\\ude00"}'
     status, _reply = dispatch(WorkerConfig(), "rebrew.fingerprint", ok)
     assert status == 400

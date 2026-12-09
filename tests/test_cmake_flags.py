@@ -1,4 +1,4 @@
-"""`rebrew build cmake-flags` — the build must compile what the tools measure.
+"""`rebrew build cmake-flags`: the build must compile what the tools measure.
 
 The command exists because a CMake build that reads the `.c`'s inline
 ``// CFLAGS:`` compiles a different translation unit than every rebrew tool,
@@ -57,7 +57,7 @@ def _project(tmp_path: Path, functions_toml: str, sources: dict[str, str]) -> Pr
 
 
 def test_metadata_flags_are_emitted(tmp_path: Path) -> None:
-    """The TOML value wins — that is the whole point of the command."""
+    """The TOML value wins; that is the command's purpose."""
     cfg = _project(
         tmp_path,
         'format = 3\n["SERVER.0x10001000"]\ncflags = "/Ox /Gd"\n',
@@ -298,7 +298,7 @@ def test_conflicting_functions_in_one_file_are_reported(tmp_path: Path) -> None:
 
 def test_define_alone_is_not_a_conflict_and_is_not_emitted(tmp_path: Path) -> None:
     """`/DREBREW_ALLOW_NAKED` gates a reconstruction the shipped build must not
-    compile, so a file whose functions differ only by it stays usable — and the
+    compile, so a file whose functions differ only by it stays usable, and the
     define is dropped, visibly, rather than silently."""
     cfg = _project(
         tmp_path,
@@ -566,7 +566,7 @@ def test_sources_file_excludes_unselected_flag_conflicts(
 
 
 def test_shared_sources_are_collected(tmp_path: Path) -> None:
-    """A shared file's marker for this target decides its CMake flags — the
+    """A shared file's marker for this target decides its CMake flags; the
     old reversed_dir-only rglob left every shared TU flagless in the build."""
     (tmp_path / "rebrew-project.toml").write_text(
         TOML.replace(

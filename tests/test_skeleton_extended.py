@@ -530,9 +530,8 @@ class TestSkeletonCliModes:
             metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
         )
         result = CliRunner().invoke(app, ["--append", "multi.c", "0x1000"])
-        # Refusal is an ERROR (non-zero), not success — the old exit 0 told
-        # automation "appended" when nothing was written.  Exit 1 (mismatch:
-        # needs --force) per the tool's refusal semantics.
+        # Refusal exits 1 (mismatch: needs --force), not 0, which claimed
+        # an append that never happened.
         assert result.exit_code != 0
         assert "already in" in result.output
         assert target.read_text(encoding="utf-8").count("0x1000") == 1

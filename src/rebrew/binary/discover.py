@@ -116,16 +116,14 @@ def _function_rows(
     return [{name: row[name] for name in selected} for row in rows]
 
 
-#: setuptools entry-point group whose members register extra function
-#: discoverers.  A member is a callable ``fn(binary: Path) ->
-#: list[tuple[va, size, name]]`` keyed by its entry-point name — e.g. a
-#: Ghidra/rizin-alternative backend emitting the same triple shape
-#: ``discover --output`` writes.  An optional registry: a broken plugin is
-#: skipped with a warning instead of bricking discovery.
+#: Entry-point group for extra function discoverers: callables
+#: ``fn(binary: Path) -> list[tuple[va, size, name]]`` keyed by entry-point
+#: name, e.g. a Ghidra/rizin alternative emitting ``discover --output``'s
+#: triples. Optional registry: a broken plugin is skipped with a warning.
 DISCOVERER_ENTRY_POINT_GROUP = "rebrew.discoverers"
 
 #: A function discoverer: binary path in, ``[(va, size, name)]`` out.
-#: Empty list = nothing found (never None, never raises — providers that
+#: Empty list = nothing found (never None, never raises; providers that
 #: fail return [] so one broken backend cannot abort the merge).
 Discoverer = Callable[[Path], list[tuple[int, int, str]]]
 
@@ -181,7 +179,7 @@ def _discover_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     try:
         return _capstone_sweep(binary)
     except Exception as exc:
-        # A fallback source's absence must not be silent — without it,
+        # A fallback source's absence must not be silent; without it,
         # rizin-derived sizes go unvalidated.
         logger.warning("capstone linear sweep failed (sizes unvalidated): %s", exc)
         return []
@@ -581,7 +579,7 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     starts: set[int] = set()
     starts.add(va_base)
     # Bytes after padding runs (int3 / nop alignment, documented
-    # multi-byte NOP forms only — never a bare 0x0F, which is a real opcode)
+    # multi-byte NOP forms only; never a bare 0x0F, which is a real opcode)
     n = len(raw)
     pos = 0
     for m in _PADDING_RUN_RE.finditer(raw):
@@ -632,10 +630,8 @@ def _is_padding(info: Any, va: int, end: int) -> bool:
     try:
         raw = extract_bytes(info, va, end - va)
     except Exception as exc:
-        # Same hazard as `_function_start`: "could not read" and
-        # "not padding" are different facts and this returns False for both, so a
-        # systematic read failure is indistinguishable from "no padding found".
-        # Reported once per run rather than at DEBUG.
+        # As in `_function_start`, False covers both "could not read" and
+        # "not padding"; report a read failure once per run, not at DEBUG.
         _report_prologue_read_failed(
             "could not read %d bytes at 0x%x for a padding test (%s); "
             "failures here are treated as 'not padding', so a systematic "
@@ -862,7 +858,7 @@ def _validate_and_refine(
                         break
         except Exception:
             # Disassembly failure at this candidate: ret_end stays None, so the
-            # size falls back to the raw gap. Log it — a mis-sized function in
+            # size falls back to the raw gap. Log it; a mis-sized function in
             # the catalog is otherwise indistinguishable from a correct one.
             logger.debug(
                 "instruction sweep failed at candidate 0x%x (size = raw gap)", va, exc_info=True
@@ -886,7 +882,7 @@ def _validate_and_refine(
         )
 
         if hit_nxt:
-            # code runs straight into the next candidate with no ret — that
+            # code runs straight into the next candidate with no ret; that
             # candidate is a false positive inside this function: drop it.
             removed = pending.pop()[0]
             starts[removed] -= 1
@@ -1104,7 +1100,7 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
         return d
 
     if is_mz(binary):
-        # Sizes are unknown in a bare MZ sweep (no symbol table) — estimate
+        # Sizes are unknown in a bare MZ sweep (no symbol table); estimate
         # each candidate's extent as the gap to the next candidate so
         # --min-size is honored (a size-0 filter would drop everything).
         merged = _merge_union(

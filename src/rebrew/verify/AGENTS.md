@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- Verification cache and hash helpers stay library-only. CLI entry points live in `cli.py`, `test.py`, `exports.py`, and `placement.py`.
+- Cache and hash helpers are library-only; CLI entry points live in `cli.py`, `test.py`, `exports.py`, and `placement.py`.

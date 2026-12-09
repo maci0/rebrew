@@ -293,12 +293,11 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     non_match = raw_total - counts.get("match", 0)
     if non_match <= 0:
         return "MATCH", "Bytes are identical."
-    # ENCODING-ONLY: the strictest near-match class — identical disassembly,
-    # only the opcode bytes differ.  No C tweak changes a compiler's encoding
-    # preference; only the exact compiler version (or PROVEN) closes this.
-    # Effective/encoding-only verdicts take priority over the dominant-
-    # category logic below (original near-diag semantics, now expressed via
-    # the shared classifier in rebrew.matching.semantics).
+    # ENCODING-ONLY, the strictest near-match class: identical disassembly,
+    # different opcode bytes. No C tweak changes encoding; only the exact
+    # compiler version (or PROVEN) closes it. Effective/encoding-only verdicts
+    # override the dominant-category logic below (shared classifier in
+    # rebrew.matching.semantics).
     encoding = counts.get("encoding", 0)
     structural = counts.get("structural", 0)
     equivalent = counts.get("equivalent", 0)
@@ -333,19 +332,16 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     suggestions = _VERDICT_SUGGESTIONS
     label = f"{dominant.upper()} ({share_pct:.0f}% of delta)"
     suggestion = suggestions[dominant]
-    # A RELOC-dominant verdict is only "RELOC-level" when there are NO real
-    # bytes left over — the invalid-reloc sites surface as structural after
-    # the DIR32/REL32 catalog validation.  Equivalent/register/encoding bytes
-    # are real deltas too (canonical test/verify calls the pair NEAR_MATCHING),
-    # so "the match is RELOC-level" must not be claimed for any of them.
+    # RELOC-dominant is "RELOC-level" only with no real bytes left (invalid
+    # relocs surface as structural after DIR32/REL32 validation).
+    # Equivalent/register/encoding bytes are real deltas (test/verify say
+    # NEAR_MATCHING), so never claim RELOC-level with any of them.
     if dominant == "reloc" and non_match > counts["reloc"]:
-        # Say which unit this is.  These counts are INSTRUCTION-GRANULAR: a
-        # differing instruction contributes its whole size to a category, so
-        # the figure does not equal `rebrew test`'s byte delta and can land
-        # either side of it (guild-rebrew: 56 vs 28 on one function, 13 vs 15
-        # on another).  Readers reconciled those by hand twice before this
-        # said so; see guild-rebrew docs/msvc6-c-shapes.md section 108
-        # (sibling repo; not shipped under this tree's docs/).
+        # Name the unit: counts are INSTRUCTION-GRANULAR (a differing
+        # instruction adds its whole size), so they differ from `rebrew test`'s
+        # byte delta either way (guild-rebrew: 56 vs 28, 13 vs 15). See
+        # guild-rebrew docs/msvc6-c-shapes.md section 108 (sibling repo, not
+        # in this tree's docs/).
         suggestion = (
             "Most of the delta sits at relocation sites, but "
             f"{non_match - counts['reloc']} real byte(s) differ (instruction-"
@@ -353,9 +349,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "match is NEAR_MATCHING-level, not RELOC: inspect the structural "
             "spans (likely a wrong call target or global address)."
         )
-    # When a secondary category is also significant, mention it too — e.g.
-    # structural churn WITH register allocation noise is a different fix
-    # than structural churn alone.
+    # Mention a significant secondary category: structural churn with
+    # register noise needs a different fix than structural churn alone.
     secondary = max(
         (k for k in counts if k not in (dominant, "match")),
         key=lambda k: counts[k],
@@ -423,9 +418,8 @@ MUTATION_SUGGESTIONS: dict[str, list[str]] = {
     ],
     # RELOC-level deltas are already masked by relocations — no mutation helps.
     "reloc": [],
-    # Encoding-only deltas are a compiler-version artifact — no C mutation
-    # changes the opcode form the compiler picks (same semantics, same
-    # registers).  PROVEN or the exact original toolchain is the answer.
+    # Encoding-only deltas are a compiler-version artifact no C mutation
+    # changes; only PROVEN or the exact original toolchain closes them.
     "encoding": [],
 }
 
@@ -515,25 +509,22 @@ def analyze(
     )
     raw_total = sum(counts.values())
     label, suggestion = _verdict(counts, raw_total)
-    # ``raw_total`` is the reported byte count and stays 0 when nothing
-    # disassembles.  The percent denominator is a separate value so the
-    # divide guard never becomes a reported figure: sharing one variable made
-    # a zero-instruction pair report ``bytes: 1``.
+    # ``raw_total`` is reported and stays 0 when nothing disassembles; the
+    # percent denominator is separate so the divide guard is never reported
+    # (sharing it made a zero-instruction pair report ``bytes: 1``).
     denom = raw_total or 1
     dominant = label.split(" (")[0].lower() if label != "MATCH" else "match"
     if dominant == "effective":
-        # The EFFECTIVE verdict IS register allocation — reuse the register
-        # category's mutation list (reordering expressions, swapping loop
-        # counters) as the suggested next step.
+        # EFFECTIVE means register allocation: suggest the register category's
+        # mutations (reordering expressions, swapping loop counters).
         dominant = "register"
     elif dominant == "encoding-only":
         # ENCODING-ONLY has no fixable mutation list (compiler-version
         # artifact) — the category's empty list is the answer.
         dominant = "encoding"
     mutations = mutation_suggestions(dominant)
-    # A significant secondary category (>=15% of the delta, e.g. a register
-    # component under a STRUCTURAL verdict) deserves its operators too — the
-    # dominant-only list would otherwise miss the register fix entirely.
+    # Add operators for a significant secondary category (>=15% of the delta,
+    # e.g. register under STRUCTURAL), which a dominant-only list misses.
     non_match = raw_total - counts["match"]
     if non_match > 0:
         secondary = max(

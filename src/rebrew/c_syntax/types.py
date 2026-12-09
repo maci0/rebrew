@@ -45,8 +45,8 @@ _PRIMITIVE_SIZES: dict[str, int] = {
 _EIGHT_BYTE_ALIGNED = frozenset({"double", "long double", "long long", "long long int", "__int64"})
 
 #: Largest object extent in the 32-bit model: the whole address space.
-#: Array bounds fold within signed-int range, but the byte product can
-#: still pass this; such an object cannot exist, so its size is unknown.
+#: Bounds fold within signed-int range, but a byte product past this is an
+#: impossible object, so its size is unknown.
 _MAX_OBJECT_BYTES = 0xFFFFFFFF
 
 
@@ -81,11 +81,10 @@ def type_size(
     struct names via *known_structs*.  Struct/union/enum spellings without a
     definition, bitfields, and function pointers are unknown.
     """
-    # A loader that never filled in its pointer size reports 0
-    # (``BinaryInfo.pointer_size``); a negative width is nonsense. Either
-    # sized pointer fields at 0/negative bytes, overlapping the next field
-    # at the same offset and reading as a complete layout. An invalid
-    # width makes every size unknown so the layout truncates instead.
+    # An unfilled ``BinaryInfo.pointer_size`` is 0; negative is nonsense.
+    # Either would size pointers at <= 0 bytes, overlapping the next field
+    # and reading as a complete layout, so an invalid width makes every size
+    # unknown and the layout truncates.
     if pointer_width <= 0:
         return None
     text = " ".join(spelling.strip().split())
@@ -124,10 +123,9 @@ def type_size(
                 if not isinstance(bound, int) or bound < 0:
                     return None
                 count *= bound
-                # Per-bound folding caps each bound at signed-int range, but
-                # the byte product can still pass the 32-bit address space
-                # (``int *[2**30]`` = 2**32 bytes); no such object exists in
-                # the 32-bit model, so the size is unknown, mirroring
+                # Each bound is capped at signed-int range, but the byte
+                # product can pass the 32-bit address space (``int *[2**30]``
+                # = 2**32 bytes): size unknown, mirroring
                 # ``estimate_type_size``'s ``_MAX_ESTIMATED_BYTES`` cap.
                 if count > _MAX_OBJECT_BYTES // pointer_width:
                     return None
@@ -148,9 +146,8 @@ def type_size(
         if base_size is None:
             return None
         size = base_size * count
-        # Same 32-bit object cap as the pointer-array leg above: each bound
-        # folds within signed-int range, but ``int[2**30]`` still multiplies
-        # out to 2**32 bytes, past every addressable object.
+        # Same 32-bit object cap as the pointer-array leg: ``int[2**30]``
+        # multiplies out to 2**32 bytes, past every addressable object.
         return size if size <= _MAX_OBJECT_BYTES else None
     if known_structs and text in known_structs:
         struct = known_structs[text]
@@ -295,9 +292,9 @@ def _abstract_declarator(node: Any, source: bytes) -> tuple[str, str] | None:
                 and "[" in grouped
             ):
                 return name, f" ({grouped}){bracket}"
-            # The node closest to the name holds the first source dimension.
-            # ``grid[2][3][4]`` must stay ``[2][3][4]``, and ``(*)[4]`` keeps
-            # the bracket after the parenthesized pointer.
+            # The node nearest the name holds the first dimension:
+            # ``grid[2][3][4]`` stays ``[2][3][4]``; ``(*)[4]`` keeps the
+            # bracket after the parenthesized pointer.
             return name, suffix + bracket
         return None
 

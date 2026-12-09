@@ -546,7 +546,7 @@ class TestPointerAndArrayTypes:
 
 
 # ---------------------------------------------------------------------------
-# MSVC declarator corpus — real tree-sitter parses of tricky declarations
+# MSVC declarator corpus: real tree-sitter parses of tricky declarations
 # ---------------------------------------------------------------------------
 
 

@@ -37,13 +37,14 @@ Analyze diffs and run the GA. For the full reversing loop, see `rebrew-workflow`
 
 For SIZE_MISMATCH progress, use `test --json` / `diff --json` alignment fields:
 `aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
-and `similarity` (0–1; twice pairs divided by both instruction counts).
-They reuse climb's normalized instructions and full object bytes. Prefer more
-pairs and fewer hunks while checking size and native behavior. Code shifts can
-raise positional `match_count` alone. Address folding leaves byte identity and
-binding correctness unproven. Promoting test/verify stores aligned percent in
-function `similarity` and counts in `verification`. `--no-promote` leaves
-metadata untouched. Only byte comparison determines STATUS and matched bytes.
+and `similarity` (0–1; twice pairs divided by both instruction counts),
+computed from climb's normalized instructions and full object bytes. Prefer
+more pairs and fewer hunks while checking size and native behavior; code
+shifts alone can raise positional `match_count`. Address folding leaves byte
+identity and binding correctness unproven. Promoting test/verify stores the
+aligned percent in function `similarity` and counts in `verification`;
+`--no-promote` leaves metadata untouched. Only byte comparison sets STATUS and
+matched bytes.
 
 ```bash
 rebrew diff src/<target>/<file>.c --json         # structured diff + structural similarity
@@ -57,16 +58,15 @@ rebrew diagnose gap src/<target>/<file>.c --json    # length-gap trace (short bo
 rebrew export objdiff --output objdiff.json                # GUI diffing project (objdiff) from target objects
 ```
 
-`rebrew export objdiff` synthesizes one target COFF object per metadata-bound source file
-from the reference binary and writes an objdiff project config; open
-`objdiff.json` in the objdiff GUI for instruction-level diffing of every
-function at once (objdiff rebuilds base objects via `rebrew build objdiff-driver`).
+`rebrew export objdiff` synthesizes one target COFF object per metadata-bound
+source file from the reference binary and writes an objdiff project config;
+open `objdiff.json` in the objdiff GUI to diff every function at instruction
+level (objdiff rebuilds base objects via `rebrew build objdiff-driver`).
 
 > **VA on a multi-function file**: `rebrew diff 0x<va>`, `rebrew match run 0x<va>`,
 > `rebrew prove 0x<va>`, and `rebrew test 0x<va>` select the stored binding
-> at that VA, rather than the first function in the file. When the
-> resolved file covers a different function than the VA, the tool errors out
-> instead of silently diffing the wrong bytes.
+> at that VA, not the file's first function. If the resolved file covers a
+> different function than the VA, the tool errors instead of diffing the wrong bytes.
 
 ### Diff Markers
 
@@ -76,26 +76,26 @@ function at once (objdiff rebuilds base objects via `rebrew build objdiff-driver
 - `**` structural difference (needs fixing)
 - `XX` invalid relocation difference (wrong target VA, counts as MISMATCH)
 
-Relocations are resolved from the COFF object's symbols against the data catalog.
-If the diff shows only `~~` lines, use `rebrew test` to check the complete body
-and record RELOC when the comparison passes.
-RELOC to EXACT needs no source change when the linker resolves those slots to the
-reference values: link, and once the raw link places the function with identical
-bytes, `rebrew verify --text --raw-link` records linked EXACT.
+Relocations resolve from the COFF object's symbols against the data catalog.
+If the diff shows only `~~` lines, `rebrew test` checks the complete body and
+records RELOC when it passes. RELOC to EXACT needs no source change when the
+linker resolves those slots to the reference values: link, and once the raw
+link places the function with identical bytes,
+`rebrew verify --text --raw-link` records linked EXACT.
 
 With `--json`, read
 `summary.exact / summary.reloc /
 summary.reg / summary.structural` instead of parsing lines.
 
-Check `target_size` and `candidate_size` too: the latter is the complete emitted
-body size, even when instruction rows are clipped to the target span. A clean
-prefix diff does not establish a complete match; use `rebrew test` for the verdict.
+Also check `target_size` against `candidate_size` (the complete emitted body
+size, even when instruction rows are clipped to the target span). A clean
+prefix diff is not a complete match; `rebrew test` gives the verdict.
 
 ### Auto-Classified Blockers
 
 `rebrew diff` auto-classifies systemic compiler differences from `**` / `RR` lines
-(e.g. "register allocation", "loop rotation / branch layout", "stack frame choice").
-Use `--fix-blocker` to auto-write these to the `rebrew-functions.toml` metadata file:
+(e.g. "register allocation", "loop rotation / branch layout", "stack frame choice");
+`--fix-blocker` writes them to `rebrew-functions.toml`:
 
 ```bash
 rebrew diff --fix-blocker src/<target>/<file>.c        # auto-write BLOCKER to metadata file
@@ -107,15 +107,15 @@ rebrew blocker clear src/<target>/<file>.c
 ```
 
 `blocker` and `blocker_delta` land in `rebrew-functions.toml` under `["<MODULE>.0x<VA>"]`.
-When no structural diffs remain, `--fix-blocker` clears them.
-`diff --fix-blocker` still clears a clean diff when assembly is present. See
+When no structural diffs remain, `--fix-blocker` clears them, even for a clean
+diff with assembly present; read
 [the test and verify rule for assembly blockers](../rebrew-workflow/references/verify-and-progress.md#core)
-before using it to clear a note.
+before clearing a note that way.
 **Never hand-edit `rebrew-functions.toml` for BLOCKER: use `rebrew blocker set/clear` or the `--fix-blocker` writers.**
 
 ## 2. GA Engine (Single File)
 
-For automated matching when manual tuning and diffs are insufficient:
+When manual tuning and diffs are not enough:
 
 ```bash
 rebrew match run src/<target>/<file>.c --generations 200 --pop-size 64 --jobs 16
@@ -125,16 +125,15 @@ Key flags: `-g/--generations` (default 100), `-p/--pop-size` (64), `-j/--jobs`,
 `--seed`, `--seed-file`, `--no-seeds`, `--mutation-focus register|equivalent|structural|auto`,
 `--output` (single-function only; default
 `output/ga_runs`), `--compare-obj`, `--ignore-lint`, `--collect-pairs`.
-Best source goes to `best.c` under `--output`. Review it before updating the
-input and retest. Inspect saved wins with `rebrew match solutions`.
+Best source goes to `best.c` under `--output`; review it before updating the
+input, then retest. Inspect saved wins with `rebrew match solutions`.
 Exit: `0` match · `1` no match · `2` build/config error.
 
 ## 3. Flag Sweep
 
-When diff shows `flag_sensitive: true`, try compiler flag combinations before
-the GA. Default to `match flags` (targeted tier). Escalation tiers,
-`match batch` flags, and safety stops:
-`references/flag-sweep.md`.
+When diff shows `flag_sensitive: true`, sweep compiler flags before the GA,
+defaulting to `match flags` (targeted tier). Escalation tiers, `match batch`
+flags, and safety stops: `references/flag-sweep.md`.
 
 ```bash
 rebrew match flags src/<target>/<file>.c # targeted (default)
@@ -155,19 +154,20 @@ Structural similarity (flags unlikely to help):
 ```
 
 With `--json`, the output includes a `structural_similarity` object:
-- `mnemonic_match_ratio`: how similar the mnemonic sequences are (1.0 = identical)
+- `mnemonic_match_ratio`: mnemonic sequence similarity (1.0 = identical)
 - `structural_ratio`: fraction of instructions with real structural diffs
 - `flag_sensitive`: `true` when flag sweeping may help
 
-Use these ratios to prioritize investigation before spending time on sweeps.
-`flag_sensitive` is a recommendation from the observed diff; it does not test flag
-combinations. When false, inspect `rebrew diagnose near` before choosing a sweep,
-C-level edits, or proof. High mnemonic agreement with few structural differences
-describes instruction shape; semantic equivalence still requires a scoped proof.
+Use these ratios to prioritize before spending time on sweeps.
+`flag_sensitive` is inferred from the observed diff, not from testing flag
+combinations. When false, inspect `rebrew diagnose near` before choosing a
+sweep, C-level edits, or proof. High mnemonic agreement with few structural
+differences describes instruction shape; semantic equivalence still needs a
+scoped proof.
 
 ### Statement order and qualifiers
 
-When kinds match but residue remains (statement order / qualifiers), prefer these
+When kinds match but statement-order or qualifier residue remains, prefer these
 over another GA pass:
 
 ```bash
@@ -178,19 +178,19 @@ rebrew match qualifiers src/<target>/<file>.c --dry-run --json
 ```
 
 `match qualifiers --dry-run` lists candidate declarations without compiling.
-Recompile a winning declaration change and check the other functions in the
-translation unit before adopting it.
+Before adopting a winning declaration change, recompile and check the other
+functions in the translation unit.
 
 Batch flag and GA options are in `references/flag-sweep.md`.
 
 ## 5. Tips
 
-- For library-origin functions (MSVCRT, ZLIB), use `rebrew library crt-match` to identify the reference source first.
-- Common game CFLAGS are `/O2 /Gd`. Use a library preset for shared defaults
-  and reserve per-function CFLAGS for exceptions (see §8).
-- `rebrew match run --watch` is single-function only. Use `rebrew match batch`
-  for batch selection and see [watch options](../rebrew-workflow/SKILL.md#4-implement-and-test)
-  for terminal loop and JSON rules.
+- For library-origin functions (MSVCRT, ZLIB), identify the reference source first with `rebrew library crt-match`.
+- Common game CFLAGS are `/O2 /Gd`. Put shared defaults in a library preset;
+  per-function CFLAGS only for exceptions (§8).
+- `rebrew match run --watch` is single-function only; batch selection uses
+  `rebrew match batch`. Terminal loop and JSON rules:
+  [watch options](../rebrew-workflow/SKILL.md#4-implement-and-test).
 
 ## 6. Symbolic Equivalence Proving
 
@@ -202,20 +202,19 @@ rebrew prove src/<target>/<file>.c --json
 ```
 
 A `REGISTER (N% of delta)` diagnosis suggests trying proof on the selected
-function. See [proof details](references/prove.md) for batch selection, modeled
-outputs, and installing the `[prove]` extra.
+function. Batch selection, modeled outputs, and installing the `[prove]`
+extra: [proof details](references/prove.md).
 
 ## 7. End-to-End Round-Trip
 
 Once a swept or GA'd function reaches EXACT/RELOC, splice it back with
 `rebrew build round-trip --json` (`--dry-run` previews). Splice rules, resolution
-fallbacks, and `compile_drift` / `catalog_resolution_drift` triage live in
-`rebrew-workflow/references/round-trip.md`. Use in CI alongside
-`verify --compare`.
+fallbacks, and `compile_drift` / `catalog_resolution_drift` triage:
+`rebrew-workflow/references/round-trip.md`. Use in CI with `verify --compare`.
 
 ## 8. Library Flag Overrides
 
-Use `rebrew-libraries.toml` to set shared defaults for a library subtree:
+`rebrew-libraries.toml` sets shared defaults for a library subtree:
 
 ```bash
 rebrew library set src/<target>/crt --preset msvcrt-static   # /O2 /Gd /MT
@@ -227,7 +226,7 @@ rebrew library remove src/<target>/crt --dry-run            # preview the remova
 rebrew library remove src/<target>/crt                         # drop the override (back to project defaults)
 ```
 
-Resolution runs most-specific-first: per-function `TOOLCHAIN`/`CFLAGS` in
-`rebrew-functions.toml`, then the nearest `rebrew-libraries.toml` (walk-up),
-then the project default. `--library` and `--preset` both set the same key and
-are mutually exclusive; an unknown preset or profile is a hard error.
+Resolution is most-specific-first: per-function `TOOLCHAIN`/`CFLAGS` in
+`rebrew-functions.toml`, the nearest `rebrew-libraries.toml` (walk-up), then
+the project default. `--library` and `--preset` set the same key and are
+mutually exclusive; an unknown preset or profile is a hard error.

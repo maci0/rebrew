@@ -129,7 +129,7 @@ class TestWatchFiles:
                 new_file.write_text("1", encoding="utf-8")  # appears now
                 os.utime(new_file, ns=(1_800_000_000_000_000_000, 1_800_000_001_000_000_000))
             elif not calls:
-                # Touch the NEW file — only reachable if the provider added it.
+                # Touch the NEW file; only reachable if the provider added it.
                 os.utime(new_file, ns=(1_800_000_000_000_000_000, 1_800_000_002_000_000_000))
             else:
                 raise KeyboardInterrupt
@@ -140,7 +140,7 @@ class TestWatchFiles:
             lambda: calls.append("retest"),
             path_provider=lambda: [a, new_file],
         )
-        # The new file's mtime change triggered a retest — provider works.
+        # The new file's mtime change triggered a retest; provider works.
         assert calls == ["retest"]
 
     def test_injected_sleep_drives_the_poll(self, tmp_path: Path) -> None:

@@ -1,19 +1,19 @@
 """Render rebrew's listings of every function of x86 binaries, as the ops answer them.
 
-The backend renders x86 listings in process and claims they equal rebrew's;
-its listing comparison test reads what this writes.  Each binary is analysed
-through ``rebrew.analyse`` in a scratch workspace and every function of the
-analysis is listed through ``rebrew.disassemble`` in ``nasm`` (32-bit
-x86 only, as the op answers), ``asm`` and ``hex``.  Writes one JSON document to OUTPUT::
+The backend renders x86 listings in process; its listing comparison test
+reads this output to check they equal rebrew's. Each binary is analysed via
+``rebrew.analyse`` in a scratch workspace and every function listed via
+``rebrew.disassemble`` in ``nasm`` (32-bit x86 only, as the op answers),
+``asm`` and ``hex``. Writes one JSON document to OUTPUT::
 
     {"renderer": ...,
      "binaries": [{"path", "sha256", "arch",
                    "functions": [{"va", "size", "name", "nasm", "asm", "hex"}]}]}
 
-``path`` is the binary's path as given.  A format's value is the text, or
-``{"refused": detail}``; a binary ``rebrew.analyse`` refuses (no function
-discovered) has its ``refused`` detail and no functions.  SCRATCH_DIR must lie
-outside any rebrew project, whose configuration the analysis would find.
+``path`` is as given. A format's value is the text or ``{"refused": detail}``;
+a binary ``rebrew.analyse`` refuses (no function found) gets its ``refused``
+detail and no functions. SCRATCH_DIR must lie outside any rebrew project, or
+the analysis finds its configuration.
 
 Usage: uv run --frozen --managed-python --python 3.15.2 python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
 """

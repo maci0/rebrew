@@ -92,7 +92,7 @@ def _check_image(img: NeImage) -> None:
         longest = region["longest"]
         assert longest is not None and 0 <= longest <= (region["windows"] or 0)
     # Fixup walks: either a clean census/call map or a truncated-block
-    # NeParseError — never a struct/IndexError escape.
+    # NeParseError: never a struct/IndexError escape.
     addr_types: dict[int, int] | None
     reloc_types: dict[int, int] | None
     try:

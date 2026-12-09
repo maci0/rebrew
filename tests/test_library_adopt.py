@@ -95,9 +95,8 @@ class TestLibraryAdopt:
         assert "Library function identities" in header.read_text()
 
     def test_adoption_drops_the_previous_byte_verdict(self, tmp_path: Path) -> None:
-        # The verdict describes the retired claim's compile.  Leaving it on the
-        # row let status readers fall back to it and report a byte result for
-        # source nobody compiles any more.
+        # The verdict describes the retired claim's compile; left on the row,
+        # status readers would report a byte result for source nobody compiles.
         from rebrew.metadata.functions import set_fields_batch
 
         cfg, lib = _project(tmp_path)

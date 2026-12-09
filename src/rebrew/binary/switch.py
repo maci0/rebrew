@@ -76,11 +76,8 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
     try:
         raw = extract_raw_bytes(cfg.target_binary, va, window)
     except Exception:  # missing/unreadable binary → no dispatch
-        # WARNING, not DEBUG: at the default level a DEBUG record is dropped,
-        # so an unreadable binary printed the same "No jump-table dispatch
-        # found" as a readable one with none — a failed read masquerading as
-        # an exhaustive negative. The empty result still stands (best-effort
-        # recon), but the failure is visible to the operator.
+        # WARNING, not DEBUG (dropped by default): otherwise an unreadable
+        # binary looks like one with no dispatch. The empty result stands.
         logging.getLogger(__name__).warning(
             "switch dispatch read failed at 0x%x from %s; reporting no dispatch",
             va,
@@ -400,7 +397,7 @@ def main(
         )
         raise typer.Exit(code=EXIT_OK)
 
-    # One shared lookup for every handler row — a tree scan per row would
+    # One shared lookup for every handler row; a tree scan per row would
     # dominate the command's runtime on large projects.
     from rebrew.binary.asm import build_function_lookup
 

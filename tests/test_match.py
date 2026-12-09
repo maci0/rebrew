@@ -1122,10 +1122,9 @@ class TestRunAllBatch:
     def test_threaded_batch_runs_every_job_once_for_odd_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # More jobs than workers, fewer than one job per worker, and one:
-        # every stub must run exactly once, and the threaded counts must agree
-        # with the serial run. A batch that fell back to the serial path would
-        # pass the counts but fail the thread check.
+        # More jobs than workers, fewer than workers, and one: each stub runs once
+        # and threaded counts equal serial; a serial fallback passes the
+        # counts but fails the thread check.
         import threading
 
         main_thread = threading.get_ident()
@@ -1373,9 +1372,8 @@ class TestRunAllBatch:
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)
         # The solutions file seeds later runs (--seed-from-solved, find_similar),
-        # so the same --seed must write it in stub order: a worker-private
-        # collect list, concatenated by the driver, not one shared list whose
-        # order is the thread race.
+        # so the same --seed must write it in stub order: per-worker lists
+        # concatenated by the driver, not one shared list ordered by the race.
         assert saved == [["f1.c", "f2.c", "f3.c"]]
 
     def test_failed_run_record_and_solution_flush_surface_on_console(

@@ -241,17 +241,16 @@ def execute_search(
         # Batch runs use the project output directory. --output selects the directory for a single run.
         error_exit("--output only applies to single-function mode", json_mode=json_output)
     if llm_seed and (all_mode or all_targets):
-        # Batch mode seeds from the run log and extra files only, so the flag
-        # would be dropped without a word.  An operator who asked for a paid
-        # LLM call and got a silent no-op has no way to tell the two apart from
-        # "the endpoint returned nothing usable".
+        # Batch mode seeds only from the run log and extra files, so the flag
+        # would be silently dropped, indistinguishable from "the endpoint
+        # returned nothing usable" for a paid LLM call.
         error_exit(
             "--seed-llm is single-function only; use rebrew match run for one target",
             json_mode=json_output,
         )
 
     # --mutation-focus in batch mode applies one explicit category to every
-    # stub ("auto" is per-function — the BLOCKER lives in the stub's metadata).
+    # stub ("auto" is per-function: the BLOCKER lives in the stub's metadata).
     if mutation_focus == "auto" and (all_mode or all_targets):
         error_exit(
             "--mutation-focus auto is single-function only (the BLOCKER is "
@@ -303,9 +302,8 @@ def execute_search(
 
     if all_mode:
         _, failed = run_all_batch(cfg=cfg, jobs=jobs, json_output=json_output)
-        # Documented exit contract (epilog): 1 = no match found.  A batch
-        # with any failed stub is not a success for CI gates — mirror
-        # `rebrew test --all`'s failed>0 → EXIT_MISMATCH.
+        # Epilog exit contract: 1 = no match. Any failed stub fails CI gates,
+        # like `rebrew test --all`'s failed>0 → EXIT_MISMATCH.
         if failed > 0 and not dry_run:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
@@ -321,8 +319,8 @@ def execute_search(
 
         def _run_target(name: str) -> tuple[int, int, bool]:
             # One broken target (unresolvable config, compiler exception) must
-            # not discard the other targets' completed runs. The exception is
-            # an infrastructure failure, not a mismatch count.
+            # not discard others' completed runs; it is an infrastructure
+            # failure, not a mismatch count.
             try:
                 target_cfg = load_config(cfg.root, target=name) if len(names) > 1 else cfg
                 if not json_output:
@@ -343,15 +341,12 @@ def execute_search(
                 )
                 return 0, 0, True
 
-        # Parallel targets: split --jobs across targets so total wine
-        # concurrency stays bounded (~jobs).  Cap concurrent targets at
-        # *jobs* — when len(names) > jobs, ``jobs // len(names)`` underflows
-        # to 0→1 and ``max_workers=len(names)`` would run every target at
-        # once (one wine/docker compile each).  Determinism is preserved —
-        # the GA is seeded per-stub from (--seed, va), and the
-        # metadata/solutions locks serialize cross-target writes.  Falls
-        # back to serial when jobs cannot be shared or there is a single
-        # target.
+        # Split --jobs across targets so total wine concurrency stays ~jobs,
+        # capping concurrent targets at *jobs* (with len(names) > jobs,
+        # ``jobs // len(names)`` floors to 1 and ``max_workers=len(names)``
+        # would run every target at once). Deterministic: GA seeds per stub
+        # from (--seed, va); metadata/solutions locks serialize cross-target
+        # writes. Serial when jobs cannot be shared or one target.
         parallel = len(names) > 1 and jobs > 1
         n_parallel = min(len(names), jobs) if parallel else 1
         per_target_jobs = max(1, jobs // n_parallel) if parallel else jobs
@@ -386,9 +381,8 @@ def execute_search(
                 f"\n[bold]All targets: {total_matched} matched, {total_failed} failed "
                 f"across {len(names)} target(s)[/]"
             )
-        # A compiler or config exception is infrastructure, including previews.
-        # Mismatch counts stay exit 1, and a dry run does not hide them as success
-        # when the run itself failed to start.
+        # Compiler/config exceptions are infrastructure, previews included.
+        # Mismatches stay exit 1; a dry run that failed to start is no success.
         if infra_errors:
             raise typer.Exit(code=EXIT_ERROR)
         # Same exit contract as Batch: 1 = no match found (any failed stub).
@@ -424,9 +418,8 @@ def execute_search(
     )
     toolchain_sweep = bool(flag_sweep_toolchains or sweep_toolchains or sweep_exclude_toolchains)
     if not toolchain_sweep:
-        # Every compile of a profile the remote service has not installed is
-        # refused, so neither count nor run them (a toolchain sweep leaves such
-        # profiles out instead).
+        # The remote service refuses profiles it has not installed: neither
+        # count nor run them (a toolchain sweep omits them).
         from rebrew.compiler.compile import compiler_not_offered
 
         refusal = compiler_not_offered(
@@ -456,20 +449,17 @@ def execute_search(
             console.print(f"{candidates} compiles")
         return
 
-    # --mutation-focus: bias GA mutation selection toward a near-diag category.
-    # "auto" reads the function's BLOCKER metadata (written by
-    # rebrew diagnose near --fix-blocker) to derive the category; with no verdict blocker
-    # it classifies the current implementation live (see
-    # live_mutation_weights).
+    # --mutation-focus biases GA mutations toward a near-diag category. "auto"
+    # derives it from BLOCKER metadata (rebrew diagnose near --fix-blocker),
+    # else classifies the implementation live (live_mutation_weights).
     mutation_weights: dict[str, float] | None = None
     if mutation_focus:
         blocker_text = ""
         if mutation_focus == "auto":
             from rebrew.metadata.functions import load_metadata
 
-            # Metadata keys are qualified (module, va); VA-only lookup picks
-            # the first hit and can weight mutations from a sibling target
-            # that shares the address (SERVER vs CLIENT at the same VA).
+            # Keys are (module, va): VA-only lookup could weight mutations
+            # from a sibling target at the same VA (SERVER vs CLIENT).
             want_module = preset_module_key(params.module or "")
             for (_module, va), entry in load_metadata(
                 cfg.metadata_dir, deepcopy=False, slim=True
@@ -489,7 +479,7 @@ def execute_search(
                 f"weighted {MUTATION_FOCUS_WEIGHT}x"
             )
         elif mutation_weights is None and not json_output:
-            # An explicit focus that yields no operators (e.g. "reloc" — its
+            # An explicit focus that yields no operators (e.g. "reloc": its
             # delta is relocation-masked) must not silently no-op.
             console.print(
                 f"[yellow]warning:[/yellow] --mutation-focus {mutation_focus} has "
@@ -502,9 +492,9 @@ def execute_search(
         seed_path = Path(seed_c).resolve()
 
         def _retest() -> None:
-            # Re-run the full single-function match path; --watch must not nest. Forward every
-            # CLI param: direct main() re-entry receives a truthy OptionInfo for each omission
-            # (docs/DEVELOPMENT.md).
+            # Re-run the single-function path without nesting --watch. Forward
+            # every param: direct main() re-entry gets a truthy OptionInfo per
+            # omission (docs/DEVELOPMENT.md).
             execute_search(
                 seed_c=seed_c,
                 cl=cl,

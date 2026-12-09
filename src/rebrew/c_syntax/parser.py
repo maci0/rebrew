@@ -31,9 +31,8 @@ lazy from rebrew.utils import BYTES_PER_MIB, parse_c_integer_literal, strip_body
 
 logger = logging.getLogger(__name__)
 
-# MSVC calling conventions and declspecs that tree-sitter's standard C grammar
-# doesn't recognise as keywords — they get parsed as identifiers.  We filter
-# them out when extracting function names.
+# MSVC calling conventions and declspecs that tree-sitter's C grammar parses as
+# identifiers; filtered out when extracting function names.
 _CALLING_CONVENTIONS = frozenset(
     {
         "__cdecl",
@@ -123,17 +122,16 @@ def get_ts_parser() -> tuple[Any, Any] | None:
         return None
 
 
-# One tree per distinct body per thread, since concurrent walks cannot share
-# a tree. Parsing without an old tree leaves cached trees valid. The 8192-entry
-# cap matches the source-text memo and lets scan_globals reuse parses between
-# its extern and role passes. Sources above the size cap are parsed and forgotten.
+# One tree per distinct body per thread (concurrent walks cannot share one).
+# Parsing without an old tree keeps cached trees valid. The 8192-entry cap
+# matches the source-text memo and lets scan_globals reuse parses across its
+# extern and role passes. Sources over the size cap are parsed and forgotten.
 _PARSE_MEMO_MAX = 8192
 _PARSE_MEMO_MAX_BYTES = 256 * 1024
-# A parse tree costs several times the source it came from, so an entry-count
-# bound alone makes the heap the real limit: a full-tree scan parks a tree per
-# file, and a long-lived process retains every one until the count cap.  Bound
-# the retained source the same way ``matcher.ast_engine`` bounds its tree memo;
-# a miss only re-parses, never serves a stale tree.
+# A tree costs several times its source, so a count bound alone leaves the
+# heap as the limit (a full scan parks a tree per file in long-lived
+# processes).  Bound retained source as ``matcher.ast_engine`` bounds its tree
+# memo; a miss re-parses, never serves a stale tree.
 _PARSE_MEMO_MAX_TOTAL_BYTES = 16 * BYTES_PER_MIB
 
 
@@ -223,10 +221,10 @@ def parse_c_source(source: str | bytes) -> tuple[Any, bytes]:
         # surrogateescape keeps compile-path lossless round-trips intact;
         # clean Unicode (read_source_text) encodes as ordinary UTF-8.
         source = source.encode("utf-8", errors="surrogateescape")
-    # bytes pass through unchanged.  tree-sitter is byte-oriented; the old
-    # UTF-8 errors="replace" re-encode turned each invalid byte into the
-    # three-byte U+FFFD sequence and shifted every later node offset — a
-    # cp1252 0xE9 before a string literal made protected_spans miss it.
+    # bytes pass through unchanged: tree-sitter is byte-oriented, and an
+    # errors="replace" re-encode turns each invalid byte into three-byte U+FFFD,
+    # shifting later node offsets (a cp1252 0xE9 made protected_spans miss a
+    # string literal).
     memo: OrderedDict[bytes, tuple[Any, bytes]] | None = None
     key: bytes | None = None
     if len(source) <= _PARSE_MEMO_MAX_BYTES:
@@ -618,10 +616,9 @@ def is_pointer_to_array(text: str) -> bool:
                 return False
             inside = "".join(text[index + 1 : close].split())
             after = text[close + 1 :].lstrip()
-            # Stars, then an optional name. Brackets inside are
-            # ``(*name[N])``. A qualifier glued on by stripping spaces
-            # (``*const``) is still this one pointer. ``__cdecl`` before
-            # the star is the same pointer.
+            # Stars, then an optional name; inner brackets are
+            # ``(*name[N])``. A space-stripped qualifier (``*const``) or a
+            # ``__cdecl`` before the star is still this one pointer.
             if inside and "[" not in inside and "(" not in inside and after.startswith("["):
                 body = _without_calling_convention(inside)
                 stars = len(body) - len(body.lstrip("*"))
@@ -632,10 +629,9 @@ def is_pointer_to_array(text: str) -> bool:
     return False
 
 
-# ``const`` or ``volatile`` may qualify the pointer (``* const [N]``).
-# The qualifier is not a bound and not the element type.
-# A calling convention may sit before the star (``__cdecl *[N]``).
-# It is not the name and it does not change the pointer count.
+# ``const``/``volatile`` may qualify the pointer (``* const [N]``); it is
+# neither bound nor element type. A calling convention may precede the star
+# (``__cdecl *[N]``); it is not the name and does not change the pointer count.
 _POINTER_QUALIFIER = r"(?:\s*(?:const|volatile)\b)*"
 CALLING_CONVENTION = (
     r"(?:(?:"
@@ -649,10 +645,9 @@ _ABSTRACT_POINTER_ARRAY_INNER_RE = re.compile(
     + _POINTER_QUALIFIER
     + r")\s*((?:\[(?:[^\[\]]|\[[^\]]*\])*\])+)\s*\Z"
 )
-# ``(*name[N])`` is the same type as ``(*[N])``. The identifier is not a
-# bound. ``(* const name[N])`` keeps the qualifier on the pointer.
-# ``(__cdecl *name[N])`` keeps the calling convention on the pointer.
-# ``(*name)[N]`` has no brackets inside and does not match.
+# ``(*name[N])`` is the type ``(*[N])``; the identifier is not a bound.
+# ``(* const name[N])`` and ``(__cdecl *name[N])`` keep the qualifier or
+# convention on the pointer. ``(*name)[N]`` (no inner brackets) does not match.
 _NAMED_POINTER_ARRAY_INNER_RE = re.compile(
     r"\A\s*("
     + CALLING_CONVENTION
@@ -707,9 +702,9 @@ def abstract_pointer_array_dimensions(text: str) -> tuple[int | str | None, ...]
 _SIZEOF_TYPE_NESTING_MAX = 32
 
 #: Largest ``sizeof`` extent in the 32-bit model: the whole address space.
-#: Each bound folds within signed-int range, but the byte product can still
-#: pass this (``sizeof(int[2**30][2])``); such an object cannot exist, so
-#: its size is unknown, mirroring ``types.type_size``'s object cap.
+#: A byte product past this (``sizeof(int[2**30][2])``, bounds within
+#: signed-int range) is an impossible object: size unknown, mirroring
+#: ``types.type_size``'s object cap.
 _MAX_SIZEOF_BYTES = 0xFFFFFFFF
 
 
@@ -1073,10 +1068,9 @@ def array_type_shape(
     if not bracket:
         return normalized, ()
     tree, source = parse_c_source(f"int __rebrew_array[{suffix};")
-    # ``sizeof((int))`` is a type. Tree-sitter reports the extra parentheses
-    # as a cast whose operand is an empty identifier, which is the only
-    # error in an otherwise complete declaration. Any other error is a
-    # bound that cannot be folded.
+    # ``sizeof((int))`` is a type; tree-sitter reports the extra parentheses
+    # as a cast of an empty identifier, the only error in an otherwise
+    # complete declaration. Any other error is an unfoldable bound.
     if _has_nonempty_error(tree.root_node) or len(tree.root_node.named_children) != 1:
         return normalized, ()
     declarator = tree.root_node.named_children[0].child_by_field_name("declarator")
@@ -1125,10 +1119,9 @@ def array_type_shape(
                 case "!":
                     value = int(argument == 0)
                 case "~":
-                    # ``~x == -x - 1`` holds for a signed operand only
-                    # (``~0u`` is ``UINT_MAX``). The fold carries no types,
-                    # so an operand that may be unsigned stays unknown, as
-                    # does bitwise on a negative.
+                    # ``~x == -x - 1`` holds only for signed operands (``~0u``
+                    # is ``UINT_MAX``); the untyped fold leaves a possibly
+                    # unsigned operand, and bitwise on a negative, unknown.
                     if argument < 0 or _may_be_unsigned(node, source):
                         return None
                     value = -argument - 1
@@ -1163,12 +1156,11 @@ def array_type_shape(
             value = folded[-1]
         elif node.type == "sizeof_expression":
             described = node.named_children[0] if node.named_children else None
-            # ``sizeof((int))`` is a type. Tree-sitter reads the extra
-            # parentheses as a cast whose operand is an empty identifier,
-            # wrapped in one parenthesized expression per extra pair, so
-            # peel those before the one-level expression unwrap below.
-            # A real value (``sizeof((int)(1))``, ``sizeof((2))``) keeps
-            # its operand.
+            # ``sizeof((int))`` is a type: tree-sitter reads a cast of an
+            # empty identifier wrapped in one parenthesized expression per
+            # extra pair; peel those before the one-level unwrap below. A
+            # real value (``sizeof((int)(1))``, ``sizeof((2))``) keeps its
+            # operand.
             while described is not None and described.type == "parenthesized_expression":
                 cast = described
                 while cast is not None and cast.type == "parenthesized_expression":
@@ -1349,10 +1341,9 @@ def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
 
     :raises ImportError: tree-sitter is unavailable.
     """
-    # Native query (as in comment_nodes) instead of a Python walk over every
-    # node: renames/inline-strings call this once per file, so the walk was
-    # ~3x the cached parse alone.  Memoized like mask_msvc_syntax because
-    # successive passes re-ask for the same source.
+    # Native query (as in comment_nodes): a Python walk over every node cost
+    # ~3x the cached parse, once per file for renames/inline-strings. Memoized
+    # like mask_msvc_syntax because successive passes re-ask for the same source.
     key = source if isinstance(source, str) else None
     if key is not None:
         cached: tuple[tuple[int, int], ...] | None = recall_source_value(
@@ -1606,10 +1597,9 @@ def find_function_name_in_node(declarator: Any, source_bytes: bytes) -> str | No
                 ):
                     stack.append(child)
         elif kind in ("pointer_declarator", "parenthesized_declarator"):
-            # The name lives in the nested function_declarator; look for it FIRST
-            # so Borland convention keywords that tree-sitter marks as ERROR
-            # (e.g. ``void far *pascal f(...)`` — ``far``/``pascal`` are not C89
-            # keywords) are not mistaken for the name.
+            # Search the nested function_declarator FIRST so Borland convention
+            # keywords tree-sitter marks as ERROR (``far``/``pascal`` in
+            # ``void far *pascal f(...)``, not C89 keywords) are not taken as the name.
             children = node.children
             for child in reversed(children):
                 if child.type != "function_declarator":
@@ -1635,7 +1625,7 @@ def find_declarator_name(declarator: Any, source_bytes: bytes) -> str | None:
         if declarator.type == "identifier":
             return node_text(declarator, source_bytes)
         if declarator.type == "array_declarator":
-            # int foo[10] — name is an identifier child of the array_declarator
+            # int foo[10]: name is an identifier child of the array_declarator
             for child in declarator.children:
                 if child.type == "identifier":
                     return node_text(child, source_bytes)
@@ -1845,12 +1835,9 @@ def _extract_array_suffix(declarator: Any, source_bytes: bytes) -> str:
                 bracket_open_end = child.end_byte
                 for sibling in node.children:
                     if sibling.type == "]":
-                        # A truncated declarator (``extern int a[;``) makes
-                        # tree-sitter emit a zero-width ``]`` where the close
-                        # bracket would be.  Slicing on it yields a dangling
-                        # suffix (``[``) that leaves the bracket unbalanced in
-                        # the type string, so only a ``]`` lying strictly after
-                        # the ``[`` closes a well-formed span.
+                        # A truncated declarator (``extern int a[;``) gets a
+                        # zero-width ``]`` that leaves a dangling ``[``; only a
+                        # ``]`` strictly after the ``[`` closes a span.
                         if (
                             getattr(sibling, "is_missing", False)
                             or sibling.end_byte <= bracket_open_end
@@ -1870,7 +1857,7 @@ def _extract_array_suffix(declarator: Any, source_bytes: bytes) -> str:
         else:
             break
     # tree-sitter nests array_declarators outermost-bracket-first, so
-    # ``foo[10][5]`` collects "[5]" then "[10]" — the source spells
+    # ``foo[10][5]`` collects "[5]" then "[10]"; the source spells
     # "[10][5]" and the suffix must match.
     return "".join(reversed(parts))
 
@@ -2101,9 +2088,9 @@ def find_extern_function_names(source: str) -> list[str]:
         return list(cached)
     try:
         # Same-length blanking: without asm this is the text _function_trees
-        # already parsed, so the tree comes from the parse memo. strip_cc's
-        # deletion joins the lines of a __declspec(...) that spans them, which
-        # can change error recovery, so such a source keeps it.
+        # parsed, so the tree comes from the parse memo. strip_cc's deletion
+        # joins a multi-line __declspec(...), which can change error recovery,
+        # so such a source keeps strip_cc.
         joins_lines = any(
             source.find("\n", start, end) >= 0 for start, end in _declspec_spans(source)
         )
@@ -2340,10 +2327,10 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
                 parsed = (tree, raw)
                 _store_variable_tree(source, parsed)
                 return parsed
-        # Only calling conventions to mask: when no match sits on a preprocessor
-        # directive or continuation line, blanking conventions directly in
-        # parser_bytes keeps comments/strings same-length (raw stays untouched)
-        # and hits parse_memo when _function_trees already parsed _mask_cc(source).
+        # Only calling conventions to mask and none on a directive or
+        # continuation line: blank them in parser_bytes (comments/strings keep
+        # length, raw untouched), hitting parse_memo when _function_trees
+        # already parsed _mask_cc(source).
         raw = source.encode("utf-8", errors="surrogateescape")
         matches = list(_CONVENTION_WORD_RE.finditer(raw))
         on_preproc = False
@@ -2663,10 +2650,10 @@ def find_extern_variables(
                 "identifier",
                 "parenthesized_declarator",
             ):
-                # ``(*name[N])`` is ``*name[N]``. ``(*name)[N]`` stays a
-                # pointer: the brackets are the pointee, not the object.
-                # ``__cdecl`` is blanked in the grammar, so read it from
-                # the original parentheses before the star count.
+                # ``(*name[N])`` is ``*name[N]``; ``(*name)[N]`` stays a
+                # pointer (brackets are the pointee). ``__cdecl`` is blanked
+                # in the grammar, so read it from the original parentheses
+                # before the star count.
                 convention = _grouped_calling_convention(child, src_bytes)
                 decl = _unwrap_grouping(child)
                 if decl.type == "init_declarator":
@@ -2679,9 +2666,9 @@ def find_extern_variables(
                     )
                     if inner:
                         decl = _unwrap_grouping(inner)
-                # ``(*name)[N]`` needs an outer array declarator; a bare
-                # identifier/pointer/init-declarator cannot match, so only
-                # walk the chain when the shape allows it (same for the
+                # ``(*name)[N]`` needs an outer array declarator; walk the
+                # chain only when the shape allows it, not for a bare
+                # identifier/pointer/init-declarator (same for the
                 # ``(*name[N])[M]`` grouped check below).
                 stars = _pointee_array_stars(decl) if decl.type == "array_declarator" else None
                 if stars:
@@ -2948,10 +2935,9 @@ def find_variable_roles(
                         stack_append((child, local, False))
                 continue
             if kind == "function_definition":
-                # ``start_point`` already carries the row, so the 1-based line is
-                # O(1) per definition. Counting newlines from the file start here
-                # would rescan the whole source once per function: O(definitions x
-                # bytes) on the data-scan and dependency-graph paths.
+                # ``start_point`` carries the row: O(1) per definition, not an
+                # O(definitions x bytes) newline recount on the data-scan and
+                # dependency-graph paths.
                 line = node.start_point[0] + 1
                 if function_filter is not None and not function_filter(line):
                     continue
@@ -3124,10 +3110,10 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
         return
     tree, data = parse_c_source(masked)
     tokens: list[tuple[str, int, int, int]] = []
-    # Error-free top-level declarations without ``_asm`` have balanced braces
-    # and cannot open an __asm statement; skipping them avoids tokenizing
-    # unrelated functions in large TUs.  The same holds for interior subtrees
-    # outside an active ``__asm`` block or single-line ``__asm`` row.
+    # Error-free top-level declarations without ``_asm`` (and interior subtrees
+    # outside an active ``__asm`` block or single-line ``__asm`` row) cannot
+    # open an __asm statement; skip them rather than tokenize unrelated
+    # functions in large TUs.
     stack = [
         child
         for child in reversed(tree.root_node.children)

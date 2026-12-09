@@ -1,10 +1,9 @@
 """Whole-tree snapshots that ignore regenerable runtime caches.
 
-A project's ``.rebrew`` directory holds derived state: parsed-document
-sidecars, the verify cache, extern-name and name-map caches. Read and preview
-commands may fill it without changing project content, so a snapshot that
-counts those files as writes reports a false regression. These helpers keep
-the "writes nothing" assertions about the user's project files.
+``.rebrew`` holds derived state (parsed-document sidecars, verify cache,
+extern-name and name-map caches) that read and preview commands may fill, so
+counting it as writes reports false regressions. These helpers scope
+"writes nothing" assertions to the user's project files.
 """
 
 from __future__ import annotations

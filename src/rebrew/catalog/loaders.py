@@ -36,11 +36,10 @@ lazy from rebrew.utils import (
 # ---------------------------------------------------------------------------
 
 
-# Cache decoded structure JSON by path and its mtime, ctime, size and inode.
-# A new revision replaces the same slot. Callers get fresh FunctionEntry
-# objects. Bound retained source characters since decoded inventories can be
-# several times larger than the original text. Keep one oversized entry until
-# the next store.
+# Cache decoded structure JSON by path plus mtime, ctime, size and inode; a
+# new revision replaces the slot. Callers get fresh FunctionEntry objects.
+# Retained source characters are bounded (decoded inventories can be several
+# times the text); one oversized entry stays until the next store.
 _structure_json_cache: dict[str, tuple[str, int, list[Any]]] = {}
 _STRUCTURE_JSON_CACHE_MAX_CHARS = 32 * 1024 * 1024
 _structure_json_chars = 0
@@ -91,12 +90,11 @@ def _structure_json(path: Path) -> list[Any]:
         raise ValueError(
             f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
         )
-    # Freeze every dict row before publication: the decode is cached and
-    # the same rows are handed to every reader, so a caller writing one in
-    # place would poison later readers (and race a concurrent one).  The
-    # only in-tree reader (:func:`read_function_structure`) reads rows into
-    # fresh ``FunctionEntry`` objects; the list itself stays a plain list
-    # because a nested row inside a row is not a supported shape here.
+    # Freeze every dict row before publishing: cached rows go to every
+    # reader, so an in-place write would poison (and race) other readers.
+    # The only in-tree reader (:func:`read_function_structure`) copies rows
+    # into fresh ``FunctionEntry`` objects; the list stays plain because
+    # nested rows are unsupported.
     data = [MappingProxyType(row) if isinstance(row, dict) else row for row in data]
     cost = len(payload)
     with _structure_json_cache_lock:
@@ -128,9 +126,9 @@ def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[st
 
     try:
         data = _structure_json(path)
-        # Entries stamped `_generated_by: "rebrew coverage catalog"` are the catalog's
-        # OWN compatibility export — consuming them as Ghidra evidence on the
-        # next run would inflate detection stats with our own output.
+        # Entries stamped `_generated_by: "rebrew coverage catalog"` are the
+        # catalog's own export; reading them as Ghidra evidence would inflate
+        # detection stats.
         entries = [
             FunctionEntry.from_dict(d)
             for d in data
@@ -227,9 +225,8 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
         gdl = GhidraDataLabel.from_dict(entry)
         if gdl.label:
             gdl.state = _classify_ghidra_label(gdl.label)
-        # VA 0 is reserved/null, and a negative size (or VA) is corrupt
-        # export JSON: grid.py derives a gap's end from label_va + size, so a
-        # negative one would shrink the gap backwards. Skip duplicates too.
+        # Skip VA 0 (null), negative size or VA (corrupt; grid.py's gap end
+        # label_va + size would run backwards), and duplicates.
         if gdl.va > 0 and gdl.size > 0 and gdl.va not in result:
             result[gdl.va] = gdl
     return result
@@ -239,23 +236,21 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
 # Discovery inventory (function_structure.json)
 # ---------------------------------------------------------------------------
 
-# Path-keyed cache of discovery inventories (multiple projects per process).
-# Each path holds its current value and a fingerprint of mtime, ctime, size
-# and inode. Later revisions replace the same slot.
-# Guarded: eviction is a multi-step next(iter)+del on a shared dict; concurrent
-# catalog/verify callers must not race the check-then-act.
+# Path-keyed cache of discovery inventories (multiple projects per process):
+# current value plus mtime/ctime/size/inode fingerprint; revisions replace the
+# slot. Locked: eviction is a multi-step next(iter)+del on a shared dict that
+# concurrent catalog/verify callers must not race.
 _function_list_cache: dict[str, tuple[str, tuple[Mapping[str, Any], ...]]] = {}
 _FUNCTION_LIST_CACHE_MAX = 32
 _function_list_cache_lock = threading.Lock()
-# VA frozenset derived from the same inventory — avoids rebuilding
+# VA frozenset derived from the same inventory; avoids rebuilding
 # ``{f["va"] for f in funcs}`` on every EXTRACT_ERROR in verify.
 _function_vas_cache: dict[str, tuple[str, frozenset[int]]] = {}
 # Same derivation, ordered: callers that bisect for the next function VA
 # (skeleton generation, gap tracing) run once per function over a batch.
 _sorted_vas_cache: dict[str, tuple[str, tuple[int, ...]]] = {}
-# VA → entry, same fingerprint. A size or name lookup runs once per function
-# (verify, asm, binsync import); scanning the inventory each time is the
-# whole list again.
+# VA → entry, same fingerprint: per-function size/name lookups (verify, asm,
+# binsync import) would otherwise rescan the whole inventory.
 _function_by_va_cache: dict[str, tuple[str, dict[int, Mapping[str, Any]]]] = {}
 
 
@@ -321,9 +316,9 @@ def _inventory_fingerprint(path: str) -> str:
     if is_racy_stat(st.st_mtime_ns):
         import contextlib
 
-        # sha256_file streamed, not read_bytes().hex(): the hex form held the
-        # whole inventory in memory and doubled it, and drifted from every
-        # sibling fingerprint (binary_fingerprint, metadata_fingerprint).
+        # Streamed sha256_file, not read_bytes().hex(): hex held the inventory
+        # in memory twice over and drifted from sibling fingerprints
+        # (binary_fingerprint, metadata_fingerprint).
         with contextlib.suppress(OSError):
             fingerprint += f":{sha256_file(Path(path))}"
     return fingerprint
@@ -522,10 +517,9 @@ def parse_rizin_afl(text: str) -> list[tuple[int, int, str]]:
             va = int(p[0], 16)
         except ValueError:
             continue
-        # The 4-column layout is ``va offset size name``, so p[2] is the size
-        # and p[3] the name.  Test for a parseable number rather than a decimal
-        # one so a 0x-prefixed size still selects this branch; falling through
-        # would read the offset as the size and the size as the name.
+        # 4-column layout ``va offset size name``: p[2] size, p[3] name.  Test
+        # for any parseable number so a 0x size still selects this branch;
+        # falling through reads offset as size and size as name.
         four_col_size: int | None = None
         if len(p) >= 4:
             try:
@@ -536,9 +530,8 @@ def parse_rizin_afl(text: str) -> list[tuple[int, int, str]]:
             size, name = four_col_size, p[3]
         elif len(p) >= 3:
             try:
-                # Rizin versions differ on size radix (decimal vs 0x-prefixed
-                # hex); parse_int_literal tolerates both without misreading plain
-                # decimal as hex.
+                # Rizin versions print size as decimal or 0x hex;
+                # parse_int_literal takes both without reading decimal as hex.
                 size = parse_int_literal(p[1])
             except ValueError:
                 continue
@@ -663,11 +656,10 @@ def scan_reversed_dir(
         for _cfile, parsed in source_bindings:
             entries.extend(parsed)
 
-    # Scan library_*.h files for LIBRARY bindings (CRT/zlib identifications).
-    # `cfg` makes the scan include the project's shared root, which
-    # scan_reversed_dir already covered for the catalog.
-    # Headers carry no target affinity in their path, so keep only rows of
-    # this target's module (sources are scoped by read_source_bindings above).
+    # Scan library_*.h for LIBRARY bindings (CRT/zlib identifications).
+    # `cfg` adds the shared root, as scan_reversed_dir did for the catalog.
+    # Header paths carry no target, so keep only this target's module rows
+    # (read_source_bindings above scopes sources).
     target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
     from rebrew.function_providers import bind_compiled_source, compiled_source_annotations
 

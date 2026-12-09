@@ -210,7 +210,7 @@ def main(
     # Always set the repo-local identity, never keep an inherited one: a
     # pre-existing ``user.name`` here resolves through the operator's global
     # config, and ``run_git`` commit pins (binsync/git.py) are what keep that
-    # name and address out of the commits — this write keeps ``.git/config``
+    # name and address out of the commits; this write keeps ``.git/config``
     # itself from holding a personal email either.
     _checked(run_git(resolved, "config", "user.name", user_name), json_mode=json_output)
     _checked(

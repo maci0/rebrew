@@ -1,14 +1,14 @@
 # Ten hotpath microbenchmarks
 
-Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with candidate `b8ea2696`. Timings exclude imports and fixture creation. Each workload checks results against generated expectations or a pinned digest; cache state and dimensions accompany every report.
+Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with candidate `b8ea2696`. Timings exclude imports and fixture creation. Each workload checks results against generated expectations or a pinned digest; every report records cache state and dimensions.
 
-The primary clock is `process_time_ns`; `perf_counter_ns` wall samples are also retained. Each script warms once, then records nine samples. Final runs were sequential in before/after/after/before order (18 CPU samples per revision per workload), with BLAS limited to one thread. [Raw reports, medians and candidate source hashes](PERFORMANCE_TEN_HOTPATHS.json) preserve the measurements. The JSON’s `speedup` field is the before/after median CPU ratio for every row, including controls.
+Primary clock: `process_time_ns`; `perf_counter_ns` wall samples are kept too. Each script warms once, then records nine samples. Final runs were sequential, before/after/after/before (18 CPU samples per revision per workload), BLAS at one thread. [Raw reports, medians and candidate source hashes](PERFORMANCE_TEN_HOTPATHS.json) hold the measurements; its `speedup` field is the before/after median CPU ratio for every row, controls included.
 
-The nested reports use CPU seconds in `cpu_samples` (analysis, metadata and workflow) or `cpu_samples_seconds` (formats). A format sample totals three archive runs or two OMF runs. Matcher samples are integer nanoseconds in `cpu_ns.samples`. The pooled summaries use seconds.
+Nested reports use CPU seconds in `cpu_samples` (analysis, metadata, workflow) or `cpu_samples_seconds` (formats); a format sample totals three archive runs or two OMF runs. Matcher samples are integer nanoseconds in `cpu_ns.samples`. Pooled summaries use seconds.
 
-CPU time excludes descheduling; it does not make a shared host immune to frequency changes, cache contention or garbage-collection effects. The unchanged `binding_resolution_inventory` control varied by 1.44×. Small differences, including metadata loading, remain unconfirmed. These component timings do not establish whole-command gains.
+CPU time excludes descheduling but not shared-host frequency changes, cache contention or garbage collection. The unchanged `binding_resolution_inventory` control varied by 1.44×. Small differences, including metadata loading, are unconfirmed. Component timings do not establish whole-command gains.
 
-The three unchanged controls (`archive_members`, `struct_extract_recover`, `binding_resolution_inventory`) are verdicts, not decorations: `archive_members` (44.92 to 40.19 ms, 1.12x) and `struct_extract_recover` (56.02 to 56.41 ms, 0.99x) sit inside the control spread, so gains of that size on other rows read as inconclusive, not as speedups. Only rows clearing the control spread (e.g. `omf16_relocs`, `data_inventory`, `score_candidate_heuristic`) support a retained-gain verdict; rows below it (`metadata_cold_load_validate` 1.04x, `todo_rank` 1.08x, `depgraph_build` 1.11x) are unconfirmed.
+Three unchanged controls (`archive_members`, `struct_extract_recover`, `binding_resolution_inventory`) calibrate verdicts: `archive_members` (44.92 to 40.19 ms, 1.12x) and `struct_extract_recover` (56.02 to 56.41 ms, 0.99x) sit inside the control spread, so same-size gains elsewhere are inconclusive. Only rows clearing the spread (e.g. `omf16_relocs`, `data_inventory`, `score_candidate_heuristic`) count as retained gains; rows below it (`metadata_cold_load_validate` 1.04x, `todo_rank` 1.08x, `depgraph_build` 1.11x) are unconfirmed.
 
 | Workload | Input | Before CPU ms | After CPU ms | Interpretation |
 |---|---|---:|---:|---|
@@ -25,16 +25,16 @@ The three unchanged controls (`archive_members`, `struct_extract_recover`, `bind
 
 ## Retained changes
 
-- Dependency graphs keep callee lists instead of reparsing generated declarations. `find_variable_roles` can collect global and per-function uses together; existing return values and filters are preserved.
+- Dependency graphs keep callee lists instead of reparsing generated declarations. `find_variable_roles` can collect global and per-function uses together; return values and filters are unchanged.
 - OMF decoding accumulates code in a bytearray, preserving gap fill, overlaps and record order. Printable-name checks use one compiled expression. Capstone handles are reused per thread.
-- Metadata validation avoids copying every discarded fragment result, then makes one owned copy after the read. Custom backends may retain documents; callers cannot mutate those documents through cached rows. Known lowercase fields take a set lookup, with the original validation retained as fallback.
-- Todo collection probes prover availability once on demand. A bounded 4,096-entry memo reuses context-free x86-32 declared type sizes; the data benchmark clears it before every sample.
-- Binary similarity reuses matrix storage while retaining floating-point operation order. Count-pair gathering is limited to large matrices with enough repeated counts; small and diverse inputs retain the direct path.
-- Candidate scoring keeps difflib block merging and opcode generation. A NumPy match-run table replaces its longest-match search only for dense repeated mnemonic pairs. The table is capped at 1,000,000 cells (about 7 MB of temporary arrays) and 32,767 entries per sequence; sparse, small and oversized cases use difflib. Sequence replacement invalidates the table.
+- Metadata validation no longer copies each discarded fragment result; it makes one owned copy after the read. Custom backends may retain documents; callers cannot mutate them through cached rows. Known lowercase fields use a set lookup, falling back to the original validation.
+- Todo collection probes prover availability once, on demand. A bounded 4,096-entry memo reuses context-free x86-32 declared type sizes; the data benchmark clears it before every sample.
+- Binary similarity reuses matrix storage, keeping floating-point operation order. Count-pair gathering runs only on large matrices with enough repeated counts; small and diverse inputs keep the direct path.
+- Candidate scoring keeps difflib block merging and opcode generation. A NumPy match-run table replaces its longest-match search only for dense repeated mnemonic pairs, capped at 1,000,000 cells (about 7 MB of temporary arrays) and 32,767 entries per sequence; sparse, small and oversized cases use difflib. Replacing a sequence invalidates the table.
 
 ## Rejected changes
 
-Archive-header tweaks, binding-path reuse, struct offset caching and a bisected difflib walk did not establish reliable gains. Caching public mutable type-width tables risked stale results. Avoiding the final metadata copy changed custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs, and unconditional count gathering regressed matrices whose counts were mostly distinct. Those variants are not retained; the tried patches were not kept in shared history, so reopening one means re-implementing and re-measuring it against an interleaved base.
+No reliable gain: archive-header tweaks, binding-path reuse, struct offset caching, a bisected difflib walk. Caching public mutable type-width tables risked stale results. Skipping the final metadata copy broke custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs; unconditional count gathering regressed matrices with mostly distinct counts. None reached shared history; reopening one means re-implementing and re-measuring it against an interleaved base.
 
 ## Reproduction
 
@@ -47,10 +47,10 @@ for domain in analysis formats metadata workflow matcher; do
 done
 ```
 
-To measure the baseline, keep using these same scripts and interpreter, but set `PYTHONPATH` to a detached checkout of `d598d5ec15a1` (`BASELINE/src:BASELINE`). Alternate the revisions and keep raw samples. The scripts generate private temporary fixtures and do not use a real project or invoke native compilers.
+Baseline: same scripts and interpreter, `PYTHONPATH` pointing at a detached checkout of `d598d5ec15a1` (`BASELINE/src:BASELINE`). Alternate revisions and keep raw samples. Scripts generate private temporary fixtures; they use no real project and invoke no native compilers.
 
 ## Validation and limits
 
-Regression tests cover exact graph edges and global-use scoping, OMF bytes/relocations and threaded lookups, metadata isolation for TOML/SQLite/custom stores, prover probe counts, type-size results, bitwise matrix parity, and exhaustive/randomized difflib parity. Full-suite tests, lint, formatting, mypy, import cycles and layering were checked. The report-link check was rerun after writing this document.
+Regression tests cover exact graph edges and global-use scoping, OMF bytes/relocations and threaded lookups, metadata isolation for TOML/SQLite/custom stores, prover probe counts, type-size results, bitwise matrix parity, and exhaustive/randomized difflib parity. Full-suite tests, lint, formatting, mypy, import cycles and layering were checked; the report-link check was rerun after writing this document.
 
-Cold physical storage, real game corpora, Docker compiler execution, live Ghidra/BinSync and arbitrary plugin workloads were not benchmarked. No release was cut for this tuning pass.
+Not benchmarked: cold physical storage, real game corpora, Docker compiler execution, live Ghidra/BinSync, arbitrary plugin workloads. No release was cut for this pass.

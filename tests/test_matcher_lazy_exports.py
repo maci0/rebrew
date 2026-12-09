@@ -23,8 +23,7 @@ class TestLazyExportReentrancy:
 
         def reentrant_import(name: str, package: str) -> ModuleType:
             if name == ".mutator":
-                # Stand in for a plugin that asks the package for an export
-                # during the fill, which takes the same lock.
+                # A plugin requesting an export mid-fill takes the same lock.
                 with matcher._LAZY_EXPORT_LOCK:
                     pass
             return importlib.import_module(name, package)

@@ -104,9 +104,9 @@ def _normalize_signature(sig: str) -> str:
         sig = unicodedata.normalize("NFC", sig)
     if "\r" in sig:
         sig = sig.replace("\r", "")
-    # Mask MSVC calling conventions / __declspec and project RBW_* macros with
-    # same-length spaces before parsing so byte offsets and newlines stay aligned
-    # (preserving newlines ensures ``//`` comments do not swallow subsequent code).
+    # Mask MSVC calling conventions, __declspec, and RBW_* macros with
+    # same-length spaces: byte offsets stay aligned, and kept newlines stop
+    # ``//`` comments swallowing later code.
     masked = mask_msvc_syntax(sig)
     if "RBW_" in masked:
         masked = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked)
@@ -120,8 +120,8 @@ def _normalize_signature(sig: str) -> str:
         while stack:
             node = stack.pop()
             if node.type == "comment":
-                # Drop ``//`` line comments so flattening newlines cannot swallow
-                # the following tokens; preserve ``/* ... */`` block comments.
+                # Drop ``//`` comments (flattened newlines would let them swallow
+                # later tokens); keep ``/* ... */``.
                 if data[int(node.start_byte) : int(node.start_byte) + 2] == b"//":
                     edits.append((int(node.start_byte), int(node.end_byte), ""))
                 continue
@@ -191,8 +191,8 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
     try:
         code_bytes = filepath.read_bytes()
     except OSError as exc:
-        # Callers treat None as "no signatures here", so a file that exists
-        # (or should exist) but cannot be read must not vanish silently.
+        # Callers read None as "no signatures"; warn so an unreadable file
+        # does not vanish silently.
         log.warning("could not read %s for signature extraction: %s", filepath, exc)
         return None
     encoding = detect_source_encoding(code_bytes)
@@ -252,8 +252,8 @@ def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[st
 
         if compound_stmt:
             sig_bytes = code_bytes[node.start_byte : compound_stmt.start_byte].strip()
-            # Match read_source_text: CP1252 holes (0x81/…) become U+FFFD
-            # instead of raising and dropping the whole file's signatures.
+            # Like read_source_text: CP1252 holes (0x81/…) become U+FFFD
+            # rather than raising and dropping the file's signatures.
             sig_str = sig_bytes.decode(encoding, errors="replace")
 
             name = walk_tree(decl_node, get_function_name)
@@ -294,10 +294,9 @@ def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
             if t == "parenthesized_declarator":
                 return False
             if t == "function_declarator":
-                # Plain only when no parenthesized_declarator (function
-                # pointer) nests in the declarator chain OUTSIDE the
-                # parameter list (pointer params live inside parameter_list
-                # and are fine).
+                # Plain unless a parenthesized_declarator (function pointer)
+                # nests in the declarator chain outside parameter_list
+                # (pointer params inside it are fine).
                 for child in getattr(n, "children", []):
                     cty = getattr(child, "type", None)
                     if cty == "parameter_list":

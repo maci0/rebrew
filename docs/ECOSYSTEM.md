@@ -1,10 +1,8 @@
 # Rebrew Ecosystem
 
-Rebrew and [Resembl](https://github.com/maci0/resembl) are open source.
-These integration boundaries apply to contributors and tool authors.
-
-For Rebrew's own modules and data flow, see
-[ARCHITECTURE.md](ARCHITECTURE.md).
+Integration boundaries of Rebrew and [Resembl](https://github.com/maci0/resembl)
+(both open source), for contributors and tool authors. Rebrew's own modules and
+data flow: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Component map
 
@@ -21,82 +19,76 @@ flowchart LR
 
 ### rebrew: the core workbench (this repo)
 
-Rebrew compiles C source with a configured compiler, compares the result
-against a target binary, and records comparison-earned status in managed
-metadata. It provides a CLI and Python library for this workflow.
-
-Public outputs include:
+Rebrew (CLI and Python library) compiles C with a configured compiler, compares
+the result against a target binary, and records comparison-earned status in
+managed metadata. Public outputs:
 
 - C sources and managed `rebrew-functions.toml` / `rebrew-data.toml` metadata;
-- coverage documents described in [COVERAGE_DOCUMENT.md](COVERAGE_DOCUMENT.md);
-- comparison results, matching history and generated signatures;
-- BinSync state-directory exports for collaboration.
+- coverage documents ([COVERAGE_DOCUMENT.md](COVERAGE_DOCUMENT.md));
+- comparison results, matching history, generated signatures;
+- BinSync state-directory exports.
 
-Packaged compiler profiles execute through configured container images.
-Image-less native plugin or overlay toolchains execute directly on the host.
-See [TOOLCHAIN.md](TOOLCHAIN.md) for setup and image requirements; availability
-of a build source or image is separate from Rebrew's source license.
+Packaged compiler profiles run in configured container images; image-less
+native plugin or overlay toolchains run on the host. Setup and image
+requirements: [TOOLCHAIN.md](TOOLCHAIN.md). Availability of a build source or
+image is separate from Rebrew's source license.
 
 ### resembl: assembly similarity search
 
-Standalone CLI/library for finding structurally similar assembly snippets
-in a database: normalization lexer (registers → `REG`, immediates → `IMM`),
-weighted shingling, MinHash + banded LSH index, and a hybrid
-Jaccard + Levenshtein (rapidfuzz) score, plus CFG similarity in `compare`.
-Backends: SQLite (default), PostgreSQL, MySQL, DuckDB.
+Standalone CLI/library that finds structurally similar assembly snippets in a
+database: normalization lexer (registers → `REG`, immediates → `IMM`), weighted
+shingling, MinHash + banded LSH index, hybrid Jaccard + Levenshtein (rapidfuzz)
+score, and CFG similarity in `compare`. Backends: SQLite (default),
+PostgreSQL, MySQL, DuckDB.
 
-Integration with rebrew is at the package level: the `similarity` dependency
-group selects the `resembl` checkout and its optional `code_similarity` helper.
-Rebrew's `test` / `verify` do not call that helper; they populate
-`CompareResult.similarity` through normalized instruction alignment. Missing
-Resembl thus does not leave verification unscored. Verify populates
-`diff_lines` only for unmatched functions. resembl has no Rebrew dependency and
-keeps its own database.
+Integration is package-level: the `similarity` dependency group selects the
+`resembl` checkout and its optional `code_similarity` helper. Rebrew's `test` /
+`verify` do not call that helper; they fill `CompareResult.similarity` by
+normalized instruction alignment, so verification stays scored without
+Resembl. Verify fills `diff_lines` only for unmatched functions. resembl has no
+Rebrew dependency and keeps its own database.
 
-Boundary with rebrew's own matchers: `resembl` owns the *persisted corpus and
-approximate search* case (a snippet library built across projects, near
-neighbours, a query that is a fragment of a larger function). rebrew's
-`instruction_clones` (`rebrew similarity function --submatch` / `--cluster`) owns the *in-process,
-exact, one target* case (where two functions correspond, which functions are
-identical after normalization) and keeps no index. Cross-project duplicate
-detection belongs on `resembl`; see
-[ARCHITECTURE.md](ARCHITECTURE.md#which-similarity-tool) for the full list of
-similarity surfaces.
+`resembl` owns the *persisted corpus and approximate search* case (a
+cross-project snippet library, near neighbours, a query that is a fragment of a
+larger function). rebrew's `instruction_clones` (`rebrew similarity function
+--submatch` / `--cluster`) owns the *in-process, exact, one target* case (which
+functions correspond, which are identical after normalization) and keeps no
+index. Cross-project duplicate detection belongs on `resembl`. All similarity
+surfaces: [ARCHITECTURE.md](ARCHITECTURE.md#which-similarity-tool).
 
 ## External interoperability
 
 ### reccmp
 
 Rebrew reads managed metadata and optional ADDRESS anchors. Reccmp marker
-blocks fail lint E024, and Rebrew no longer exports the Reccmp CSV. Use
-`rebrew source consolidate` for reviewed format-2 Rebrew metadata. See
-[the source adaptations](RECCMP_ADAPTATIONS.md) for their provenance.
+blocks fail lint E024; Rebrew no longer exports the Reccmp CSV. Use
+`rebrew source consolidate` for reviewed format-2 Rebrew metadata. Provenance:
+[the source adaptations](RECCMP_ADAPTATIONS.md).
 
 ### BinSync
 
 [BinSync](https://github.com/binsync/binsync) is the decompilation
-community's collaboration framework: a shared state format plus plugins for
-IDA Pro, Binary Ninja, and Ghidra that synchronize names, prototypes, types,
-locals, and comments between analysts and tools. rebrew bridges to it at the
-**state directory** level, serializing artifacts with
-[declib](https://github.com/binsync/declib) (BinSync's artifact layer, the
-`binsync` extra):
+community's collaboration framework: a shared state format plus IDA Pro, Binary
+Ninja, and Ghidra plugins that sync names, prototypes, types, locals, and
+comments between analysts and tools. rebrew bridges at the **state directory**
+level, serializing artifacts with [declib](https://github.com/binsync/declib)
+(BinSync's artifact layer, the `binsync` extra):
 
 - `rebrew binsync init <state-dir>` creates `binsync/__root__` and a user
-  branch. Use `push` and `pull` to exchange Git-backed state with collaborators
-  and `summary` to preview both directions.
-- `rebrew binsync export <outdir>` and `rebrew binsync import <state-dir>`
-  exchange local state files directly. `rebrew binsync diff <state-dir>`
+  branch; `push` / `pull` exchange Git-backed state with collaborators;
+  `summary` previews both directions.
+- `rebrew binsync export <outdir>` / `rebrew binsync import <state-dir>`
+  exchange local state files directly; `rebrew binsync diff <state-dir>`
   reports divergence for read-only review and CI.
 - `rebrew binsync overlay <state-dir>` transfers fields between related
-  targets by structural match. Stack offsets stay unchanged, and comment
-  addresses shift with the matched function.
+  targets by structural match. Stack offsets stay unchanged; comment addresses
+  shift with the matched function.
 
-BinSync is the *team/tool* boundary, complementary to the Ghidra structural
-bridge (`rebrew sync create-functions`, `bookmarks` and `pull-data`; ReVa MCP,
-or ghidra-cli for the first two): anything BinSync-aware can consume rebrew's
-exports and feed renames back, while the Ghidra bridge stays interactive.
-Full details: [BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md).
+BinSync is the *team/tool* boundary, complementing the interactive Ghidra
+structural bridge (`rebrew sync create-functions`, `bookmarks`, `pull-data`;
+ReVa MCP, or ghidra-cli for the first two): any BinSync-aware tool can consume
+rebrew's exports and feed renames back. Details:
+[BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md).
 
 ### Interop flows
 
@@ -126,8 +118,7 @@ flowchart LR
     STATE --> DIFF
 ```
 
-Compiler runtimes and external tools are documented in
-[TOOLCHAIN.md](TOOLCHAIN.md).
+Compiler runtimes and external tools: [TOOLCHAIN.md](TOOLCHAIN.md).
 
 ## Public boundary contracts
 

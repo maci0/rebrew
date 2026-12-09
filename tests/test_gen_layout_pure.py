@@ -122,9 +122,8 @@ class TestEmitters:
             ],
             0x2000,
         )
-        # The property is that the payload gains no line of its own, so the
-        # body stays one comment line and stays inert.  The words survive as
-        # text; what matters is that they can no longer be code.
+        # The payload gains no line of its own, so the body stays one inert
+        # comment line. The words survive as text but cannot be code.
         assert len(text.splitlines()) == 5
         assert text.splitlines()[3].startswith("// KERNEL32.dll")
         assert "__imp__ExitProcess" in text
@@ -313,7 +312,7 @@ class TestImportLibSymbolsFromImage:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — pe_image.parse_pe on untrusted PE bytes
+# Hypothesis fuzz: pe_image.parse_pe on untrusted PE bytes
 # ---------------------------------------------------------------------------
 
 
@@ -672,9 +671,8 @@ class TestLinkSweepTemplate:
     def test_template_can_repeat_valid_placeholders(self) -> None:
         from rebrew.buildsys.link_sweep import _validate_link_template
 
-        # A template that repeats {out} is valid and must not raise; the
-        # validation is the behavior, so assert the call completes and the
-        # formatted result contains both occurrences.
+        # A template repeating {out} is valid: the call completes and the
+        # result contains both occurrences.
         template = "link objects.obj /OUT:{out} {options} /MAP:{out}.map"
         assert _validate_link_template(template) is None
         formatted = template.format(options="/O2", out="output.dll")

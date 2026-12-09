@@ -80,9 +80,8 @@ def decode_changed(result: bytes | bytearray | None, original: str) -> str | Non
 # Return unchanged source after this many unsuccessful mutation attempts.
 MUTATION_ATTEMPTS = 10
 
-# Pre-compiled regex for ret_false label removal (used in GA hot path).
-# ``\r?`` so CRLF sources strip the label line the same as LF (bare ``\n``
-# left the CR behind and failed to match the label+newline form entirely).
+# ret_false label removal (GA hot path). ``\r?`` so CRLF sources strip the
+# label line like LF (bare ``\n`` left the CR and never matched label+newline).
 RE_RET_FALSE_LABEL_NL = re.compile(r"^[ \t]*ret_false:[ \t]*\r?\n", flags=re.MULTILINE)
 RE_RET_FALSE_LABEL = re.compile(r"^[ \t]*ret_false:[ \t]*", flags=re.MULTILINE)
 
@@ -186,12 +185,10 @@ def brace_block(body: bytes) -> bytes:
     return b"{ " + body + b" }"
 
 
-# Optional scope limiting GA mutations to the target function's byte range.
-# The GA sets it around each mutation to the function's range in that
-# source; every query then only matches inside the function, which is the
-# only code that gets scored — querying
-# the whole multi-function file (e.g. a 79KB seed) cost ~270x more per
-# mutation and churned sibling functions whose bytes are never compared.
+# Optional scope limiting GA mutations to the target function's byte range,
+# set by the GA around each mutation, so queries match only inside the scored
+# function. Querying a whole multi-function file (e.g. a 79KB seed) cost
+# ~270x more per mutation and churned never-compared sibling functions.
 _target_range = threading.local()
 
 

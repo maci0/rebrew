@@ -34,7 +34,7 @@ length 2..5, distance 1..255); ``0`` + ``1`` = word match (span/low byte +
 length/high byte: 5 distance bits + 3 length bits, length 3..9, distance
 1..8192; a zero length-code defers to a following byte: 0 = end of stream,
 1 = 64KiB window re-normalization, N = length N+1).  The ``1`` marker is a
-pure segment-pointer bookkeeping event — in a flat byte model it is a
+pure segment-pointer bookkeeping event; in a flat byte model it is a
 no-op.  Overlapping matches copy byte-by-byte (standard growing LZ77).
 
 The reconstructed output is a loadable MZ executable: rebuilt header
@@ -161,9 +161,9 @@ def lzexe_version(path: str | Path) -> int | None:
     skip an optional leading ``push ax`` and compare the first 25 stub bytes.
     """
     path = Path(path)
-    # Read only the header plus the stub region the signature check needs —
-    # the entry is at (cparhdr + e_cs)*16 + e_ip, typically deep in the file,
-    # but never beyond the header-derived bound for a stub-bearing LZEXE.
+    # Read only the header and the stub the signature check needs: the entry
+    # at (cparhdr + e_cs)*16 + e_ip is often deep in the file but within the
+    # header-derived bound for a stub-bearing LZEXE.
     with open(path, "rb") as fh:
         head = fh.read(0x40)
         size = fh.seek(0, 2)
@@ -180,11 +180,10 @@ def lzexe_version(path: str | Path) -> int | None:
     with open(path, "rb") as fh:
         fh.seek(entry)
         sig = fh.read(_SIGLEN)
-    # The stub was rebuilt across LZEXE releases (the patched 0.91 adds a
-    # leading ``push ax`` (0x50) and a different chunk-copy loop), so a full
-    # byte-for-byte match is too strict.  Match a 25-byte prefix that is
-    # stable across variants and distinguishes 0.90 from 0.91 (their stubs
-    # diverge at byte 0x14: 0xB4 vs 0xFD).
+    # The stub differs across releases (patched 0.91 adds a leading
+    # ``push ax`` (0x50) and another chunk-copy loop), so match a 25-byte
+    # prefix stable across variants that still splits 0.90 from 0.91 (byte
+    # 0x14: 0xB4 vs 0xFD).
     if sig[0] == 0x50:
         sig = sig[1:]
     if sig[:0x19] == SIG90[:0x19]:
@@ -247,7 +246,7 @@ def _decompress(data: bytes, stream_off: int, *, max_out: int | None = None) -> 
         return _decompress_impl(data, stream_off, max_out=max_out)
     except (struct.error, IndexError) as exc:
         # Truncated control words / literal bytes surface as struct/index
-        # errors from the bit reader — map them to the public error type.
+        # errors from the bit reader, map them to the public error type.
         raise NotLzexeError("corrupt LZEXE stream: truncated bitstream") from exc
 
 
@@ -273,7 +272,7 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
                 if b2 == 0:
                     break  # end of compressed load module
                 if b2 == 1:
-                    continue  # 64KiB window re-normalization — no-op in flat model
+                    continue  # 64KiB window re-normalization: no-op in flat model
                 length = b2 + 1
         else:
             # Short match: 2 length bits + distance byte.
@@ -301,7 +300,7 @@ def _reloc_table91(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int
 
     Returns the entries and the file offset just past the table.  The delta
     stream: a nonzero byte advances the linear offset by its value (with
-    segment stepping every 16 bytes); a zero byte is followed by a word —
+    segment stepping every 16 bytes); a zero byte is followed by a word:
     0 advances the segment by 0xFFF, 1 terminates the table.
     """
     relocs: list[tuple[int, int]] = []
@@ -376,7 +375,7 @@ def unpack_lzexe(path: str | Path) -> LzexeResult:
         return _unpack_impl(data, version)
     except (struct.error, IndexError) as exc:
         # A corrupted-but-stub-intact file can carry header-derived offsets
-        # beyond EOF or negative — surface a clean error, not a traceback.
+        # beyond EOF or negative, surface a clean error, not a traceback.
         raise NotLzexeError(f"corrupt LZEXE file (bad header geometry): {path}") from exc
 
 

@@ -145,9 +145,9 @@ class TestBackendContract:
         assert store.fingerprint() != before
         assert store.location.stat().st_mode & 0o777 == 0o444
         if backend == "sqlite":
-            # journal_mode=DELETE recovers a crash through the rollback
-            # journal while the database inode stays put.  The fingerprint
-            # has to move when that journal appears or disappears.
+            # journal_mode=DELETE recovers a crash via the rollback journal
+            # with the database inode unchanged; the fingerprint must move
+            # when that journal appears or disappears.
             journal = store.location.with_name(store.location.name + "-journal")
             settled = store.fingerprint()
             journal.write_bytes(b"hot journal")
@@ -226,7 +226,7 @@ class TestBackendContract:
             ).fetchall()
             assert kept == sorted(rows)
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
-            # which only stores ``user_version`` and the table DDL — the
+            # which stores only ``user_version`` and the table DDL; the
             # path tail indexes are present either way.
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             indexes = {
@@ -274,9 +274,8 @@ class TestBackendContract:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
-        # A v3 database already holding a row the current CHECK forbids
-        # must fail closed: the rebuild's copy INSERT violates the CHECK,
-        # the transaction rolls back, and the v3 rows survive untouched.
+        # A v3 row the current CHECK forbids fails closed: the rebuild's copy
+        # INSERT violates the CHECK, rolls back, v3 rows survive untouched.
         from rebrew.metadata.sqlite import _V3_DDL
 
         path = tmp_path / DATABASE_FILENAME
@@ -496,10 +495,9 @@ class TestBackendContract:
     def test_v5_schema_with_mistyped_row_is_rejected_not_rebuilt(
         self, tmp_path: Path, row: Any
     ) -> None:
-        # SQLite affinity let a hand-inserted BLOB/TEXT/REAL value into a
-        # typed column: the v6 rebuild's copy INSERT violates the typeof
-        # CHECK, the transaction rolls back, and the v5 rows survive
-        # untouched (reject, never silently drop or coerce).
+        # SQLite affinity admits a hand-inserted BLOB/TEXT/REAL into a typed
+        # column: the v6 rebuild's copy INSERT violates the typeof CHECK,
+        # rolls back, v5 rows survive untouched (reject, never drop or coerce).
         from rebrew.metadata.sqlite import _INDEX_DDLS, _V5_DDL
 
         path = tmp_path / DATABASE_FILENAME
@@ -521,11 +519,10 @@ class TestBackendContract:
             assert connection.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0] == 2
 
     def test_mistyped_rows_are_rejected_at_write_time(self, tmp_path: Path) -> None:
-        # The v6 CHECKs reject affinity-only mismatches on insert, so a
-        # hand-edited database fails closed with IntegrityError at the
-        # write instead of surfacing later as a stringified BLOB body,
-        # a bare ValueError from int(revision), or a TypeError in
-        # documents() for a BLOB path.
+        # v6 CHECKs reject affinity-only mismatches on insert: a hand-edited
+        # database fails with IntegrityError at the write, not later as a
+        # stringified BLOB body, a ValueError from int(revision), or a
+        # TypeError in documents() for a BLOB path.
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
         database = tmp_path / DATABASE_FILENAME
@@ -594,10 +591,9 @@ class TestBackendContract:
         ]
 
     def test_named_digests_fallback_excludes_case_and_wildcard_decoys(self, tmp_path: Path) -> None:
-        # A non-managed name takes the unindexed fallback in
-        # ``_read_named_digests``: ``LIKE`` there is ASCII case-insensitive
-        # and treats ``_`` as a wildcard, leaking decoys into the token.
-        # The exact suffix predicate must return only the true document.
+        # A non-managed name takes the unindexed ``_read_named_digests``
+        # fallback, where ``LIKE`` (ASCII case-insensitive, ``_`` wildcard)
+        # leaks decoys; the exact suffix predicate returns only the true one.
         _project(tmp_path, "sqlite")
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
@@ -1009,10 +1005,9 @@ class TestReadingSession:
                 raise RuntimeError("rollback")
             assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) == before
 
-            # A rollback failure must not mask the caller's error: closing
-            # the transaction connection makes its rollback raise, and the
-            # storage error chains that cause instead of replacing the
-            # original failure.
+            # A rollback failure must not mask the caller's error: closing the
+            # transaction connection makes rollback raise, and the storage
+            # error chains that cause instead of replacing it.
             from rebrew.metadata.sqlite import _connections
 
             with (
@@ -1073,9 +1068,8 @@ class TestReadingSession:
         with pytest.raises(RuntimeError, match="abort"), reading():
             get_entry(tmp_path, 0x1000, "GAME")
             raise RuntimeError("abort")
-        # The read must actually have opened the store (a get_entry that
-        # short-circuited without connecting would leave `kept` empty and
-        # the closed-check loop below vacuous).
+        # The read must open the store; a short-circuiting get_entry would
+        # leave `kept` empty and the closed-check loop vacuous.
         assert len(kept) >= 1
         for connection in kept:
             with pytest.raises(sqlite3.ProgrammingError, match="closed"):
@@ -1594,9 +1588,9 @@ def test_metadata_store_selection_is_single_instance_under_concurrency(
     with ThreadPoolExecutor(max_workers=8) as pool:
         stores = list(pool.map(resolve, range(32)))
     assert len({id(store) for store in stores}) == 1
-    # The returned instance is the cached one: construction happens outside
-    # the selected-stores lock, so discarded duplicates may exist, but no
-    # thread may be handed its own.  A fresh lookup must return it verbatim.
+    # The returned instance is the cached one: construction runs outside the
+    # selected-stores lock, so discarded duplicates may exist, but no thread
+    # gets its own. A fresh lookup returns it verbatim.
     assert constructions >= 1
     assert storage.metadata_store(path) is stores[0]
 

@@ -235,7 +235,7 @@ def type_width(cast_type: str) -> int | None:
     return TYPE_WIDTHS.get(t)
 
 
-#: Compiler temporaries — never evidence of a struct base (Kuna ``v1``,
+#: Compiler temporaries, never evidence of a struct base (Kuna ``v1``,
 #: Ghidra ``local_8``/``uVar2``, r2ghidra ``var_10h``).
 _TEMP_VAR_RE = re.compile(r"^(?:v\d+|(?:local|var)_[0-9a-fA-F_]+h?|[A-Za-z]{1,3}Var\d+)$")
 
@@ -243,10 +243,10 @@ _TEMP_VAR_RE = re.compile(r"^(?:v\d+|(?:local|var)_[0-9a-fA-F_]+h?|[A-Za-z]{1,3}
 #: ``global_base + index`` into ``var + 0xADDR``), not struct members.
 _MAX_MEMBER_OFFSET = 0x1000000  # 16 MiB — far above any real x86-32 struct
 
-#: Longest array-index token converted to evidence.  A nine-digit index is
-#: already past ``_MAX_MEMBER_OFFSET`` at every element width, so the extra
-#: digits only reach the literal parser — which rejects a run past CPython's
-#: conversion limit with a bare ``ValueError``.
+#: Longest array-index token converted to evidence.  Nine digits already pass
+#: ``_MAX_MEMBER_OFFSET`` at every element width; longer runs only reach the
+#: literal parser, which raises a bare ``ValueError`` past CPython's
+#: conversion limit.
 _MAX_INDEX_DIGITS = 8
 
 
@@ -389,9 +389,8 @@ def pointer_element_widths(text: str) -> dict[str, int]:
     return out
 
 
-#: Variable names meaningful enough to synthesize a type name from:
-#: ``this``/``self``/``it``, Hungarian ``pPlayer``/``lpData``, or any
-#: camelCase with an uppercase transition (``playerInfo``).
+#: Variable names a type name can be synthesized from: ``this``/``self``/
+#: ``it``, Hungarian ``pPlayer``/``lpData``, or camelCase (``playerInfo``).
 _SEMANTIC_VAR_RE = re.compile(
     r"^(?:this|self|it|(?:p|lp)[A-Z][A-Za-z0-9_]*|[a-z]+[A-Z][A-Za-z0-9_]*)$"
 )
@@ -554,7 +553,7 @@ def parse_decomp_for_structs(
             if not _TEMP_VAR_RE.match(var):
                 _bump(anonymous, var, offset, width)
             return
-        # Var-less access (e.g. after a cast) — attribute to every named
+        # Var-less access (e.g. after a cast): attribute to every named
         # base type known in this function (best approximation).
         for base in bases_with_pointers:
             _bump(named, base, offset, width)
@@ -664,7 +663,7 @@ def parse_decomp_for_structs(
                         _record(var, index * elem, width)
 
         elif kind == "binary_expression" and _op_is(node, data, b"+"):
-            # ``*(T *)&p + 0x8`` — in C precedence, ``+`` binds outside ``*``.
+            # ``*(T *)&p + 0x8``: in C precedence, ``+`` binds outside ``*``.
             left = node.child_by_field_name("left")
             if left is not None and left.type == "parenthesized_expression":
                 left = unwrap_parens(left)
@@ -1056,9 +1055,9 @@ def recover_project_structs(
             "ghidra plugin in rizin)"
         )
 
-    # Existing structs in the project, for the merge report.  Library headers
-    # are included too — name_decomp.py scans them and recover_structs must
-    # agree, or its "new" structs would duplicate ones already defined.
+    # Existing project structs for the merge report, library headers included:
+    # name_decomp.py scans them, so recover_structs must too or its "new"
+    # structs duplicate existing ones.
     from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 
     tree = scan_files(cfg.reversed_dir)
@@ -1072,10 +1071,10 @@ def recover_project_structs(
             sources.append(output)
     existing = existing_structs(sources)
     # Offsets ≥ the image base are absolute addresses (Kuna folds
-    # global_base + index into ``var + 0xADDR``) — never member offsets.
+    # global_base + index into ``var + 0xADDR``), never member offsets.
     results = recover_structs(decompilations, existing=existing, max_offset=_member_offset_cap(cfg))
 
-    # Anonymous candidates need a user-chosen name first — never auto-output.
+    # Anonymous candidates need a user-chosen name first, never auto-output.
     new_structs = [r for r in results if r["new"] and not r["anonymous"]]
     applied = str(output) if output and new_structs and not dry_run else None
     if output and new_structs and not dry_run:
@@ -1084,12 +1083,11 @@ def recover_project_structs(
         to_write = [r for r in new_structs if r["name"] not in already]
         if to_write:
             block = "\n\n".join(r["definition"] for r in to_write)
-            # Rewrite atomically: a crash or a full disk mid-append would leave
-            # a half-written typedef, and the dedup belt above would then skip
-            # that name forever because it already registers as present.
-            # Detected encoding, not utf-8: the output target is a source file
-            # that may be Shift-JIS or CP1252, and a legacy byte in a comment
-            # would raise UnicodeDecodeError instead of appending one typedef.
+            # Rewrite atomically: a crash or full disk mid-append leaves a
+            # half-written typedef the dedup above then skips forever as
+            # present. Use the detected encoding, not utf-8: the target may be
+            # Shift-JIS or CP1252, and a legacy comment byte would raise
+            # UnicodeDecodeError instead of appending the typedef.
             previous, encoding = read_source_text(output) if output.is_file() else ("", "utf-8")
             atomic_write_text(output, previous + "\n" + block, encoding=encoding)
             console.print(f"[green]Appended {len(to_write)} struct(s) to {output}[/green]")

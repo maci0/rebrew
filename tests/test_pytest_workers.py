@@ -153,9 +153,8 @@ class TestSuiteWorkers:
     def test_full_suite_serial_fallback_is_named(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # No xdist (or a one-CPU host) leaves the full suite serial; the
-        # injection used to return silently, so a green serial run read
-        # as the parallel full suite. Name the skip; a subset stays quiet.
+        # No xdist (or one CPU) leaves the full suite serial; name the skip so
+        # a green serial run does not read as parallel. A subset stays quiet.
         import pytest_ansi_env
 
         _quiet(monkeypatch)
@@ -202,8 +201,8 @@ class TestMissingExtrasWarning:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         # A whole-module importorskip file (test_prove_strings.py) collects
-        # zero tests without angr: ``-rs`` shows nothing because no test
-        # was collected to skip. The plugin names the gate instead.
+        # zero tests without angr, so ``-rs`` shows nothing; the plugin names
+        # the gate.
         monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
         monkeypatch.setattr(
             "pytest_ansi_env._missing_extras",
@@ -234,9 +233,8 @@ class TestMissingExtrasWarning:
     def test_binsync_file_names_declib_skip(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # ``test_binsync_cli.py`` importorskip("declib") at module scope
-        # collects zero tests without the extra, so ``-rs`` shows nothing;
-        # the plugin names the gate, as it does for prove.
+        # ``test_binsync_cli.py``'s module-scope importorskip("declib")
+        # collects zero tests without the extra; the plugin names the gate.
         monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
         monkeypatch.setattr(
             "pytest_ansi_env._missing_extras",
@@ -265,16 +263,13 @@ class TestMissingExtrasWarning:
         assert _selection_paths(self._config(["tests\\test_prove.py"])) == ["tests/test_prove.py"]
 
     def test_gated_files_match_actual_gates(self) -> None:
-        # ``_GATED_FILES`` is hand-copied: a new ``importorskip`` file added
-        # without an entry collects zero tests without the extra and ``-rs``
-        # stays silent, so a bare run reads as full green while CI (which
-        # syncs the extras) runs the file. Derive the expected map from the
-        # test sources' gate spellings and require exact equality;
-        # ``test_binsync_init`` was listed without any declib gate and
-        # named a skip its tests never take. Duplicated dict keys and
-        # ``_MISSING_GROUPS`` entries are invisible to equality alone, so
-        # it also fails on either: a shadowed entry silently drops the
-        # files only the first copy named.
+        # ``_GATED_FILES`` is hand-copied: an unlisted ``importorskip`` file
+        # collects zero tests without the extra and ``-rs`` stays silent, so a
+        # bare run reads as full green while CI (with extras) runs it. Derive
+        # the expected map from the sources' gate spellings and require
+        # equality (``test_binsync_init`` was listed with no declib gate).
+        # Equality misses duplicate dict keys and ``_MISSING_GROUPS`` entries,
+        # so fail on those too: a shadowed entry drops the first copy's files.
         import re
 
         import pytest_ansi_env
@@ -302,11 +297,9 @@ class TestMissingExtrasWarning:
             for module, pattern in probes.items():
                 if pattern.search(text):
                     expected[module].add(path.stem)
-        # ``test_pytest_workers`` / ``test_package_metadata`` mention the
-        # gate strings in prose and in ``_warn_missing_test_extras`` mocks;
-        # they do not gate their own tests on the extras, so their prose
-        # hits name no skip. Drop files whose only hit is prose: a file
-        # that references this plugin's map by name is not itself gated.
+        # ``test_pytest_workers`` / ``test_package_metadata`` mention the gate
+        # strings in prose and ``_warn_missing_test_extras`` mocks but gate
+        # nothing; drop them.
         for module in modules:
             expected[module].discard("test_pytest_workers")
             expected[module].discard("test_package_metadata")
@@ -317,12 +310,11 @@ class TestMissingExtrasWarning:
             f" expected={ {k: sorted(v) for k, v in expected.items()} }"
             f" actual={ {k: sorted(v) for k, v in actual.items()} }"
         )
-        # A whole-module gate on a module absent from ``_MISSING_GROUPS``
-        # derives nothing above (the probes only cover listed modules),
-        # so it would collect zero tests without its dependency and read
-        # as full green — ``test_drift`` on capstone did exactly this.
-        # Per-test ``importorskip`` calls inside a body still collect
-        # their test and ``-rs`` names them, so only column-0 calls count.
+        # The probes cover only listed modules, so a whole-module gate on a
+        # module absent from ``_MISSING_GROUPS`` collects zero tests without
+        # it and reads as full green (``test_drift`` on capstone did). Only
+        # column-0 calls count: a per-test ``importorskip`` still collects its
+        # test and ``-rs`` names it.
         import ast
 
         unlisted: set[str] = set()

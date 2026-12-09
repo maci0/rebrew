@@ -157,7 +157,7 @@ class TestDocumentUnmatched:
 
         update_source_status(project / "src", "STUB", "SERVER", 0x401000)
         update_source_status(project / "src", "STUB", "SERVER", 0x401010)
-        # 0x1000 already has a blocker — must be preserved
+        # 0x1000 already has a blocker; must be preserved
         update_field(project / "src", 0x401000, "blocker", "mine: documented", module="SERVER")
 
         result = CliRunner().invoke(
@@ -186,7 +186,7 @@ class TestDocumentUnmatched:
             metadata_fields={"SERVER.0x00401020": {"kind": "STUB", "size": 8}},
         )
         update_source_status(project / "src", "STUB", "SERVER", 0x401020)
-        # 0x401000 is already documented as non-target — must stay untouched
+        # 0x401000 is already documented as non-target; must stay untouched
         update_field(project / "src", 0x401000, "blocker", "mine: documented", module="SERVER")
 
         result = CliRunner().invoke(

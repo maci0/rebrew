@@ -1,8 +1,8 @@
-"""`coff_reloc.build_name_to_va` — what enters the reloc-validation catalog.
+"""`coff_reloc.build_name_to_va`: what enters the reloc-validation catalog.
 
 LIBRARY rows are identifications (FLIRT/Ghidra attributions) and were
 seen with swapped names (`_fclose` vs `__fflush_lk`), so validating call
-relocations against them false-fails the byte compare — `rebrew test`
+relocations against them false-fails the byte compare: `rebrew test`
 (source-only catalog) said RELOC while `rebrew verify` (annotation
 catalog) said NEAR on identical bytes.  They must stay out of the map;
 everything else (data rows, exports, FUNCTION names) must stay in.
@@ -586,7 +586,7 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
     flips EXACT/RELOC verdicts. The scalar oracle recomputes the mask
     from the returned ``valid_relocs`` per record width (default 4),
     clipped to the common prefix, on random bytes, short tails, unequal
-    lengths and the zero-span mode — so changing one width constant or
+    lengths and the zero-span mode, so changing one width constant or
     the clip fails here.
     """
     import random

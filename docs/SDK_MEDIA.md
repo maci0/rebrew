@@ -1,27 +1,26 @@
 # SDK Media Provenance
 
-Obtain DirectX and Windows Platform SDK media with verifiable provenance for byte matching.  An SDK header tree is a compile
-input: struct layouts, `_inline` helpers, macros, and interface vtables in
-`ddraw.h` / `d3d.h` / `d3d8.h` can affect the emitted bytes, so use the header
-version from the original build.
+DirectX and Windows Platform SDK media with verifiable provenance for byte matching. SDK headers are compile
+inputs: struct layouts, `_inline` helpers, macros, and interface vtables in
+`ddraw.h` / `d3d.h` / `d3d8.h` can change emitted bytes, so use the header
+version of the original build.
 
-Sizes and checksums below were read from the archive.org metadata API
-(`https://archive.org/metadata/<identifier>`) on 2026-09-11.  Sizes are in
-bytes.  Download URLs are `https://archive.org/download/<identifier>/<file>`.
-A re-check on 2026-11-12 of one row (`dx8sdk`, `dx8sdk.exe`: 144441256 bytes,
-MD5 `9106e17618a531ca9ec2533984fd1c78`) still matches the table.  The other
-rows were not re-fetched, so treat them as the 2026-09-11 snapshot and
-re-run the command in section 8 before pinning one.
+Sizes (bytes) and checksums come from the archive.org metadata API
+(`https://archive.org/metadata/<identifier>`), read 2026-09-11. Download
+URLs are `https://archive.org/download/<identifier>/<file>`. A 2026-11-12
+re-check of one row (`dx8sdk`, `dx8sdk.exe`: 144441256 bytes, MD5
+`9106e17618a531ca9ec2533984fd1c78`) still matches; other rows are the
+unrefetched 2026-09-11 snapshot, so re-run the section 8 command before
+pinning one.
 
 ## 1. DirectX SDKs (archive.org `directxsdks`)
 
-The `directxsdks` collection is a curated preservation set of official
-Microsoft DirectX SDK releases, from the 1995 Game SDK through the June 2010
-SDK.  Provenance: uploaded by `wobakj@web.de`, listed under the
-`vintagesoftware` collection ("The Vintage Software Collection", maintained
-by `jscott@archive.org`), no explicit license set on any item.  The
-underlying Microsoft EULA still governs use; the archive is a preservation
-mirror, not a grant of rights.
+`directxsdks` is a curated preservation set of official Microsoft DirectX
+SDK releases, from the 1995 Game SDK through the June 2010 SDK. Provenance:
+uploaded by `wobakj@web.de`, listed under the `vintagesoftware` collection
+("The Vintage Software Collection", maintained by `jscott@archive.org`), no
+explicit license on any item. The Microsoft EULA still governs use; the
+archive is a preservation mirror, not a grant of rights.
 
 | Release date | Title | File | Size | MD5 | SHA1 |
 |---|---|---|---|---|---|
@@ -73,9 +72,9 @@ mirror, not a grant of rights.
 
 ## 2. Other components in the collection
 
-DDKs, Media SDKs, Extras, symbols, and MusicProducer tools.  Some SDK
-headers live only in an Extras package (the DirectShow and Direct3D extras
-for DirectX 9.0), so these are not optional for full coverage.
+DDKs, Media SDKs, Extras, symbols, and MusicProducer tools. Some SDK
+headers exist only in an Extras package (DirectShow and Direct3D extras
+for DirectX 9.0), so full coverage needs them.
 
 | Release date | Title | File | Size | MD5 | SHA1 |
 |---|---|---|---|---|---|
@@ -102,30 +101,28 @@ for DirectX 9.0), so these are not optional for full coverage.
 ## 3. Verified media contents
 
 The Game SDK archive (`gamesdk`, DirectX 1.0) was downloaded and listed to
-confirm the class of media carries real SDK trees.  MD5 matched the
+confirm this class of media carries real SDK trees. MD5 matched the
 metadata (`81be7a3e056500d4b7e685c27cf3c959`), and it contains
 `GAMESDK/SDK/INC/DDRAW.H`, `DSOUND.H`, `DPLAY.H`, `DSETUP.H`,
 `FASTFILE.H` plus `GAMESDK/SDK/LIB/{DDRAW,DSOUND,DPLAY,DSETUP,FASTFILE}.LIB`.
-The other items are self-extracting installers, RAR sets, or ISOs; their
-internal trees were not independently extracted here.
+The other items (self-extracting installers, RAR sets, ISOs) were not
+extracted here.
 
-During the archive check, several installers triggered archive.org's
-malware scanner. The `dx8a_sdk` (DirectX 8.0a) file had been removed under
+Several installers triggered archive.org's malware scanner during the
+check; the `dx8a_sdk` (DirectX 8.0a) file had been removed as
 "suspected malware".
 
 ## 4. Official Microsoft source (June 2010)
 
-The source check found the June 2010 DirectX SDK on Microsoft Download Center
-(id 6812):
+The June 2010 DirectX SDK is on Microsoft Download Center (id 6812):
 
 - Page: `https://www.microsoft.com/en-us/download/details.aspx?id=6812`
 - File: `https://download.microsoft.com/download/a/e/7/ae743f1f-632b-4809-87a9-aa1bb3458e31/DXSDK_Jun10.exe`
 - `Content-Length: 599455936`, `Last-Modified: 2025-02-14`
 
-The archive.org `dxsdk_jun10` copy is 599452800 bytes, 3136 bytes smaller.
-The two installers differ in size. Pin the source you use. The June 2010
-release was the only DirectX SDK located on Microsoft Download Center in the
-source check.
+The archive.org `dxsdk_jun10` copy is 599452800 bytes (3136 smaller); pin
+the source you use. The source check found no other DirectX SDK on Microsoft Download
+Center.
 
 ## 5. Header-only mirrors (decomp.me precedent)
 
@@ -135,9 +132,9 @@ compiler image as a "library":
 to a GitHub branch, `download.py` unpacks it to
 `LIBRARY_BASE_PATH/<platform>/<name>/<version>/`, and
 `compiler_wrapper.py` appends `library_include_flag + include_path` for each
-selected library.  MSVC uses `/IZ:`, the wine drive prefix.  There is no lib
+selected library. MSVC uses `/IZ:`, the wine drive prefix. There is no lib
 path: `Library.get_include_path` returns only `include/`, and decomp.me never
-links.  Headers alone are sufficient for object-level comparison.
+links; headers alone suffice for object-level comparison.
 
 The reviewed configuration used two header-only repositories (three pinned
 branches) with no declared license:
@@ -148,17 +145,16 @@ branches) with no declared license:
 | `roblabla/directx-headers` | `main` | `0d3e6f1fd1c9ca49988a9af201063db455dd8c01` | DirectX 8-era headers (`d3d8.h`, `d3dx8*.h`, DirectShow, DirectMusic) |
 | `ifarbod/dxsdk9` | `master` | `c9cb2823cd1fc7d3b7c09b14e827cedf42d00400` | DirectX 9 (June 2010) headers, no `.lib` |
 
-The reviewed `libraries.yaml` labels these `5.0`, `8.0`, and `9.0`, with no
-entries for 6.0 or 7.0. The table records the inspected commits. Verify
-the headers against the original media before relying on byte equality.
+The reviewed `libraries.yaml` labels these `5.0`, `8.0`, and `9.0` (none
+for 6.0 or 7.0); the table records the inspected commits. Verify the
+headers against the original media before relying on byte equality.
 
 ## 6. License-clean compile-only headers
 
-Reimplemented headers let a function compile without an official SDK, but
-they are not byte-equivalent to the original SDK headers, so they cannot be
-expected to reproduce the original codegen.
+Reimplemented headers let a function compile without an official SDK but
+are not byte-equivalent to the originals, so they cannot be expected to reproduce the original codegen.
 
-- `microsoft/DirectX-Headers`, MIT.  Official, but covers DirectX 12 /
+- `microsoft/DirectX-Headers`, MIT. Official, but covers DirectX 12 /
   D3D12 / DirectXMath only, nothing for the DirectX 5-9 era.
 - Wine (`wine-mirror/wine`): reimplemented `ddraw.h`, `d3d.h`, `dsound.h`,
   `dinput.h` under LGPL-2.1+ (GitHub reports the multi-license tree as
@@ -169,14 +165,14 @@ expected to reproduce the original codegen.
   `IDirectDraw3/4/7`, `d3d.h` with `IDirect3D2/3/7`); several of those files
   carry Wine's LGPL-2.1-or-later notice, so check each file's grant.
 
-Use these to make a decompile compile.  Use the original SDK media in
-sections 1 and 2 to match bytes.
+Use these to make a decompile compile; match bytes with the original SDK
+media in sections 1 and 2.
 
 ## 7. Windows Platform SDK media
 
-The same layering need applies to the Platform SDK (`winnt.h`,
-`winbase.h`, `commctrl.h`), which changes struct packing and `WINVER`
-gates. Archive.org metadata recorded for these items:
+The Platform SDK (`winnt.h`, `winbase.h`, `commctrl.h`) needs the same
+layering, since it changes struct packing and `WINVER` gates. Archive.org
+metadata:
 
 | Date | Title | File | Size | MD5 | SHA1 |
 |---|---|---|---|---|---|
@@ -184,15 +180,15 @@ gates. Archive.org metadata recorded for these items:
 | 2001-09 | MSDN Disc 0727.5, bundles DirectX 8.0a SDK (`msdn-disc0727.5-september-2001-x08-45038`) | [`1_platsdk_tools.iso`](https://archive.org/download/msdn-disc0727.5-september-2001-x08-45038/1_platsdk_tools.iso) | 2704539648 | `729484ff932d1fd80102827a2f66085f` | `0969a81b7e02452a0ef2c6a19a33c42465639301` |
 | 2004-08-01 | Platform SDK for Windows XP SP2 (`xpsp2sdk`) | [`XP SP2 SDK.iso`](https://archive.org/download/xpsp2sdk/XP%20SP2%20SDK.iso) | 248590336 | `16bf333ed70d1aae0d9cfefbbd220476` | `6cfe1a272da4fd71fe5882fc7c1215c55008c318` |
 
-The MSDN disc is the fallback for DirectX 8.0a after the `dx8a_sdk` removal.
-The check found two more items (`psdk-full.-1` "Platform SDK Feb 2003"
-and `psdk-2600.2180` "Platform SDK 2600.2180") exposed only an `Extract.exe`
-stub. Their payloads were not retrieved.
+The MSDN disc is the DirectX 8.0a fallback after the `dx8a_sdk` removal.
+Two more items (`psdk-full.-1` "Platform SDK Feb 2003" and
+`psdk-2600.2180` "Platform SDK 2600.2180") exposed only an `Extract.exe`
+stub; their payloads were not retrieved.
 
 ## 8. Reproducing the verification
 
-Query the archive metadata below. Verify downloaded bytes against the listed
-size and hashes, then inspect the extracted contents separately.
+Query the archive metadata below, verify downloaded bytes against the
+listed size and hashes, then inspect extracted contents separately.
 
 ```bash
 curl -sS "https://archive.org/metadata/<identifier>" \
@@ -208,8 +204,8 @@ curl -sS 'https://archive.org/advancedsearch.php?q=collection%3Adirectxsdks&fl%5
 ## 9. Relation to rebrew
 
 Rebrew has no dedicated SDK layer. `ProjectConfig.compiler_includes` holds
-one configured path, and compiler flags can add include directories. The
+one configured path, compiler flags can add include directories, and the
 image can supply its own `INCLUDE`/`LIB` environment. A future SDK layer should
-pin the extracted header tree by SHA-256 alongside the installer, following
-the `sources.json` pinning practice. This identifies the exact build inputs
-even when the Microsoft and archive.org installers differ.
+pin the extracted header tree by SHA-256 beside the installer (the
+`sources.json` pinning practice), identifying the exact build inputs even
+when the Microsoft and archive.org installers differ.

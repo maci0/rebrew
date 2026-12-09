@@ -1,4 +1,4 @@
-"""Tests for ``rebrew binary asm show --format cfg`` — one function's CFG from the CLI.
+"""Tests for ``rebrew binary asm show --format cfg``: one function's CFG from the CLI.
 
 The payload is what a renderer consumes: per block its absolute VA, byte
 size, instruction count and first/last instruction text; per edge the
@@ -28,11 +28,11 @@ runner = CliRunner()
 
 BASE_VA = 0x01001000
 
-# cmp eax,1; je +7; mov eax,1; jmp +5 (onto the ret); mov eax,2; ret — 4 blocks, 4 edges
+# cmp eax,1; je +7; mov eax,1; jmp +5 (onto the ret); mov eax,2; ret: 4 blocks, 4 edges
 IFELSE = bytes.fromhex("83 f8 01 74 07 b8 01 00 00 00 eb 05 b8 02 00 00 00 c3")
-# mov ecx,4; dec ecx; jne -3; ret — loop with a back edge
+# mov ecx,4; dec ecx; jne -3; ret: loop with a back edge
 LOOP = bytes.fromhex("b9 04 00 00 00 49 75 fd c3")
-# mov eax,1; add eax,1; ret — straight-line flow, 1 block
+# mov eax,1; add eax,1; ret: straight-line flow, 1 block
 STRAIGHT = bytes.fromhex("b8 01 00 00 00 83 c0 01 c3")
 
 #: zlib's ``adler32`` as MSVC 6 compiled it into guild-rebrew's server.dll

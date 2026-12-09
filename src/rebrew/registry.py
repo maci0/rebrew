@@ -171,18 +171,15 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
             except OSError:
                 members = (stamp,)
             with _IMPORT_DIRECTORY_LOCK:
-                # A peer may have stored while the scan ran. Adopt its entry
-                # when it carries a strictly newer mtime: overwriting a fresh
-                # listing with this scan's (taken before a plugin install
-                # mid-scan) would poison the cache with the older members
-                # under the older stamp, and this caller would return that
-                # stale fingerprint. Equal mtimes keep this scan's listing:
-                # a same-tick rename leaves the mtime unchanged, and the
-                # fresher scan is the one that saw it. (The full stamp tuple
-                # must not be compared: a removal drops the link count, which
-                # would read as "older".) Past the cap the oldest path goes,
-                # not the whole map: a clear drops every directory a peer
-                # just scanned.
+                # A peer may have stored during the scan. Adopt its entry if
+                # its mtime is strictly newer; overwriting it with this scan
+                # (taken before a mid-scan plugin install) would cache older
+                # members and return a stale fingerprint. Equal mtimes keep
+                # this scan: a same-tick rename keeps the mtime, and this
+                # scan saw it. Compare mtime, not the full stamp: a removal
+                # drops the link count, reading as "older". Past the cap,
+                # evict the oldest path, not the whole map (a clear drops
+                # directories a peer just scanned).
                 raced = _IMPORT_DIRECTORY_CONTENTS.get(path)
                 if raced is not None and raced[0][0] > stamp[0]:
                     members = raced[1]

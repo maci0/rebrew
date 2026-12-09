@@ -79,19 +79,17 @@ def run_one_input(data: bytes) -> None:
         return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        # inflated_sig is pure bytes->bytes (or SignatureFileError); a
-        # compressed body that inflates must stay under the cap and the
-        # flag bit must be cleared, so the handed-off parse sees the
-        # same header python-flirt would have inflated itself.
+        # inflated_sig is pure bytes->bytes (or SignatureFileError); an
+        # inflated body stays under the cap with the flag bit cleared, so
+        # the handed-off parse sees the header python-flirt would produce.
         try:
             inflated = inflated_sig(data, "probe.sig")
         except SignatureFileError:
             inflated = None
         if inflated is not None:
             assert len(inflated) <= len(data) + MAX_SIG_INFLATED_BYTES
-            # Only a header python-flirt recognises (known version byte)
-            # takes the inflate path and gets its flag bit cleared;
-            # bytes it refuses as a header are returned as given.
+            # Only a header python-flirt recognises (known version byte) is
+            # inflated with its flag cleared; others are returned as given.
             if (
                 len(data) >= 0x25
                 and data[:6] == b"IDASGN"

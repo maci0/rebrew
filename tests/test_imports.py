@@ -1,4 +1,4 @@
-"""Tests for rebrew binary imports — import-table symbol recovery."""
+"""Tests for rebrew binary imports: import-table symbol recovery."""
 
 import struct
 import tempfile
@@ -1003,16 +1003,15 @@ class TestImportsMark:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — untrusted binary import-table and stub parsing
+# Hypothesis fuzz: untrusted binary import-table and stub parsing
 # ---------------------------------------------------------------------------
 
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=0, max_size=1024))
 def test_parse_imports_random_bytes_no_crash(blob: bytes) -> None:
-    """Random bytes passed to parse_imports / parse_import_table / find_import_stubs
-    must return valid typed structures or empty collections — never unhandled exceptions.
-    """
+    """Random bytes in parse_imports / parse_import_table / find_import_stubs return
+    valid typed structures or empty collections, never unhandled exceptions."""
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as fh:
         fh.write(blob)
         tmp = Path(fh.name)
@@ -1138,11 +1137,10 @@ class TestParseFailureIsNotMemoized:
         monkeypatch.setattr(import_table, "_parse_imports", _ok)
         assert import_table.parse_imports(target) == [record]
         old = target.stat()
-        # The cache key leans on ctime_ns to catch this rewrite; on filesystems
-        # with coarse ctime ticks a rewrite in the same tick is indistinguishable
-        # from no rewrite. Sleep *between* utimes (not after an unchanged stat
-        # in the same tick, which spins 500x in one tick then skips): each
-        # iteration crosses a tick boundary before touching the file again.
+        # The cache key relies on ctime_ns; with coarse ctime ticks a same-tick
+        # rewrite looks like none. Sleep *between* utimes (not after an unchanged
+        # same-tick stat, which spins 500x then skips) so each iteration crosses
+        # a tick boundary before touching the file.
         for _ in range(50):
             time.sleep(0.02)
             os.utime(target, None)

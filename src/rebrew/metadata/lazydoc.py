@@ -34,19 +34,17 @@ _HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
 #: ``(key, record text, value)`` per record, in document order.
 Split = tuple[str, dict[str, Any], tuple[tuple[str, str, Any], ...]]
 
-#: Parsed top-level records by their exact text: ``text -> (text, value)``.  A
-#: store write re-renders only the records it touched, so parsing the next
-#: version of a document in the same process parses only those.  The bound is
-#: measured in source characters. Keep it larger than the working set, or a
-#: full pass evicts each record before its reuse. One guild-rebrew store
+#: Parsed top-level records by exact text: ``text -> (text, value)``. A store
+#: write re-renders only touched records, so reparsing the next version parses
+#: only those. Bound is in source characters; keep it above the working set or
+#: a full pass evicts each record before reuse. One guild-rebrew store
 #: measured 25 MB on disk.
 _RECORDS: OrderedDict[str, tuple[str, Any]] = OrderedDict()
 _RECORDS_CHARS = 0
 _RECORDS_MAX_CHARS = 64 * 1024 * 1024
 _RECORDS_LOCK = threading.Lock()
-#: The last documents split, by their full text: a write splits its new text for
-#: the replication digest, and the reads and the next write of that version
-#: reuse the split instead of segmenting the entire document again.
+#: Last documents split, by full text: a write splits its new text for the
+#: replication digest, and later reads and writes of that version reuse it.
 _SPLITS: OrderedDict[str, Split] = OrderedDict()
 _SPLITS_MAX = 4
 
@@ -117,10 +115,10 @@ class LazyDocument(MutableMapping[str, Any]):
             # tomlkit places a new scalar before the first table.
             self._preamble[key] = value
         else:
-            # Give each newly inserted table its own chunk so batch inserts do
-            # not build one giant tail TOMLDocument (O(N^2) tomlkit AST/dumps).
-            # Trailing blank lines belong to the preceding chunk/preamble so
-            # every chunk begins at '[' and _rendered_chunks hits the split cache.
+            # One chunk per new table, so batch inserts avoid one giant tail
+            # TOMLDocument (O(N^2) tomlkit AST/dumps). Trailing blank lines stay
+            # with the preceding chunk/preamble so every chunk starts at '['
+            # and _rendered_chunks hits the split cache.
             prev_live: _Chunk | None = None
             for cand in reversed(self._chunks):
                 if cand.keys:
@@ -166,8 +164,8 @@ class LazyDocument(MutableMapping[str, Any]):
         if chunk.keys:
             del chunk.parsed()[key]
         else:
-            # Tombstone in O(1) instead of O(N) list.remove; live chunks are
-            # compacted on render() and empty chunks yield nothing in __iter__.
+            # O(1) tombstone, not O(N) list.remove; render() compacts and
+            # __iter__ skips empty chunks.
             chunk.raw = ""
             chunk.doc = None
 
@@ -223,8 +221,8 @@ def _first_key(header: str) -> str | None:
     quote = text[0]
     if quote in "\"'":
         end = text.find(quote, 1)
-        # Without an escape the key is the quoted text. A control character in
-        # it fails the record's own parse, so the document still falls back.
+        # Without an escape the key is the quoted text; a control character
+        # fails the record's own parse, so the document still falls back.
         if end > 0 and (quote == "'" or "\\" not in text[1:end]):
             return text[1:end]
         end = 1
@@ -457,8 +455,8 @@ def parse_roundtrip(
         if list(lazy) == list(plain):
             if validate is not None:
                 validate(plain)
-            # Store reads are typed as dicts; writers use only mapping operations,
-            # which LazyDocument implements, and render() serializes it.
+            # Typed as dict; writers use only mapping operations, which
+            # LazyDocument implements, and render() serializes it.
             return cast("dict[str, Any]", lazy)
     doc = tomlkit.parse(text)
     if validate is not None:

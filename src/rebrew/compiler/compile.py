@@ -536,7 +536,7 @@ def _merged_include_tokens(flags: list[str]) -> Iterator[str]:
         if flag in ("/I", "-I"):
             nxt = flags[i + 1] if i + 1 < len(flags) else None
             if nxt is not None and nxt not in ("/I", "-I"):
-                # Two-token form: "/I path" — the path may be absolute, and a
+                # Two-token form: "/I path"; the path may be absolute, and a
                 # "-"-prefixed token is another flag rather than a path.
                 if not nxt.startswith("-"):
                     yield flag + nxt
@@ -863,7 +863,7 @@ def recompile_url(cfg: ProjectConfig) -> str | None:
     """The recompile service base URL, or None when the local backend applies.
 
     Precedence: when ``REBREW_RECOMPILE_URL`` is **present** in the environment
-    it wins (even if empty — empty forces the configured local backend,
+    it wins (even if empty: empty forces the configured local backend,
     docker by default, for one run without editing TOML); otherwise
     ``[compiler] recompile_url``.
     A non-empty value that is not http(s) with a host raises ``ValueError``
@@ -1128,7 +1128,7 @@ class RemoteCompiles:
         descriptor = os.open(self.ledger, os.O_RDWR | os.O_APPEND)
         try:
             # Terminate a torn tail (a full-disk partial write): without it
-            # this line fuses onto the fragment and totals() drops both — a
+            # this line fuses onto the fragment and totals() drops both; a
             # billed call then reads as unsettled and its retry re-records.
             prefix = b""
             size = os.fstat(descriptor).st_size
@@ -1156,7 +1156,7 @@ class RemoteCompiles:
         # (counted in the totals below) or opens after it and fails on the
         # missing ledger. Without the lock a record could pass its
         # already-ended check, then write into the renamed inode after the
-        # totals were read — a billed call silently dropped from the reply.
+        # totals were read: a billed call silently dropped from the reply.
         with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
             if not self.ledger.exists() and closed.exists():
                 return _ledger_totals(closed.read_text(encoding="ascii"))
@@ -1387,7 +1387,7 @@ def _close_recompile_client() -> None:
             cleanup.callback(client.close)
 
 
-# cordis-boundary: process lifetime — a shared client outlives any component,
+# cordis-boundary: process lifetime; a shared client outlives any component,
 # so the inverse is an atexit close, not a context disposal.
 atexit.register(_close_recompile_client)
 
@@ -1774,7 +1774,7 @@ def _compile_via_recompile(
     A :class:`rebrew.compiler.recompile_client.RecompileError` is also appended to
     *backend_errors* when given, so a caller that returns the result to a
     library consumer (``compile_and_compare``) can attach the structured
-    fields — ``kind``, ``status_code``, ``retryable`` — to the
+    fields (``kind``, ``status_code``, ``retryable``) to the
     :class:`CompareResult` instead of leaving a message string behind.  A
     successful compile appends what it ran with (``CompareResult.remote_compile``)
     to *remote_compiles* when given.
@@ -2820,13 +2820,13 @@ def compile_batch_objs(
     out: dict[str, str] = {}
     for src in src_names:
         # CL/GCC drop the object in the process CWD (the workdir root),
-        # not next to the source — even for subdir/staged paths.
+        # not next to the source, even for subdir/staged paths.
         obj = workdir / (Path(src).stem + ext)
         if obj.is_file():
             out[src] = str(obj)
     if tr.returncode != 0:
         # Partial success: CL compiles each TU independently, so siblings
-        # of a broken file still emit objects — keep them, and report the
+        # of a broken file still emit objects; keep them, and report the
         # error so the caller falls back per file for the REST (ADR-021).
         err = (
             compiler_error_excerpt(tr.stdout + "\n" + tr.stderr, limit=4000)
@@ -2847,7 +2847,7 @@ _BATCH_OBJ_DIRS: list[Path] = []
 #: Separate from the busy queue above: a busy dir is one whose remove failed,
 #: so any sweep may retry it, but a lasting root holds ``.obj`` files its run
 #: has not extracted yet.  An overflow drain triggered from a worker thread
-#: (``discard_temp_dir``) must never claim one — deleting it under the
+#: (``discard_temp_dir``) must never claim one: deleting it under the
 #: extracting caller loses verified objects.  Only the owning run's scoped
 #: cleanup (``only=``) or the atexit sweep, when no worker can be running,
 #: claims a lasting root.  Guarded by ``_BATCH_OBJ_DIRS_LOCK``.
@@ -3043,7 +3043,7 @@ def precompile_batch(
     into a shared workdir, and calls :func:`compile_batch_objs` once per
     group.  Returns ``{id(entry): obj_path}`` for batch-built objects;
     entries that can't batch (cache hits, context-merged units, recompile
-    backend, exotic arg styles, groups of one) are absent — their callers
+    backend, exotic arg styles, groups of one) are absent; their callers
     compile individually as before.  Never raises (batch is an
     optimization): failures return what succeeded, the rest fall back.
 
@@ -3127,7 +3127,7 @@ def precompile_batch(
                 getattr(e, "module", ""),
             )
             # Per-function toolchain override with an exotic style can't
-            # join the batch — leave it for the individual path.
+            # join the batch; leave it for the individual path.
             if toolchain:
                 override = toolchain_registry.TOOLCHAINS.get(toolchain)
                 if override is None or override.effective_arg_style not in ("posix", "msvc"):
@@ -3135,7 +3135,7 @@ def precompile_batch(
             if context is not None:
                 continue  # merged units differ per file; not batchable
             if cache is not None:
-                # Skip cache hits — the individual path serves them without
+                # Skip cache hits: the individual path serves them without
                 # compiling.  Key inputs mirror compile_to_obj exactly.
                 spec = toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
                 try:
@@ -3194,7 +3194,7 @@ def precompile_batch(
             # header resolves exactly as in the single-file build.
             # (Symlinks don't survive the container mount: absolute-link
             # targets are unreadable inside, so the tree is copied.  A few
-            # hundred small files — negligible next to a container spawn.)
+            # hundred small files: negligible next to a container spawn.)
             rev = Path(cfg.reversed_dir)
             rev_resolved = rev.resolve()
 
@@ -3463,7 +3463,7 @@ def precompile_batch(
             if workdir is not None:
                 discard_temp_dir(workdir)
 
-    # Groups are independent workdirs — compile them in parallel (each is a
+    # Groups are independent workdirs; compile them in parallel (each is a
     # ~1s container spawn; serial was the whole --no-cache budget on real
     # projects).  Workers default to the project's job count.
     batchable = {k: ms for k, ms in groups.items() if len(ms) >= 2}
@@ -3485,7 +3485,7 @@ def precompile_batch(
         _BATCH_LASTING_DIRS.append(lasting_root)
         # Bound the lasting list too: a long-lived caller that never passes
         # ``lasting=`` (and gets no scoped cleanup) would otherwise grow it
-        # — and the on-disk roots it tracks — for the process lifetime.
+        # (and the on-disk roots it tracks) for the process lifetime.
         # Overflow releases the oldest tracked roots to the stale sweep
         # (never this run's root, appended last) rather than deleting them
         # under a peer run that may still be extracting.
@@ -3823,7 +3823,7 @@ def compile_and_compare(
             )
         obj_path: str | None
         if _precompiled_obj is not None and Path(_precompiled_obj).is_file():
-            # Batch precompile already produced the .obj — skip the
+            # Batch precompile already produced the .obj; skip the
             # mkdir/rmtree tax that dominated verify after ADR-021 batching.
             obj_path, err = _precompiled_obj, ""
             if image_receipts is not None and _precompiled_image:

@@ -115,15 +115,14 @@ def find_float_consts(
     *code_regions* — ``(va, bytes)`` pairs for each executable section.
     *const_regions* — ``(start_va, end_va)`` spans of read-only data; a
     pointer landing in one is a constant, not a variable.
-    *read_at* — ``read_at(va, size) -> bytes`` reader over the image (data
-    sections live outside the code buffers).
-    *reloc_sites* — absolute addresses (VAs) of relocation sites; when
-    given, an instruction's operand must sit in one (an immediate that
-    happens to look like an address is not a real reference).
+    *read_at* — ``read_at(va, size) -> bytes`` image reader (data sections
+    lie outside the code buffers).
+    *reloc_sites* — relocation-site VAs; when given, the operand must sit in
+    one (an address-like immediate is not a reference).
     *byte_order* — the image's ``struct`` byte-order prefix (``"<"`` little,
-    ``">"`` big).  The x87 image is little-endian, but a big-endian target
-    stores its constants big-endian; reading them little-endian returns a
-    byte-reversed value.
+    ``">"`` big). The x87 image is little-endian, but a big-endian target
+    stores constants big-endian; reading them little-endian byte-reverses
+    the value.
 
     A constant must lie wholly inside one const region, and a short read
     from *read_at* (truncated image) skips it rather than raising.

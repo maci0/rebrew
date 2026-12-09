@@ -1464,13 +1464,10 @@ def _run_test_impl(
     # Select metadata by VA independently of an explicit symbol override.
     sel_ann: SourceBinding | None = None
     if va is not None:
-        # An explicit --va targets ONE function in (possibly) a
-        # multi-function file: derive the symbol (and fallback size) from
-        # the annotation whose VA matches.  Same rule as diff, prove, and
-        # diagnose near: a requested VA picks its own function.  When NO
-        # annotation matches, the explicit --va is a user override of a
-        # stale/absent annotation VA — fall back to the first annotation's
-        # symbol/size (the diagnose-near va_from_flag semantics).
+        # An explicit --va picks its own function (as in diff, prove, diagnose
+        # near): symbol and fallback size come from the matching annotation.
+        # With no match, --va overrides a stale/absent VA and the first
+        # annotation's symbol/size apply (diagnose-near va_from_flag).
         sel_ann = _select_annotation_for_va(lint_annos, va, json_output)
         if sel_ann is None:
             sel_ann = lint_annos[0] if lint_annos else None
@@ -1799,14 +1796,10 @@ def _run_test_impl(
             from rebrew.metadata.bindings import module_for_va as _module_for_va
 
             anno_module = _module_for_va(Path(source), va_int_for_promote)
-        # Persist the resolved SIZE alongside STATUS so downstream tools
-        # (diff, diagnose near) can resolve it from metadata like STATUS — a
-        # hand-written fresh function would otherwise stay at SIZE=0 forever
-        # and `rebrew diff` fails with "Invalid SIZE: 0".
-        # Blocks the STATUS promotion below: a verdict recorded against a
-        # SIZE the store never accepted would read EXACT while diff/near
-        # resolve SIZE=0, so the write failure must exit, not warn and claim
-        # the promotion below succeeded.
+        # Persist the resolved SIZE with STATUS so diff/diagnose near read it
+        # from metadata (else a fresh function stays SIZE=0 and `rebrew diff`
+        # fails "Invalid SIZE: 0"). A failed write exits before the STATUS
+        # promotion: EXACT against an unstored SIZE would contradict SIZE=0.
         if (
             size_val
             and not no_promote
@@ -1839,13 +1832,11 @@ def _run_test_impl(
                     "(refusing to record a verdict against an unpersisted size)",
                     json_mode=json_output,
                 )
-        # Persist an EXPLICIT --cflags override so `rebrew verify` recompiles
-        # with the flags that produced the match — without this, verify uses
-        # the project defaults and demotes an EXACT /O1 match to NEAR_MATCHING.
-        # A CMake-pinned file is excluded: writing here both lies about the
-        # build (the link ignores metadata) and can break it (documented
-        # C1001/C1083 from persisting the build's own flag pair).  Refuse
-        # loudly instead of silently corrupting the metadata.
+        # Persist an explicit --cflags override so `rebrew verify` reuses the
+        # matching flags (project defaults would demote an EXACT /O1 match to
+        # NEAR_MATCHING). Refuse loudly for a CMake-pinned file: the link
+        # ignores metadata, and persisting the build's own flag pair causes
+        # documented C1001/C1083.
         cm_pin_tc, cm_pin_flags = _cmake_pin_for(source, cfg)
         if (
             cflags
@@ -1885,13 +1876,11 @@ def _run_test_impl(
                     "the store never accepted)",
                     json_mode=json_output,
                 )
-        # Persist an EXPLICIT --toolchain override for the same reason: the
-        # function's best compiler may differ from the project default (the
-        # target is a mix of MSVC 4.2/5.0/6.0 output), and verify must
-        # recompile with the toolchain that produced the match.
-        # Guarded on the CLI argument, not the resolved name: a CMake-pinned
-        # file folds `cm_pin_tc` into `toolchain_name` above, and persisting
-        # the build's own pin is the same lie the --cflags guard refuses.
+        # Likewise persist an explicit --toolchain: the best compiler may differ
+        # from the project default (targets mix MSVC
+        # 4.2/5.0/6.0 output). Guard on the CLI argument, not the resolved
+        # name: `toolchain_name` folds in the CMake pin `cm_pin_tc`, which the
+        # --cflags guard also refuses to persist.
         if toolchain and not no_promote and not dry_run:
             try:
                 update_field(
@@ -2082,14 +2071,12 @@ def _test_multi(
     annotated symbol independently.
     """
 
-    # Per-function cflags AND toolchains can differ in a multi-function file
-    # (metadata overrides) — compiling once with the FIRST annotation's flags
-    # silently mis-compiled the others (false statuses + wrong promotions).
+    # Per-function cflags and toolchains can differ in a multi-function file;
+    # one compile with the first annotation's flags mis-compiles the rest.
     # Group by effective (toolchain, cflags) via the shared fallback chain
-    # (annotation → per-library rebrew-libraries.toml → preset → project
-    # default) so this path compiles each function exactly like verify_entry
-    # and the single-function path do; an explicit --toolchain / --cflags
-    # wins over the annotation value.
+    # (annotation → rebrew-libraries.toml → preset → project default), as
+    # verify_entry and the single-function path do; explicit --toolchain /
+    # --cflags win.
     def _effective_overrides(ann: SourceBinding) -> tuple[str | None, str]:
         from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
@@ -2323,12 +2310,10 @@ def _test_multi(
                     check_known_bindings=getattr(cfg, "check_known_bindings", False),
                 )
             except Exception as exc:
-                # Post-compile object extraction/compare failure — the source
-                # compiled fine, so this is NOT a COMPILE_ERROR.  Mirror
-                # compile_and_compare's EXTRACT_ERROR labeling so a malformed
-                # .obj aborts only this symbol, never the whole multi-function
-                # file.  ANY exception here isolates to this symbol (logged
-                # below); the batch continues with the remaining annotations.
+                # Post-compile extraction/compare failure, not COMPILE_ERROR:
+                # label EXTRACT_ERROR (as compile_and_compare does). Any
+                # exception aborts only this symbol (logged below); the
+                # remaining annotations continue.
                 any_extract_error = True
                 if json_output:
                     results_list.append(

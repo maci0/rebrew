@@ -169,7 +169,7 @@ class TestParseDecomp:
 
     def test_global_array_index_not_struct_evidence(self) -> None:
         # ``*(unsigned int *)(idx * 4 + 0x10025718)`` is a global array, not a
-        # member access — no variable participates at a fixed offset.
+        # member access; no variable participates at a fixed offset.
         text = "unsigned int *v1;\nv1 = (unsigned int *)(idx * 4 + 0x10025718);\n*v1 = 1;\n"
         ev = parse_decomp_for_structs(text)
         assert ev.named == {}
@@ -177,7 +177,7 @@ class TestParseDecomp:
 
     def test_pseudo_types_ignored_as_named_but_anonymous(self) -> None:
         # ``undefined4 *this`` gives no NAMED type, but the member accesses are
-        # real evidence — surfaced as an anonymous candidate for the var.
+        # real evidence, surfaced as an anonymous candidate for the var.
         text = "undefined4 *this;\nthis->field_4 = 1;\n"
         ev = parse_decomp_for_structs(text)
         assert ev.named == {}
@@ -241,7 +241,7 @@ class TestAnonymousCandidates:
         assert "a0" not in ev.anonymous
 
     def test_global_address_offsets_filtered(self) -> None:
-        # ``a0 = idx * 0x21c; *(short *)(a0 + 0x100358A0)`` — Kuna folds a
+        # ``a0 = idx * 0x21c; *(short *)(a0 + 0x100358A0)``: Kuna folds a
         # global base + index into ``var + 0xADDR``; those are addresses, not
         # member offsets, and must not leak into the layout.
         text = "int a0;\na0 = idx * 0x21c;\nx = *(short *)(a0 + 0x100358A0);\ny = *(char *)(a0 + 0x10);\n"
@@ -845,9 +845,8 @@ class TestStructRecoverFuzz:
         ev = parse_decomp_for_structs(mutated_text)
         assert isinstance(ev.named, dict)
         assert isinstance(ev.anonymous, dict)
-        # Invariants a mutation must never break: offsets are capped and
-        # widths/counts positive.  A parser that mints a negative offset
-        # or zero width from mutated bytes fails here, not on type alone.
+        # Offsets capped, widths/counts positive: a negative offset or zero
+        # width minted from mutated bytes fails here, not on type alone.
         for table in (ev.named, ev.anonymous):
             for key, evidence in table.items():
                 assert isinstance(key, str) and key

@@ -24,10 +24,9 @@ MAKEFILE = ROOT / "Makefile"
 
 
 def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) -> None:
-    # `cc` is a host-default symlink (clang here, gcc in CI): timing
-    # through it makes `make all` refuse the checked-in gcc baseline
-    # before `make doctor` names anything wrong. Pin gcc like the
-    # shipped helper (compiler/unshare.py), cc only as fallback.
+    # `cc` is a host-default symlink (clang here, gcc in CI); timing it makes
+    # `make all` refuse the checked-in gcc baseline before `make doctor` names
+    # the cause. Pin gcc like compiler/unshare.py, cc only as fallback.
     import shutil
 
     real_which = shutil.which
@@ -51,11 +50,10 @@ def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_measured_flags_match_shipped_warning_set() -> None:
-    # The measured compile must price the compile gates and the
-    # shipped helper actually pay: every -W flag in compiler/unshare.py
-    # (linker -Wl, spellings excluded, this tool compiles -c) plus
-    # -Werror/-U_FORTIFY_SOURCE, so a warning-pass cost cannot hide
-    # behind a -Wall-only measurement.
+    # Measure what the gates and shipped helper pay: every -W flag in
+    # compiler/unshare.py (except linker -Wl, spellings; this tool compiles -c)
+    # plus -Werror/-U_FORTIFY_SOURCE, so warning-pass cost cannot hide behind
+    # a -Wall-only measurement.
     unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
     shipped = {
         token.strip('",')
@@ -92,10 +90,9 @@ def _sampled_row(cpu: float, samples: list[float] | None = None) -> dict[str, ob
         "flags": list(c_compile_cost._FLAGS),
         "samples": c_compile_cost._SAMPLES,
     }
-    # ``collect`` keeps both clocks' samples together at the recorded
-    # count; a cpu-only kept list is the truncated row the gate now
-    # refuses, so doubles mirror the real shape. Default (no explicit
-    # samples) keeps a flat sample list recomputing the median.
+    # ``collect`` keeps both clocks' samples at the recorded count; the gate
+    # refuses a cpu-only list as truncated, so doubles mirror that shape.
+    # Default: a flat sample list that recomputes the median.
     if samples is None:
         samples = [cpu] * c_compile_cost._SAMPLES
     row["cpu_samples_seconds"] = samples
@@ -123,9 +120,8 @@ def test_max_growth_widens_the_budget() -> None:
 
 
 def test_zero_baseline_figure_refuses_instead_of_passing() -> None:
-    # Sample-less on purpose: the stored-figure positivity check was
-    # this row's refusal before sample-less rows refused earlier; keep
-    # the zero figure but let the kept-samples refusal name it first.
+    # Sample-less on purpose: keep the zero figure; the kept-samples refusal
+    # now fires before the stored-figure positivity check.
     with pytest.raises(ValueError, match="unusable|not positive"):
         growth_report([_sampled_row(0.3)], [_sampled_row(0.0)])
 
@@ -141,9 +137,8 @@ def test_duplicate_baseline_row_refuses() -> None:
 
 
 def test_baseline_without_provenance_or_wrong_compiler_refuses() -> None:
-    # The checked-in baseline timed one compiler; a baseline naming
-    # another (or none, predating the provenance fields) timed
-    # different work, so its growth budget verdicts nothing.
+    # A baseline naming another compiler (or none, predating provenance
+    # fields) timed different work, so its growth budget verdicts nothing.
     current = _sampled_row(0.3)
     legacy = _sampled_row(0.237)
     del legacy["cc_version"]
@@ -169,9 +164,9 @@ def test_tampered_median_refuses() -> None:
 
 
 def test_sample_less_rows_refuse_instead_of_verdicting_stored_median() -> None:
-    # A median-only row carries no sample its stored figure recomputes
-    # from, so a 10x-inflated baseline passed a planted growth whole
-    # (exit 0) when neither clock kept samples. Refuse both sides.
+    # A median-only row cannot recompute its figure; a 10x-inflated baseline
+    # passed a planted growth (exit 0) when neither clock kept samples.
+    # Refuse both sides.
     current = _sampled_row(0.31)
     inflated = _sampled_row(2.37)
     del inflated["cpu_samples_seconds"], inflated["wall_samples_seconds"]
@@ -184,9 +179,8 @@ def test_sample_less_rows_refuse_instead_of_verdicting_stored_median() -> None:
 
 
 def test_truncated_wall_samples_refuse() -> None:
-    # Kept samples at fewer than the recorded count on one clock only:
-    # later units silently dropped, so the stored median decides
-    # unchecked. Refuse whole, as a tampered median is refused.
+    # One clock keeps fewer samples than recorded (later units dropped), so the
+    # stored median decides unchecked. Refuse whole, like a tampered median.
     baseline = _sampled_row(0.237, [0.237] * c_compile_cost._SAMPLES)
     baseline["wall_samples_seconds"] = [0.237] * 3
     with pytest.raises(ValueError, match="not the recorded"):
@@ -223,9 +217,8 @@ class TestGrowthReport:
         ]
 
     def test_self_baseline_never_blocks_informative_only(self) -> None:
-        # A baseline written from the same run compares code to itself:
-        # no growth line can appear. The gate therefore checks against
-        # the checked-in fixture, never a same-run write (see CI pin).
+        # A same-run baseline compares code to itself, so no growth line can
+        # appear; the gate uses the checked-in fixture (see CI pin).
         rows = [_row("src/x.c", "-O2", 10.0)]
         assert c_compile_cost.growth_report(rows, list(rows)) == []
 
@@ -333,9 +326,8 @@ class TestCiWiring:
         assert "$(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict)" in recipe
         assert "C_COMPILE_REFRESH" in recipe
         assert "tools/c-compile-baseline.json" in text
-        # The skip probe must accept the compiler the tool times:
-        # `command -v cc` alone skips on a gcc-only host while the
-        # tool would have run, and passes a clang-cc host through to
-        # a refusal the baseline never asked for.
+        # The skip probe must accept the compiler the tool times: `command -v cc`
+        # alone skips a gcc-only host the tool could run on, and passes a
+        # clang-cc host through to a refusal the baseline never asked for.
         assert "command -v gcc" in recipe and "command -v cc" in recipe
         assert "SKIPPED-c-compile-cost: gcc/cc" in recipe

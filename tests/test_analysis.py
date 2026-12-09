@@ -1,4 +1,4 @@
-"""Unit tests for rebrew.binary.analysis — shared recon primitives.
+"""Unit tests for rebrew.binary.analysis: shared recon primitives.
 
 Uses ``bin_util.make_xref_probe`` to build a synthetic PE whose ``.text``
 section contains hand-assembled instructions with known absolute references
@@ -216,7 +216,7 @@ class TestScanReferences:
     def test_arm_bl_and_b_are_references(self) -> None:
         """ARM BL is a call and ARM B is a jump. Both print the target as ``#0x``."""
         # bl #0x1010 at 0x1000 (imm 2); b #0x1010 at 0x1004 (imm 1). Pad so 0x1010
-        # is still inside .text — a target outside every section is dropped.
+        # is still inside .text: a target outside every section is dropped.
         code = (
             (0xEB000002).to_bytes(4, "little") + (0xEA000001).to_bytes(4, "little") + b"\x00" * 12
         )
@@ -740,7 +740,7 @@ class TestScanUtf16TrailingByte:
 class TestDisasmInsnsCapstoneConstants:
     """disasm_insns must accept BOTH capstone constant-name strings (module
     defaults) and the int constants cfg.capstone_arch/mode return (the config
-    property returns ints — a raw getattr(capstone, int) used to crash)."""
+    property returns ints: a raw getattr(capstone, int) used to crash)."""
 
     _CODE = bytes.fromhex("558bec83ec08b801000000c9c3")
 

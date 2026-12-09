@@ -57,9 +57,9 @@ def _fractional_bits(value: float) -> int:
 class TestConstantTables:
     """The embedded literals are the real algorithm constants.
 
-    Each word table is derived independently (cube roots, square roots, sine)
-    and compared against the module constant, so a corrupted literal cannot
-    pass the detector tests by being embedded in the synthetic input too.
+    Each word table is derived independently (cube roots, square roots,
+    sine) and compared to the module constant, so a corrupted literal cannot
+    pass by also being in the input.
     """
 
     def test_aes_inverse_sbox_is_forward_sbox_inverse(self) -> None:
@@ -159,8 +159,7 @@ class TestConstantFindings:
     def test_repeated_copies_cost_the_scan_linear_work(self) -> None:
         """k copies of one table make about k steps, not one comparison per earlier copy.
 
-        Python line events inside the module count the work, so the bound does not depend on
-        the host's speed.
+        Line events inside the module count work, independent of host speed.
         """
         import sys
 

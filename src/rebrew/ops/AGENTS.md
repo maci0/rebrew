@@ -8,6 +8,6 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- Keep wire request and reply schemas aligned with `tools/gen_dispatch_schema.py`, the packaged `src/rebrew/rebrew.schema.json`, and the matching `tests/fixtures/dispatch/rebrew.schema.json`. Regenerate with `make gen-dispatch-schema` (or `python tools/gen_dispatch_schema.py`); `--check` verifies both local copies and the digest. A test holds `DISPATCH_SCHEMA_SHA256` in `core.py` to the schema file's digest, so re-stamp it in the same commit.
-- Every refusal of a compiling op includes `remote_compile`. With no remote
+- Keep wire request/reply schemas aligned with `tools/gen_dispatch_schema.py`, packaged `src/rebrew/rebrew.schema.json`, and `tests/fixtures/dispatch/rebrew.schema.json`. Regenerate with `make gen-dispatch-schema` (or `python tools/gen_dispatch_schema.py`); `--check` verifies both copies and the digest. A test pins `DISPATCH_SCHEMA_SHA256` in `core.py` to the schema digest; re-stamp it in the same commit.
+- Every compiling-op refusal includes `remote_compile`; with no remote
   compile calls, `count`, `billed_undelivered`, `unsettled`, and `wait_ms` are zero.

@@ -1,7 +1,5 @@
-"""Tests for rebrew guardrails and data consistency improvements.
-
-Covers: parser consolidation, CFLAGS validation, safe file write-back,
-        name sanitization, and duplicate VA detection.
+"""Tests for rebrew guardrails and data consistency: parser consolidation,
+CFLAGS validation, safe file write-back, name sanitization, duplicate VA detection.
 """
 
 import re
@@ -68,7 +66,7 @@ class TestParserConsolidation:
         assert meta["CFLAGS"] == "/O2 /Gd"
 
     def test_symbol_not_in_meta(self, tmp_path: Path) -> None:
-        """SYMBOL is no longer emitted — it's derived from C definitions."""
+        """SYMBOL is not emitted; it derives from C definitions."""
         p = _write_c(tmp_path, "func.c", VALID_HEADER)
         meta = read_function_fields(str(p), metadata_dir=tmp_path)
         assert "SYMBOL" not in meta
@@ -151,7 +149,7 @@ class TestSafeWriteBack:
     def test_backup_created(self, tmp_path: Path) -> None:
         _write_c(tmp_path, "func.c", VALID_HEADER)
         update_source_status(tmp_path, "RELOC", "SERVER", 0x10008880)
-        # No .bak file created — status lives in metadata, not file
+        # No .bak file created; status lives in metadata, not file
         bak = tmp_path / "func.c.bak"
         assert not bak.exists()
 

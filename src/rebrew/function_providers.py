@@ -186,11 +186,10 @@ def _bind_compiled_row(
     norm = stored if "\\" not in stored else stored.replace("\\", "/")
     base = root if metadata.get("kind", entry.kind) == "LIBRARY" else metadata_base
     inside, prefix, base_text = base_facts[base]
-    # Path construction dominated this per-row loop; the row only needs the
-    # syscall-facing spelling, and anything unusual falls back below.
-    # os.path.join treats a part starting with a separator as absolute and
-    # discards the base on Windows.  A stored identity is project-relative,
-    # so a leading separator is spelling, not a drive, and must not win.
+    # Path objects dominated this per-row loop; rows need only the syscall
+    # spelling, and unusual ones fall back below. Stored identities are
+    # project-relative, so a leading separator must not make os.path.join
+    # discard the base (as it does on Windows).
     source_text = _join_under(base_text, norm)
     if (
         not inside

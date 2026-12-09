@@ -1,9 +1,9 @@
 """compiler/toolchain_data.py — the packaged toolchain registry and source pins.
 
-Profiles in rebrew.config map to these by name; the runner builds the public
-TOOLCHAINS from BUILTIN_TOOLCHAINS plus entry-point providers and the
-project overlay.  Source pins are read from the vendored recompile-toolchains
-manifest, the one copy the images build from.
+rebrew.config profiles map to these by name; the runner builds public
+TOOLCHAINS from BUILTIN_TOOLCHAINS, entry-point providers, and the project
+overlay. Source pins come from the vendored recompile-toolchains manifest the
+images build from.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ TOOLCHAINS_MANIFEST = Path(__file__).with_name("toolchains.json")
 TOOLCHAINS_RELEASE = "1.20.0"
 TOOLCHAINS_MANIFEST_SHA256 = "324690f5568c774939bdb666a429a3cfc1ee307b7a25dc7e5c77763ec0edf328"
 
-#: The profiles ``rebrew toolchain vendor`` assembles on the host, and how it
-#: unpacks each one's pinned archive: the shape the image's own install recipe
-#: extracts (``tar-strip1`` drops the archive's one top directory, as codeload
-#: tarballs carry).  The pins come from :func:`pinned_sources`.
+#: Profiles ``rebrew toolchain vendor`` assembles on the host, with each pinned
+#: archive's extraction layout as the image's install recipe uses it
+#: (``tar-strip1`` drops a codeload tarball's top directory). Pins come from
+#: :func:`pinned_sources`.
 SOURCE_LAYOUTS: dict[str, SourceLayout] = {
     "gcc-16.2.0": "tar-strip1",
     "clang-23.1.4": "tar-strip1",
@@ -86,9 +86,9 @@ SOURCE_LAYOUTS: dict[str, SourceLayout] = {
 
 @lru_cache(maxsize=8)
 def _toolchains_manifest(path: Path) -> dict[str, Any]:  # type: ignore[misc]
-    """Parsed manifest at *path*; cached so per-profile lookups stop re-reading,
-    re-hashing and re-parsing the 280 KB file on every call. Keyed on the path
-    so a swapped file (tests monkeypatch :data:`TOOLCHAINS_MANIFEST`) re-verifies."""
+    """Parsed manifest at *path*, cached against re-reading and re-hashing the
+    280 KB file; keyed on path so a swapped file (tests monkeypatch
+    :data:`TOOLCHAINS_MANIFEST`) re-verifies."""
     from rebrew.compiler.toolchain import ToolchainError
 
     data = path.read_bytes()
@@ -115,12 +115,10 @@ def toolchains_manifest() -> dict[str, Any]:
 def manifest_sources() -> Mapping[str, ToolchainSource]:
     """The pinned source of every profile in the vendored manifest.
 
-    Unlike :func:`pinned_sources` (the host-vendored subset in
-    ``SOURCE_LAYOUTS``), this covers every image profile too, so supply-chain
-    drift checks (``rebrew toolchain check-updates`` / ``update``) verify the
-    pins of the images actually built, not only the host trees.  ``layout``
-    and ``host_dir`` stay empty: image builds unpack in the
-    recompile-toolchains Dockerfile, not on the host.
+    Unlike :func:`pinned_sources` (the ``SOURCE_LAYOUTS`` subset), covers image
+    profiles too, so drift checks (``rebrew toolchain check-updates`` /
+    ``update``) verify built images' pins. ``layout`` and ``host_dir`` stay
+    empty: images unpack in the recompile-toolchains Dockerfile.
     """
     sources: dict[str, ToolchainSource] = {}
     for entry in toolchains_manifest()["toolchains"]:
@@ -137,10 +135,10 @@ def manifest_sources() -> Mapping[str, ToolchainSource]:
 def pinned_sources() -> Mapping[str, ToolchainSource]:
     """The pinned source of every profile in :data:`SOURCE_LAYOUTS`.
 
-    ``url``, ``sha256`` and ``commit`` are the image's own pin from the vendored
-    manifest, so a host tree is the image's tree.  ``host_dir`` is the image's
-    directory in the recompile-toolchains checkout: ``rebrew/<family>:<dir>``
-    builds from ``<family>/<dir>`` (its ``build.sh`` tag rule).
+    ``url``, ``sha256`` and ``commit`` are the image's manifest pin, so a host
+    tree is the image's tree. ``host_dir`` is the image's recompile-toolchains
+    directory: ``rebrew/<family>:<dir>`` builds from ``<family>/<dir>``
+    (``build.sh`` tag rule).
     """
     from rebrew.compiler.toolchain import ToolchainError
 
@@ -166,10 +164,8 @@ def pinned_sources() -> Mapping[str, ToolchainSource]:
     return MappingProxyType(sources)
 
 
-#: The ENTRYPOINT wrapper each image declares, keyed by image tag.  The
-#: Dockerfile in the recompile-toolchains checkout is the source (rebrew pins
-#: that checkout), and this publishes the wrapper so a consumer that has to
-#: override the image entrypoint names the same one.
+#: ENTRYPOINT wrapper per image tag, from the pinned recompile-toolchains
+#: Dockerfiles, so consumers overriding the entrypoint name the same wrapper.
 IMAGE_ENTRYPOINTS: dict[str, str] = {
     "rebrew/borland:2.0-win16": "/usr/local/bin/tcc",
     "rebrew/borland:3.1-win16": "/usr/local/bin/tcc",
@@ -222,10 +218,9 @@ IMAGE_ENTRYPOINTS: dict[str, str] = {
 }
 
 
-#: Packaged (built-in) toolchain registry — the base every discovered
-#: toolchain merges on top of.  The public :data:`TOOLCHAINS` is built from
-#: this plus entry-point providers and the project-level TOML overlay; keep
-#: the distinction so "packaged specs" and "user components" never blur.
+#: Packaged toolchain registry, the base discovered toolchains merge onto.
+#: Public :data:`TOOLCHAINS` adds entry-point providers and the project TOML
+#: overlay; keep packaged specs distinct from user components.
 BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
     "vbcc-0.9h-p2-amiga": ToolchainSpec(
         name="vbcc-0.9h-p2-amiga",

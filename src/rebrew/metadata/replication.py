@@ -36,9 +36,9 @@ __all__ = [
 
 STATE_PATH = ".rebrew/metadata-replication.toml"
 JOURNAL_PATH = ".rebrew/metadata-journal.toml"
-#: ``format`` of the journal and replication-state documents.  2 requires
-#: ``content_sha256`` in every record; 1 is read (6.59.0 wrote the field under
-#: it, earlier releases did not) and rewritten as 2 by the next write.
+#: ``format`` of the journal and replication-state documents. 2 requires
+#: ``content_sha256`` per record; 1 is read (only 6.59.0+ wrote the field)
+#: and rewritten as 2 on the next write.
 _STATE_FORMAT = 2
 _BASE_FIELDS = frozenset({"clock", "updated_at_ns", "content", "deleted", "digest"})
 #: Required and optional record fields by ``format``.
@@ -54,16 +54,15 @@ class MetadataConflictError(MetadataStorageError):
     """Replicas contain independent changes which cannot safely overwrite one another."""
 
 
-#: Semantic digests by raw-content hash.  Parsing and normalizing a large store
-#: costs seconds, and one operation digests the same text several times.
+#: Semantic digests by raw-content hash: normalizing a large store costs
+#: seconds, and one operation digests the same text repeatedly.
 _DIGEST_MAX = 64
 _DIGEST_LOCK = threading.Lock()
 _DIGESTS: LRUCache[tuple[str, bool], str] = LRUCache(maxsize=_DIGEST_MAX)
 
-#: Normalized JSON of one top-level record by the record's exact text.  A write
-#: changes a few records of a store, so the next digest of it normalizes only
-#: those. The bound is measured on normalized JSON, which reached 33 MB for
-#: guild-rebrew's functions store.
+#: Normalized JSON per top-level record, by exact text, so the next digest
+#: after a write normalizes only changed records. Bound is in normalized JSON
+#: (33 MB for guild-rebrew's functions store).
 _RECORD_JSON_MAX_CHARS = 96 * 1024 * 1024
 _RECORD_JSON: LRUCache[str, str] = LRUCache(maxsize=_RECORD_JSON_MAX_CHARS, getsizeof=len)
 
@@ -194,9 +193,9 @@ class _Record:
     content: str
     deleted: bool
     _untracked_store: str | None = None
-    # Guards the lazy hash/clock writes below: ``_LOADED``/``_VIEWS`` hand the same
-    # instance to concurrent handler threads, and a bare ``cached_property``
-    # is an unsynchronized check-then-set on a free-threaded interpreter.
+    # Guards the lazy hash/clock writes: ``_LOADED``/``_VIEWS`` share instances
+    # across handler threads, and a bare ``cached_property`` is an unsynchronized
+    # check-then-set on a free-threaded interpreter.
     _hash_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @property
@@ -234,8 +233,8 @@ class _Record:
             return cached
 
 
-#: Parsed journal and state documents by store fingerprint.  Each one carries a
-#: copy of every replicated document, and one operation loads them repeatedly.
+#: Parsed journal and state documents by store fingerprint; each copies every
+#: replicated document and one operation loads them repeatedly.
 _LOADED_MAX = 8
 _LOADED_LOCK = threading.Lock()
 _LOADED: LRUCache[tuple[str, str, Fingerprint], tuple[dict[str, _Record], str]] = LRUCache(
@@ -243,8 +242,8 @@ _LOADED: LRUCache[tuple[str, str, Fingerprint], tuple[dict[str, _Record], str]] 
 )
 
 
-#: Resolved replica views by the fingerprints of every input (journal, each read
-#: backend's document and state).  Resolving one reads and hashes the document.
+#: Resolved replica views by every input fingerprint (journal, each read
+#: backend's document and state); resolving reads and hashes the document.
 _VIEWS_MAX = 32
 _VIEWS_LOCK = threading.Lock()
 _VIEWS: LRUCache[tuple[object, ...], _Record | None] = LRUCache(maxsize=_VIEWS_MAX)
@@ -329,8 +328,7 @@ def _parse_state(
             known = None
         record = _Record(row["clock"], row["updated_at_ns"], content, row["deleted"])
         if "content_sha256" in row:
-            # The raw hash proves the content is what the digest was computed
-            # from, so the stored digest stands without parsing the document.
+            # The raw hash proves the digest's source content; skip parsing.
             if known is not None:
                 record.__dict__["content_sha256"] = known.content_sha256
             if record.content_sha256 != row["content_sha256"]:
@@ -347,9 +345,9 @@ def _save(
 ) -> None:
     text = _render_state(records, node, body)
     store.write_text(text)
-    # A store that already reads back this text parses to these records, so the
-    # next load of the version skips parsing it. A SQL state still inside its
-    # transaction reads the committed text and is parsed when it is next loaded.
+    # A store reading back this text parses to these records, so the next load
+    # skips parsing. A SQL state inside its transaction reads committed text
+    # and is parsed on its next load.
     fingerprint = store.fingerprint()
     if fingerprint and store.text() == text and store.fingerprint() == fingerprint:
         with _LOADED_LOCK:
@@ -420,14 +418,12 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
             f"conflicting metadata replicas for {key}{detail}; preserve both copies and review with "
             "rebrew metadata reconcile --dry-run"
         )
-    # Every maximum carries the same digest here (a disagreement raised
-    # above), so the content choice is settled by the vector clocks; only
-    # the merged stamp remains. Break the tie on the digest, never on
-    # ``updated_at_ns``: that stamp is each host's wall clock, so a skewed
-    # or fast-clocked replica's far-future stamp would win every tie and,
-    # once merged, propagate through every later ``prior + 1`` fence.
-    # The merged stamp is the least stamp among the maxima: the earliest
-    # host claim both twins' contents already satisfy.
+    # All maxima share one digest (disagreement raised above), so vector
+    # clocks settle content; only the merged stamp remains. Tie-break on
+    # digest, never ``updated_at_ns``: a skewed host clock's far-future stamp
+    # would win every tie and propagate through later ``prior + 1`` fences.
+    # The merged stamp is the least among the maxima: the earliest host
+    # claim both twins already satisfy.
     chosen = maxima[0] if len(maxima) == 1 else max(maxima, key=lambda record: record.digest)
     clock: dict[str, int] = {}
     for record in maxima:
@@ -450,9 +446,8 @@ class _Session:
         self.route = route
         self.journal = TomlStore(route.root / JOURNAL_PATH, route.root)
         self.records, self.node = _load(self.journal)
-        # surrogateescape, like every other hash of path text here: a root
-        # named with a byte that is not valid UTF-8 reaches this string as a
-        # lone surrogate, and a strict encode raised instead of hashing.
+        # surrogateescape, like other path hashes here: a non-UTF-8 root byte
+        # arrives as a lone surrogate, which a strict encode rejects.
         self.scope = hashlib.sha256(
             f"{socket.gethostname()}:{route.root}".encode("utf-8", errors="surrogateescape")
         ).hexdigest()[:16]
@@ -647,9 +642,8 @@ class _Session:
                 _save(self.route.state(name), self.records, body=body)
                 self.contexts.pop(name).close()
             except (OSError, MetadataStorageError) as exc:
-                # The journal already holds the commit, so a replica that
-                # refuses publication does not undo it. Log the replica failure
-                # so the operator can distinguish a storage error from a conflict.
+                # The journal holds the commit; a refusing replica does not undo
+                # it. Log the failure so operators tell storage errors from conflicts.
                 logger.warning(
                     "metadata replica %s refused publication (%s: %s); "
                     "the recovery journal holds the commit",
@@ -679,12 +673,10 @@ class _Session:
             except (OSError, MetadataStorageError) as exc:
                 if not self.committed and error is None:
                     raise
-                # The transaction is rolling back (or the commit is already
-                # journalled): a failed __exit__ leaves this replica
-                # inconsistent with the journal. Queue it for reconciliation
-                # and say which backend and why, instead of discarding the
-                # failure silently — the next read must not trust a replica
-                # whose rollback never completed.
+                # Rolling back (or already journalled): a failed __exit__
+                # leaves this replica inconsistent with the journal. Queue it
+                # for reconciliation and report backend and cause; the next
+                # read must not trust a replica whose rollback never completed.
                 logger.warning(
                     "metadata replica %s transaction close failed (%s: %s); "
                     "queued for reconciliation",
@@ -744,10 +736,9 @@ class RoutedStore:
             try:
                 store = self.store(name, self.key)
                 if position < len(self.read_backends) - 1 and not store.provisioned():
-                    # An empty preferred backend is authoritative, but one that was never
-                    # created (a fresh clone holding only the TOML replica) is not: it
-                    # would answer every read with nothing and the next write would
-                    # publish a document holding only that write.
+                    # An empty preferred backend is authoritative; a never-created
+                    # one (fresh clone with only the TOML replica) is not, or reads
+                    # return nothing and the next write publishes only itself.
                     raise MetadataUnavailableError(f"{name} storage not created yet")
                 records, _ = _load(self.state(name), local)
                 return operation(store, records)
@@ -782,9 +773,8 @@ class RoutedStore:
                 try:
                     receipts[name], _ = _load(self.state(name), local)
                 except (OSError, MetadataUnavailableError) as exc:
-                    # A failed receipt load is not an empty receipt: dropping
-                    # it silently hides an external edit on that backend and
-                    # the view resolves as if it never happened.
+                    # A failed receipt load is not empty; dropping it would
+                    # hide an external edit on that backend.
                     logger.warning(
                         "metadata replica %s receipt unreadable for %s (%s: %s); "
                         "external edits on that backend will not be seen",
@@ -825,8 +815,9 @@ class RoutedStore:
                 return session.records[self.key]
             token = None
         else:
-            # Resolving the view reads and hashes the whole document; callers such
-            # as lint ask for a fingerprint once per source file.
+            # Resolving reads and hashes the whole document; lint asks for a
+            # fingerprint per source file.
+
             token = self._inputs_token()
             if token is not None:
                 with _VIEWS_LOCK:

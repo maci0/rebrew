@@ -30,8 +30,8 @@ class TestExpandRelocOffsets:
 
 
 class TestSelectAnnotationForVa:
-    """--va on a (possibly multi-function) file must select the annotation AT
-    that VA — was lint_annos[0], silently testing the wrong function."""
+    """--va selects the annotation AT that VA (was lint_annos[0], silently
+    testing the wrong function in a multi-function file)."""
 
     @staticmethod
     def _annos() -> list[object]:
@@ -49,8 +49,7 @@ class TestSelectAnnotationForVa:
         assert ann.symbol == "_f2"
 
     def test_first_annotation_not_chosen_for_second_va(self) -> None:
-        # The regression: requesting the SECOND function's VA used to return
-        # the FIRST annotation (its symbol tested against the wrong address).
+        # Regression: the SECOND function's VA returned the FIRST annotation.
         ann = _select_annotation_for_va(self._annos(), "0x2000", False)
         assert ann.symbol != "_f1"
 
@@ -124,9 +123,9 @@ class TestBuildResultDictFromCompare:
         assert d["mismatches"] == []
 
     def test_size_mismatch_reports_full_obj_size(self) -> None:
-        """A SIZE_MISMATCH truncates cmp.obj_bytes to the target length — the
-        JSON must report the full compiled size (total/obj_size), not the
-        common-prefix slice, so --fix-sizes output is self-consistent."""
+        """SIZE_MISMATCH truncates cmp.obj_bytes to the target length; JSON
+        total/obj_size report the full compiled size so --fix-sizes output
+        is self-consistent."""
         cmp = CompareResult(
             matched=False,
             status="SIZE_MISMATCH",
@@ -143,8 +142,7 @@ class TestBuildResultDictFromCompare:
         assert d["status"] == "SIZE_MISMATCH"
         assert d["obj_size"] == 12
         assert d["total"] == 12
-        # All 9 compared (truncated) bytes matched; do not scale 100% onto the
-        # full 12B object length (that invented 3 unverified matches).
+        # 9 compared bytes matched; scaling 100% to 12B invents 3 matches.
         assert d["match_count"] == 9
         assert d["size"] == 9  # the annotation value passed through
 
@@ -170,8 +168,7 @@ class TestBuildResultDictFromCompare:
         assert d["obj_size"] == 13
 
     def test_fixed_size_match_dict(self) -> None:
-        """After --fix-sizes reclassifies as matched, the dict must carry the
-        corrected status and full sizes."""
+        """After --fix-sizes reclassifies as matched: corrected status, full sizes."""
         cmp = CompareResult(
             matched=True,
             status="RELOC",
@@ -192,17 +189,15 @@ class TestBuildResultDictFromCompare:
 
 
 class TestSizePersistence:
-    """`rebrew test --va --size` must persist the resolved SIZE to metadata so
-    downstream tools (diff, near-diag) can resolve it without re-supplying it."""
+    """`rebrew test --va --size` persists the resolved SIZE so diff and
+    near-diag need not re-supply it."""
 
     def test_unmarked_function_keeps_stub_verdict(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A function with no recorded STATUS must not gain SIZE_MISMATCH.
 
-        The single-function and multi-function paths derived ``old_status``
-        differently (`""` vs `ann.status or "STUB"`), so an unmarked function
-        in a single-annotation file was written STATUS = "SIZE_MISMATCH"
-        while the same function in a multi-annotation file was not. An empty
-        status is a placeholder, so both paths now read it as STUB."""
+        Single- and multi-function paths derived ``old_status`` differently
+        (`""` vs `ann.status or "STUB"`), so only a single-annotation file
+        wrote STATUS = "SIZE_MISMATCH". Both now read an empty status as STUB."""
         import shutil
 
         from typer.testing import CliRunner
@@ -387,11 +382,10 @@ class TestSizePersistence:
     def test_va_promotes_under_selected_module_not_first(
         self, tmp_path: Path, monkeypatch: Any, selector: list[str]
     ) -> None:
-        """`rebrew test multi.c --va 0x2000` on a multi-module file must write
-        SIZE/CFLAGS/STATUS under the SECOND function's module, not the first's
-        (the old code used lint_annos[0] for every write — a phantom
-        (first_module, 0x2000) entry while the real one stayed stale).  An
-        empty marker means the parser keeps every module in the file."""
+        """`rebrew test multi.c --va 0x2000` on a multi-module file writes
+        SIZE/CFLAGS/STATUS under the SECOND function's module (lint_annos[0]
+        wrote a phantom (first_module, 0x2000) entry; the real one stayed
+        stale). An empty marker keeps every module in the file."""
         import shutil
 
         from typer.testing import CliRunner
@@ -444,7 +438,7 @@ class TestSizePersistence:
         assert 'status = "EXACT"' in meta
         if selector:
             assert "SERVER.0x00002000" not in meta
-        # The first function's entry is untouched (no status written for it).
+        # The first function's entry is untouched.
         assert 'status = "STUB"' in meta
 
     def test_no_promote_skips_size_write(self, tmp_path: Path, monkeypatch: Any) -> None:
@@ -500,15 +494,14 @@ class TestSizePersistence:
         assert result.exit_code == 0, result.output
         from rebrew.metadata.functions import get_entry
 
-        # --no-promote must not record the measured size: the entry keeps
-        # whatever write_source seeded (no size field at all).
+        # --no-promote records no measured size: the entry keeps write_source's
+        # seed (no size field).
         assert "size" not in get_entry(tmp_path, 0x1000, "TEST")
 
 
 class TestFixSize:
-    """`rebrew test --fix-sizes` corrects a stale SIZE annotation when ALL
-    common bytes match (the compiled size is the definitive evidence), and
-    must NOT touch the size when the mismatch is a real byte difference."""
+    """`rebrew test --fix-sizes` corrects a stale SIZE when ALL common bytes
+    match (compiled size is definitive), never on a real byte difference."""
 
     def _project(self, tmp_path: Path, monkeypatch: Any) -> None:
         import shutil
@@ -546,9 +539,8 @@ class TestFixSize:
 
     @staticmethod
     def _real_binary_bytes() -> bytes:
-        # The 12-byte "real" function at 0x1000; the 9-byte slice is the stale
-        # annotation (missing `ret 4`).  Reloc slot 5-8 differs between
-        # compiled (a3 00000000) and binary (a3 20 da 03 01).
+        # 12-byte real function at 0x1000; the stale 9-byte annotation misses
+        # `ret 4`. Reloc slot 5-8: compiled a3 00000000, binary a3 20 da 03 01.
         return b"\x8b\x44\x24\x04\xa3\x20\xda\x03\x01\xc2\x04\x00"
 
     def test_fixes_size_and_promotes(self, tmp_path: Path, monkeypatch: Any) -> None:
@@ -753,15 +745,14 @@ class TestFixSize:
     def test_fix_sizes_writes_the_va_selected_module(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:
-        """A multi-marker file: `--va` picks the addressed module, so the
-        corrected SIZE lands under B, never under the file's first module A."""
+        """Multi-marker file: `--va` picks the addressed module, so the
+        corrected SIZE lands under B, never the first module A."""
         from typer.testing import CliRunner
 
         from rebrew.app.main import app as umbrella
 
         self._project(tmp_path, monkeypatch)
-        # No marker filter: a genuinely multi-module file (module A and B are
-        # not the project's target marker, so `marker = ""` keeps both).
+        # `marker = ""` keeps both modules A and B (neither is the target marker).
         (tmp_path / "rebrew-project.toml").write_text(
             '[project]\ndefault_target = "x"\n'
             '[targets.x]\nbinary = "original/x.exe"\nmodule = ""\n'
@@ -802,9 +793,9 @@ class TestFixSize:
 
 
 class TestUnchangedStatusCachePatch:
-    """A refused promotion with the SAME status still carries fresh metrics:
-    the single-file path must patch the verify cache so status/todo see the
-    improved match_percent (the batch path patches every result)."""
+    """A refused same-status promotion still carries fresh metrics: the
+    single-file path patches the verify cache so status/todo see the improved
+    match_percent (the batch path patches every result)."""
 
     def test_single_path_patches_unchanged_status(self, tmp_path: Path, monkeypatch: Any) -> None:
         import shutil
@@ -829,8 +820,8 @@ class TestUnchangedStatusCachePatch:
             "/* ADDRESS: X 0x1000 */\nint f(void) { return 1; }\n",
             metadata_fields={"X.0x1000": {"kind": "FUNCTION"}},
         )
-        # The annotation already carries the same status the compile yields, so
-        # should_promote_status refuses the write and only the cache patch runs.
+        # Same status as the compile: should_promote_status refuses; only the
+        # cache patch runs.
         write_store_fixture(
             tmp_path / "src" / "rebrew-functions.toml",
             'format = 3\n["X.0x00001000"]\nstatus = "NEAR_MATCHING"\n',
@@ -914,9 +905,8 @@ class TestMultiUnchangedStatusCachePatch:
             "compile_to_obj",
             lambda *a, **k: (str(tmp_path / "f.obj"), ""),
         )
-        # Obj bytes differ from the target in 3 of 12 positions, matching the
-        # smart_reloc_compare stub below; classify recomputes the percent and
-        # delta from the byte diff, so identical bytes would pin delta=0.
+        # 3 of 12 bytes differ, matching the smart_reloc_compare stub; classify
+        # recomputes percent and delta from the diff (identical bytes pin delta=0).
         monkeypatch.setattr(
             testmod,
             "parse_obj_symbol_and_relocs",
@@ -953,9 +943,9 @@ class TestMultiUnchangedStatusCachePatch:
 class TestRefusedPromotionSkipsCache:
     """A refused STATUS write must not patch the verify cache.
 
-    The cached verdict outranks the metadata STATUS, so a cache entry for a
-    promotion the store refused makes `rebrew status` and `rebrew todo` report
-    a STATUS that `rebrew-functions.toml` never accepted.
+    The cached verdict outranks metadata STATUS, so caching a refused
+    promotion makes `rebrew status`/`rebrew todo` report a STATUS
+    `rebrew-functions.toml` never accepted.
     """
 
     def test_multi_leaves_cache_alone_when_the_store_refuses(
@@ -1010,9 +1000,9 @@ class TestRefusedPromotionSkipsCache:
 
 
 class TestCflagsPersistence:
-    """`rebrew test --cflags` must persist the explicit override so verify
-    recompiles with the flags that produced the match (else an /O1 EXACT
-    match is demoted to NEAR_MATCHING by project-default recompiles)."""
+    """`rebrew test --cflags` persists the override so verify recompiles with
+    the matching flags (else project defaults demote an /O1 EXACT to
+    NEAR_MATCHING)."""
 
     def _run(self, tmp_path: Path, monkeypatch: Any, *extra: str) -> None:
         import shutil
@@ -1069,8 +1059,7 @@ class TestCflagsPersistence:
 
 class TestCliSizeLintSuppression:
     """`rebrew test --va --size` must not report "Invalid SIZE: 0" for a
-    fresh function whose metadata lacks a size field (CLI size is
-    authoritative for the lint pass)."""
+    function without stored size (CLI size is authoritative for lint)."""
 
     def test_cli_size_suppresses_lint_error(self, tmp_path: Path, monkeypatch: Any) -> None:
         import shutil
@@ -1116,9 +1105,9 @@ class TestCliSizeLintSuppression:
 
 
 class TestMultiFixSize:
-    """The multi-function path (`rebrew test multi.c` with no --va/--size)
-    must also honor --fix-sizes: all-common-bytes-match SIZE_MISMATCHes write
-    the compiled size and promote, without leaving the file."""
+    """The multi-function path (`rebrew test multi.c`, no --va/--size) honors
+    --fix-sizes: SIZE_MISMATCHes whose common bytes all match write the
+    compiled size and promote."""
 
     @staticmethod
     def _ann(size: int = 9) -> Any:
@@ -1194,14 +1183,12 @@ class TestMultiFixSize:
         monkeypatch.setattr(testmod, "smart_reloc_compare", _fake_compare)
         monkeypatch.setattr(testmod, "set_fields_batch", _fake_set_fields)
 
-        # extract_raw_bytes must slice by size (the evidence check re-extracts
-        # at the full compiled size).
+        # Slice by size: the evidence check re-extracts at full compiled size.
         def _fake_extract(binpath, va, size):
             return (tmp_path / "x.bin").read_bytes()[:size]
 
         monkeypatch.setattr(testmod, "extract_raw_bytes", _fake_extract)
-        # Suppress status promotion side effects (validated by the single-path
-        # CLI tests).
+        # Suppress promotion side effects (covered by single-path CLI tests).
         monkeypatch.setattr(testmod, "update_statuses_batch", accept_status_batch)
         monkeypatch.setattr(testmod, "_patch_verify_cache", lambda *a, **k: None)
 
@@ -1297,9 +1284,9 @@ class TestMultiFixSize:
     def test_overlong_candidate_is_size_mismatch_not_stub(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:
-        """A 20B compiled symbol against an 8B annotation is a real
-        SIZE_MISMATCH (over-long), not an 8B stub body — the classifier needs
-        the pre-truncation lengths."""
+        """A 20B compile against an 8B annotation is an over-long
+        SIZE_MISMATCH, not an 8B stub: the classifier needs pre-truncation
+        lengths."""
         from types import SimpleNamespace as NS
 
         import rebrew.verify.test as testmod
@@ -1360,8 +1347,8 @@ class TestMultiFixSize:
 
 
 class TestFixSizeEvidence:
-    """--fix-sizes's evidence gate must refuse a fix when the region beyond
-    the common prefix hides a mismatch — the false-fix hazard."""
+    """--fix-sizes's evidence gate refuses when the region past the common
+    prefix hides a mismatch (false-fix hazard)."""
 
     @pytest.mark.parametrize("native_address,expected", [(0x1000, True), (0x2000, False)])
     def test_known_binding_checks_cover_the_extended_reference(
@@ -1417,8 +1404,7 @@ class TestFixSizeEvidence:
         assert ok is True
 
     def test_extension_tail_differs_refuses(self, tmp_path: Path, monkeypatch: Any) -> None:
-        # The annotated slice cut the function short AND the tail differs —
-        # fixing the size would hide unreproduced code.
+        # Short annotated slice AND differing tail: a fix would hide unreproduced code.
         (tmp_path / "x.bin").write_bytes(b"\x8b\x44\x24\x04\xa3\x20\xda\x03\x01\xeb\x05\x00")
         from rebrew.verify.test import _fix_size_evidence_ok
 
@@ -1450,8 +1436,8 @@ class TestFixSizeEvidence:
         assert ok is True
 
     def test_annotation_extra_real_code_refuses(self, tmp_path: Path) -> None:
-        # SourceBinding 12B > compiled 9B; extra bytes are REAL code (partial
-        # reproduction hazard — shrinking the size would false-EXACT).
+        # SourceBinding 12B > compiled 9B; extra bytes are REAL code (shrinking
+        # would false-EXACT).
         (tmp_path / "x.bin").write_bytes(b"\x8b\x44\x24\x04\xa3\x20\xda\x03\x01\xe8\x00\x00")
         from rebrew.verify.test import _fix_size_evidence_ok
 
@@ -1476,8 +1462,8 @@ class TestFixSizeEvidence:
 
 class TestFixSizeDisasmFallback:
     """--fix-sizes's evidence gate falls back to the disassembly extent when
-    the padding/extension checks refuse — a discovery boundary merged the
-    NEXT function into the annotation (real code beyond the compiled end)."""
+    padding/extension checks refuse: discovery merged the NEXT function into
+    the annotation (real code past the compiled end)."""
 
     def test_merged_boundary_allowed_when_extent_matches(
         self, tmp_path: Path, monkeypatch: Any
@@ -1537,9 +1523,8 @@ class TestFixSizeDisasmFallback:
 class TestMultiCachePatchDelta:
     """`_test_multi` must patch the verify cache with the real byte delta.
 
-    Recomputing `total - match_count` yields 0 for a SIZE_MISMATCH (the object
-    is truncated to the target length), which `todo` reads as a "0B diff — try
-    flag sweep" quick-win.
+    `total - match_count` is 0 for a SIZE_MISMATCH (object truncated to the
+    target length), which `todo` reads as a "0B diff, try flag sweep" quick-win.
     """
 
     def test_multi_patch_receives_the_byte_delta(self, tmp_path: Path, monkeypatch: Any) -> None:
@@ -1614,8 +1599,7 @@ class TestMultiCachePatchDelta:
             testmod._test_multi(cfg, str(tmp_path / "f.c"), [ann], None)
 
         assert captured, "the multi path did not patch the verify cache"
-        # The real byte delta, not the recomputed `total - match_count` (which
-        # is 0 here because the object is truncated to the target length).
+        # Real byte delta, not `total - match_count` (0: object truncated).
         assert captured[0]["delta"] == 2, captured
 
 
@@ -2038,9 +2022,8 @@ class TestSizeMismatchMatchPercentNone:
     def test_size_mismatch_one_mismatch_in_large_prefix_no_hint(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # A percent within float tolerance of 100.0 (as 99.99999% of a
-        # 10M-byte prefix is) must not claim every common byte matched
-        # when the integer count says one differs.
+        # A percent within float tolerance of 100.0 (99.99999% of a 10M-byte
+        # prefix) must not claim all common bytes matched when one differs.
         from rebrew.compiler.compile import CompareResult
         from rebrew.verify.test import _print_compare_result
 
@@ -2153,9 +2136,9 @@ class TestMultiBlockerSource:
 
 
 class TestMultiRemoteRefusalIsNotRun:
-    """A multi-function file whose remote compile is refused without a verdict (the
-    jobs owner's spent budget) reads NOT_RUN per function and exits 2; it exited
-    with a COMPILE ERROR for the whole file."""
+    """A multi-function file whose remote compile is refused without a verdict
+    (jobs owner's spent budget) reads NOT_RUN per function and exits 2 (was a
+    whole-file COMPILE ERROR)."""
 
     def test_every_function_of_the_refused_group_is_not_run(
         self, tmp_path: Path, monkeypatch: Any, capsys: pytest.CaptureFixture[str]

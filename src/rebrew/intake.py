@@ -14,7 +14,7 @@ Takes a target binary and produces a working rebrew decomp project:
    family.
 
 The result is a lint-clean project where every function is either matched or
-blocker-documented — ready for the per-function decomp loop.
+blocker-documented, ready for the per-function decomp loop.
 
 Usage:
 
@@ -85,7 +85,7 @@ def _link_names_for(profile: str) -> tuple[str, str] | None:
 
     Image ``rebrew/<family>:<tag>`` maps to ``<family>/<tag>`` (the
     vendored toolchain layout, e.g. msvc-6.0 → ``msvc/6.0-win32``).
-    ``None`` for an image-less spec (a plugin toolchain — nothing to link)
+    ``None`` for an image-less spec (a plugin toolchain, nothing to link)
     and unknown profiles.
     """
     from rebrew.compiler.toolchain import TOOLCHAINS
@@ -183,9 +183,8 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "compilers; documented"
         )
     if family in ("mingw", "zig"):
-        # The hint carries PDB / DIE strings out of the target binary, and the
-        # caller drops this text into a ``/* ... */`` comment in a generated
-        # stub that rebrew then compiles.
+        # The hint carries PDB/DIE strings from the binary into a ``/* ... */``
+        # comment of a stub rebrew compiles.
         hint = c_comment_safe(version_hint) if version_hint else "codegen not identifiable"
         return (
             f"MinGW GCC/Zig application code ({hint}) — "
@@ -319,10 +318,9 @@ def classify_all(
     existing = load_metadata(meta_base, deepcopy=False, slim=True)
     if _repair_free_text_names(meta_base, target_module_name, existing):
         existing = load_metadata(meta_base, deepcopy=False, slim=True)
-    # A migrated source has no ADDRESS anchor. Its VA is visible only through
-    # the row whose ``file`` matches, so the duplicate check has to read the
-    # store. Without that, renaming a pure-C stub looks like a delete and
-    # intake writes the canonical file again.
+    # A migrated source has no ADDRESS anchor; only the store row with its
+    # ``file`` shows the VA. Without reading it, a renamed pure-C stub looks
+    # deleted and intake rewrites the canonical file.
     existing_vas = {
         ann["va"]
         for _, annotations in iter_source_bindings(
@@ -359,17 +357,13 @@ def classify_all(
             + _auto_stub_body(c_name, reason)
         )
         prev_status = str(prev.get("status") or "STUB")
-        # Onboarding is a one-shot document step — a RE-RUN (re-discovery
-        # via `rebrew intake` on an existing project) must never demote a
-        # function the user has since worked on.  Skip the STUB status
-        # write for any non-STUB entry (EXACT/RELOC/NEAR_MATCHING/...), and
-        # never clobber a user-written blocker (only the auto-generated
-        # reason is replaced on re-documentation).
+        # A rerun (`rebrew intake` on an existing project) must never demote
+        # worked functions: write STUB only for entries the store still calls
+        # a stub (not EXACT/RELOC/NEAR_MATCHING/...), and replace only the
+        # auto-generated blocker, never a user-written one.
         #
-        # The guard also covers the file: a source the user deleted after
-        # matching it must not come back as a STUB whose ADDRESS anchor
-        # disagrees with the store's EXACT row.  So the write happens only for
-        # a function the store still calls a stub, never to undo a delete.
+        # This also covers files: a deleted matched source must not return as
+        # a STUB whose ADDRESS anchor contradicts the store's EXACT row.
         if prev_status != "STUB":
             continue
         if va not in existing_vas and not out.exists():
@@ -394,11 +388,9 @@ def classify_all(
         # for a fresh/unblocked stub is written.
         if not prev_blocker or prev_blocker == reason:
             fields["blocker"] = reason
-        # Record the disassembly-derived size in metadata: a documented stub
-        # without a SIZE is untestable (rebrew test refuses "Invalid SIZE: 0",
-        # verify reports MISSING_SIZE, and the vacuous 0-byte diff pollutes
-        # the todo list as a fake "0B diff" quick-win).  Never clobber a user-corrected
-        # size.
+        # Record the disassembly size: without SIZE a stub is untestable
+        # (test refuses "Invalid SIZE: 0", verify reports MISSING_SIZE, todo
+        # shows a fake "0B diff" quick-win). Never clobber a user-corrected size.
         if size > 0 and existing_sizes.get((target_module_name, va)) is None:
             fields["size"] = size
         if fields:
@@ -421,9 +413,8 @@ def classify_all(
 
 
 #: The whole generated stub, end-anchored: ADDRESS anchor, blank line,
-#: signature, the generated body comment, and the closing brace. A stub the
-#: user has written into (a filled-in body, extra lines, a trailing newline of
-#: their own) no longer matches, so the prune cannot delete real work.
+#: signature, generated body comment, closing brace. Any user edit (body,
+#: extra lines, own trailing newline) breaks the match, so prune spares it.
 _AUTO_STUB_BODY_RE = re.compile(
     r"\Avoid fcn_([0-9a-fA-F]{8})\(void\)\n\{\n    /\*(?:(?!\*/).)*\*/\n\}\n?\Z",
     re.DOTALL,
@@ -487,7 +478,7 @@ def prune_stale_stubs(
     the (re-discovered) function list.
 
     Re-running intake after a discovery change (new plugin, NE fix, …) can
-    leave orphaned ``fcn_<va>.c`` stubs behind — they inflate ``rebrew
+    leave orphaned ``fcn_<va>.c`` stubs behind; they inflate ``rebrew
     status`` totals and clutter the source tree.  This prunes only files
     whose content still matches the exact auto-stub pattern (one ADDRESS
     anchor, the generated signature and body comment, and the closing brace);
@@ -517,10 +508,9 @@ def prune_stale_stubs(
         else prior_inventory
     )
     if isinstance(previous, _UnreadableInventory):
-        # The guard needs the previous count and there is none: a truncated or
-        # unreadable function_structure.json leaves a degraded discovery
-        # indistinguishable from a real removal, and pruning then deletes live
-        # stubs plus their metadata entries.
+        # No previous count (truncated or unreadable function_structure.json):
+        # a degraded discovery looks like real removal, and pruning would
+        # delete live stubs and their metadata.
         logger.warning(
             "the previous inventory at %s could not be read; skipping the stale-stub "
             "prune so a degraded discovery cannot delete live stubs",
@@ -555,9 +545,8 @@ def prune_stale_stubs(
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            # A stub that cannot be read cannot be classified.  Skip it
-            # rather than aborting after earlier stubs were already unlinked,
-            # which leaves a partial prune with no report.
+            # Skip unreadable stubs; aborting after earlier unlinks would leave
+            # an unreported partial prune.
             logger.warning("skipping unreadable stub %s during prune: %s", path, exc)
             continue
         header, separator, body = text.partition("\n\n")
@@ -584,11 +573,10 @@ def prune_stale_stubs(
                 continue
         stale.append((path, va))
 
-    # Snapshot the functions store before any delete, mirroring orphans
-    # prune: on SQLite/PGSQL the pruned rows exist nowhere else (a stale
-    # discovery that slipped the guards above must stay recoverable), and
-    # on TOML the sidecar keeps the pre-prune bytes.  A snapshot failure
-    # aborts the prune instead of deleting unrecoverably.
+    # Snapshot the store before deleting, as orphans prune does: on
+    # SQLite/PGSQL pruned rows exist nowhere else (a stale discovery past the
+    # guards must stay recoverable); on TOML the sidecar keeps pre-prune
+    # bytes. A failed snapshot aborts the prune.
     if stale:
         try:
             _snapshot_functions_store(meta_base, project)
@@ -596,9 +584,8 @@ def prune_stale_stubs(
             logger.warning("skipping stale-stub prune: pre-prune snapshot failed: %s", exc)
             return 0
 
-    # Unlink each stub before dropping its row, but rewrite the store once:
-    # a per-file delete reloads and rewrites the whole TOML, so pruning N
-    # stubs would cost N full read/write pairs.
+    # Unlink each stub before dropping its row, but rewrite the store once
+    # (per-file deletes cost N full TOML read/write pairs).
     removed = 0
     deleted: list[tuple[str, int]] = []
     for path, va in stale:
@@ -680,9 +667,8 @@ def _set_target_arch(project: Path, target_name: str, arch: str, fmt: str) -> No
 
     from rebrew.config import project_toml_lock
 
-    # One locked read-modify-write: the arch/format patch is a two-key edit to
-    # a document parsed wholesale, so a concurrent writer of another key in the
-    # same file would have its edit dropped by the replace.
+    # One locked read-modify-write, so the wholesale replace cannot drop a
+    # concurrent writer's edit to another key.
     with project_toml_lock(project) as toml_path:
         doc = tomlkit.parse(read_toml_text(toml_path))
         targets = doc.get("targets")
@@ -726,7 +712,7 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
     """Warn when an explicit ``--toolchain`` contradicts the detected binary.
 
     Same alignment checks ``init`` applies to its profile choice (compiler
-    family + 16/32-bit arch); warnings only — the explicit profile still
+    family + 16/32-bit arch); warnings only; the explicit profile still
     wins.  Detection failure is silent (best-effort, like init).
     """
     import logging
@@ -812,26 +798,21 @@ def main(
         profile = toolchain
         family, hint = "unknown", ""
         notes = []
-        # An explicit --toolchain must face the same alignment checks as
-        # init's profile choice: warn (don't silently onboard) when the
-        # binary's family/arch contradicts the requested profile.
+        # An explicit --toolchain gets init's alignment checks: warn when the
+        # binary's family/arch contradicts it.
         _warn_explicit_toolchain(bin_path, profile, notes)
 
     if dry_run:
-        # Preview mode: enumerate functions too (discoverers are read-only
-        # — no writes happen), so the preview tells the user how many
-        # functions intake would find.  It stops there: `classify_all` writes
-        # a per-function SIZE while it classifies, so the documented subset is
-        # unknown until a real run, and a 0 in the payload would read as "none
-        # of them would be documented" next to the same payload's own count.
+        # Preview enumerates functions (discoverers are read-only) to report
+        # the count, and stops: `classify_all` writes SIZE per function, so
+        # the documented subset is unknown, and reporting 0 would read as
+        # "none would be documented".
         funcs = _enumerate_functions(bin_path)
         preview_count = len(funcs)
         if not preview_count:
-            # The same gate the real run applies.  docs/CLI.md: intake exits 2
-            # when no discoverer yields any function, and a preview that exits
-            # 0 over an empty inventory is the "successful empty onboarding"
-            # that gate exists to prevent — a missing rizin reads as a
-            # zero-function binary on the very command meant to rule it out.
+            # Same gate as a real run (docs/CLI.md: exit 2 when no discoverer
+            # yields a function), so a missing rizin is not previewed as a
+            # successful zero-function onboarding.
             error_exit(
                 "no functions discovered — install rizin (or register another "
                 "rebrew.discoverers plugin) and re-run intake",
@@ -867,7 +848,7 @@ def main(
                 console.print(f"  [yellow]note:[/yellow] {note}")
         raise typer.Exit(code=EXIT_OK)
 
-    # init (in-process via the init Typer app) — skipped when the project
+    # init (in-process via the init Typer app), skipped when the project
     #    already exists so re-running intake is idempotent (re-discovery).
     from rebrew.init import app as init_app
 
@@ -902,10 +883,9 @@ def main(
     original_dir = project / "original"
     original_dir.mkdir(exist_ok=True)
     dest = original_dir / bin_filename
-    # Re-discovery passes the binary already copied into original/.  copy2 of
-    # a file onto itself raises SameFileError and aborts the run; an identical
-    # dest is already the result of the first copy, so rewriting it only
-    # risks truncating the binary if the second copy is interrupted.
+    # Re-discovery passes the binary already in original/: copy2 onto itself
+    # raises SameFileError, and recopying an identical dest only risks
+    # truncation if interrupted.
     try:
         already = dest.is_file() and filecmp.cmp(bin_path, dest, shallow=False)
     except OSError:
@@ -922,9 +902,7 @@ def main(
     # Function inventory via the discoverer plugins
     funcs = _enumerate_functions(dest)
     if not funcs:
-        # A project with an empty function inventory is not a successful
-        # onboarding — no discoverer found functions.  Fail loudly instead
-        # of reporting "Intake complete: 0".
+        # No discoverer found functions: fail loudly, not "Intake complete: 0".
         msg = (
             "no functions discovered — install rizin (or register another "
             "rebrew.discoverers plugin) and re-run intake; the project "
@@ -937,14 +915,13 @@ def main(
     target_module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir
     src_dir.mkdir(parents=True, exist_ok=True)
-    # Read the previous inventory before the write: prune_stale_stubs uses it
-    # to tell a real removal apart from a discovery that came back degraded.
-    # Every reader resolves the target's inventory_file override; so must this.
+    # Read the previous inventory (honoring the inventory_file override, as
+    # every reader does) before the write: prune_stale_stubs uses it to tell
+    # real removal from degraded discovery.
     inventory = inventory_path_for(src_dir, cfg)
     prior_inventory = _read_prior_inventory(inventory) if project_existed else None
-    # A corrupt prior inventory is replaced here either way, so its only
-    # remaining use is the prune guard below; carry the sentinel, not a None
-    # that would read as "no prior inventory, nothing to protect".
+    # A corrupt prior inventory only feeds the prune guard: carry the
+    # sentinel, not None ("no prior inventory, nothing to protect").
     inventory.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
         inventory,
@@ -965,7 +942,7 @@ def main(
         project, src_dir, target_module_name, funcs, family, hint, metadata_dir=metadata_dir
     )
     # Prune auto-stubs orphaned by a changed function list (re-discovery
-    #    only — a fresh onboarding has nothing stale).
+    #    only, a fresh onboarding has nothing stale).
     if project_existed:
         pruned = prune_stale_stubs(
             project,
@@ -1019,9 +996,8 @@ def main(
         if linked:
             console.print(f"  toolchain: {linked}")
         else:
-            # Docker-backed profiles run through their image — the vendored
-            # tree symlink is a build-source nicety, not an execution
-            # requirement.  Say so instead of "symlink tools/ yourself".
+            # Docker-backed profiles run in their image; the vendored tree
+            # symlink is optional. Say so, not "symlink tools/ yourself".
             from rebrew.compiler.toolchain import TOOLCHAINS
             from rebrew.utils import container_runtime
 

@@ -63,7 +63,7 @@ class TestInlineUses:
             metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
         )
         n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
-        assert n == 0  # asm + extern only — nothing inlinable
+        assert n == 0  # asm + extern only, nothing inlinable
         assert "s_foo_10027000" in f.read_text()
 
     def test_token_inside_string_literal_not_rewritten(self, tmp_path: Path) -> None:

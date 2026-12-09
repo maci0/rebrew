@@ -153,11 +153,8 @@ def collect_active_functions(
     items: list[TodoItem] = []
     prover_available: bool | None = None  # one angr probe per call, taken on first need
 
-    # Keep the historical lookup semantics: only the zero-padded spelling
-    # ``0x%08x`` was ever consulted, so short-spelling verify rows were
-    # visible in the VA union but never joined. Building an int map would
-    # change results for those rows; instead precompute the padded key
-    # per verify entry once.
+    # Only the zero-padded ``0x%08x`` spelling joins: short-spelling verify
+    # rows enter the VA union but never join. An int map would change that.
     verify_vas: set[int] = set()
     padded: dict[int, Any] = {}
     for va_str, entry in verify_entries.items():
@@ -178,8 +175,8 @@ def collect_active_functions(
         # hand-edited "skip" parks the same way SKIP does.
         status = overlay_status(info.get("status", "STUB"), v_status)
 
-        # User-parked: intentional "don't touch" — never surface as actionable
-        # work (flag sweep / GA / prove) until someone unparks with force.
+        # User-parked: never actionable (flag sweep / GA / prove) until
+        # unparked with force.
         if status == "SKIP":
             continue
 
@@ -216,10 +213,8 @@ def collect_active_functions(
                     )
                 )
             else:
-                # Matched only after masking linker-filled addresses, so the
-                # bytes are not identical straight out of the toolchain.  A
-                # project at 100% byte-matched is still this far from an
-                # identical build, so it stays actionable.
+                # Matched only with linker-filled addresses masked, so not an
+                # identical build even at 100% byte-matched: stays actionable.
                 items.append(
                     TodoItem(
                         category=CAT_EXACT_ONLY,
@@ -239,9 +234,8 @@ def collect_active_functions(
             continue
 
         # Documented non-targets (IAT import thunks, Delphi application code):
-        # the blocker already states they are not decomp work, so a 6-byte
-        # thunk must not surface as a "5B diff — try flag sweep" quick-win.
-        # Keep them listed under their own category so the decision is auditable.
+        # not decomp work, so never a "5B diff, try flag sweep" quick-win.
+        # Listed under their own category so the decision stays auditable.
         blocker = info.get("blocker", "")
         if status == "STUB" and any(m in blocker for m in NON_TARGET_MARKERS):
             items.append(
@@ -281,7 +275,7 @@ def collect_active_functions(
             calc_delta = None
             v_match = None
 
-        # VA form — CWD-independent (rebrew test resolves the VA via resolve_source_arg).
+        # VA form is CWD-independent (rebrew test resolves it via resolve_source_arg).
         cmd = f"rebrew test 0x{va:08x}"
 
         # GA mutation suggestions parsed from a near-diag-written blocker
@@ -294,12 +288,9 @@ def collect_active_functions(
             score = 200.0  # High priority blocker
 
         elif status == "EXTRACT_ERROR":
-            # The symbol was not found in the compiled .obj (wrong symbol,
-            # optimized-away function, or a STUB binding whose decorated name
-            # doesn't match).  delta is 0 (no bytes extracted), so without
-            # this branch it would fall into fix-delta as a misleading
-            # "0B diff" quick-win.  Surface it as a tooling/annotation issue
-            # instead — a flag sweep cannot fix a missing symbol.
+            # Symbol absent from the .obj (wrong symbol, optimized away, or a
+            # STUB whose decorated name differs). delta is 0, so it would read
+            # as a "0B diff" fix-delta quick-win; a flag sweep cannot fix it.
             category = CAT_EXTRACT_ERROR
             desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
             score = 150.0  # High priority: nothing else can proceed until resolved
@@ -308,22 +299,19 @@ def collect_active_functions(
             "NEAR_MATCHING",
             "MISSING_SIZE",
         ):
-            # Verify state wins over the placeholder name: a measured
-            # NEAR_MATCHING result is matched work and belongs to the
-            # verify-driven branches below (which apply the STRUCTURAL demotion
-            # and surface blockers/GA hints), and MISSING_SIZE has its own
-            # self-heal lane.  Handling them here duplicated that logic minus
-            # the demotion, so a STRUCTURAL 20B diff was offered as a flag-sweep
-            # quick-win and a placeholder MISSING_SIZE was sent to `skeleton`.
+            # Verify state beats the placeholder name: NEAR_MATCHING goes to the
+            # verify branches below (STRUCTURAL demotion, blockers/GA hints) and
+            # MISSING_SIZE to its self-heal lane. Handled here, a STRUCTURAL 20B
+            # diff became a flag-sweep quick-win and MISSING_SIZE went to `skeleton`.
             category = CAT_MISSING_ANNOTATION
             desc = "Missing C function definition (needs skeleton)"
             score = calculate_roi(size, v_match, calc_delta)
             cmd = f"rebrew skeleton 0x{va:08x}"
 
         elif v_status == "MISSING_SIZE":
-            # No SIZE anywhere (binding + metadata): rebrew test refuses the
-            # entry and byte extraction is vacuous.  The self-heal path is
-            # verify --fix-sizes backfilling the binary-derived size.
+            # No SIZE in binding or metadata: rebrew test refuses the entry and
+            # byte extraction is vacuous.
+            # verify --fix-sizes backfills the binary-derived size.
             category = CAT_MISSING_ANNOTATION
             desc = "Missing SIZE annotation — backfill with rebrew verify --fix-sizes"
             score = calculate_roi(size, v_match, calc_delta)
@@ -465,11 +453,9 @@ def collect_prover_candidates(
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
         size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
-        # A negative SIZE is truthy, so it survives the `or` chain above and
-        # then fails `size == 0` below, which also makes est_diff negative and
-        # disarms the too-far-apart gate.  Clamp to 0 so a nonsense extent is
-        # treated as the unknown it is, the way rebrew.status.collect / coverage/toml.py
-        # treat it.
+        # A negative SIZE is truthy: it survives the `or` chain, misses
+        # `size == 0`, and makes est_diff negative, disarming the gate below.
+        # Clamp to 0 (unknown), as rebrew.status.collect / coverage/toml.py do.
         size = max(size, 0)
         if size > PROVE_MAX_FUNC_BYTES or size == 0:
             continue
@@ -478,19 +464,14 @@ def collect_prover_candidates(
         match_pct = cached.match_percent if cached else None
         byte_delta = cached.delta if cached else None
 
-        # A measured candidate whose bytes are far apart (e.g. 65% match on a
-        # 340B function) is not provable — the prover just exhausts its
-        # timeout.  Skip it; it belongs in improve-match/fix-delta instead.
+        # A measured candidate far from matching (e.g. 65% of 340B) only
+        # exhausts the prover timeout; it belongs in improve-match/fix-delta.
         if match_pct is not None:
-            # Clamp: the field is a fraction of the function's bytes, and a
-            # cached value above 100 makes est_diff negative, so the gate below
-            # never fires and a badly mismatched function is queued for the
-            # prover.  Clamped, not rejected: an out-of-range row still means
-            # "measured, and not a match".  Non-finite reads as unmeasured
-            # (0.0): max/min with NaN returns the 100.0 bound on Python 3.13+,
-            # queuing a corrupt row as a perfect match.
-            # Compare before isfinite: a huge-int cache value clamps to
-            # 100.0 instead of raising OverflowError out of isfinite.
+            # Clamp, not reject (an out-of-range row is still "measured, not a
+            # match"): above 100 makes est_diff negative and disarms the gate.
+            # Non-finite reads as 0.0: max/min with NaN returns the 100.0 bound
+            # on Python 3.13+, a perfect match. Compare before isfinite so a
+            # huge int clamps instead of raising OverflowError.
             if (
                 isinstance(match_pct, bool)
                 or (isinstance(match_pct, float) and not math.isfinite(match_pct))
@@ -501,13 +482,11 @@ def collect_prover_candidates(
                 match_pct = 100.0
             else:
                 match_pct = float(match_pct)
-            # Exact integer gate when the cached counts survive: the float
-            # percent carries representation error across the cap (2/3*100
-            # on a 24B function estimates 8.000000000000002 diff bytes and
-            # skipped a function at exactly the 8-byte cap). Cross-multiply
-            # ``size * miss / total > cap``; fall back to the float estimate
-            # for percent-only rows. A count above total reads as no miss,
-            # like the clamped percent above.
+            # Exact integer gate when cached counts exist: the float percent
+            # errs across the cap (2/3*100 on 24B estimates 8.000000000000002
+            # and skipped a function at exactly the 8-byte cap). Cross-multiply
+            # ``size * miss / total > cap``; percent-only rows use the float
+            # estimate. A count above total reads as no miss.
             _mc_gate = getattr(cached, "match_count", None) if cached else None
             _tot_gate = getattr(cached, "total", None) if cached else None
             if (
@@ -523,18 +502,15 @@ def collect_prover_candidates(
                     continue
             else:
                 est_diff = size * (100.0 - match_pct) / 100.0
-                # Tolerance for the stored float percent's representation
-                # error: ``2/3`` of 24B stores as ``66.66666666666666``,
-                # estimating 8.000000000000002 diff bytes and skipping a
-                # function at exactly the cap. A genuine over-cap estimate
-                # from a rational percent clears the cap by far more.
+                # Tolerates float error (``2/3`` of 24B stores as
+                # ``66.66666666666666``, estimating 8.000000000000002); a real
+                # over-cap estimate clears the cap by far more.
                 if est_diff > PROVE_MAX_DIFF_BYTES + 1e-9:
                     continue
 
-        # Exact integer threshold when the cached counts survive: the float
-        # percent rounds a just-below-3/5 ratio up to 60.0 (the classifier's
-        # 59999999999999997/10**17 case), which would grant the bonus to a
-        # sub-threshold row. Fall back to the float compare without counts.
+        # Exact integer threshold with cached counts: the float percent rounds
+        # a just-below-3/5 ratio (59999999999999997/10**17) up to 60.0 and
+        # would grant the bonus. Float compare without counts.
         _mc = getattr(cached, "match_count", None) if cached else None
         _tot = getattr(cached, "total", None) if cached else None
         if (

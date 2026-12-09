@@ -2,10 +2,9 @@
 
 from typing import Literal, get_args  # module statement: definition-time use
 
-#: Closed vocabulary of report content kinds used in publication policies.
-#: Each file the site writes states its kinds where it is generated
-#: (:func:`rebrew.coverage.report.generate_report`); its sidecars carry the same.
-#: ``none`` stands alone: the file carries none of the others.
+#: Each site file states its kinds where generated
+#: (:func:`rebrew.coverage.report.generate_report`), as do its sidecars.
+#: ``none`` stands alone.
 SiteDataKind = Literal[
     "call_graph",
     "cross_references",

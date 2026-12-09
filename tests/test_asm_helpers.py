@@ -147,7 +147,7 @@ class TestListSizeFor:
 
 class TestCallingConvention:
     """``rebrew binary asm show`` infers the per-function calling convention from the
-    epilogue + this-pointer usage — the answer every manual decompilation
+    epilogue + this-pointer usage: the answer every manual decompilation
     pass re-derives from the disassembly."""
 
     @staticmethod
@@ -195,7 +195,7 @@ class TestCallingConvention:
         assert calling_convention(insns) == "thiscall (no stack args)"
 
     def test_mov_ecx_from_mem_first_is_not_thiscall(self) -> None:
-        """mov ecx,[esp+4] passes an ARGUMENT in ecx — not the this pointer."""
+        """mov ecx,[esp+4] passes an ARGUMENT in ecx: not the this pointer."""
         from rebrew.binary.asm import calling_convention
 
         insns = [
@@ -279,7 +279,7 @@ class TestCallingConvention:
 
     def test_real_body_ending_in_tail_jmp_is_tail_call(self) -> None:
         """A function with a real body (>2 insns) ending in an unconditional
-        jmp is a forwarding tail call, not a pure thunk — the jmp IS the
+        jmp is a forwarding tail call, not a pure thunk: the jmp IS the
         body only for 1-2 instruction thunks."""
         from rebrew.binary.asm import calling_convention
 
@@ -304,7 +304,7 @@ class TestCallingConvention:
         assert calling_convention(insns) == "tail-call thunk"
 
     def test_internal_jmp_before_ret_is_not_thunk(self) -> None:
-        """An internal branch (jmp L2) is not a tail call — the LAST ret ends."""
+        """An internal branch (jmp L2) is not a tail call: the LAST ret ends."""
         from rebrew.binary.asm import calling_convention
 
         insns = [
@@ -349,7 +349,7 @@ class TestCallingConvention:
 
     def test_next_va_trims_neighbor_ret(self) -> None:
         """A bleed window ending in the neighbor's `ret 8` must not report
-        the neighbor's stdcall — the function's own plain ret is cdecl."""
+        the neighbor's stdcall; the function's own plain ret is cdecl."""
         from rebrew.binary.asm import calling_convention
 
         insns = [

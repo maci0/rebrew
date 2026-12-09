@@ -1,4 +1,4 @@
-"""Tests for formats/binary_loader.py internals — PE/ELF loaders and size guard."""
+"""Tests for formats/binary_loader.py internals: PE/ELF loaders and size guard."""
 
 import enum
 from pathlib import Path

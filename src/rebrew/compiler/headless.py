@@ -50,7 +50,7 @@ log = logging.getLogger(__name__)
 
 #: Screen geometry for the virtual display.  24-bit depth is required for
 #: some Wine versions (the xvfb-run 8-bit default breaks them).  Kept as
-#: separate argv tokens — Xvfb does NOT shell-split its args, so a single
+#: separate argv tokens: Xvfb does NOT shell-split its args, so a single
 #: "-screen 0 1280x1024x24" string makes it fail to start (the geometry
 #: becomes an unexpected positional).  Join with spaces for ``xvfb-run -s``.
 _XVFB_SCREEN = ("-screen", "0", "1280x1024x24")
@@ -383,7 +383,7 @@ def _wait_for_socket(
 ) -> bool:
     """Poll until the X server's socket appears (it may take ~200-400 ms).
 
-    When *proc* is given, bail early if the process exits — a server that
+    When *proc* is given, bail early if the process exits; a server that
     dies during startup (bad args, missing deps) would otherwise burn the
     whole timeout on every call.
 
@@ -420,11 +420,11 @@ def _wait_for_socket(
 
 
 def _shutdown_xvfb(proc: subprocess.Popen[bytes]) -> None:
-    """atexit hook — terminate the Xvfb this process spawned.
+    """atexit hook: terminate the Xvfb this process spawned.
 
     A server that ignores SIGTERM must not survive this process holding
     its display socket, nor linger as an unreaped child for the rest of
-    the batch — escalate to SIGKILL when the graceful wait times out.
+    the batch; escalate to SIGKILL when the graceful wait times out.
     On POSIX the child leads its own session (``start_new_session=True``), so the
     whole group is signalled rather than only the direct child.
     """
@@ -543,10 +543,10 @@ def ensure_xvfb() -> str | None:
     Resolution order (a live server is adopted only when a readable cookie
     file is available for it; a server with none is left alone and a private
     one is started instead):
-    1. ``REBREW_XVFB_DISPLAY`` — set by a previous call in this process (or
+    1. ``REBREW_XVFB_DISPLAY``: set by a previous call in this process (or
        inherited from a parent), if its server is still alive.
     2. The current ``DISPLAY``, when it is owned by an Xvfb process (we are
-       already running headless — no point spawning another server).
+       already running headless; no point spawning another server).
     3. Any other live Xvfb found via ``/proc`` (an orphan from a prior
        rebrew run), so separate processes share one server.
     4. Spawn our own ``Xvfb`` with an ``-auth`` file on a free display and
@@ -579,7 +579,7 @@ def _ensure_xvfb_locked() -> str | None:
     # would silently compile on some other display than the one the operator
     # pinned.  Same parser ``rebrew cfg effective`` reports, so the two agree.
     check_env_display(env_display)
-    # The env display is trusted only when a LIVE Xvfb process owns it — a
+    # The env display is trusted only when a LIVE Xvfb process owns it; a
     # socket check alone can resurrect a stale REBREW_XVFB_DISPLAY whose
     # server died (or whose socket was reused by a non-Xvfb X server),
     # sending every compile into a dead display.  Liveness is not enough to

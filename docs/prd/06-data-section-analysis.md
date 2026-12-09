@@ -6,29 +6,30 @@
 
 **Feature:** Global Data Inventory & Relocation Hygiene
 **Value:** Explain global references, storage ownership, dispatch tables,
-and linked layout with the same target configuration as function matching.
+and linked layout using the same target configuration as function matching.
 
 ## Problem and Users
 
-Reversers need to distinguish a wrong declaration from a wrong data address,
-complete storage extent, or misplaced linked object. Agents need reproducible
-inventories and previews that preserve identity and provenance. Project leads
-need section-level summaries without treating extern declarations as owners or
+Reversers must tell a wrong declaration from a wrong data address, complete storage
+extent, or misplaced linked object. Agents need reproducible inventories and
+previews that preserve identity and provenance. Project leads need
+section-level summaries that neither treat extern declarations as owners nor
 function matches as proof of data bytes.
 
 ## Data Model
 
-`rebrew-data.toml` is a dedicated format-2 managed store. Qualified `MODULE.0xVA`
-rows own identity (`file`, `name`, `kind`), type, extent, section, storage
-relationships, and verification evidence. Use CLI commands or locked metadata
-APIs; never hand-edit the store. Optional ADDRESS comments bind exactly the next
-C declaration. No inline state, old blocks, or earlier data schemas are read.
+`rebrew-data.toml` is a dedicated format-2 managed store. Qualified
+`MODULE.0xVA` rows own identity (`file`, `name`, `kind`), type, extent,
+section, storage relationships, and verification evidence. Write only via CLI
+commands or locked metadata APIs; never hand-edit. Optional ADDRESS comments
+bind exactly the next C declaration. No inline state, old blocks, or earlier
+data schemas are read.
 
-One source definition or selected linked archive member owns an allocation.
-Extern declarations and users are reported separately. An interior alias names
-its backing allocation; a layout span or import slot is not another game global.
-Uncertain ownership remains unresolved. Binary placement alone does not establish
-whether data belongs to the game or runtime.
+One source definition or selected linked archive member owns an allocation;
+extern declarations and users are reported separately. An interior alias
+names its backing allocation; a layout span or import slot is not another
+game global. Uncertain ownership stays unresolved. Binary placement alone
+does not decide whether data belongs to the game or runtime.
 
 ## Functional Requirements (Commands)
 
@@ -55,32 +56,31 @@ whether data belongs to the game or runtime.
 | `rebrew build check-data-placement` | Compare `.data` symbol VAs of the current build against the data metadata (`--fields` selects JSON fields). |
 | `rebrew build check-text-placement` | Compare `.text` function VAs of the current build against metadata addresses (`--fields` selects JSON fields). |
 
-Operations offer `--json` for structured output and `--target` for target
-selection. Write operations offer `--dry-run`; preview ownership moves and
-padding/header generation before accepting them. Read the operation's `-h` for
-its exact options, or see the [data command reference](../CLI.md#rebrew-data).
-Flags belong after the selected subcommand.
+Operations take `--json` for structured output and `--target` for target
+selection; write operations take `--dry-run`. Preview ownership moves and
+padding/header generation before accepting them. Flags go after the selected
+subcommand; see its `-h` or the [data command reference](../CLI.md#rebrew-data).
 
-Data inventory does not verify bytes. Rebuild after source/layout changes, then
-use `rebrew verify --data --built PATH --raw-link` with an actual raw link.
-Function matches do not establish data verdicts. BSS is virtual zero-filled
-storage and is excluded from initialized-file byte accounting.
+Data inventory does not verify bytes. After source/layout changes, rebuild,
+then run `rebrew verify --data --built PATH --raw-link` with an actual raw
+link. Function matches establish no data verdicts. BSS is virtual zero-filled
+storage, excluded from initialized-file byte accounting.
 
 ## User Stories / Workflows
 
 ### Resolve a declaration conflict
 
-1. Run `rebrew diff src/foo.c --mismatches-only` to locate the operand difference.
-2. Run `rebrew data list --conflicts --json` and inspect canonical declarations.
-3. Fix the owning subsystem header while preserving compiler-sensitive order.
+1. `rebrew diff src/foo.c --mismatches-only` locates the operand difference.
+2. `rebrew data list --conflicts --json` shows canonical declarations.
+3. Fix the owning subsystem header, preserving compiler-sensitive order.
 4. Test affected functions, rebuild, and verify data against the raw link.
 
 ### Investigate a BSS gap
 
-1. Run `rebrew data bss --json` and establish the complete extent and provenance.
-2. Preview `rebrew data fix-bss --dry-run` or the appropriate layout operation.
-3. Accept proven padding, rebuild, and compare placement; a gap alone is not a
-   reason to invent another allocation or replacement runtime definition.
+1. `rebrew data bss --json`; establish the complete extent and provenance.
+2. Preview `rebrew data fix-bss --dry-run` or the matching layout operation.
+3. Accept proven padding, rebuild, and compare placement. A gap alone does not
+   justify inventing another allocation or replacement runtime definition.
 
 ### Generate declarations offline
 
@@ -90,19 +90,19 @@ storage and is excluded from initialized-file byte accounting.
 
 ### Decode a dispatch table
 
-1. Run `rebrew data dispatch --json`.
+1. `rebrew data dispatch --json`.
 2. Check pointer width, stride, entry count, full extent, and target evidence.
 3. Record a backed storage identity and reuse its canonical declaration.
 
 ## Success Criteria and Limits
 
-Inventories are deterministic and separate owners, declarations, and users.
-Repeated generation preserves managed identity and avoids duplicate definitions.
-Previews write nothing; errors name the invalid input. Unknown types and
-ambiguous archive providers remain unresolved rather than guessed.
+Inventories are deterministic and keep owners, declarations, and users
+separate. Repeated generation preserves managed identity without duplicate
+definitions. Previews write nothing; errors name the invalid input. Unknown
+types and ambiguous archive providers stay unresolved, never guessed.
 
 Dispatch detection is heuristic and can miss sparse or unusual tables. Type
 inference still needs evidence. Padding records layout facts, not recovered
-semantics. Header generation
-refuses an existing file unless explicitly forced. Live Ghidra label imports use
-`rebrew sync pull-data`. See [PRD 07](07-ghidra-sync.md#structural-operations-reva-mcp).
+semantics. Header generation refuses an existing file unless forced. Live
+Ghidra label imports use `rebrew sync pull-data`. See
+[PRD 07](07-ghidra-sync.md#structural-operations-reva-mcp).

@@ -127,7 +127,7 @@ class TestDiffFunctionsAsDict:
         ``reloc_offsets`` argument is what flips ``**`` → ``~~``.  (call rel32
         is already classified ``~~`` without explicit offsets.)
         """
-        # mov eax, imm32 — differing address-like immediates
+        # mov eax, imm32: differing address-like immediates
         target = b"\x55\x8b\xec\xb8\x00\x00\x00\x10\x5d\xc3"
         candidate = b"\x55\x8b\xec\xb8\x00\x10\x00\x10\x5d\xc3"
         without = diff_functions(target, candidate, as_dict=True)
@@ -423,7 +423,7 @@ class TestRebrewTestBatchJson:
         self, monkeypatch: Any, capsys: Any, tmp_path: Path
     ) -> None:
         """Regression: rebrew test --all exited 0
-        even when every function failed — a false green for CI gates.  It must
+        even when every function failed, a false green for CI gates.  It must
         exit EXIT_MISMATCH on failures, EXIT_ERROR on compile errors."""
         import typer
 
@@ -1059,13 +1059,13 @@ class TestForceStatus:
             app, ["--va", "0x1000", "--size", "3", "--dry-run", "--json", str(src)]
         )
         assert result.exit_code == 1  # STUB mismatch
-        # --dry-run must not write STATUS — PROVEN stays.
+        # --dry-run must not write STATUS; PROVEN stays.
         assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == "PROVEN"
 
     def test_multi_function_dry_run_does_not_promote(
         self, tmp_path: Path, monkeypatch: Any, capsys: Any
     ) -> None:
-        """Multi-function files had no dry-run awareness at all — promote wrote
+        """Multi-function files had no dry-run awareness at all: promote wrote
         STATUS unconditionally. dry_run must preview and not write there too."""
         from pathlib import Path
 
@@ -1226,7 +1226,7 @@ class TestSinglePathExitCodes:
 
     def test_multi_isolates_unexpected_exception(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A non-(ValueError, OSError) raise in one symbol's parse/compare is
-        isolated to that symbol as EXTRACT_ERROR — the batch continues and
+        isolated to that symbol as EXTRACT_ERROR; the batch continues and
         exits 2, never crashing with a traceback."""
         import typer
 

@@ -205,11 +205,9 @@ class TestRecoverageContract:
         cache_path = root / ".rebrew" / "verify_cache.toml"
         cache_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Use the project's config. The coverage exporter
-        # imports the cache only when cache_identity_matches accepts it, and
-        # that check spans the compiler identity. A cache written by a config
-        # that merely looks like this one is correctly refused, which is the
-        # point of the check and not what this test is about.
+        # Use the project's config: the exporter imports the cache only when
+        # cache_identity_matches (which spans compiler identity) accepts it,
+        # so a lookalike config's cache is refused.
         cfg = load_config(root, target="SERVER")
 
         entries = [

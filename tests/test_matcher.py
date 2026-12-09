@@ -622,9 +622,7 @@ class TestCandidateCompileCache:
         )
         assert res.ok
         assert seen["use_cache"] is False
-        # Production omits ``cache`` entirely (its default is None), so
-        # ``seen.get("cache") is None`` passed even if the call never
-        # happened. The regression being pinned is forwarding the caller's
-        # cache: it must not be the object passed in, whichever way the
-        # omission is spelled.
+        # Production omits ``cache`` (default None), so an ``is None`` check
+        # passes even without the call. Pin the regression: the caller's
+        # cache must not be forwarded, however the omission is spelled.
         assert seen.get("cache") is not unused_cache

@@ -164,18 +164,13 @@ def mark_import_stubs(
         if not existing.strip():
             atomic_write_text(out_file, _IMPORTS_BANNER, encoding=encoding or "utf-8")
 
-        # LIBRARY identities resolve against the project root, not the
-        # metadata root, because that is where the header lives.  Rows
-        # recorded metadata-relative never match the header under a
-        # project-root scan, so a second mark re-records the same stub.
+        # LIBRARY identities are project-root relative (where the header
+        # lives); metadata-relative rows never match, so marks would repeat.
         file_rel = identity_file(out_file, cfg.root)
-        # One identity edit for the whole set: the per-stub writer loads and
-        # rewrites the store for every VA, so a binary with hundreds of imports
-        # paid a full TOML read/write per stub.
+        # One identity edit for the set, not a full store rewrite per stub.
         identity_rows = []
         for va in new_vas:
-            # The stub name comes from the target's hint/name table, so it is
-            # attacker-controlled whenever the binary is.
+            # From the binary's hint/name table: as untrusted as the binary.
             token = pe_name_token(stubs[va])
             identity_rows.append(
                 {
@@ -193,8 +188,7 @@ def mark_import_stubs(
             )
         record_function_rows(metadata_dir, identity_rows)
         if retired:
-            # LIBRARY identities resolve against the project root, not the
-            # metadata root, because that is where the header lives.
+            # Project-root relative, as above.
             root_file_rel = identity_file(out_file, cfg.root)
             change_source_bindings_batch(
                 metadata_dir,

@@ -323,8 +323,8 @@ def _detect_toolchain_core(
 
         lz_ver = lzexe_version(path)
     except Exception:
-        # Best-effort packer probe — a failure must not break detection,
-        # but should be visible when debugging why packed: is absent.
+        # Best-effort packer probe: a failure must not break detection, but is
+        # logged for debugging a missing packed:.
         logger.debug("LZEXE probe failed for %s", path, exc_info=True)
         lz_ver = None
         lz_scanned = False
@@ -363,7 +363,7 @@ def _detect_toolchain_core(
     try:
         binfo = load_binary(path)
     except Exception as exc:
-        # Unparseable format (16-bit NE, unknown) — string evidence still
+        # Unparseable format (16-bit NE, unknown): string evidence still
         # identifies the family; only section/import/codegen signals are lost.
         # The result is printed like a complete analysis, so the missing
         # signals have to be on the record.

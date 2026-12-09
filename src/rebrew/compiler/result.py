@@ -17,7 +17,7 @@ lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import read_source_text
 
 #: Status strings :class:`CompareResult` may carry.  Superset of the
-#: annotation vocabulary — includes machine outcomes (``COMPILE_ERROR``,
+#: annotation vocabulary; includes machine outcomes (``COMPILE_ERROR``,
 #: ``SIZE_MISMATCH``, …) that ``rebrew test`` / ``rebrew verify`` persist.
 CompareStatus = Literal[
     "STUB",

@@ -1,9 +1,9 @@
 """Tests for the codegen fingerprint detectors in rebrew.toolchain_detect.
 
-Covers the pure pattern counter (``count_codegen_signals``), the evidence
-wiring in ``detect_toolchain``, stack-probe symbol detection, and the 16-bit
-MZ codegen scan.  Every byte pattern is verified against real toolchain
-output — see docs/codegen/README.md for the provenance.
+Covers the pattern counter (``count_codegen_signals``), ``detect_toolchain``
+evidence wiring, stack-probe symbol detection, and the 16-bit MZ codegen scan.
+Every byte pattern is verified against real toolchain output (provenance:
+docs/codegen/README.md).
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _run(
     sections: list[str] | None = None,
 ) -> ToolchainInfo:
     """Run detect_toolchain with die/pdb stubbed and the codegen scan fed
-    *text_bytes* (family forced via the die backend unless 'unknown')."""
+    *text_bytes* (die backend forces the family unless 'unknown')."""
     import rebrew.toolchain_detect as td
 
     monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
@@ -78,7 +78,7 @@ def _run(
 
 
 class TestCountCodegenSignals:
-    """The pure pattern counter — each pattern family counts independently."""
+    """The pure pattern counter: each pattern family counts independently."""
 
     def test_lea_esp_nops(self) -> None:
         s = count_codegen_signals(bytes.fromhex("8d 64 24 00 90 8d 64 24 00"))
@@ -184,8 +184,7 @@ class TestProbeSymbols:
         assert info.family == "mingw"
 
     def test_chkstk_ms_not_misread_as_chkstk(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """___chkstk_ms contains __chkstk as a substring — the longer name
-        must win (MinGW, not MSVC)."""
+        """___chkstk_ms contains __chkstk; the longer name wins (MinGW, not MSVC)."""
         info = _run(monkeypatch, b"", family="unknown", strings=["___chkstk_ms"])
         assert info.family == "mingw"
         assert not any("32-bit stack probe __chkstk" in e for e in info.evidence)
@@ -233,8 +232,7 @@ class TestMZCodegenScan:
     def _mz_with_code(code: bytes) -> bytes:
         data = bytearray(0x400)
         data[0:2] = b"MZ"
-        # e_cparhdr=2 (0x20-byte header), e_ip=0x100, e_cs=0
-        # -> entry at file offset 0x20 + 0x100
+        # e_cparhdr=2 (0x20-byte header), e_ip=0x100, e_cs=0 -> entry at 0x20 + 0x100
         data[0x08:0x0A] = (2).to_bytes(2, "little")
         data[0x14:0x16] = (0x100).to_bytes(2, "little")
         data[0x16:0x18] = (0).to_bytes(2, "little")
@@ -242,7 +240,7 @@ class TestMZCodegenScan:
         return bytes(data)
 
     def test_entry_is_relative_to_load_module(self) -> None:
-        # Code at file offset e_ip (ignoring the header) must not be scanned.
+        # Code at file offset e_ip (header ignored) is not scanned.
         data = bytearray(self._mz_with_code(b""))
         data[0x100:0x103] = bytes.fromhex("cb cb cb")
         assert mz_codegen_scan(bytes(data))["retf"] == 0
@@ -354,9 +352,9 @@ class TestCodeGeneratorFamilyEvidence:
 
 
 class TestCountConstHoists:
-    """The pre-6.0 constant-cache fingerprint: dropping the same-reg,
-    small-immediate, or 32-byte-window guard would count loop counters and
-    MSVC 6.0 ``mov [mem], imm32`` stores, flipping era detection."""
+    """The pre-6.0 constant-cache fingerprint: without the same-reg,
+    small-immediate and 32-byte-window guards, loop counters and MSVC 6.0
+    ``mov [mem], imm32`` stores would count, flipping era detection."""
 
     def test_empty_and_store_only(self) -> None:
         from rebrew.toolchain_detect.codegen import count_const_hoists

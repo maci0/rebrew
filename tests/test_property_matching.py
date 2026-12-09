@@ -485,9 +485,9 @@ class TestApplyRelocationsBounds:
         assert out == text
 
 
-# Offsets deliberately out of range both ways, plus an in-range one,
-# so the patch path's bounds guard is exercised against the same shapes the
-# compare path sees.  The symbol is resolvable so only the type table can raise.
+# Offsets out of range both ways plus one in range, so the patch path's
+# bounds guard sees the compare path's shapes. The symbol resolves, so only
+# the type table can raise.
 _FIXTURE_RECORDS = [
     CoffRelocRecord(-4, 0x0006, "foo"),
     CoffRelocRecord(0, 0x0006, "foo"),

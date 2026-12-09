@@ -221,11 +221,10 @@ def migrate_metadata(
         if not report["changed"]:
             return report
         destination = metadata_store(root / "rebrew-functions.toml", backend=backend, root=root)
-        # Preserve the inactive destination before overwriting it: a
-        # transfer is the one deliberate mass-replace of durable metadata,
-        # and without this copy the previous destination bytes exist nowhere
-        # once the writes below land.  The copy is written atomically and
-        # verified; a failed copy aborts the transfer before any write.
+        # Copy the inactive destination first: a transfer is the one deliberate
+        # mass-replace of durable metadata, and this copy is the only record of
+        # the replaced bytes. Written atomically and verified; a failed copy
+        # aborts before any write.
         if backend != "pgsql":
             _snapshot_destination(root, backend, _stores(cfg, backend))
         with destination.transaction():
@@ -265,19 +264,16 @@ def _snapshot_destination(
         if not location.is_file():
             return
         sqlite_snapshot = root / ".rebrew" / (DATABASE_FILENAME + DESTINATION_SNAPSHOT_SUFFIX)
-        # The copy is staged in a scratch directory beside the snapshot, so a
-        # crash mid-copy never leaves the snapshot half-written.  Only a
-        # verified copy is installed, and only when the stored rows differ: a
-        # re-run of the same transfer is a no-op, and a different existing
-        # snapshot is rotated aside first so the copy of what the first
-        # transfer displaced survives.  The database copy holds every store,
-        # so no per-store copy follows.
+        # Staged in a scratch directory beside the snapshot, so a crash never
+        # half-writes it. A verified copy is installed only when stored rows
+        # differ: rerunning the same transfer is a no-op; a different existing
+        # snapshot is rotated aside first so the first transfer's displaced
+        # copy survives. The database copy holds every store; no per-store copy.
         import sqlite3
 
         def _rows(db: Path) -> str | None:
-            # Streamed rolling digest: fetchall() held both databases' full
-            # document texts in memory only to compare them (parity with
-            # sqlite.py _snapshot). O(1) memory; equality is the digest.
+            # Streamed digest, O(1) memory (fetchall() held both databases'
+            # texts just to compare; parity with sqlite.py _snapshot).
             digest = hashlib.sha256()
             try:
                 with contextlib.closing(
@@ -291,10 +287,9 @@ def _snapshot_destination(
                         digest.update(str(content).encode())
                         digest.update(b"\0")
             except sqlite3.Error as exc:
-                # A present-but-unreadable snapshot must not read as "no
-                # snapshot" silently: the caller rotates/installs over it
-                # as if fresh. Log the cause; ``None`` still forces the
-                # (safe) reinstall path.
+                # An unreadable snapshot must not silently read as absent
+                # (the caller would install over it as fresh). Log it;
+                # ``None`` still forces the safe reinstall.
                 logger.warning("cannot read destination snapshot rows from %s: %s", db, exc)
                 return None
             return digest.hexdigest()
@@ -303,9 +298,8 @@ def _snapshot_destination(
         with tempfile.TemporaryDirectory(
             prefix="rebrew-snapshot-", dir=sqlite_snapshot.parent
         ) as staging:
-            # A snapshot, not a backup bundle: staging sits inside the tree
-            # by design (D-engines10-1003), so use the single-file snapshot
-            # rather than the off-tree bundle guard.
+            # Single-file snapshot, not the off-tree backup bundle: staging
+            # sits inside the tree by design (D-engines10-1003).
             dest = snapshot_metadata_database(root, Path(staging) / DATABASE_FILENAME)
             payload = dest.read_bytes()
             recorded = _rows(sqlite_snapshot) if sqlite_snapshot.is_file() else None
@@ -329,12 +323,10 @@ def _snapshot_destination(
             if backend == "pgsql"
             else store.location.with_name(store.location.name + DESTINATION_SNAPSHOT_SUFFIX)
         )
-        # Keep every displaced copy.  A re-run of the same transfer (the
-        # destination already holds the bytes this snapshot recorded) is a
-        # no-op.  A later transfer that displaces different bytes rotates
-        # the current snapshot aside before writing the new one: the
-        # sidecar is the only copy of what a transfer replaced, and
-        # overwriting it discards that copy (see restore_ga_runs).
+        # Keep every displaced copy. Rerunning the same transfer (destination
+        # holds the recorded bytes) is a no-op; displacing different bytes
+        # rotates the current snapshot aside first, since the sidecar is the
+        # only copy of what a transfer replaced (see restore_ga_runs).
         held: bytes | None = None
         try:
             held = target.read_bytes()

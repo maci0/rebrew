@@ -1,8 +1,7 @@
-"""bench_hotpaths.py — CPU-time microbenchmarks of Rebrew hot paths.
+"""bench_hotpaths.py: CPU-time microbenchmarks of Rebrew hot paths.
 
-Measures the Python-bound workloads that dominate real usage (and the test
-suite's pure-Python tail), so optimizations are driven by numbers instead of
-guesswork:
+Measures the Python-bound workloads dominating real usage and the test suite's
+pure-Python tail, so optimizations follow numbers:
 
 1. annotation parsing   — ``read_source_bindings`` over a synthetic multi-function .c
 2. metadata loading     — ``load_metadata`` over a generated rebrew-functions.toml
@@ -17,9 +16,9 @@ Run twice (before/after an optimization) and compare rows:
     uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py            # timing table
     uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --json     # machine-readable
 
-The script is deterministic (fixed seeds, synthetic-but-realistic inputs) so
-input selection is repeatable. CPU time excludes descheduling; wall samples
-remain visible. Cache states are described by each workload.
+Deterministic (fixed seeds, synthetic but realistic inputs). CPU time
+excludes descheduling; wall samples stay visible. Each workload describes its
+cache state.
 """
 
 from __future__ import annotations
@@ -111,7 +110,7 @@ MIN_COMPARE_SAMPLES = 3
 #: sample spans. Two identical-span samples (quantized rusage, a
 #: near-deterministic workload) have zero spread, so a 0.1% median
 #: wobble cleared ``compare_verdict``'s spread rule as speedup or
-#: regression — below any A/A floor this machine has shown — and an
+#: regression (below any A/A floor this machine has shown), and an
 #: unchanged build failed or passed on clock quantization alone.
 #: ``compare_verdict`` therefore also requires the shift to clear
 #: this floor; below it the verdict is ``inconclusive``. Wall veto
@@ -279,7 +278,7 @@ def compare_verdict(
         shift = abs(old_median - new_median) / old_median
         old_spread = _sample_spread(old_samples, old_median)
         new_spread = _sample_spread(new_samples, new_median)
-        # ``<=``: a shift exactly at either spread clears nothing — the
+        # ``<=``: a shift exactly at either spread clears nothing: the
         # medians sit on each other's sample extremes, so either side's
         # own run-to-run span covers the whole claimed change. A shift
         # at or below the verdict floor clears nothing either: zero
@@ -309,7 +308,7 @@ def compare_verdict(
     # majority of pairs is unphysical, or no pair survives to check.
     # Refusing on any pair let one bad sample fail a would-be
     # speedup closed (exit 0 inconclusive) while its median was
-    # sound — and, symmetrically, kept a wall veto from firing.
+    # sound and, symmetrically, kept a wall veto from firing.
 
     def _paired_ok(cpu_samples: Any, wall_samples: Any) -> bool:
         if not isinstance(cpu_samples, list) or not isinstance(wall_samples, list):
@@ -340,7 +339,7 @@ def compare_verdict(
     wall_new_spread = _sample_spread(new_wall_samples, new_wall_median)
     # ``>``, not ``>=``: a wall shift exactly at either spread is inside
     # that side's own run-to-run span (the CPU rule above), so it vetoes
-    # nothing — matching the CPU boundary it mirrors. The verdict floor
+    # nothing, matching the CPU boundary it mirrors. The verdict floor
     # applies too: a wall rise at or below it vetoes nothing, and a
     # wall-confirmed speedup must clear it downward.
     if (
@@ -568,7 +567,7 @@ _CHILD_CPU_AVAILABLE = _child_cpu_counted()
 #: it was counted; on the fallback it says so, instead of claiming
 #: ``process_time_ns`` covers work it never saw. ``bench_hotpaths``
 #: compares this string, so a fallback report cannot verdict against a
-#: child-counted baseline (and vice versa) — different clocks, widths
+#: child-counted baseline (and vice versa): different clocks, widths
 #: of work unseen on one side.
 CLOCK = (
     "process_time_ns (cpu, primary; child rusage reported beside, never summed:"
@@ -1289,7 +1288,7 @@ def bench_ga_scoring() -> dict[str, Any]:
     from rebrew.matcher.scoring import score_candidate
 
     # Hand-assembled x86-32: ebp frame, 0x20 locals, a counting loop with a
-    # memory operand, and a call-like structure — representative of GA targets.
+    # memory operand, and a call-like structure, representative of GA targets.
     body = bytes.fromhex(
         "55 8b ec 83 ec 20 56 57 "  # push ebp; mov ebp,esp; sub esp,0x20; push esi; push edi
         "b9 10 00 00 00 "  # mov ecx, 0x10

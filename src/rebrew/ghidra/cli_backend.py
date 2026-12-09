@@ -69,9 +69,8 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
             cmd += ["--comment-type", str(ctype)]
         return cmd
     if tool == "set-bookmark":
-        # ghidra-cli 0.2.1 has no `bookmark` subcommand; represent the status
-        # bookmark as a plate comment instead (same visual marker at the
-        # address, e.g. `rebrew: EXACT`).
+        # ghidra-cli 0.2.1 has no `bookmark` subcommand; use a plate comment
+        # as the status marker (e.g. `rebrew: EXACT`).
         addr = _addr()
         category = str(args.get("category") or "rebrew")
         text = category
@@ -104,7 +103,7 @@ def apply_commands_via_cli(
 ) -> tuple[int, int]:
     """Apply sync commands to Ghidra via the ghidra-cli binary.
 
-    Returns ``(success_count, error_count)`` — same contract as
+    Returns ``(success_count, error_count)``, same contract as
     ``apply_commands_via_mcp``.
     """
     success = 0
@@ -129,9 +128,8 @@ def apply_commands_via_cli(
     for op in commands:
         argv = _op_to_args(op)
         if argv is None:
-            # Either a tool this transport does not speak, or an `args` that
-            # is not a mapping and yields no argv. One message covers both, so
-            # adding an op cannot leave the two cases reading as one.
+            # An unsupported tool, or non-mapping `args` with no argv; one
+            # message covers both.
             errors += 1
             console.print(f"[yellow]warning:[/yellow] no argv for sync op: {op.get('tool')!r}")
             continue
@@ -159,14 +157,11 @@ def apply_commands_via_cli(
             success += 1
         else:
             combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
-            # Ghidra treats re-applying an existing label/comment/bookmark as
-            # an error, but the MCP path counts it as success (idempotent
-            # re-push). The CLI backend delegates to is_idempotent_success so
-            # both backends enforce the identical idempotency contract and
-            # multi-line stack traces do not cause spurious failures. No bare
-            # substring fallback: is_idempotent_success pins the marker to
-            # this op's noun/address, and an unrelated failure that merely
-            # contains "already exists" is a real error.
+            # Ghidra errors on re-applying a label/comment/bookmark; MCP counts
+            # it as success. Delegating to is_idempotent_success gives both
+            # backends one idempotency contract, tolerant of multi-line stack
+            # traces. No bare substring fallback: it pins the marker to this
+            # op's noun/address, so an unrelated "already exists" stays an error.
             from rebrew.ghidra.client import is_idempotent_success
 
             if is_idempotent_success(op, combined):
@@ -206,7 +201,7 @@ def apply_commands_via_cli(
 def resolve_ghidra_cli(cfg: Any) -> str | None:
     """Resolve the ghidra-cli binary for a project: PATH lookup first, then
     ``tools/ghidra-cli`` (must be an executable file).  ``None`` when neither
-    exists — the doctor check and the sync call sites share this so the
+    exists; the doctor check and the sync call sites share this so the
     checked binary is the one actually invoked.
     """
     which_bin = shutil.which("ghidra-cli")

@@ -248,10 +248,9 @@ class ProjectConfig:
     """
 
     # --- [llm] section: optional LLM-assisted GA seeding ---
-    # A nonempty ``[llm] endpoint``/``model`` in rebrew-project.toml wins over
-    # a nonempty env value, but a present-but-empty env endpoint disables the
-    # TOML endpoint for this run; ``REBREW_LLM_API_KEY`` wins when present
-    # (including empty) over TOML.
+    # Nonempty TOML ``[llm] endpoint``/``model`` beat nonempty env; an empty
+    # env endpoint disables the TOML one for the run; a present
+    # ``REBREW_LLM_API_KEY`` (even empty) beats TOML.
     llm_endpoint: str = ""
     llm_endpoint_from_project: bool = False
     """Whether :attr:`llm_endpoint` came from ``[llm].endpoint`` in the project
@@ -301,9 +300,8 @@ class ProjectConfig:
         return profile_flags_style(self.compiler_profile) == "posix"
 
     # --- Derived from arch ---
-    #  Not stored: both read ARCH_PRESETS through arch_pointer_size and
-    #  arch_padding_bytes, so a hand-built config and a loaded one cannot
-    #  disagree with the preset table about the target's data layout.
+    #  Not stored: read via arch_pointer_size/arch_padding_bytes so every
+    #  config agrees with ARCH_PRESETS.
 
     @property
     def pointer_size(self) -> int:
@@ -326,17 +324,14 @@ class ProjectConfig:
     library_modules: set[str] = field(
         default_factory=set
     )  # Module names using LIBRARY metadata (e.g. {"MSVCRT", "ZLIB"})
-    # External .lib code, the one flag for "not our work": module name ->
-    # link spec (the archive to link, e.g. "LIBCMT.lib",
-    # "references/dxsdk8/lib/d3dx8.lib"; "" = identified external code with
-    # no separate archive).  Rows attributed to these modules leave the
-    # progress accounting, `rebrew library match` ingests the archives by
-    # default, and `rebrew build cmake-sources` emits them as REBREW_EXTERNAL_LIBS
-    # so the build links the stock archive.
+    # External .lib code ("not our work"): module name -> archive to link
+    # (e.g. "LIBCMT.lib", "references/dxsdk8/lib/d3dx8.lib"; "" = external code
+    # with no separate archive). Their rows leave progress accounting,
+    # `rebrew library match` ingests the archives by default, and
+    # `rebrew build cmake-sources` emits them as REBREW_EXTERNAL_LIBS.
     external_libs: dict[str, str] = field(default_factory=dict)
-    #: Inclusive ``(lo, hi)`` address bands the target's binary fills from a
-    #: linked library rather than from project sources (``targets.<name>.
-    #: external_ranges``).  Tools that enumerate "work left" must skip them.
+    #: Inclusive ``(lo, hi)`` bands filled from a linked library, not project
+    #: sources (``targets.<name>.external_ranges``); "work left" tools skip them.
     external_ranges: list[tuple[int, int]] = field(default_factory=list)
     crt_sources: dict[str, str] = field(default_factory=dict)
     source_ext: str = ".c"  # Source file extension (e.g. ".c", ".cpp")
@@ -360,10 +355,8 @@ class ProjectConfig:
     # --- All known target modules (E012 allows stacked shared bindings) ---
     target_modules: set[str] = field(default_factory=set)
 
-    # --- External library modules declared by ANY target, not just the active
-    # one. A LIBRARY row for a module another target links (D3DX8 on the TL
-    # client) is not a stale row, so lint W035 reads this while server.dll is
-    # the default target. ---
+    # --- External library modules declared by ANY target: lint W035 must not
+    # flag a LIBRARY row another target links (D3DX8 on the TL client). ---
     all_library_modules: set[str] = field(default_factory=set)
 
     # --- Linker settings for byte-identical reconstruction ([link]) ---
@@ -417,10 +410,8 @@ class ProjectConfig:
         path.
         """
         parent = self.reversed_dir.parent
-        # No store one level above the source tree: the project may still
-        # keep its TOMLs inside the source tree, or further up at ``root``.
-        # The outermost store found wins, so every target of a multi-target
-        # project reads and writes the same file.
+        # No store above the source tree: TOMLs may be inside it or up at
+        # ``root``. The outermost wins so all targets share one file.
         outermost: Path | None = self.reversed_dir if self.root == self.reversed_dir else None
         if metadata_store(self.reversed_dir / METADATA_FILENAME).exists():
             outermost = self.reversed_dir
@@ -434,9 +425,8 @@ class ProjectConfig:
                 if candidate == self.root:
                     break
                 if self.root not in candidate.parents:
-                    # reversed_dir is not below root, so no ancestor of
-                    # candidate is in scope; climbing further would adopt an
-                    # unrelated store from outside the project.
+                    # reversed_dir is outside root: climbing would adopt an
+                    # unrelated store.
                     break
             candidate = candidate.parent
         if outermost is None:
@@ -787,9 +777,8 @@ def find_root(start: Path | str | None = None) -> Path:
     (no walk-up); load_config(root=X) expects X to contain the toml.
     """
     if start is not None:
-        # Verbatim, whether or not it holds a toml: a bare temp dir from
-        # find_root(tmp_path) expects pass-through, and load_config raises
-        # the proper error.  There is no walk-up from an explicit root.
+        # Verbatim, toml or not (find_root(tmp_path) expects pass-through;
+        # load_config raises). No walk-up from an explicit root.
         return Path(start)
     found = walk_up_to_root(Path.cwd())
     if found is None:
@@ -869,10 +858,9 @@ def load_lint_settings(project_raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
     """The shared owner for full-config and build-driver cache settings."""
-    # The store is a pluggable component (rebrew.cache_backends entry-point
-    # group); the keying semantics are shared and fixed.  Unknown cache
-    # keys warn like the other sections.  An unknown or empty *backend*
-    # name fails here so a typo does not wait until the first compile.
+    # Store is pluggable (rebrew.cache_backends entry points); keying is
+    # fixed. Unknown keys warn; an unknown or empty *backend* fails here,
+    # not at the first compile.
     cache_raw = as_table(raw.get("cache", {}), "cache")
     unknown_cache = set(cache_raw) - KNOWN_CACHE_KEYS
     if unknown_cache:
@@ -1049,9 +1037,8 @@ def load_config(
                 "rebrew-project.toml [project] is missing 'default_target'. "
                 f'Add: default_target = "{all_target_names[0]}"'
             )
-    # Same reason the keys are NFC: a target name copied off a macOS volume
-    # arrives NFD, and a byte comparison against the NFC key reports a target
-    # that exists as missing.
+    # NFC like the keys: a name copied off macOS arrives NFD and would
+    # compare as missing.
     target = unicodedata.normalize("NFC", target)
     if target not in targets_dict:
         raise ConfigKeyError(
@@ -1070,10 +1057,8 @@ def load_config(
     environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
     backend_label = "compiler.execution_backend"
     if environment_backend and environment_backend != "unshare":
-        # Fail here, not at spawn time inside a compile: a typo'd env value
-        # used to load cleanly (backend="") and only surface when the first
-        # container run tried to exec it. ``unshare`` is a valid execution
-        # backend spelling, not a container frontend name.
+        # Fail at load, not at the first container run. ``unshare`` is an
+        # execution backend, not a container frontend.
         from rebrew.utils import container_backend
 
         container_backend(environment_backend)
@@ -1084,8 +1069,7 @@ def load_config(
     sources = tgt
 
     # --- Validate value types for known fields ---
-    # A typo'd format or arch fails here: substituting pe / x86_32 would run
-    # the wrong layout detection, disassembler, and pointer size on the binary.
+    # A typo'd format or arch fails; pe / x86_32 fallbacks would misread the binary.
     fmt_val = tgt.get("format", "pe")
     if not isinstance(fmt_val, str) or fmt_val not in KNOWN_FORMATS:
         raise ConfigError(
@@ -1100,11 +1084,10 @@ def load_config(
             f"(known: {', '.join(sorted(ARCH_PRESETS))})"
         )
 
-    # A typo'd profile fails too: substituting msvc-6.0 would compile with the
-    # wrong toolchain and let `rebrew test` demote earned STATUS.  A name is
-    # valid when it is a registered toolchain (plugins add toolchains via
-    # rebrew.registry without editing rebrew.config).  `rebrew cfg target set-compiler`
-    # edits the TOML without loading it, so a bad profile stays repairable.
+    # A typo'd profile fails too (an msvc-6.0 fallback would let `rebrew test`
+    # demote earned STATUS). Valid = registered toolchain (plugins register via
+    # rebrew.registry). `rebrew cfg target set-compiler` edits the TOML without
+    # loading it, so a bad profile stays repairable.
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     profile_val = compiler.get("profile", "msvc-6.0")
@@ -1114,10 +1097,8 @@ def load_config(
             f"(known: {', '.join(sorted(TOOLCHAINS))})"
         )
 
-    # An unknown arch fails at the end of this function, in validate(), with a
-    # ConfigError naming the known arches.  Nothing before that needs the
-    # preset: every arch-derived value is read through arch_pointer_size and
-    # arch_padding_bytes, which fall back rather than raise.
+    # An unknown arch fails later in validate() (ConfigError naming known
+    # arches); arch_pointer_size/arch_padding_bytes fall back until then.
     bin_rel = tgt.get("binary")
     if bin_rel is None:
         raise ConfigKeyError(f"Target '{target}' in rebrew-project.toml is missing 'binary' path")
@@ -1131,9 +1112,8 @@ def load_config(
     reversed_dir = required_path(
         root, sources.get("reversed_dir"), f"src/{target}", f"[targets.{target}].reversed_dir"
     )
-    # Shared sources: one project-level root scanned for every target (the
-    # same .c serving multiple binaries with per-version address anchors / #ifdefs).
-    # An explicitly empty value disables shared sources (None).
+    # Shared sources: one root scanned for every target (one .c serving several
+    # binaries via per-version anchors / #ifdefs). Explicitly empty = None (off).
     shared_dir_raw = project_raw.get("shared_dir", "src/shared")
     if shared_dir_raw is None or not str(shared_dir_raw).strip():
         shared_dir = None
@@ -1146,9 +1126,8 @@ def load_config(
         root, project_raw.get("output_dir"), "output", "[project].output_dir"
     )
 
-    # An explicitly empty includes/libs is valid and means "no extra dir" —
-    # used by MinGW, which ships its own headers, and MSVC repacks without Lib.
-    # A missing key falls back to the conventional default path.
+    # Explicitly empty includes/libs means "no extra dir" (MinGW, MSVC repacks
+    # without Lib); a missing key uses the default path.
     def _explicit_empty(key: str) -> bool:
         raw = compiler.get(key)
         if raw is not None and not isinstance(raw, str):
@@ -1170,10 +1149,9 @@ def load_config(
             default_inc,
             "compiler.includes",
         )
-        # Project-local tools/ absent (no --link-tools-from)?  Fall back to
-        # the rebrew install's own vendored tree so fresh projects compile
-        # out of the box.  Only for project-relative defaults — an explicit
-        # absolute path is the user's own.
+        # No project tools/ (no --link-tools-from): fall back to the install's
+        # vendored tree. Project-relative defaults only; explicit absolute
+        # paths are kept.
         if not compiler_includes.exists():
             alt = install_tool_alt(compiler_includes, root)
             if alt is not None:
@@ -1220,9 +1198,8 @@ def load_config(
             f"({recompile_label})"
         )
 
-    # Every target, not just the active one: a bad module on a sibling
-    # target would otherwise wait until ``--target`` switched to it, and
-    # ``target_modules`` would advertise a blank or unsplittable module.
+    # Every target: a sibling's bad module must not wait for ``--target`` or
+    # leak a blank or unsplittable module into ``target_modules``.
     modules_by_target = {
         n: target_module_value(
             t.get("module") if isinstance(t, dict) else None,
@@ -1233,9 +1210,8 @@ def load_config(
         if isinstance(n, str)
     }
 
-    # Every target's external libraries and library_modules, not just the
-    # active one's: a LIBRARY row belongs to whichever target links that
-    # archive, so checked under the default target it would look orphaned.
+    # Every target's external libraries and library_modules: a LIBRARY row
+    # belongs to whichever target links the archive.
     all_library_modules: set[str] = set()
     for _t in targets_dict.values():
         if not isinstance(_t, dict):
@@ -1256,9 +1232,8 @@ def load_config(
         reversed_dir=reversed_dir,
         shared_dir=shared_dir,
         bin_dir=bin_dir,
-        # Derived when blank: raw upper() of `server.dll` is "SERVER.DLL",
-        # which matches no identifier-shaped annotation module and silently
-        # filters every function out of verify/todo/status.
+        # Derived when blank: raw upper() ("SERVER.DLL") matches no annotation
+        # module and would filter everything out of verify/todo/status.
         module=modules_by_target[target],
         address_comments=parse_address_comment_format(
             project_raw.get("address_comments"), tgt.get("address_comments")
@@ -1299,10 +1274,8 @@ def load_config(
         defines=defines,
         base_cflags=as_str(
             compiler.get("base_cflags"),
-            # The MSVC glue default breaks a posix-style compiler
-            # (/nologo /c /MT is not gcc syntax).  init writes base_cflags = ""
-            # for those profiles; the loader default must match so hand-written
-            # tomls work too.
+            # The MSVC default (/nologo /c /MT) breaks posix-style compilers;
+            # match init's base_cflags = "" so hand-written tomls work.
             "" if profile_flags_style(profile_val) == "posix" else "/nologo /c /MT",
             "compiler.base_cflags",
         ),
@@ -1400,10 +1373,9 @@ def load_config(
         v = link_raw.get(key)
         if v is None or isinstance(v, str):
             return v
-        # A version read unquoted (linker_version = 6.0) is a TOML float, not
-        # the string --fix-headers matches on.  Fail at load rather than warn
-        # and drop it: a silent drop looks like a parity mismatch the user
-        # cannot explain, and the value the operator wrote was a version.
+        # Unquoted (linker_version = 6.0) is a TOML float, not the string
+        # --fix-headers matches. Fail at load: a silent drop looks like an
+        # unexplained parity mismatch.
         raise ConfigError(f"Expected string for link.{key}, got {v!r}; quote the version")
 
     tsaware_raw = link_raw.get("tsaware")
@@ -1428,9 +1400,8 @@ def load_config(
         subsystem_version=_opt_str("subsystem_version"),
         timestamp=parse_optional_int(link_raw.get("timestamp"), "link.timestamp"),
     )
-    # link.file_align is informational: VC6's /ALIGN cannot raise FileAlignment,
-    # so no patch path applies it (pe_headers.PATCHABLE excludes it and the
-    # parity report iterates PATCHABLE).  Warn instead of silently ignoring it.
+    # link.file_align is informational (VC6 /ALIGN cannot raise FileAlignment;
+    # pe_headers.PATCHABLE, which parity iterates, excludes it): warn.
     if cfg.link.file_align is not None:
         config_warn(
             "link.file_align is informational only — FileAlignment cannot be "
@@ -1457,11 +1428,10 @@ def load_config(
         config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
 
     raw_endpoint = as_str(llm_raw.get("endpoint"), "", "llm.endpoint").strip()
-    # A present-but-empty env disables the TOML endpoint for this run, like
-    # the API key and budgets below: an operator must be able to switch LLM
-    # seeding off without editing a committed project file. A non-empty TOML
-    # endpoint still wins over a non-empty env one (the trust gate in
-    # matching.llm_seed depends on the project naming its own host).
+    # An empty env disables the TOML endpoint for the run (like key and
+    # budgets) so seeding can be switched off without editing the project.
+    # A non-empty TOML endpoint beats non-empty env (matching.llm_seed's
+    # trust gate needs the project to name its host).
     if "REBREW_LLM_ENDPOINT" in os.environ and not os.environ["REBREW_LLM_ENDPOINT"].strip():
         cfg.llm_endpoint = ""
     elif raw_endpoint:
@@ -1505,12 +1475,9 @@ def load_config(
         elif not is_key_safe_endpoint(cfg.llm_endpoint):
             raise ConfigError(insecure_endpoint_message(from_project=cfg.llm_endpoint_from_project))
 
-    # Parsed here, not only validated: these three are the LLM budget, and
-    # `rebrew cfg effective` has to report what is in force. A bad value still
-    # raises ConfigError, so a typo fails at startup rather than at the first
-    # billed request. Each reads the env knob first (present wins, so one run
-    # can move the budget without editing the project file) and the [llm] field
-    # otherwise, matching [compiler] recompile_url.
+    # Parsed (the LLM budget `rebrew cfg effective` reports); bad values raise
+    # ConfigError at startup, not at the first billed request. A present env
+    # knob wins over the [llm] field, as for [compiler] recompile_url.
     cfg.llm_max_requests = llm_max_requests(
         llm_budget_value(llm_raw, "max_requests", "REBREW_LLM_MAX_REQUESTS")
     )
@@ -1533,11 +1500,10 @@ def load_config(
         raise ConfigError(str(exc)) from exc
 
     cfg.validate()
-    # Affinity cap: a pinned process (taskset/cgroup cpuset) still reads the
-    # project default of 4+ bands from os.cpu_count-sized defaults, running
-    # more compile/GA workers than cores it may use. ``available_cpus``
-    # reads sched_getaffinity/process_cpu_count. An explicit operator
-    # --jobs still wins at the call site; only the loaded default clamps.
+    # Affinity cap: a pinned process (taskset/cgroup cpuset) must not run
+    # more workers than usable cores (``available_cpus``:
+    # sched_getaffinity/process_cpu_count). Only the loaded default clamps;
+    # explicit --jobs wins.
     affinity = _available_cpus()
     cfg.default_jobs = min(cfg.default_jobs, affinity)
     cfg.recompile_concurrency = min(cfg.recompile_concurrency, affinity)
@@ -1576,12 +1542,9 @@ def worker_jobs_limit() -> int | None:
     text = os.environ.get(WORKER_MAX_JOBS_ENV)
     if text is None:
         return None
-    # ASCII digits only, and bounded length: ``"²".isdigit()`` passes but
-    # ``int()`` raises, and a digit string past the conversion limit raises
-    # as well.  The ceiling is MAX_OPS_CONCURRENCY (1024), the same bound
-    # ``rebrew cfg effective`` reports and ``[project] jobs`` clamps at, so
-    # cfg and this consumer agree instead of cfg passing a value the child
-    # then clamps at a different ceiling.
+    # ASCII digits, bounded length (``"²".isdigit()`` passes but ``int()``
+    # raises, as do overlong strings). Ceiling MAX_OPS_CONCURRENCY (1024)
+    # matches ``rebrew cfg effective`` and ``[project] jobs``.
     if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= MAX_OPS_CONCURRENCY:
         raise ConfigError(
             f"{WORKER_MAX_JOBS_ENV} must be a positive integer <= {MAX_OPS_CONCURRENCY}, "

@@ -954,7 +954,7 @@ class TestCollectStatus:
         ]
         (src / "function_structure.json").write_text(json.dumps(funcs), encoding="utf-8")
 
-        # Source tree has 4 annotated VAs — 2 inside Ghidra set, 2 outside it
+        # Source tree has 4 annotated VAs: 2 inside Ghidra set, 2 outside it
         write_source(
             src / "func_a.c",
             "/* ADDRESS: TEST 0x1000 */\n\nvoid func_a(void) {}\n",
@@ -1007,9 +1007,9 @@ class TestCollectStatus:
         ]
         (src / "function_structure.json").write_text(json.dumps(funcs), encoding="utf-8")
 
-        # func_a annotated RELOC (via metadata; inline STATUS no longer parses);
-        # func_b/func_c carry no stored STATUS, so they report as STUB until
-        # the verify-cache verdict below overlays them.
+        # func_a is RELOC via metadata (inline STATUS no longer parses);
+        # func_b/func_c have no stored STATUS: STUB until the verify-cache
+        # verdict below overlays them.
         write_source(
             src / "func_a.c",
             "/* ADDRESS: TEST 0x1000 */\nvoid func_a(void) {}\n",
@@ -1034,10 +1034,9 @@ class TestCollectStatus:
             encoding="utf-8",
         )
 
-        # Verify cache says func_b is NEAR_MATCHING and func_c is COMPILE_ERROR.
-        # func_b/func_c annotations are unearned (STUB) so the cached verdicts
-        # are the whole story; with earned RELOC annotations a cached
-        # COMPILE_ERROR would be shielded and func_c would stay RELOC.
+        # Cache: func_b NEAR_MATCHING, func_c COMPILE_ERROR. Their STUB status
+        # is unearned, so cached verdicts decide; an earned RELOC would shield
+        # func_c from COMPILE_ERROR.
         cache_dir = tmp_path / ".rebrew"
         cache_dir.mkdir(exist_ok=True)
         cache_data = {
@@ -1221,9 +1220,8 @@ class TestVerifyCacheHelpers:
 
         monkeypatch.setattr("rebrew.status.collect.iter_sources", no_rescan)
         info = load_verify_info(cfg, sources=[])
-        # Stale must keep the cached verdicts readable: a summary that
-        # flagged stale but dropped the entries (or returned None) would
-        # pass a bare ``is not None and stale`` check.
+        # Stale keeps cached verdicts readable; dropping entries (or
+        # returning None) would pass a bare ``is not None and stale`` check.
         assert info is not None and info.stale
         assert (info.passed, info.failed, info.total) == (1, 0, 1)
 
@@ -2842,10 +2840,9 @@ class TestFileSimilarity:
                 return start + (length - min(end, length))
 
             r_len, b_len = _cut_len(ref_len), _cut_len(built_len)
-            # Both buffers share identical bytes at every original index
-            # outside ``flipped``; cutting ``[start, end)`` aligns all
-            # remaining positions up to ``min(r_len, b_len)`` iff both cuts
-            # have the same removed width (always true unless end > built_len).
+            # Buffers match at every index outside ``flipped``; cutting
+            # ``[start, end)`` aligns positions up to ``min(r_len, b_len)``
+            # iff both cuts remove the same width (true unless end > built_len).
             common_before = min(start, ref_len, built_len)
             rem_ref = min(end, ref_len) - min(start, ref_len)
             rem_built = min(end, built_len) - min(start, built_len)

@@ -1,18 +1,18 @@
 # BinSync Integration
 
 Rebrew exchanges names, C signatures, notes, comments, locals, globals, and
-types with BinSync-compatible decompilers. Ghidra field exchange uses a
-BinSync state directory. Function creation and bookmarks use ReVa MCP or
-the Ghidra CLI backend. Data-label pulls use ReVa MCP.
+types with BinSync-compatible decompilers. Ghidra field exchange goes through a
+BinSync state directory; function creation and bookmarks through ReVa MCP or
+the Ghidra CLI backend; data-label pulls through ReVa MCP.
 
-Install the `binsync` extra in Rebrew's runtime environment. For a tool install:
+Install the `binsync` extra in Rebrew's runtime environment; as a tool:
 
 ```bash
 uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v6.121.0'
 ```
 
-Contributor environments from `make setup` include the extra. The
-[installation notes](../README.md#optional-features) list its build prerequisites.
+`make setup` contributor environments include it. Build prerequisites:
+[installation notes](../README.md#optional-features).
 
 | Task | Route |
 | --- | --- |
@@ -22,13 +22,11 @@ Contributor environments from `make setup` include the extra. The
 
 ## Init: `rebrew binsync init <state-dir>`
 
-Creates the git envelope upstream BinSync's `Client` requires. rebrew writes
-BinSync-format files, but upstream resolves the state root from a git repo
-whose `binsync/__root__` branch root commit carries `.gitignore` (`.git/*`)
-and `binary_hash` (the target binary's MD5), plus a `binsync/<user>` branch
-created from that root. Without it, `is_binsync_repo` in
-`rebrew.binsync.repo` is false and rebrew treats the directory as a plain
-(unversioned) state tree.
+Creates the git envelope upstream BinSync's `Client` requires: a repo whose
+`binsync/__root__` branch root commit carries `.gitignore` (`.git/*`) and
+`binary_hash` (the target binary's MD5), plus a `binsync/<user>` branch from
+that root. Without it, `is_binsync_repo` in `rebrew.binsync.repo` is false and
+rebrew treats the directory as a plain (unversioned) state tree.
 
 ```bash
 rebrew binsync init ./binsync_state
@@ -38,30 +36,28 @@ rebrew binsync init ./binsync_state --dry-run
 
 ### The rebrew user
 
-rebrew writes as one BinSync user: the same name is the `metadata.toml` `user`
-and the branch `binsync/<user>`, because BinSync's `Client` reads the user from
-`metadata.toml` and checks out `binsync/<that user>`. The first nonempty name wins,
-in order: `--user`, `targets.<name>.binsync_user`, the user `rebrew binsync init`
+rebrew writes as one BinSync user, named both in `metadata.toml` `user` and
+the branch `binsync/<user>` (BinSync's `Client` reads the user from
+`metadata.toml` and checks out `binsync/<that user>`). The first nonempty name
+wins: `--user`, `targets.<name>.binsync_user`, the user `rebrew binsync init`
 recorded in the state repo (`git config --local rebrew.user`), else `rebrew`.
-An empty value falls through to the next source.
-`git config user.name` is never used: it is a person's display name, usually
-with spaces. A selected name BinSync cannot branch on (containing `/` or
-`__root__`, or failing `git check-ref-format --branch binsync/<user>`, such as
-one with a space) is refused with exit `2` before anything is written.
+`git config user.name` (a display name, usually with spaces) is never used. A
+name BinSync cannot branch on (containing `/` or `__root__`, or failing
+`git check-ref-format --branch binsync/<user>`, e.g. with a space) exits `2`
+before anything is written.
 
-The root commit adds only `.gitignore` and `binary_hash` (never `-A`), so files already present
-in the state directory stay untracked. Rerunning against a state directory that
-already has a `binsync/__root__` branch keeps the root and checks out
-`binsync/<user>`, creating it from the root if missing (a second user joining,
-or recovery after a crash past the root commit). A root `binary_hash` that
-differs from the target binary errors.
+The root commit adds only `.gitignore` and `binary_hash` (never `-A`), so
+existing files stay untracked. Rerunning on a directory with a
+`binsync/__root__` branch keeps the root and checks out `binsync/<user>`,
+creating it from the root if missing (a second user joining, or recovery after
+a crash past the root commit). A root `binary_hash` differing from the target
+binary is an error.
 
 ---
 
 ## Umbrella: `rebrew binsync <push|pull|summary|init|diff|overlay>`
 
-`rebrew binsync` is a multi-command group that orchestrates the same
-export/import owners and adds Git automation:
+`rebrew binsync` wraps the same export/import owners with Git automation:
 
 ```bash
 rebrew binsync init ./binsync_state          # build the Git envelope
@@ -74,67 +70,65 @@ rebrew binsync diff ./binsync_state          # inspect divergence
 rebrew binsync overlay ./binsync_state       # apply related-target evidence
 ```
 
-- **`push`** checks out rebrew's own branch `binsync/<user>` (creating it from
-  the root), runs `rebrew binsync export` into it, and commits (`--no-git` skips
-  the commit). It never writes into another user's branch: a working tree left
-  on another branch (BinSync's `Client` checks out each user's branch to read
-  it) is switched back, and one with uncommitted changes there is refused.
-  `--git-push` pushes `binsync/__root__` and rebrew's branch to `--remote`
-  (default `origin`).
+- **`push`** checks out rebrew's branch `binsync/<user>` (creating it from the
+  root), runs `rebrew binsync export` into it, and commits (`--no-git` skips the
+  commit). It never writes another user's branch: a working tree left on one
+  (BinSync's `Client` checks out each user's branch to read it) is switched
+  back, or refused if it has uncommitted changes there. `--git-push` pushes
+  `binsync/__root__` and rebrew's branch to `--remote` (default `origin`).
 - **`pull`** in a BinSync repo imports every other user's branch: it fetches
-  `binsync/*` from `--remote` when that remote exists (`--no-git` skips the
-  fetch), then checks each `binsync/<peer>` out detached into
-  `.rebrew/sync/peers/` (the fetched tracking ref wins over a local branch) and
-  imports it against that peer's own baseline. Peers are imported in name order;
-  the state repo's branches and working tree are not changed. The JSON result
-  lists them in `peers`. A plain state directory (no `binsync/__root__`) is
-  fast-forwarded with `git pull --ff-only` and imported from its working tree.
-  Unresolved conflicts exit `1`, like raw import.
-- **`summary`** calls export and import in dry-run mode. Its push side reports
-  the artifact totals export would emit (unchanged functions included); its
-  pull side reports counts of incoming changes and conflicts. Use
-  `binsync diff` for divergence. In a BinSync repo, the preview uses temporary
-  peer worktrees and can initialize missing fields in `.rebrew/sync/` from
-  the local baseline. It leaves the Git refs, state files, and project
-  metadata untouched.
+  `binsync/*` from `--remote` if that remote exists (`--no-git` skips the
+  fetch), checks each `binsync/<peer>` out detached into `.rebrew/sync/peers/`
+  (the fetched tracking ref beats a local branch), and imports it against that
+  peer's own baseline, in name order, leaving the state repo's branches and
+  working tree unchanged. JSON lists them in `peers`. A plain state directory
+  (no `binsync/__root__`) is fast-forwarded with `git pull --ff-only` and
+  imported from its working tree. Unresolved conflicts exit `1`, like raw import.
+- **`summary`** runs export and import as dry runs: the push side reports the
+  artifact totals export would emit (unchanged functions included), the pull
+  side counts incoming changes and conflicts. Use `binsync diff` for
+  divergence. In a BinSync repo the preview uses temporary peer worktrees and
+  may seed missing fields in `.rebrew/sync/` from the local baseline; Git refs,
+  state files, and project metadata stay untouched.
 
 `init`, `push`, and `pull` accept `--user NAME` using the precedence above.
 
-Every git child rebrew runs for BinSync inherits the operator's environment, so
-a deploy key passed as `GIT_SSH_COMMAND="ssh -i key"` or `GIT_SSH`, an askpass
-helper (`GIT_ASKPASS`, `SSH_ASKPASS`) or `GIT_PROXY_COMMAND` reaches
-`push --git-push` and `pull`. What a received state directory can set is pinned
-on the command line (`core.sshCommand=ssh`, hooks, fsmonitor) or refused (other
-config keys, `info/attributes`); `GIT_SSH` rides as the equivalent
-`GIT_SSH_COMMAND` because the `core.sshCommand` pin outranks it.
+Every BinSync git child inherits the operator's environment, so a deploy key
+(`GIT_SSH_COMMAND="ssh -i key"` or `GIT_SSH`), an askpass helper
+(`GIT_ASKPASS`, `SSH_ASKPASS`), or `GIT_PROXY_COMMAND` reaches
+`push --git-push` and `pull`. What a received state directory could set is
+pinned on the command line (`core.sshCommand=ssh`, hooks, fsmonitor) or
+refused (other config keys, `info/attributes`); `GIT_SSH` is passed as the
+equivalent `GIT_SSH_COMMAND`, since the `core.sshCommand` pin outranks it.
 `pull` also accepts `--create-missing`, `--accept-binsync`, and `--accept-local`
-with the same meanings as raw import.
+as raw import does.
 
-State files stay writable (mode 0644). BinSync's `State.dump` rewrites every
-artifact on the same working tree, so a read-only file fails its commit with
-`PermissionError`; an export restores mode 0644 on existing read-only files. rebrew's own stores (`rebrew-functions.toml`,
-`rebrew-data.toml`) and the baseline sidecar keep their 0444 lock.
+State files stay writable (mode 0644): BinSync's `State.dump` rewrites every
+artifact in the working tree, so a read-only file fails its commit with
+`PermissionError`; export restores 0644 on existing read-only files. rebrew's
+own stores (`rebrew-functions.toml`, `rebrew-data.toml`) and the baseline
+sidecar keep their 0444 lock.
 
-Every `binsync` and `sync` command that exchanges native state needs declib
-(the `binsync` extra; `binsync init` only creates the Git envelope and does
-not). Without it they exit `2` with the install command before
-touching anything, and `rebrew doctor` fails its BinSync check when a state
-directory is configured.
+Every `binsync` and `sync` command exchanging native state needs declib (the
+`binsync` extra; `binsync init` only creates the Git envelope and does not).
+Without it they exit `2` with the install command before touching anything,
+and `rebrew doctor` fails its BinSync check when a state directory is
+configured.
 
-Raw `rebrew binsync export` and `rebrew binsync import` exchange local state
-without the default Git steps of push/pull. All operations live under the
-`rebrew binsync` group and retain their distinct option sets.
+Raw `rebrew binsync export`/`import` exchange local state without push/pull's
+default Git steps. All operations live under `rebrew binsync` and keep their
+distinct option sets.
 
 ---
 
 ## Field ownership, reconciliation, and provenance
 
-`SYNC_FIELD_RULES` in `rebrew.metadata.functions` is the shared field schema used by
-push, pull, and diff. Function size is push-only; global name/type/size and
-native function/type fields synchronize both ways. STATUS, CFLAGS,
-toolchain choices, blockers, origins, and verification evidence stay local.
+`SYNC_FIELD_RULES` in `rebrew.metadata.functions` is the field schema shared
+by push, pull, and diff. Function size is push-only; global name/type/size and
+native function/type fields sync both ways. STATUS, CFLAGS, toolchain choices,
+blockers, origins, and verification evidence stay local.
 
-Push and pull compare each field with the last shared value:
+Push and pull compare each field with its last shared value:
 
 | Change since baseline | Pull | Push |
 |---|---|---|
@@ -144,43 +138,41 @@ Push and pull compare each field with the last shared value:
 | Both, different values | Report conflict | Preserve conflict |
 | Remote field/artifact removed | Report deletion requiring resolution | Do not recreate it automatically |
 
-Without a baseline, import keeps the conservative meaningful-name and prototype
-conflict rules. On pull or raw import, `--accept-binsync` chooses remote conflict
-values and `--accept-local` keeps local values, recording alternate function
-names as GHIDRA. Meaningful names take precedence over generic incoming names,
-as identified by `rebrew.workspace.names.is_placeholder_name`.
+Without a baseline, import applies the conservative meaningful-name and
+prototype conflict rules. On pull or raw import, `--accept-binsync` takes
+remote conflict values; `--accept-local` keeps local ones, recording alternate
+function names as GHIDRA. Meaningful names beat generic incoming names (per
+`rebrew.workspace.names.is_placeholder_name`).
 
 The binary-scoped baseline is a local `.rebrew/sync/<hash>.toml` sidecar keyed
-by resolved state-directory path and module. A peer branch is reconciled
-against its own baseline, keyed by its snapshot directory: a field rebrew
-changed after the peer last synced then reads as a local edit, not as the peer
-reverting it. Fields the peer baseline has never recorded are seeded from
-rebrew's (the value rebrew published), for the identities the peer holds; an
-identity the peer does not hold is not a removal. Only equal fields after successful
-writes/applications advance it. Previews and failed writes do not. Atomic
-replacement protects each file/store; an entire sync is not a multi-file
-transaction. Related-target overlays use structural matching rather than this
-same-binary baseline.
+by resolved state-directory path and module. Each peer branch reconciles
+against its own baseline, keyed by its snapshot directory, so a field rebrew
+changed after the peer last synced reads as a local edit, not a peer revert.
+Fields the peer baseline never recorded are seeded from rebrew's (the value
+rebrew published) for identities the peer holds; an identity the peer lacks is
+not a removal. Only fields equal after successful writes/applications advance
+it; previews and failed writes do not. Atomic replacement protects each
+file/store, but a whole sync is not a multi-file transaction. Related-target
+overlays use structural matching, not this same-binary baseline.
 
 Imported function/global fields record tool, user, snapshot, and value digests
-in canonical `origins` tables. Comparison writers maintain separate
-`verification` evidence. Later local edits can make an origin stale without
-rewriting its history. See [METADATA.md](METADATA.md#external-origin-and-measurement-evidence)
-for evidence ownership and [the baseline contract](METADATA.md#integration-baseline-and-freshness).
+in canonical `origins` tables; comparison writers keep separate `verification`
+evidence. Later local edits can make an origin stale without rewriting its
+history. See [evidence ownership](METADATA.md#external-origin-and-measurement-evidence)
+and [the baseline contract](METADATA.md#integration-baseline-and-freshness).
 
 `rebrew binsync diff STATE_DIR --json` exposes `health`: pending push/pull,
 conflicts, unbased fields, deletions requiring resolution, stale verification,
-and stale origins. Binary identity or metadata-schema mismatches block writes.
-Ordinary local/remote changes since export are freshness information for the
-merge, not a blanket write prohibition. Matching digests indicate unchanged
-inputs/artifacts, not a byte-match verdict.
+and stale origins. Binary identity or metadata-schema mismatches block writes;
+ordinary local/remote changes since export only inform the merge. Matching
+digests mean unchanged inputs/artifacts, not a byte-match verdict.
 
 ---
 
 ## Export: `rebrew binsync export <outdir>`
 
-Writes a [BinSync](https://github.com/binsync/binsync) state directory from the
-project's source bindings and dedicated metadata:
+Writes a [BinSync](https://github.com/binsync/binsync) state directory from
+source bindings and dedicated metadata:
 
 ```
 <outdir>/
@@ -197,13 +189,12 @@ project's source bindings and dedicated metadata:
     manifest.toml        -- rebrew freshness facts (ignored by declib)
 ```
 
-Export merges two sources: bound source records
-(`rebrew.catalog.loaders.scan_reversed_dir`, the authoritative
-names/sizes/prototypes) plus the **project file / catalog**
+Export merges bound source records (`rebrew.catalog.loaders.scan_reversed_dir`,
+authoritative names/sizes/prototypes) with the **project file / catalog**
 (`src/<target>/function_structure.json` → `rebrew.catalog.registry.build_function_registry`,
 canonical sizes) for eligible unbound functions. Catalog-only export skips
 IAT thunks, entries inside bound functions, and entries without a positive
-`canonical_size`. Catalog-only rows also omit the `GHIDRA` comment.
+`canonical_size`, and omits the `GHIDRA` comment.
 
 ### What Gets Exported
 
@@ -227,7 +218,7 @@ IAT thunks, entries inside bound functions, and entries without a positive
 
 Notes, the Ghidra-synced name, and per-instruction comments travel as declib
 `Comment` artifacts in `comments.toml`, keyed by address and tagged with the
-owning function's `func_addr`:
+owning `func_addr`:
 
 ```toml
 # comments.toml
@@ -238,7 +229,7 @@ comment = "[rebrew:note] Matches original exactly"
 decompiled = false
 ```
 
-The comment prefix distinguishes provenance from an instruction comment.
+The prefix separates provenance from instruction comments.
 
 ### Function TOML Layout
 
@@ -265,10 +256,10 @@ addr = 0x10008880
 
 ### Global Variables
 
-DATA and GLOBAL annotations are written as declib `GlobalVariable` artifacts
-with their real C types (resolved from `extern` declarations + data metadata;
-`char` fallback).  Section is not part of declib's `GlobalVariable`; import and
-overlay derive the section from the binary by address:
+DATA and GLOBAL annotations become declib `GlobalVariable` artifacts with
+their real C types (from `extern` declarations + data metadata; `char`
+fallback). declib's `GlobalVariable` has no section; import and overlay derive
+it from the binary by address:
 
 ```toml
 [0x10008000]
@@ -281,10 +272,10 @@ size = 0x40
 ### Structs
 
 Struct definitions are collected from `*.h` headers and source files via
-tree-sitter and emitted with field-level detail.  Headers are scanned in the
-target's `reversed_dir` and, when configured, the project-shared tree
-(`[project].shared_dir`, default `src/shared`), so a type declared once for
-every target exports for each of them:
+tree-sitter, with field-level detail. The scan covers the target's
+`reversed_dir` and, when configured, the project-shared tree
+(`[project].shared_dir`, default `src/shared`), so a type declared once
+exports for every target:
 
 ```toml
 # structs/Point.toml
@@ -310,41 +301,42 @@ type = "char[32]"
 size = 0x20
 ```
 
-Member offsets come from the shared layout model (`rebrew.c_syntax.types`, 32-bit MSVC
-alignment), parsed with the full file's `#pragma pack` push/pop context.
-Named embedded structs defined in that file retain their size and alignment.
-Complete layouts also retain their total size, including natural tail padding.
-Size and members form one reconciled definition, so a push preserves an
-incoming or conflicting layout as a whole. Older member-only baselines retain
-their previously shared member extent when upgraded.
+Member offsets come from the shared layout model (`rebrew.c_syntax.types`,
+32-bit MSVC alignment) under the full file's `#pragma pack` push/pop context.
+Named embedded structs defined in that file keep their size and alignment;
+complete layouts keep their total size, including natural tail padding. Size
+and members form one reconciled definition, so push preserves an incoming or
+conflicting layout whole. Upgraded member-only baselines keep their previously
+shared member extent.
 
-Incomplete layouts are omitted from outgoing state. A known prefix does not
-establish the full size: anonymous or unknown aggregates, bitfields, function
-pointers and multiple field declarators can stop the model before the end.
-The warning names the last known member. A managed compiler-checked total size
-alone does not establish bit offsets or make those members representable in
+Incomplete layouts are omitted from outgoing state; a known prefix does not
+fix the full size. Anonymous or unknown aggregates, bitfields, function
+pointers, and multiple field declarators can stop the model early; the warning
+names the last known member. A managed compiler-checked total size alone
+neither establishes bit offsets nor makes those members representable in
 BinSync's byte-offset member map.
 
-Differing definitions or layouts under one name are also omitted, including
-identical source text under different packing. File-local typedefs are expanded
-in their own file; an unrelated source's alias cannot supply a member's width.
-Types with an omitted embedded value type are omitted as well. Block-local,
-repeated and target-conditional definitions are not hoisted into a global type;
-a conventional outer header guard is accepted. These refusals preserve existing
-remote artifacts and their shared baseline. A function's `struct` metadata alone does not create a zero-size placeholder.
+Also omitted: differing definitions or layouts under one name (including
+identical text under different packing) and types with an omitted embedded
+value type. File-local typedefs expand only in their own file; an unrelated
+source's alias cannot supply a member's width. Block-local, repeated, and
+target-conditional definitions are not hoisted into a global type; a
+conventional outer header guard is accepted. These refusals preserve existing
+remote artifacts and their shared baseline. A function's `struct` metadata
+alone creates no zero-size placeholder.
 
-The 32-bit MSVC source layout model omits target preprocessing and does not
-follow includes to recover aliases or inherited packing.
+The 32-bit MSVC layout model omits target preprocessing and does not follow includes to
+recover aliases or inherited packing.
 
 Export also warns (JSON `warnings`) when one VA has two selected source
 identities or a row's name is not a C identifier.
 
 ### Enums and typedefs
 
-The same tree-sitter scan collects name-keyed enums and standalone typedefs.
-It omits conflicting, private, or conditional names and any enum
-with an unparseable explicit value. Existing remote types remain preserved.
-Like upstream BinSync, export writes one file per nonempty collection:
+The same scan collects name-keyed enums and standalone typedefs, omitting
+conflicting, private, or conditional names and any enum with an unparseable
+explicit value; existing remote types stay preserved. Like upstream BinSync,
+export writes one file per nonempty collection:
 
 ```toml
 # enums.toml
@@ -366,11 +358,11 @@ type = "unsigned int"
 
 Bare enum members auto-increment from the previous value (starting at 0).
 declib carries no enum/typedef body text, so import synthesizes the
-declaration from the name + members/type.  `rebrew binsync import` writes unknown
-enum/typedef definitions into the local `binsync_types.h`. Remote-only changes
-to an existing, unambiguous definition update it through the C AST; concurrent
-edits are conflicts. Related-target overlays add unknown definitions and
-preserve known ones.
+declaration from name + members/type. `rebrew binsync import` writes unknown
+enum/typedef definitions into local `binsync_types.h`; remote-only changes to
+an existing, unambiguous definition update it through the C AST; concurrent
+edits conflict. Related-target overlays add unknown definitions and preserve
+known ones.
 
 ### Export Examples
 
@@ -398,63 +390,61 @@ rebrew binsync export ./binsync_state --json
 
 ## Import: `rebrew binsync import <state-dir>`
 
-Reads a BinSync state directory (own export or one produced by another tool)
-and applies changes back into rebrew metadata/source:
+Reads a BinSync state directory (rebrew's or another tool's) and applies
+changes to rebrew metadata/source:
 
 - **Names**: declib `Function.name` → rebrew symbols
-  (via `rebrew source rename` cross-reference rewriting). Generic→meaningful is applied
-  directly without a baseline; established fields follow the three-way rules above.
-- **Prototypes**: declib `Function.header.type` → the actual C function
-  signature through the AST. The body, the locally selected name, and the text
-  between the parameter list and the body (the line break before `{`) are
-  preserved; name changes use the rename path. No `// PROTOTYPE:` comment is
-  written. Whitespace-only differences are ignored; concurrent signature edits
-  conflict. The source changes only when the types differ: a prototype that
-  spells the same types another way (a typedef such as `LPVOID` for `void *`,
-  other parameter names, an explicit `__cdecl`, `()` for `(void)`), or one that
-  uses Ghidra's size placeholders (`undefined4`), is not applied, and the
+  (via `rebrew source rename` cross-reference rewriting). Generic→meaningful
+  applies directly without a baseline; established fields follow the three-way
+  rules above.
+- **Prototypes**: declib `Function.header.type` → the C function signature,
+  via the AST. The body, local name, and text between parameter list and body
+  (the line break before `{`) are kept; name changes use the rename path. No
+  `// PROTOTYPE:` comment is written. Whitespace-only differences are ignored;
+  concurrent signature edits conflict. Source changes only when types differ:
+  a prototype spelling the same types differently (a typedef such as `LPVOID`
+  for `void *`, other parameter names, explicit `__cdecl`, `()` for `(void)`)
+  or using Ghidra size placeholders (`undefined4`) is not applied, and the
   baseline settles on it so it stops reading as incoming.
 - **Globals**: declib `GlobalVariable` records → `rebrew-data.toml`
-  `name`/`type`/`size` (section comes from the binary), compared with the same
-  normalized projection the baseline uses, so only a row whose fields changed
-  is written. A rename goes through the `rebrew source rename --data` engine:
-  the definition, declarations, references, and the row's `link_symbol` move
-  together. A rename the engine refuses, or a size that is not a positive
-  integer, skips the whole global.
-- **Notes / comments**: declib `Comment` artifacts in `comments.toml`:
+  `name`/`type`/`size` (section from the binary), compared through the
+  baseline's normalized projection, so only rows with changed fields are
+  written. Renames go through the `rebrew source rename --data` engine:
+  definition, declarations, references, and the row's `link_symbol` move
+  together. A refused rename or a non-positive-integer size skips the whole
+  global.
+- **Notes / comments**: declib `Comment` artifacts in `comments.toml` with
   `[rebrew:note]`/`[rebrew:ghidra]` prefixes become rebrew `note`/`ghidra`
-  metadata. See [per-address comments](#per-address-comments) for instruction
-  comments.
+  metadata; instruction comments: [per-address comments](#per-address-comments).
 - **Locals**: declib `Function.stack_vars` → the function's `locals` metadata
   (`[<module>.<va>.locals]`, offset-keyed `{name, type, size}`).
 - **Structs / enums / typedefs**: declib `Struct`, `Enum`, and `Typedef`
   records unknown locally land in `binsync_types.h`. A remote-only member
   rename (same offset and type, new name) goes through the
-  `rebrew source rename --field` engine, so every access follows; other
-  remote-only changes update one unambiguous existing definition; concurrent
-  edits conflict. A definition that does not parse as exactly one declaration
-  of its struct, enum or typedef imports as a comment rather than active
-  code.
+  `rebrew source rename --field` engine, so every access follows; other remote-only changes update one
+  unambiguous existing definition; concurrent edits conflict. A definition not
+  parsing as exactly one declaration of its struct, enum, or typedef imports
+  as a comment, not active code.
 
 Notes and comments compare with whitespace folded and declib's hyphen line
 breaks joined: declib re-wraps comment text at 100 columns, and a re-wrapped
-copy of a local note is not an edit. A pull applies each field once; a repeated
-pull with nothing new writes no file. An edit the import refuses (a rename the
-engine rejects, a type definition that is not unique) is listed in
-`skipped_details` with its reason, not only logged.
+local note is not an edit. A pull applies each field once; a repeat pull with
+nothing new writes no file. Refused edits (an engine-rejected rename, a
+non-unique type definition) are listed in `skipped_details` with their reason,
+not only logged.
 
 ### Per-address comments
 
-Per-instruction comments live only in the owning function's dedicated
-`comments` metadata, keyed by address. Import/pull updates those fields through
-locked writers; export/push translates them to BinSync `Comment` artifacts.
-Overlay shifts accepted comment addresses by the matched function-pair delta
-and stores the destination fields. No ANALYSIS comments are emitted or read
-in C, and no source representation takes precedence over metadata.
+Per-instruction comments live only in the owning function's `comments`
+metadata, keyed by address. Import/pull update them through locked writers;
+export/push translate them to BinSync `Comment` artifacts. Overlay shifts
+accepted comment addresses by the matched function-pair delta and stores the
+destination fields. No ANALYSIS comments are emitted or read in C, and no
+source representation outranks metadata.
 
-An address outside a known function range can remain associated through an
-explicit valid `func_addr`; lack of source-line mapping does not create a
-source binding or another storage owner.
+An address outside any known function range stays associated through an
+explicit valid `func_addr`; a missing source-line mapping creates no source
+binding or second storage owner.
 
 Conflict resolution mirrors `rebrew sync pull`:
 
@@ -465,13 +455,14 @@ CONFLICT 0x10001000: local=_OldName vs binsync=_NewName
 - `--accept-binsync`: accept remote field values on conflicts.
 - `--accept-local`: keep local field values; record an alternate function name as GHIDRA.
 
-`--module FILTER` restricts to one module. Use `--dry-run` to preview and
-`--json` for machine-readable output.
+`--module FILTER` restricts to one module; `--dry-run` previews; `--json`
+gives machine-readable output.
 
 ### Examples
 
-For a catalog-known VA with no local binding, a meaningful incoming name is
-eligible for a `new_function` row in import's `proposed` list. Pass `--create-missing` to materialize a `STUB`.
+A meaningful incoming name for a catalog-known VA without a local binding
+becomes a `new_function` row in import's `proposed` list; `--create-missing`
+materializes a `STUB`.
 
 ```bash
 # Preview what would be imported
@@ -492,47 +483,44 @@ rebrew binsync import ./binsync_state --dry-run --json | jq .
 ## Overlay: `rebrew binsync overlay <state-dir>`
 
 Transfers BinSync names, prototypes, notes, stack variables, comments, and
-types from a **related target**. Globals are opt-in. Two
-binaries in one project (a DLL+EXE pair sharing a static lib, or two versions)
-hold the same code at different VAs; this command pairs them by structural
-signature (no compilation needed) and overlays the fields the source target
-already knows.
+types (globals opt-in) from a **related target**. Two binaries in one project
+(a DLL+EXE pair sharing a static lib, or two versions) hold the same code at
+different VAs; overlay pairs them by structural signature (no compilation) and
+applies the fields the source target knows.
 
-The source target comes from `--from`, or from the `target` key in the state
-`manifest.toml` when `--from` is omitted. The destination is the command's
-`--target` (the project default when omitted).
+The source target is `--from`, else the `target` key in the state
+`manifest.toml`; the destination is `--target` (default: project default).
 
 - **Names**: applied when the local name is generic or empty; a meaningful
   local name that differs is a conflict.
 - **Prototypes**: applied when the local prototype is empty; a differing
   non-empty local prototype is a conflict (whitespace-normalized compare).
-- **Notes**: a differing non-empty remote note is written to the `note`
-  metadata field.
-- **Stack variables** (`stack_vars`): normalized local-variable records retain
+- **Notes**: a differing non-empty remote note goes to `note` metadata.
+- **Stack variables** (`stack_vars`): normalized local-variable records keep
   their stack-frame offsets.
-- **Comments** (`comments`): comments inside the source function's recorded
-  extent move by the matched functions' VA difference.
+- **Comments** (`comments`): comments within the source function's recorded
+  extent shift by the matched functions' VA difference.
 - **Structs, enums, typedefs** (`types`): unknown definitions from the state
   import into the destination's `binsync_types.h` as in `rebrew binsync import`;
   known names are never overwritten.
-- **Globals** (opt-in via `--fields global`): a source global is matched to
-  the destination by exact content, not by address. Its bytes are searched in
-  the destination's same-named section and mapped only when they occur exactly
-  once; a duplicate or a missing section is skipped, never guessed. The matched
-  destination VA takes the source name plus `type`/`size`/`section`.
+- **Globals** (opt-in via `--fields global`): matched by exact content, not
+  address. Source bytes are searched in the destination's same-named section
+  and mapped only on exactly one occurrence; duplicates or a missing section
+  are skipped, never guessed. The matched destination VA takes the source name
+  plus `type`/`size`/`section`.
 
-Without `--fields`, the overlay selects
-`name,prototype,note,stack_vars,comments,types`; `global` remains opt-in.
-An explicit list restricts all categories: `--fields name,prototype,note`
-excludes stack variables, comments, globals, and type definitions. Select
-`types` for structs, enums, and typedefs together, or add `global` for
-content-matched globals. `--module NAME` restricts the destination to one module.
+Default `--fields` is `name,prototype,note,stack_vars,comments,types`
+(`global` opt-in). An explicit list selects exactly those categories:
+`--fields name,prototype,note` excludes stack variables, comments, globals, and
+type definitions. `types` covers structs, enums, and typedefs together;
+`global` adds content-matched globals. `--module NAME` restricts the
+destination to one module.
 
-A conflicting field stays local unless resolved, and unresolved conflicts make
-the command exit `1`. Other eligible fields and definitions can still be applied;
-the overlay is not an all-or-nothing transaction. Use `--dry-run` to preview.
-Pass `--accept-binsync` to take the remote conflict value, or `--accept-local`
-to keep the local value and record the remote one as `GHIDRA` provenance.
+A conflicting field stays local unless resolved; unresolved conflicts exit
+`1`. Other eligible fields and definitions still apply (not all-or-nothing).
+`--dry-run` previews. `--accept-binsync` takes the remote conflict value;
+`--accept-local` keeps the local one and records the remote as `GHIDRA`
+provenance.
 
 ```bash
 # Preview what would move from v1's state onto this target
@@ -552,10 +540,10 @@ rebrew binsync overlay ./state --fields global
 
 ## Diff: `rebrew binsync diff <state-dir>`
 
-Compare local bindings and catalog with a BinSync state directory. This
-read-only check needs function or global artifacts. For types-only or
-comments-only state, use `rebrew binsync import --dry-run`. Diff exits `1`
-for divergence, blocked reconciliation, or deletions requiring resolution.
+Read-only comparison of local bindings and catalog with a BinSync state
+directory; needs function or global artifacts (for types-only or
+comments-only state, use `rebrew binsync import --dry-run`). Exits `1` on
+divergence, blocked reconciliation, or deletions requiring resolution.
 
 - **Names**: generic-vs-meaningful and meaningful↔meaningful conflicts
 - **Prototypes**: BinSync `[header].type` vs local prototype (whitespace-normalized)
@@ -575,9 +563,9 @@ rebrew binsync diff ./state --module SERVER    # one module only
 
 ## Common Flags
 
-This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
-`diff` is read-only and takes `--target`, `--module`, and `--json`. For
-`init`, `push`, and `pull` options, see
+For `rebrew binsync export`, `import`, `diff`, and `overlay`; read-only
+`diff` takes `--target`, `--module`, and `--json`. For `init`, `push`, and
+`pull` options, see
 [`rebrew binsync init`](CLI.md#rebrew-binsync-init),
 [`push`](CLI.md#rebrew-binsync-push), and
 [`pull`](CLI.md#rebrew-binsync-pull).
@@ -600,12 +588,12 @@ This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
 
 ## Sync feature matrix and known issues
 
-`rebrew sync push` exports fields to the local BinSync state directory.
-`pull` imports fields, `summary` previews outgoing changes, and `watch`
-exports changes as sources change. Structural operations use the Ghidra
-bridge. `pull-data` uses ReVa MCP, while `create-functions` and `bookmarks`
-follow the configured `ghidra_backend`. See the [sync command reference](CLI.md#rebrew-sync)
-and [Ghidra sync design](prd/07-ghidra-sync.md).
+`rebrew sync push` exports fields to the local BinSync state directory,
+`pull` imports them, `summary` previews outgoing changes, and `watch` exports
+as sources change. Structural operations use the Ghidra bridge; `pull-data`
+uses ReVa MCP, `create-functions` and `bookmarks` the configured
+`ghidra_backend`. See the [sync command reference](CLI.md#rebrew-sync) and
+[Ghidra sync design](prd/07-ghidra-sync.md).
 
 ```mermaid
 graph TD
@@ -646,36 +634,34 @@ graph TD
 ### Known issues
 
 - **Per-instruction comments**: native addresses are metadata keys, not C line
-  mappings. Out-of-range comments require a known owning `func_addr`. See
-  [per-address comments](#per-address-comments).
+  mappings; out-of-range comments need a known owning `func_addr`
+  ([per-address comments](#per-address-comments)).
 - **Library rows without a C definition** (a `library_*.h` identification, a
   row bound to a reference source outside the source roots) export no
   prototype.
 - **Catalog-only functions**: `rebrew binsync diff` health lists their `name`
-  and `size` as pending push, because its local view holds annotations only.
-  A meaningful incoming name can appear in `new_in_binsync`. Import proposes
-  it as a `new_function` row in `proposed` until `--create-missing` creates a `STUB`.
-- **Struct layouts** with unknown members, conflicting definitions or unresolved
-  scope are omitted from outgoing state (see [Structs](#structs)); existing
-  remote layouts and shared history are preserved.
-  Packing inherited from included files, conditional preprocessing and custom
-  compiler packing flags require preprocessed input; this source scan does not
-  evaluate them.
-  A peer size change without a layout change is retained and reported as skipped
-  on pull; resolve the source's packing or padding locally before syncing again.
-- **Locals** round-trip through `locals` metadata; they are not extracted
-  from or applied to C local-variable declarations.
+  and `size` as pending push (its local view holds annotations only). A
+  meaningful incoming name can appear in `new_in_binsync`; import proposes it
+  as a `new_function` row in `proposed` until `--create-missing` creates a `STUB`.
+- **Struct layouts** with unknown members, conflicting definitions, or
+  unresolved scope are omitted from outgoing state ([Structs](#structs));
+  existing remote layouts and shared history are preserved. Packing inherited
+  from includes, conditional preprocessing, and custom compiler packing flags
+  need preprocessed input; the source scan does not evaluate them. A peer size
+  change without a layout change is kept and reported as skipped on pull; fix
+  the source's packing or padding locally before syncing again.
+- **Locals** round-trip through `locals` metadata, never C local-variable
+  declarations.
 
 ### Round trip test with BinSync
 
-`tests/test_binsync_roundtrip.py` checks the whole loop against BinSync's own
-`Client`: push, BinSync loads the state, a second user commits a function
-rename, a global rename, a struct member rename, a prototype and a comment,
-the first pull applies each once, a second pull writes nothing, and the next
-push leaves that user's branch untouched. BinSync is not a rebrew dependency;
-the BinSync side runs `tests/binsync_peer.py` under the interpreter named by
-`REBREW_BINSYNC_PYTHON` (any Python with `binsync` installed), and the test
-skips without it:
+`tests/test_binsync_roundtrip.py` checks the full loop against BinSync's own
+`Client`: push; BinSync loads the state; a second user commits a function
+rename, global rename, struct member rename, prototype, and comment; the first
+pull applies each once; a second pull writes nothing; the next push leaves
+that user's branch untouched. BinSync is not a rebrew dependency: the BinSync
+side runs `tests/binsync_peer.py` under `REBREW_BINSYNC_PYTHON` (any Python
+with `binsync` installed), and the test skips without it:
 
 ```bash
 REBREW_BINSYNC_PYTHON=/path/to/binsync-venv/bin/python make test-one T=tests/test_binsync_roundtrip.py

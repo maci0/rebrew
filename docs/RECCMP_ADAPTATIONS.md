@@ -14,10 +14,9 @@ Rebrew includes four adaptations from reccmp (MIT License, © reccmp contributor
 ## pinned_diff: pinned sequence matching
 
 `SequenceMatcherWithPins(a, b, pinned_lines)` diffs two string sequences
-where some `(a_index, b_index)` associations are known. Each pin bounds an
-independent island diffed with rapidfuzz `LCSseq` opcodes (difflib-shaped),
-so one big mismatch cannot scramble the alignment of surrounding
-known-good spans.
+with some known `(a_index, b_index)` associations. Pins bound independent
+islands, each diffed with rapidfuzz `LCSseq` opcodes (difflib-shaped), so
+one big mismatch cannot scramble alignment of surrounding known-good spans.
 
 ```python
 from rebrew.compare.pinned_diff import SequenceMatcherWithPins
@@ -27,21 +26,19 @@ for op in m.get_opcodes():  # DiffOpcode(tag, a_start, a_end, b_start, b_end)
     ...
 ```
 
-- Invalid (out-of-range) pins are dropped; non-monotonic pins raise
-  `ValueError`.
-- There is no difflib-style opcode-grouping helper here: renderers trim long
-  `equal` runs to *n* lines of context themselves.
+- Out-of-range pins are dropped; non-monotonic pins raise `ValueError`.
+- No difflib-style opcode-grouping helper: renderers trim long `equal`
+  runs to *n* lines of context themselves.
 
-**near-diag integration.** `align_and_classify` uses `_auto_pins` to find
-instructions with byte-identical encodings that occur once on each side.
-It drops crossing candidates so the remaining pins advance in order on
-both sides. The pin-partitioned opcodes feed the per-pair classifier
-(`match` / `register` / `encoding` / `equivalent` /
-`reloc` / `structural`).
+**near-diag integration.** `align_and_classify` uses `_auto_pins` to pin
+instructions with byte-identical encodings occurring once on each side,
+dropping crossing candidates so pins advance in order on both sides. The
+pin-partitioned opcodes feed the per-pair classifier (`match` /
+`register` / `encoding` / `equivalent` / `reloc` / `structural`).
 
 ## near_analysis jump_swap: instruction equivalences
 
-`jump_swap_ok(a, b)` checks two `"mnemonic operands"` lines: both are
+`jump_swap_ok(a, b)` checks that two `"mnemonic operands"` lines are
 conditional jumps compatible with a flipped `cmp` operand order
 (`ja`↔`jb`, `jg`↔`jl`, `je`↔`je`, …). reccmp's whole-pattern fixes
 (`patch_cmp_jmp`, `patch_mov_cmp_jmp`, `patch_mov_commutative`,
@@ -50,11 +47,11 @@ index sets.
 
 **near-diag integration.** `classify_pair` treats a mirrored conditional
 jump pair with the same destination operand as `equivalent`, a heuristic
-instruction-family candidate. The classifier does not check the preceding
-`cmp` or prove that control flow is unchanged; review the surrounding semantics.
-Its `mov`/`lea` family also needs review because loading memory and computing an
-address differ. This check precedes the same-mnemonic branch because `ja`/`jb`
-differ by mnemonic.
+instruction-family candidate. It neither checks the preceding `cmp` nor
+proves control flow unchanged; review the surrounding semantics. Its
+`mov`/`lea` family also needs review, since loading memory and computing
+an address differ. This check precedes the same-mnemonic branch because
+`ja`/`jb` differ by mnemonic.
 
 ## vtordisp: MI thunk detection
 
@@ -71,18 +68,18 @@ for t in find_vtordisps(code, base_addr):
     t.func_addr  # resolved jump target
 ```
 
-Byte-pattern scan (no disassembly): thunks are 8-14 byte islands the
-linker may place between functions. Exposed in the `rebrew binary analyze` dossier
-as the `vtordisp` section (VA, target, disp, addend, size).
+Byte-pattern scan, no disassembly: thunks are 8-14 byte islands the
+linker may place between functions. The `rebrew binary analyze` dossier
+exposes them as the `vtordisp` section (VA, target, disp, addend, size).
 
 ## float_const: float constant pool
 
 Capstone (x86-32) walks each code region. `find_float_consts` recognizes an
 allowlist of x87 loads, arithmetic and comparisons with absolute 32-bit
 displacements (`D8`/`DC` arithmetic and comparisons, `D9`/`DD` loads).
-The entire 4- or 8-byte value must fit inside one read-only span. When
-`reloc_sites` is supplied, the displacement operand must begin at one of
-those VAs. Short reads are skipped.
+The whole 4- or 8-byte value must lie inside one read-only span. With
+`reloc_sites`, the displacement operand must begin at one of those VAs.
+Short reads are skipped.
 
 ```python
 from rebrew.c_syntax.float_const import find_float_consts
@@ -98,7 +95,7 @@ consts = find_float_consts(
 ```
 
 Complements `rebrew source inline-strings` (strings, not floats) for data
-annotation. Exposed in the `rebrew binary analyze` dossier as `float_consts`.
+annotation. The `rebrew binary analyze` dossier exposes it as `float_consts`.
 
 ---
 
@@ -106,5 +103,5 @@ annotation. Exposed in the `rebrew binary analyze` dossier as `float_consts`.
 
 `tests/test_reccmp_adaptations.py` covers every module: pin partitioning
 and error cases, all three vtordisp shapes, float discovery filters
-(writable-data rejection, dedup), and the near-diag wiring (jump-swap →
+(writable-data rejection, dedup), and near-diag wiring (jump-swap →
 `equivalent`, pins keeping anchor alignment).

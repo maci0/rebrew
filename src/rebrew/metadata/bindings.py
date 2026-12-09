@@ -321,7 +321,7 @@ def find_source_binding_by_symbol(
 _FIELD_ALIASES: Final[dict[str, str]] = {"globals": "globals_list"}
 
 # Exact types SourceBinding.__deepcopy__ shares instead of copying: immutable
-# scalars only (exact type match — a subclass or a tuple that could hold
+# scalars only (exact type match; a subclass or a tuple that could hold
 # mutables never takes this path).
 _COPY_SCALAR_TYPES: tuple[type, ...] = (
     str,
@@ -405,7 +405,7 @@ class SourceBinding:
         else:
             raise KeyError(key)
 
-    # Per-class field-name cache — computed once per class, not per
+    # Per-class field-name cache, computed once per class, not per
     # __contains__ call.  Keyed by type: a subclass that adds a field must
     # not publish its names for the base (or the reverse), and the lock
     # makes the lazy fill one publication under concurrent workers.
@@ -548,7 +548,7 @@ class SourceBinding:
         if not self.is_data and self.size <= 0:
             errors.append(f"Invalid SIZE: {self.size}")
 
-        # Validate CFLAGS format if present (not required — falls back to target default)
+        # Validate CFLAGS if present (optional; falls back to the target default)
         if self.cflags.strip():
             flags = self.cflags.strip().split()
             warnings.extend(
@@ -808,7 +808,7 @@ _METADATA_MODULE_INDEX: dict[int, dict[tuple[str, int], list[tuple[str, dict[str
 _METADATA_MODULE_INDEX_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
 #: The owner hit, the oldest-entry eviction, and the two stores are one
 #: check-then-act over two parallel dicts; ``rebrew match batch --jobs N`` reaches
-#: this from pool threads.  Held only for the dict work — the index build below
+#: this from pool threads.  Held only for the dict work; the index build below
 #: walks the whole entry table and stays outside.
 _METADATA_FILE_INDEX_LOCK = threading.Lock()
 

@@ -51,22 +51,19 @@ _GIT_EXEC_OVERRIDES: tuple[str, ...] = (
     "gpg.program=gpg",
 )
 
-#: Commit identity every rebrew BinSync commit carries, pinned on the argv so a
-#: commit never inherits the operator's global ``user.name``/``user.email``:
-#: that name and address would ride into a state repo the analyst pushes to
-#: peers (``rebrew binsync push``) or shares as a tree, which is personal data
-#: the export has no need to disclose.  ``-c`` outranks repo-local and global
-#: config alike, so a state dir ``binsync init`` created before this pin, or one
-#: received from a peer, commits as rebrew too.
+#: Commit identity pinned on the argv so the operator's ``user.name``/``user.email``
+#: (personal data) never rides into a state repo pushed to peers (``rebrew
+#: binsync push``) or shared. ``-c`` outranks repo-local and global config, so
+#: older ``binsync init`` dirs and peer-received ones commit as rebrew too.
 _COMMIT_IDENTITY_OVERRIDES: tuple[str, ...] = (
     "user.name=rebrew",
     "user.email=rebrew@binsync.local",
 )
 
-#: Repo-local config keys a received state directory may set.  A ``-c`` pin cannot
-#: cover a driver name the sender chooses (``filter.<name>.clean``,
-#: ``merge.<name>.driver``), nor ``credential.helper``, ``remote.<name>.uploadpack``,
-#: ``core.gitProxy`` and the like, so a state directory setting anything else is refused.
+#: Repo-local config keys a received state directory may set; anything else is
+#: refused, since ``-c`` pins cannot cover sender-named drivers
+#: (``filter.<name>.clean``, ``merge.<name>.driver``), ``credential.helper``,
+#: ``remote.<name>.uploadpack``, ``core.gitProxy`` and the like.
 _LOCAL_KEYS: frozenset[str] = frozenset(
     {
         "core.repositoryformatversion",

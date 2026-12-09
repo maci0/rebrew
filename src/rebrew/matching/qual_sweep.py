@@ -73,7 +73,7 @@ app = typer.Typer(
     ),
 )
 
-#: (label, compiled pattern, replacement) — each must keep the declaration legal and
+#: (label, compiled pattern, replacement); each must keep the declaration legal and
 #: the function semantically identical. Compiled once: `variants` runs per
 #: declaration per round, and string patterns re-look-up the re cache each call.
 QUALIFIERS: list[tuple[str, re.Pattern[str], str]] = [

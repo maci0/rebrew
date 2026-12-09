@@ -1,6 +1,6 @@
 # AGENTS.md: todo/
 
-Prioritized action dashboard (`rebrew todo`): synthesizes verify cache verdicts, coverage status, and function/data metadata into an impact-ranked work queue.
+Action dashboard (`rebrew todo`): ranks verify cache verdicts, coverage status, and function/data metadata into an impact-ordered work queue.
 
 Modules: see `ls` (roles in docstrings).
 

@@ -1,4 +1,4 @@
-"""Tests for rebrew library identify — the combined library-identification pass."""
+"""Tests for rebrew library identify: the combined library-identification pass."""
 
 from __future__ import annotations
 
@@ -291,8 +291,8 @@ class TestWriteCandidates:
         assert "source" not in free
 
     def test_filename_only_never_auto_writes_source(self, tmp_path: Path, monkeypatch) -> None:
-        """A filename-only CRT candidate (line 0) at the 0.85 threshold must
-        not get SOURCE metadata — only a parsed definition qualifies."""
+        """A filename-only CRT candidate (line 0) at the 0.85 threshold gets no
+        SOURCE metadata; only a parsed definition qualifies."""
         cfg = _cfg(tmp_path)
         (cfg.reversed_dir).mkdir()
         monkeypatch.setattr(
@@ -345,10 +345,9 @@ class TestWriteCandidates:
 
 class TestExistingVas:
     def test_target_function_markers_are_respected(self, tmp_path: Path) -> None:
-        """A decompiled FUNCTION marker must count as existing so a LIBRARY
-        marker is not appended over it: the old helper
-        (collect_library_annotations) drops FUNCTION markers outside
-        library_modules."""
+        """A decompiled FUNCTION marker counts as existing, so no LIBRARY marker is
+        appended over it (the old collect_library_annotations dropped FUNCTION
+        markers outside library_modules)."""
         import rebrew.library.identify as il
 
         cfg = _cfg(tmp_path)

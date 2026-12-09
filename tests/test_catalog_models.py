@@ -68,9 +68,9 @@ class TestFunctionEntryFromDict:
         assert e2.name == "t"
 
     def test_empty_dict_raises(self) -> None:
-        # Pin the message: a bare ValueError also passes if from_dict
-        # starts rejecting empty dicts for an unrelated reason (e.g. a
-        # name check) while the missing-va/size guard is lost.
+        # Pin the message: a bare ValueError also passes if from_dict rejects
+        # empty dicts for another reason (e.g. a name check) after losing the
+        # missing-va/size guard.
         with pytest.raises(ValueError, match=re.escape("must contain 'va' and 'size': got []")):
             FunctionEntry.from_dict({})
 

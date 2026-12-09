@@ -90,8 +90,7 @@ class TestScanGlobalsBranches:
         assert entry.annotated is True
 
     def test_va_filled_from_annotated_file(self, tmp_path: Path) -> None:
-        """extern-only file (sorted first) creates a VA-less entry; the GLOBAL
-        annotation in a later file fills in the VA."""
+        """An extern-only file (sorted first) makes a VA-less entry; a later file's GLOBAL annotation fills the VA."""
         cfg = _cfg(tmp_path)
         (cfg.reversed_dir / "a_extern.c").write_text("extern int g_data;\n", encoding="utf-8")
         write_source(
@@ -107,9 +106,10 @@ class TestScanGlobalsBranches:
         assert entry.declared_in == ["a_extern.c", "b_annotated.c"]
 
     def test_annotated_entry_survives_later_extern_file(self, tmp_path: Path) -> None:
-        """The reverse order must not lose the annotated entry: the extern-only
-        file (sorted last) used to fork a duplicate ``(name, 0)`` entry that the
-        final pass wrote over the annotated one."""
+        """Reverse order keeps the annotated entry.
+
+        An extern-only file sorted last forked a duplicate ``(name, 0)`` entry
+        that the final pass wrote over the annotated one."""
         cfg = _cfg(tmp_path)
         write_source(
             cfg.reversed_dir / "a_annotated.c",
@@ -188,8 +188,7 @@ class TestScanGlobalsBranches:
 
 class TestEmitExternDecl:
     def test_no_type_is_omitted(self) -> None:
-        """No declared type means no declaration: a `char` guess would clash
-        with the real declaration in whichever TU declares it."""
+        """No declared type, no declaration: a `char` guess would clash with the real one in its TU."""
         assert _emit_extern_decl({"name": "g_buf"}) is None
 
     def test_scalar_type(self) -> None:
@@ -310,9 +309,9 @@ class TestEmitExternDecl:
     def test_cdecl_pointer_array_keeps_the_name_inside(self) -> None:
         """``char (__cdecl *)[4]`` keeps the name on the pointer.
 
-        ``__cdecl`` sat before the star, so the brackets were peeled onto
-        the name (``extern char (__cdecl *) g_row[4]``). ``const`` did the
-        same. An array of those pointers keeps both bounds.
+        ``__cdecl`` (or ``const``) before the star peeled the brackets onto
+        the name (``extern char (__cdecl *) g_row[4]``). An array of those
+        pointers keeps both bounds.
         """
         assert (
             _emit_extern_decl({"name": "g_row", "type": "char (__cdecl *)[4]"})
@@ -369,8 +368,7 @@ class TestSetDataType:
             _set(cfg, "type", ["0x1000"])
 
     def test_empty_type_clears_it(self, tmp_path: Path) -> None:
-        """Clearing the type makes `rebrew data header` omit the global, which is how a
-        declaration whose sources disagree is left with the TU that owns it."""
+        """Clearing the type makes `rebrew data header` omit the global, leaving a disputed declaration to its owning TU."""
         cfg = _cfg(tmp_path)
         self._meta(cfg).write_text(
             'format = 2\n["SERVER.0x1000"]\nname = "g_x"\ntype = "int"\n', encoding="utf-8"
@@ -378,8 +376,7 @@ class TestSetDataType:
         _set(cfg, "type", ["0x1000="])
         text = self._meta(cfg).read_text(encoding="utf-8")
         assert 'type = "int"' not in text
-        # Sole negative check passes if the entry was deleted/truncated:
-        # the row must survive with its other fields, type cleared.
+        # The row survives with its other fields; a deleted row would pass the negative check alone.
         assert 'name = "g_x"' in text
         assert "SERVER.0x1000" in text
 
@@ -482,9 +479,7 @@ class TestGenGlobalsHeader:
         assert text.count("extern") == 1  # one decl despite two annotations
 
     def test_hostile_section_name_cannot_break_out(self, tmp_path: Path) -> None:
-        """A section name is read out of the target binary, so ``*/`` in one
-        must not close the section comment and inject C into a header the next
-        ``rebrew test`` compiles."""
+        """A binary-supplied section name containing ``*/`` cannot close the comment and inject C into the header ``rebrew test`` compiles."""
         cfg = _cfg(tmp_path)
         write_source(
             cfg.reversed_dir / "globals.c",
@@ -503,8 +498,7 @@ class TestGenGlobalsHeader:
         assert ".data* / system(" in text
 
     def test_metadata_name_is_not_undecorated(self, tmp_path: Path) -> None:
-        """A metadata name is already the C identifier, so CRT names keep their
-        leading underscores: `_FPinit` must not be written as `FPinit`."""
+        """A metadata name is already the C identifier: `_FPinit` stays `_FPinit`, not `FPinit`."""
         cfg = _cfg(tmp_path)
         write_source(
             cfg.reversed_dir / "globals.c",
@@ -524,8 +518,7 @@ class TestGenGlobalsHeader:
     def test_source_decl_type_beats_metadata(self, tmp_path: Path) -> None:
         """A VA-anchored source declaration wins over the metadata type.
 
-        Regression: the metadata said float for double constants, and the
-        header repeated the wrong spelling.
+        Regression: metadata said float for double constants and the header repeated it.
         """
         from rebrew.metadata.data import set_data_field
 
@@ -552,8 +545,8 @@ class TestGenGlobalsHeader:
     def test_bare_pointer_to_array_beats_metadata(self, tmp_path: Path) -> None:
         """``char (*g_row)[4]`` is one pointer, and it has no ``extern``.
 
-        The name sits inside parentheses, so the line was not a source
-        declaration. The header kept the metadata type ``int``.
+        With the name inside parentheses the line was not read as a source
+        declaration, so the header kept metadata type ``int``.
         ``int (*table[4])`` is four pointers.
         """
         from rebrew.metadata.data import set_data_field
@@ -632,8 +625,7 @@ class TestGenGlobalsHeader:
         gen_globals_header(cfg, cfg.reversed_dir, force=True)
         out = cfg.reversed_dir / "rebrew_globals.h"
         first = out.read_text(encoding="utf-8")
-        # Second run: body identical, only the "Generated:" timestamp would
-        # differ — the file must stay byte-identical.
+        # Second run: only the "Generated:" timestamp would differ; file stays byte-identical.
         gen_globals_header(cfg, cfg.reversed_dir, force=True)
         assert out.read_text(encoding="utf-8") == first
 
@@ -651,7 +643,7 @@ class TestGenGlobalsHeader:
         out = cfg.reversed_dir / "rebrew_globals.h"
         first = out.read_text(encoding="utf-8")
 
-        # Second run without force must succeed and report written=False
+        # Second run without force succeeds with written=False.
         res2 = gen_globals_header(cfg, cfg.reversed_dir)
         assert res2["written"] is False
         assert out.read_text(encoding="utf-8") == first
@@ -659,10 +651,9 @@ class TestGenGlobalsHeader:
     def test_changed_note_regenerates_when_note_says_generated(self, tmp_path: Path) -> None:
         """A note containing "Generated:" is content, not a timestamp.
 
-        The idempotency gate drops the header's own ``* Generated:`` line from
-        both sides; matching the bare word instead also dropped the
-        declaration carrying the note, so an edited note regenerated as
-        "unchanged" and the header kept the old text forever.
+        The idempotency gate drops the header's ``* Generated:`` line from both
+        sides; matching the bare word also dropped the note's declaration, so
+        an edited note read as "unchanged" and the old text stayed forever.
         """
         cfg = _cfg(tmp_path)
         write_source(
@@ -702,8 +693,7 @@ class TestRenderers:
         assert "No globals found" in buf.getvalue()
 
     def test_render_globals_conflicts_only_empty_says_no_conflicts(self) -> None:
-        # --conflicts over a scan that holds globals but none that conflict:
-        # claiming "No globals found" blames an empty scan for a clean result.
+        # Globals present, none conflicting: "No globals found" would misreport a clean result.
         from io import StringIO
 
         buf = StringIO()
@@ -911,8 +901,7 @@ class TestDataCli:
     def test_conflicts_json_filters_to_conflicting_globals(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`--conflicts` is documented as "Show only globals with type
-        conflicts"; JSON mode used to return every global regardless."""
+        """JSON mode honors `--conflicts` ("Show only globals with type conflicts"); it used to return every global."""
         cfg = _cfg(tmp_path)
         self._write_global(cfg)  # g_counter, no conflict
         write_source(
@@ -985,10 +974,8 @@ class TestDataCli:
         out = tmp_path / "custom.h"
         result = self._invoke(tmp_path, monkeypatch, ["header", "--output", str(out)])
         assert result.exit_code == 0, result.output
-        # The custom path must receive the generated header (guard + body),
-        # and the default location must stay unwritten: existence at the
-        # custom path alone passes if --output is ignored and the default
-        # path is written instead under a coincidentally equal name.
+        # The custom path gets the header (guard + body) and the default stays
+        # unwritten; existence alone would pass if --output were ignored.
         text = out.read_text(encoding="utf-8")
         assert "#ifndef REBREW_GLOBALS_H" in text
         assert "#endif" in text
@@ -1020,8 +1007,7 @@ class TestDataCli:
     def test_bss_reports_that_link_map_is_unused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Only `data list` loads library owners; a map passed here must not
-        look as if it shaped the BSS report."""
+        """Only `data list` loads library owners; a map passed here does not appear to shape the BSS report."""
         cfg = _cfg(tmp_path)
         self._write_global(cfg)
         monkeypatch.setattr(
@@ -1056,8 +1042,7 @@ class TestDataCli:
         assert result.exit_code == 0, result.output
         padding = cfg.reversed_dir / "bss_padding.c"
         assert padding.exists()
-        # The generated file carries the gap array for the mocked report,
-        # not merely some file a broken writer touched.
+        # The file holds the mocked report's gap array, not just any written content.
         assert "char gap_00001004[16];" in padding.read_text(encoding="utf-8")
 
     def test_fix_bss_leaves_handwritten_padding_alone(
@@ -1133,8 +1118,7 @@ class TestSectionSummary:
         enrich_with_sections(scan, sections)
         rows = section_summary(scan, sections)
         data_row = next(r for r in rows if r["name"] == ".data")
-        # char[24] → 24 annotated bytes; section size 0x100 → 9.375 → 9.3%
-        # (coverage floors, like every other progress figure).
+        # char[24] → 24 bytes of 0x100 → 9.375 → 9.3% (coverage floors like every progress figure).
         assert data_row["annotated_bytes"] == 24
         assert data_row["coverage_pct"] == 9.3
 
@@ -1404,8 +1388,7 @@ class TestGenGlobalsHeaderMetadata:
             encoding="utf-8",
             metadata_fields={"SERVER.0x1000": {"kind": "DATA", "symbol": "_g_counter"}},
         )
-        # Overlay name/section/size/type from rebrew-data.toml (DATA markers
-        # carry no inline name in the parser; metadata is the name source).
+        # Overlay name/section/size/type from rebrew-data.toml; DATA markers carry no inline name.
         set_data_field(cfg.metadata_dir, 0x1000, "name", "g_counter", "SERVER")
         set_data_field(cfg.metadata_dir, 0x1000, "section", ".rdata", "SERVER")
         set_data_field(cfg.metadata_dir, 0x1000, "size", 16, "SERVER")
@@ -1441,10 +1424,8 @@ class TestGenGlobalsHeaderMetadata:
         monkeypatch.setattr("rebrew.metadata.bindings.read_source_bindings", _flaky)
         gen_globals_header(cfg, cfg.reversed_dir)
         out = cfg.reversed_dir / "rebrew_globals.h"
-        # bad.c skipped without crashing, and its DATA binding must not leak
-        # into the header: an empty/comment-only header, no extern for it.
-        # Existence alone would pass even if the failure abort left a stale
-        # or wrong header behind.
+        # bad.c is skipped without crashing and its DATA binding stays out of
+        # the header (comment-only, no extern); existence alone would pass a stale header.
         assert out.exists()
         text = out.read_text(encoding="utf-8")
         assert "0x1000" not in text
@@ -1475,8 +1456,7 @@ class TestDataMoreBranches:
         buf = StringIO()
         render_summary(_console(buf), scan, {".data": {"va": 0x1000, "size": 0x100}})  # type: ignore[arg-type]
         out = buf.getvalue()
-        # The conflicts subtitle is the only reason this case exists: a
-        # render that drops it (or miscounts) must fail here, not pass.
+        # Fails if the render drops or miscounts the conflicts subtitle.
         assert "1 type conflicts" in out
         assert "1 globals (1 annotated, 0 extern-only)" in out
 
@@ -1515,9 +1495,8 @@ class TestDataMoreBranches:
 class TestDataMarkerScan:
     """`// DATA:` is a global marker too, and the metadata can name it.
 
-    guild-rebrew annotates every global with `// DATA:` and none with
-    `// GLOBAL:`; scan_globals used to match only the latter, so all 118
-    markers scanned as zero annotated globals in section "unknown".
+    guild-rebrew marks every global `// DATA:`, none `// GLOBAL:`; matching only
+    the latter scanned all 118 markers as zero annotated globals in "unknown".
     """
 
     def test_data_kind_counts_as_an_annotated_global(self, tmp_path: Path) -> None:
@@ -1534,10 +1513,7 @@ class TestDataMarkerScan:
         assert entry.va == 0x1000
 
     def test_metadata_names_a_marker_with_no_declaration(self, tmp_path: Path) -> None:
-        """53 of guild-rebrew's markers have no declaration under them: they
-        annotate a global defined in another TU.  The name and type live in
-        rebrew-data.toml, so the entry must resolve from there instead of
-        landing as "unknown"."""
+        """A marker with no declaration (53 in guild-rebrew; the global lives in another TU) resolves name and type from rebrew-data.toml, not "unknown"."""
         from rebrew.metadata.data import set_data_field
 
         cfg = _cfg(tmp_path)
@@ -1614,8 +1590,7 @@ class TestDataMarkerScan:
         set_data_field(cfg.metadata_dir, 0x3000, "kind", "DATA", "GOLD")
         scan = scan_globals(cfg.reversed_dir, cfg)
         assert "lut" not in scan.globals
-        # A genuinely shared file still contributes the declaration, without
-        # binding the foreign target's VA to it.
+        # A shared file contributes the declaration without binding the foreign VA.
         write_source(
             cfg.reversed_dir / "a.c",
             "int shared(void) { return 0; }\nextern unsigned char lut[256];\n",
@@ -1631,9 +1606,8 @@ class TestDataMarkerScan:
 class TestSetDataSection:
     """`rebrew data set --section`: give a `// GLOBAL:` marker its SECTION.
 
-    W016 fires for every DATA/GLOBAL marker whose metadata has no SECTION, so a
-    global that exists only through an annotation needs a tool-side way to
-    record which PE section it lives in.
+    W016 fires for each DATA/GLOBAL marker lacking SECTION metadata, so an
+    annotation-only global needs a tool to record its PE section.
     """
 
     def _meta(self, cfg) -> Path:
@@ -1657,8 +1631,7 @@ class TestSetDataSection:
         _set(cfg, "section", ["0x1000=.data"], dry_run=True)
         text = self._meta(cfg).read_text(encoding="utf-8")
         assert "section" not in text
-        # Sole negative check passes if the store was truncated/emptied:
-        # the original row must survive a dry run byte-for-intact fields.
+        # The original row survives the dry run intact; an emptied store would pass the negative check alone.
         assert 'type = "int"' in text
         assert "SERVER.0x1000" in text
 
@@ -1674,8 +1647,8 @@ class TestSetDataSection:
 class TestSetDataFile:
     """`rebrew data set --file`: move a global to the source file that defines it.
 
-    A merge retargets rows through function rows; a data-only file has none, so
-    splitting its globals back out of a merged file had no writer.
+    A merge retargets rows via function rows; a data-only file has none, so
+    splitting its globals out of a merged file had no writer.
     """
 
     def test_points_a_row_at_an_existing_source(self, tmp_path: Path) -> None:
@@ -1706,8 +1679,7 @@ class TestSetDataFile:
 
 
 class TestDataSetMarkerTypeAndNote:
-    """`rebrew data set --kind` / `--note`: the two identity fields a row
-    created through `data set` could not get without hand-editing the store."""
+    """`rebrew data set --kind` / `--note`: identity fields a `data set` row otherwise needed hand-editing for."""
 
     def _invoke(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
@@ -1782,9 +1754,9 @@ class TestDataSetMarkerTypeAndNote:
 
 
 class TestDataMove:
-    """`rebrew data move 0xOLD 0xNEW`: re-address one row through the locked
-    writer. Moving a span used to take `orphans drop` plus six `data set`
-    calls and lost the row's verification history."""
+    """`rebrew data move 0xOLD 0xNEW`: re-address one row through the locked writer.
+
+    It replaces `orphans drop` plus six `data set` calls, which lost verification history."""
 
     _ROW = (
         'format = 2\n["SERVER.0x1000"]\nfile = "src/a.c"\nkind = "GLOBAL"\nname = "g_before_x"\ntype = "unsigned char[3]"\nsize = 3\nsection = ".bss"\nstorage_kind = "span"\nnote = "hole"\nstatus = "EXACT"\n\n["SERVER.0x1000".verification]\nstatus = "EXACT"\nwriter = "verify"\ninput_hash = "'
@@ -1863,8 +1835,8 @@ class TestDataMove:
     def test_refuses_a_row_its_source_still_marks_inline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An unmigrated file names the VA in its marker; moving only the row
-        would leave the marker pointing at the old address."""
+        """An unmigrated file's marker names the VA; moving only the row would leave it at the old address."""
+
         src = tmp_path / "src" / "a.c"
         src.parent.mkdir(parents=True, exist_ok=True)
         write_source(

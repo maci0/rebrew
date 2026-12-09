@@ -34,9 +34,9 @@ lazy from rebrew.utils import atomic_write_text, read_source_text
 
 log = logging.getLogger(__name__)
 
-#: A smaller binding is usually a size-0/unknown row whose "function" would be
-#: a handful of placeholder bytes.  ``--min-size`` overrides it in either
-#: direction, so a genuine 5-9 byte function is reachable.
+#: Smaller bindings are usually size-0/unknown rows of placeholder bytes.
+#: ``--min-size`` overrides either way, so genuine 5-9 byte functions are
+#: reachable.
 _MIN_STUB_SIZE_FLOOR = 10
 
 
@@ -52,9 +52,8 @@ class StubInfo:
     status: str
     module: str
     delta: int = NO_DELTA
-    #: Per-function TOOLCHAIN metadata (rebrew-functions.toml).  Batch paths
-    #: must resolve it like the single-function path, or a library compiled
-    #: with a different compiler is recompiled with the project default.
+    #: Per-function TOOLCHAIN metadata (rebrew-functions.toml), resolved like
+    #: the single-function path, else libraries recompile with the default.
     toolchain: str = ""
 
 
@@ -454,9 +453,9 @@ def update_stub_to_matched(
         return False
     _, start, end = own[0]
     _, best_start, best_end = replacements[0]
-    # The match was confirmed on the whole champion file. A ``#pragma`` it adds,
-    # drops or moves outside the definition does not travel with the splice, so
-    # the written source would not be the one confirmed: refuse.
+    # The match was confirmed on the whole champion file; a ``#pragma`` added,
+    # dropped or moved outside the definition does not travel with the
+    # splice, so refuse.
     if _pragmas_outside(raw, start, end) != _pragmas_outside(best_raw, best_start, best_end):
         log.warning(
             "GA match for %s depends on a #pragma outside the function; not spliced",
@@ -485,23 +484,19 @@ def update_stub_to_matched(
                     f"Post-write validation failed: {filepath} would not re-parse after stub update"
                 )
         finally:
-            # The scratch copy sits in the reversed dir, so a leftover
-            # tmp*.c is discovered by iter_sources as a real source on the
-            # next run; one per promoted function would accumulate there.
+            # The scratch copy is in the reversed dir: a leftover tmp*.c would
+            # be found by iter_sources as a real source, one per promotion.
             scratch.unlink(missing_ok=True)
 
-    # Fail closed: if the stub's VA does not bind to exactly one C definition
-    # (no source row, or a definition the binding parser does not recognise),
-    # do NOT write, backup, promote, or claim a match — the .c still holds a
-    # stub.
+    # Fail closed: unless the stub's VA binds exactly one C definition (no
+    # row, or unrecognised definition), do NOT write, back up, promote, or
+    # claim a match.
     if not (spliced and module is not None and va_int is not None):
         return False
 
-    # Promote only when the splice actually landed, the file re-parses, AND
-    # the write succeeded — otherwise the metadata would claim RELOC on an
-    # unchanged stub body (a failed atomic_write_text — disk full, read-only
-    # dir — must not leave rebrew-functions.toml saying RELOC while the .c
-    # still holds the stub).  The promotion thus runs AFTER the write.
+    # Promote only AFTER the splice landed, the file re-parses, AND the write
+    # succeeded: a failed atomic_write_text (disk full, read-only dir) must not
+    # leave rebrew-functions.toml claiming RELOC on the stub body.
 
     if not bak_path.exists():
         shutil.copy2(filepath, bak_path)
@@ -514,9 +509,9 @@ def update_stub_to_matched(
             meta_root, "RELOC", module, va_int, updated_by="match", now=now
         )
     except (OSError, ValueError) as exc:
-        # The .c now holds a matched body under a STUB status.  The next
-        # test/verify would demote it back and blame the source, so put the
-        # stub back: the pair (body, STATUS) moves together or not at all.
+        # A matched body under STUB would be demoted by the next test/verify,
+        # blaming the source: restore the stub, since (body, STATUS) move
+        # together or not at all.
         atomic_write_text(filepath, original, encoding=encoding)
         raise RuntimeError(
             f"promoted {filepath} to RELOC but the STATUS write failed ({exc}); "
@@ -524,10 +519,9 @@ def update_stub_to_matched(
             f"({meta_root}) and re-run"
         ) from exc
     if not promoted:
-        # False means either "already RELOC" (a re-run: nothing to write) or
-        # "the promotion policy refused" (a parked SKIP, a documented STUB).
-        # Only the second leaves a matched body under a status the next
-        # test/verify would demote, so only that one restores the stub.
+        # False means "already RELOC" (re-run) or "policy refused" (parked
+        # SKIP, documented STUB); only the latter leaves a body the next
+        # test/verify would demote, so only it restores the stub.
         stored = canonical_status(str(get_entry(meta_root, va_int, module).get("status", "")))
         if stored == "RELOC":
             from rebrew.utils import rel_display_path

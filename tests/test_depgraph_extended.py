@@ -1,4 +1,4 @@
-"""Tests for rebrew depgraph — build_graph branches, summary edges, CLI main."""
+"""Tests for rebrew depgraph: build_graph branches, summary edges, CLI main."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path
@@ -29,7 +29,7 @@ def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
 
 class TestBuildGraphBranches:
     def test_unreadable_file_skipped(self, tmp_path: Path) -> None:
-        """A *.c entry that is actually a directory → read raises OSError → skip."""
+        """A *.c entry that is actually a directory: read raises OSError, skipped."""
         cfg = _cfg(tmp_path)
         (cfg.reversed_dir / "dir.c").mkdir()  # directory matching *.c glob
         nodes, edges, d_edges = build_graph(cfg.reversed_dir, cfg)
@@ -71,7 +71,7 @@ class TestBuildGraphBranches:
         )
         nodes, _edges, d_edges = build_graph(cfg.reversed_dir, cfg, dispatch_tables=[tbl])
         assert "dispatch_0x00004000" in nodes
-        # Unknown target VA with a resolved name → fallback to the name.
+        # Unknown target VA with a resolved name → falls back to the name.
         assert ("dispatch_0x00004000", "_resolved_name") in d_edges
         assert "_resolved_name" in nodes
 

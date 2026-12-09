@@ -124,10 +124,9 @@ def detect_unmatchable(
     # Via disassembly, to avoid false positives in immediates
     mode = cs_mode if cs_mode is not None else capstone.CS_MODE_32
     md = capstone_handle(arch, mode)
-    # Disassemble only the function's OWN bytes: `raw` is `max(size, 8)` long to
-    # give a short prologue enough bytes to decode, and running the scan over
-    # the padding let the FOLLOWING function's first instruction (e.g. `bt`)
-    # mark this ordinary C function as unmatchable.
+    # Scan only the function's OWN bytes: `raw` is padded to `max(size, 8)` so
+    # a short prologue decodes, and scanning the padding let the FOLLOWING
+    # function's first instruction (e.g. `bt`) mark ordinary C unmatchable.
     scan = raw[:size] if size else raw
     for insn in md.disasm(scan, va):
         mnem = insn.mnemonic
@@ -189,9 +188,9 @@ def normalize_name(name: str) -> str:
 _DELTA_PATTERN_DIFF = re.compile(r"(?<!\d)(\d++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE)
 # Matches: "XB vs YB" → delta = abs(X - Y)
 _DELTA_PATTERN_VS = re.compile(r"(?<!\d)(\d++)\s*+B\s*+vs\s*+(\d++)\s*+B", re.IGNORECASE)
-#: A byte delta past 2**63 names no real function extent; checking digit
-#: count first keeps ``int()`` off unbounded strings (conversion raises past
-#: the interpreter limit on a hand-edited blocker annotation).
+#: No real function extent exceeds 2**63 bytes; checking digit count first
+#: keeps ``int()`` off unbounded strings (it raises past the interpreter limit
+#: on a hand-edited blocker annotation).
 _MAX_DELTA = 2**63 - 1
 _MAX_DELTA_DIGITS = len(str(_MAX_DELTA))
 
@@ -351,11 +350,10 @@ def load_data(
             if not target_key or preset_module_key(entry.module or "") == target_key:
                 source_vas.add(entry.va)
 
-    # Scan library_*.h files for identified CRT/zlib functions.  A shared tree
-    # holds every target's headers, so a library row counts only when its
-    # module is this target's module or one of its external_libs; another
-    # target's LIBRARY binding at the same VA must not replace this target's
-    # function.
+    # Scan library_*.h for identified CRT/zlib functions. A shared tree holds
+    # every target's headers, so count a row only when its module is this
+    # target's or one of its external_libs; another target's LIBRARY binding
+    # at the same VA must not replace this target's function.
     target_module_name = module_name
     own_modules = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
     if target_module_name:
@@ -647,9 +645,9 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
                 continue
             existing[entry.va] = hfile.name
 
-    # Managed rows may name a .c outside reversed_dir (vendored zlib).
-    # Status already treats those as covered. Skeleton must too, or a batch
-    # generates a stub and overwrites the library identity.
+    # Managed rows may name a .c outside reversed_dir (vendored zlib). Status
+    # counts those covered; skeleton must too, or a batch stub overwrites the
+    # library identity.
     if cfg is not None:
         from rebrew.function_providers import compiled_source_annotations
 
@@ -743,9 +741,8 @@ def sanitize_name(ghidra_name: str) -> str:
     """
     ghidra_name = unicodedata.normalize("NFC", ghidra_name)
     if ghidra_name.startswith("FUN_"):
-        # Convert FUN_<hex> prefix to func_<hex>, then fall through to the
-        # shared pipeline so the remainder gets the same guarantees (no
-        # consecutive underscores, leading-digit guard, 64-char cap).
+        # FUN_<hex> -> func_<hex>, then the shared pipeline (no consecutive
+        # underscores, leading-digit guard, 64-char cap).
         ghidra_name = "func_" + ghidra_name[4:].lower()
     folded = ascii_fold_preserve_case(ghidra_name.replace("ß", "ss").replace("ẞ", "SS"))
     name = _SANITIZE_NON_ALNUM_RE.sub("_", folded)
@@ -766,16 +763,13 @@ def make_filename(
     """Generate the source filename following project naming conventions.
 
     Uses the first configured source extension (``cfg.source_ext`` may be a
-    comma-separated list for mixed C/C++ projects — skeletons always use the
-    first extension as the canonical one).  The base is additionally guarded
-    against Windows reserved device basenames (``aux`` -> ``aux_.c``): those
-    names cannot be created on Windows, so a project generated on Linux would
-    not even check out there.
+    comma-separated list for mixed C/C++ projects). The base avoids Windows
+    reserved device basenames (``aux`` -> ``aux_.c``), which Windows cannot
+    create, so a project generated on Linux would not check out there.
     """
-    # sanitize_name already converts FUN_<hex> to func_<hex> and strips
-    # path-hostile characters, so the result is always a safe filename.
-    # A user-supplied custom name gets the same character restriction so
-    # it cannot carry path separators or dots into the output path.
+    # sanitize_name maps FUN_<hex> to func_<hex> and strips path-hostile
+    # characters; a custom name gets the same restriction so it cannot carry
+    # path separators or dots into the output path.
     if custom_name:
         folded = ascii_fold_preserve_case(
             unicodedata.normalize("NFC", custom_name).replace("ß", "ss").replace("ẞ", "SS")

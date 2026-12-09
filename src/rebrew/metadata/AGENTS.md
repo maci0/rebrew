@@ -17,67 +17,67 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 ### Drop-in ownership
 
 - Each main TOML also reads direct TOMLs in its sibling `.d` directory. Reject
-  duplicates, update records in their owning file, and add new records to the
+  duplicates, update records in their owning file, add new records to the
   main TOML. The main filename owns the collection lock.
-- A write parses only the records and members it changes. Replica text routes
-  records by their text. `TomlStore.text()` joins members when that keeps the
+- A write parses only the records and members it changes; replica text routes
+  records by their text. `TomlStore.text()` joins members when that preserves the
   merged values.
 
 ### Reader snapshots
 
 - **Batch readers pass one snapshot.** Load each store once (`load_metadata`
-  and `load_data_metadata` with `deepcopy=False`, plus `data_file_index`). Pass
+  and `load_data_metadata` with `deepcopy=False`, plus `data_file_index`); pass
   `function_entries`, `data_entries`, and `preloaded_data_rows` to
   `source_bindings` or `read_source_bindings`, and `index` to `data_rows_for_path`.
-  Omitting a snapshot fingerprints the store per call. For SQLite that adds a
+  Without a snapshot each call fingerprints the store: for SQLite an extra
   statement, plus a connection and schema check outside `sqlite.reading()`.
 - **Reuse unchanged bindings.** In `reuse_source_bindings()` and
   `strict_bindings()`, `read_source_bindings` given all three snapshots returns
   copies while source text, address-comment syntax, rows whose `file` names it,
-  rows at its anchors, and data rows stay equal. An anchor with binding history
-  forces a fresh read. `rebrew source rename-batch` uses the reuse scope across its lines.
+  rows at its anchors, and data rows are unchanged. An anchor with binding history
+  forces a fresh read. `rebrew source rename-batch` holds the reuse scope across its lines.
 - **Reuse parsed records.** `lazydoc.split_records` caches each top-level value
-  by exact text. A write and its replication digest parse only changed records.
-  `lazydoc.render` supplies the split of its own text to the digest, and a
-  replication state save supplies the rendered records to its next load. Those
-  values and the validator view from `parse_roundtrip` are read-only.
+  by exact text, so a write and its replication digest parse only changed records.
+  `lazydoc.render` hands its own text's split to the digest; a
+  replication state save hands rendered records to its next load. Those
+  values and `parse_roundtrip`'s validator view are read-only.
   `lazydoc.loads` returns copies for SQLite and replicated reads.
-- **One SQLite reader per op.** `rebrew.ops` runs every op inside `sqlite.reading()`.
-  Each database gets one read-only connection. The first read checks the schema,
-  replacement reopens the connection, and op exit closes it. Reads hold no lock
+- **One SQLite reader per op.** `rebrew.ops` runs every op inside `sqlite.reading()`:
+  one read-only connection per database; the first read checks the schema,
+  replacement reopens, op exit closes. Reads hold no lock
   between statements, so the op sees its own committed writes. A reader finding
   a killed writer's hot journal rolls it back with one empty locked
   `transaction()` and retries.
 
 ### Writes and restores
 
-- **Persist through storage.** All managed collections use `storage.metadata_store`.
-  Validation and provenance stay in the domain owners. Project configuration
-  remains TOML. Only unavailability triggers fallback to explicitly configured
-  readers. Missing or corrupt data does not trigger it. Reads check tracked
-  replicas for external edits, such as a Git checkout. Review independent edits
+- **Persist through storage.** All managed collections use `storage.metadata_store`;
+  validation and provenance stay with domain owners; project configuration
+  stays TOML. Only unavailability, not missing or corrupt data, triggers
+  fallback to explicitly configured readers. Reads check tracked
+  replicas for external edits (e.g. a Git checkout); review independent edits
   with `rebrew metadata reconcile --dry-run`.
-- **Lock the complete edit.** Use `storage.metadata_write_lock` around the full
-  read, modify, and write. Acquire the project-config lock before storage locks
-  to serialize against migration. Backends own atomic writes. TOML files and
-  SQLite databases use mode 0444 at rest. PostgreSQL uses database permissions.
+- **Lock the complete edit.** Wrap the full read-modify-write in `storage.metadata_write_lock`.
+  Take the project-config lock before storage locks to serialize against migration.
+  Backends own atomic writes. TOML files and
+  SQLite databases are mode 0444 at rest; PostgreSQL uses database permissions.
   SQLite and PostgreSQL transactions span their logical documents.
 - **Back up and restore under lock.** TOML backup and restore take the
   project-config lock, then all collection locks in sorted order. SQLite restore
-  rolls back a hot journal and refuses an unreadable live database before replacement.
+  rolls back a hot journal and refuses an unreadable live database before replacing it.
 
 ### Domain rules
 
-- **Identity can share a STATUS write.** `update_statuses_batch` accepts `identity` (the same keys and empty-value rules as `record_function_rows`) in that locked edit. `overwrite_name` defaults off, so a verdict does not replace a stored name unless the caller asks.
-- **Commands live outside.** Metadata-editing commands such as `rebrew.source.register` and `rebrew.blocker` live outside this package. They write through the owning store APIs.
-- **`rebrew.c_syntax.type_metadata` stays outside.** The type store compiles probes and hashes headers, so it imports the compile path this package must not.
-- **Current format only.** Functions require format 3; data requires format 2. No inline metadata block parser or ordinary legacy reader; `source consolidate` explicitly migrates reviewed format-2 functions/source stores. All state, including reconstruction source, STRUCT/CALLERS and support purposes, belongs in the stores.
+- **Identity can share a STATUS write.** `update_statuses_batch` accepts `identity` (keys and empty-value rules as in `record_function_rows`) in that locked edit. `overwrite_name` defaults off: a verdict replaces a stored name only on request.
+- **Commands live outside.** Metadata-editing commands (e.g. `rebrew.source.register`, `rebrew.blocker`) write through the owning store APIs.
+- **`rebrew.c_syntax.type_metadata` stays outside.** The type store compiles probes and hashes headers, importing the compile path this package must not.
+- **Current format only.** Functions require format 3, data format 2. No inline metadata block parser or ordinary legacy reader; `source consolidate` explicitly migrates reviewed format-2 functions/source stores. All state, including reconstruction source, STRUCT/CALLERS and support purposes, lives in the stores.
 - **History is comparison evidence.** Accepted STATUS transitions append
-  `status_history` in the same locked write. Generic field setters cannot forge
-  history. `import_status_history` imports reviewed portable history without
+  `status_history` in the same locked write; generic field setters cannot forge
+  it. `import_status_history` imports reviewed portable history without
   changing current verdicts, identities, edit stamps or verification; dry runs
   read through the strict metadata loader and create no files.
-- **Reviewed identity is separate from provider attribution.** `native_identity`
-  is written only by `record_native_identity` after a strict complete code,
-  operand and compiler-literal proof. Generic field writers cannot forge it;
-  stale binary/claim/extent/dependency receipts contribute no trusted name.
+- **Reviewed identity is separate from provider attribution.** Only `record_native_identity`
+  writes `native_identity`, after a strict complete code,
+  operand and compiler-literal proof; generic field writers cannot forge it.
+  Stale binary/claim/extent/dependency receipts contribute no trusted name.

@@ -16,15 +16,13 @@ class _WriteLock:
     count: int = 0
 
 
-#: Per-file thread locks for :func:`file_transaction` (one lock per
-#: metadata filename so the function and data stores don't contend).
-#: Reentrant: a caller may hold the lock across a compound operation whose
-#: helpers take it again (the GA batch splices a stub and promotes its STATUS
-#: through ``update_source_status`` inside the same critical section).
-#: ``filename -> [RLock, refcount]``: the refcount keeps the map bounded by
-#: the live metadata filenames.  A lock per filename ever written would pin
-#: one ``RLock`` per name for the life of a long-lived process (verify
-#: --watch, dashboard), long after that file left the tree.
+#: Per-filename thread locks for :func:`file_transaction`, so the function
+#: and data stores don't contend. Reentrant: compound operations retake it
+#: (the GA batch splices a stub and promotes its STATUS through
+#: ``update_source_status`` in one critical section).
+#: ``filename -> [RLock, refcount]``: the refcount bounds the map to live
+#: filenames, so long-lived processes (verify --watch, dashboard) do not pin
+#: an ``RLock`` per filename ever written.
 METADATA_WRITE_LOCKS: dict[str, _WriteLock] = {}
 _METADATA_WRITE_LOCKS_LOCK = threading.Lock()
 
@@ -56,14 +54,12 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
     for the same path shares the sidecar lock until the outermost exit.
     """
     path = (directory / filename).resolve()
-    # Reject directory-traversal filenames (e.g. "../../etc/passwd") — the
-    # lock file is derived from this path and would otherwise escape the
-    # project root.
+    # Reject traversal filenames (e.g. "../../etc/passwd"): the lock file
+    # path derives from this and would escape the project root.
     if Path(filename).name != filename or "/" in filename or "\\" in filename:
         raise ValueError(f"invalid metadata filename: {filename!r}")
-    # Create the target directory before opening the ``.lock`` sidecar: the
-    # first write into a fresh metadata root would otherwise crash with
-    # FileNotFoundError inside lock acquisition. exist_ok keeps
+    # Create the directory before opening the ``.lock`` sidecar, else the
+    # first write to a fresh root raises FileNotFoundError. exist_ok keeps
     # concurrent creators safe.
     path.parent.mkdir(parents=True, exist_ok=True)
     with _METADATA_WRITE_LOCKS_LOCK:
@@ -83,9 +79,8 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
     try:
         with lock:
             if depth.get(key, 0):
-                # Reentrant: this thread already holds the lock and the flock.
-                # Re-opening the sidecar and flocking a second fd would block
-                # against the first, so only track the depth here.
+                # This thread holds the lock and flock; flocking a second fd
+                # would block against the first, so only track depth.
                 depth[key] += 1
                 try:
                     yield

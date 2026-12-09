@@ -62,10 +62,8 @@ def spans_in_range(
     """
     import bisect
 
-    # A span starting before va can still reach into the range; step back
-    # over every predecessor that reaches va. Real relocation widths are
-    # small pointer sizes, so this is normally 0-1 steps, but the walk is
-    # exact for any widths.
+    # Step back over predecessors that reach va (normally 0-1 steps for
+    # pointer-sized relocations; exact for any width).
     index = max(0, bisect.bisect_right(starts, va) - 1)
     while index > 0 and spans[index - 1][0] + spans[index - 1][1] > va:
         index -= 1
@@ -78,9 +76,8 @@ def spans_in_range(
         if lo < hi:
             offsets.extend(range(lo - va, hi - va))
         index += 1
-    # Sorted starts keep intersections ascending unless spans overlap, in
-    # which case bytes repeat; only then pay for the dedup+sort the old
-    # set comprehension always did.
+    # Sorted starts give ascending results unless spans overlap and repeat
+    # bytes; only then dedup and sort.
     if len(offsets) > 1 and len(set(offsets)) != len(offsets):
         offsets = sorted(set(offsets))
     return offsets

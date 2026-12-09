@@ -194,7 +194,7 @@ def make_full_pe(
     opt += b"\x00" * (16 * 8)
     struct.pack_into("<II", opt, 0x68, imp_rva, 20 * (len(imports) + 1))
     struct.pack_into("<II", opt, 0x68 + (12 - 1) * 8, iat_rva, iat_size)
-    # export directory (index 0) — marks the end of the import bookkeeping
+    # export directory (index 0) marks the end of the import bookkeeping
     struct.pack_into("<II", opt, 0x68 - 8, exp_rva, 0x14)
     assert len(opt) == 0xE0
 

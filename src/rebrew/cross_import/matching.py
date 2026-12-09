@@ -55,21 +55,17 @@ def cross_match(
     """Map each destination function to its best source-target counterpart.
 
     *dest_sigs* / *src_sigs* map VA -> structural signature (see
-    :func:`rebrew.compare.similar.disasm_signature`).  For every destination
-    signature the best-scoring source signature is kept when it is at least
-    *min_score* (0-100) AND beats the runner-up by at least *min_gap* (an
-    "unambiguous" match — two near-duplicate source functions are not
-    enough to pick between, so the destination is left untouched).
+    :func:`rebrew.compare.similar.disasm_signature`). Each destination keeps
+    its best source when it scores at least *min_score* (0-100) AND beats the
+    runner-up by *min_gap*; near-duplicate sources leave it untouched.
 
-    *min_score* defaults high (95.0) because structural signatures are
-    prologue-heavy: a genuinely different function with a shared
-    prologue/epilogue routinely scores in the high 80s-low 90s against a
-    sibling (measured 92.9 on the two-PE fixture), while identical code
-    scores 100 (or ~99.x for reloc-only differences).  The default separates
-    the two cleanly; lower it only when you know the sibling noise floor.
+    *min_score* defaults to 95.0 because prologue-heavy signatures score a
+    different sibling with a shared prologue/epilogue in the high 80s-low 90s
+    (92.9 on the two-PE fixture), while identical code scores 100 (~99.x for
+    reloc-only differences). Lower it only when you know the sibling noise floor.
 
-    Provide a pairwise *similarity_score_fn* or a batch *similarity_scores_fn*.
-    The batch callback takes precedence and yields scores in source-candidate order.
+    Provide a pairwise *similarity_score_fn* or a batch *similarity_scores_fn*
+    (takes precedence; yields scores in source-candidate order).
 
     Returns ``{dest_va: (src_va, score)}``.
     """
@@ -85,10 +81,9 @@ def cross_match(
 def score_gap_at_least(top: float, other: float, gap: float) -> bool:
     """``top - other >= gap`` in decimal, not binary float subtraction.
 
-    Scores are floored decimals (6dp); their binary difference can land a
-    hair below an exact gap (9.99983 - 4.99983 is 4.999999999999999 in
-    float), flipping a matched verdict to ambiguous. Subtracting the
-    shortest-repr decimals keeps an exact gap at the gate.
+    Scores are floored 6dp decimals; float subtraction can fall just short of
+    an exact gap (9.99983 - 4.99983 == 4.999999999999999), flipping matched to
+    ambiguous.
     """
     from decimal import Decimal
 
@@ -109,9 +104,7 @@ def rank_source_candidates(
         raise ValueError("similarity_score_fn or similarity_scores_fn is required")
     candidates = list(src_sigs.values())
     for d_va, d_sig in dest_sigs.items():
-        # Only the top two scores are read, so select them instead of sorting
-        # every source signature: same tie-break (descending ``(score, va)``),
-        # O(S) instead of O(S log S) per destination.
+        # Select the top two (descending ``(score, va)`` tie-break) in O(S), not a full sort.
         if similarity_scores_fn is not None:
             scores = similarity_scores_fn(d_sig, candidates)
         else:
@@ -239,11 +232,9 @@ def target_bytes_by_va(cfg: ProjectConfig, vas: dict[int, int]) -> dict[int, byt
 def disasm_sizes(cfg: ProjectConfig, vas: list[int]) -> tuple[dict[int, int], list[int]]:
     """Disassembly-derived sizes for sizeless registry entries.
 
-    Returns ``(sizes, refused)``: VAs whose extent the disassembler derives
-    cleanly (terminated by a real ``ret``, never by a branch-merge ``jmp``)
-    and VAs it cannot size.  Sizes feed the structural match bytes; refusals
-    surface the ``sizeless, use --va`` guidance instead of silently dropping
-    the function from every match.
+    Returns ``(sizes, refused)``: extents ending in a real ``ret`` (never a
+    branch-merge ``jmp``) feed the match bytes; unsizable VAs surface the
+    ``sizeless, use --va`` guidance instead of a silent drop.
     """
     from rebrew.formats.binary_loader import function_extent_from_disasm
 
@@ -271,8 +262,7 @@ def sizeless_dest_vas(
     """Sizeless registry entries (``canonical_size`` 0/missing), split into
     disassembly-sized matches and refusals (see :func:`disasm_sizes`).
 
-    Public so the CLI can attach the ``sizeless, use --va`` guidance rows
-    for the refusals.
+    Public so the CLI can attach ``sizeless, use --va`` rows for refusals.
     """
     entries = registry(cfg)
     eligible = _destination_eligibility(cfg)
@@ -289,12 +279,10 @@ def sizeless_dest_vas(
 def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> dict[int, bytes]:
     """Source side: target bytes of the source target's matched functions.
 
-    With ``only_va``, size and extract only the selected donor. Eligible donors
-    have EXACT or RELOC status. Managed source extents override discovery spans
-    that may include trailing padding.
-    Entries with no source or registry size fall back to the disassembly-derived extent (ret-ended
-    only); ones the disassembler cannot size are skipped with the
-    ``sizeless, use --va`` guidance on the result rows.
+    Donors need EXACT or RELOC; ``only_va`` restricts to one. Managed source
+    extents override discovery spans that may include trailing padding.
+    Without a source or registry size, the ret-ended disassembly extent is
+    used; unsizable entries are skipped with ``sizeless, use --va`` guidance.
     """
     from rebrew.metadata.functions import load_metadata
 
@@ -309,8 +297,7 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else {}
     )
     module = (target_module(cfg_src) or "") if metadata else ""
-    # try_parse_int per source: a corrupt stored float size falls back to
-    # the registry size instead of truncating (12.9 -> 12) or shadowing it.
+    # A corrupt float size falls back to the registry size, not truncation (12.9 -> 12).
     sizes = {
         va: (
             try_parse_int(metadata.get((module, va), {}).get("size") or 0)
@@ -336,14 +323,11 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
 def import_size(dst_size: int, src_code: bytes | None) -> int:
     """The size an imported binding claims.
 
-    The destination's registry size is whatever the tree last recorded, and a
-    skeleton from an earlier run can leave it stale.  Verifying only that
-    prefix reports a false ``EXACT MATCH``: the import succeeds, and the next
+    At least the matched body size: a stale registry size (e.g. from an earlier
+    skeleton) verifies only a prefix, a false ``EXACT MATCH`` that the next
     ``rebrew verify --no-cache`` flags ``SIZE_MISMATCH`` (guild-rebrew: GOLD
-    0x00449d80 claimed 23 bytes while the body is 25, carried over from
-    the superseded stub).
-    Use at least the matched body size so verification checks the full body.
-    A copy that fails verification is reported as ``imported-unverified``.
+    0x00449d80 claimed 23 bytes of a 25-byte body, from the superseded stub).
+    A copy failing verification is reported as ``imported-unverified``.
     """
     if src_code and len(src_code) > dst_size:
         return len(src_code)
@@ -361,8 +345,7 @@ def sizeless_warning(size: int) -> str:
 def merge_sizeless_warning(res: dict[str, Any], size: int | None) -> dict[str, Any]:
     """Attach :func:`sizeless_warning` to *res* when it reports no message.
 
-    A verification message of its own (a real mismatch explanation) wins;
-    the sizing caveat only fills the gap.
+    An existing verification message (a real mismatch explanation) wins.
     """
     if size is not None and not res.get("message"):
         res["message"] = sizeless_warning(size)
@@ -372,15 +355,12 @@ def merge_sizeless_warning(res: dict[str, Any], size: int | None) -> dict[str, A
 def library_vas(cfg: ProjectConfig) -> set[int]:
     """VAs the destination binary gets from a linked library, not game source.
 
-    ``LIBRARY`` rows whose ``file`` is one of the target's ``library_*.h``
-    headers, plus rows whose module is named in
-    ``targets.<name>.external_libs`` (D3DX8, LIBCMT, MSS32, …).  Cross-import
-    must never create a game-source annotation for one:
-    the code is linker-supplied, byte-identical across the clients by
-    construction, and importing it turns a library band into dozens of
-    unmatchable "game" functions; guild-rebrew matched ~50 D3DX8
-    bodies in GOLDTL's ``0x5e0000-0x64ffff`` band against GOLD's copies before
-    this filter existed.
+    ``LIBRARY`` rows in the target's ``library_*.h`` headers, plus rows whose
+    module is in ``targets.<name>.external_libs`` (D3DX8, LIBCMT, MSS32, …).
+    Cross-import must never annotate these as game source: linker-supplied
+    code is byte-identical across clients, and importing it made dozens of
+    unmatchable "game" functions (guild-rebrew: ~50 D3DX8 bodies in GOLDTL's
+    ``0x5e0000-0x64ffff`` band matched GOLD's copies).
     """
     from rebrew.metadata.bindings import library_bindings_for_file, library_inventory_bindings
     from rebrew.metadata.functions import load_metadata
@@ -390,8 +370,7 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     if reversed_dir is None:
         return set()
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
-    # Read the store once per header walk. Otherwise each header repeats
-    # resolution and fingerprinting.
+    # Read the store once, not per header.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     project_root = getattr(cfg, "root", None)
     out: set[int] = set()
@@ -447,13 +426,11 @@ def unmatched_dest_bytes(
     """Destination side: target bytes of the destination's NOT-yet-matched
     functions (anything whose STATUS is not EXACT/RELOC, PROVEN included).
 
-    Library VAs (see :func:`library_vas`) and VAs inside the target's
-    ``external_ranges`` bands are excluded: they are linked, not reversed, and
-    importing them would pollute the progress accounting.
+    Excludes library VAs (:func:`library_vas`) and ``external_ranges`` bands:
+    linked, not reversed, they would pollute progress accounting.
 
-    Entries with no registry size fall back to the disassembly-derived
-    extent (ret-ended only); ones the disassembler cannot size stay out of
-    the match and surface as ``sizeless, use --va`` rows from
+    Without a registry size, the ret-ended disassembly extent is used;
+    unsizable entries surface as ``sizeless, use --va`` rows from
     :func:`sizeless_dest_vas`."""
     eligible = _destination_eligibility(cfg_dst)
     if only_va is not None and not eligible(only_va):
@@ -462,8 +439,7 @@ def unmatched_dest_bytes(
     if only_va is not None:
         entries = {only_va: entries.get(only_va, {})}
     candidates = {va: entry for va, entry in entries.items() if eligible(va)}
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12);
-    # a non-integral size falls back to the disassembly-derived extent below.
+    # A non-integral size (int() would truncate 12.9 -> 12) falls back to the disassembly extent.
     vas = {
         va: size
         for va, reg in candidates.items()
@@ -503,20 +479,17 @@ def same_va_preview_rows(
     """Per-VA verdict: destination binary bytes at the same VA vs the source
     function reference bytes.
 
-    *vas* are the destination VAs to check; the source function is the one at
-    the same VA in *cfg_src* unless *source_vas* maps ``dst_va -> src_va``.
-    The source extent is the matched-source size (``matched_source_bytes``);
-    a VA with no matched source donor is ``unavailable`` — never inferred.
+    The source is the same VA in *cfg_src* unless *source_vas* maps
+    ``dst_va -> src_va``, sized by ``matched_source_bytes``; a VA without a
+    matched donor is ``unavailable``, never inferred.
 
-    Returns ``(rows, inputs_digest)`` where *inputs_digest* is the SHA-256
-    over the sorted ``dst_va|src_va|src_digest|dst_digest`` lines, the
-    digest-guarded "inputs" of this preview.  The relocation mask comes from
-    the linked image's own base-relocation table via
-    :func:`rebrew.formats.relocations.relocation_spans` — the same loaders
-    ``ops.binary_function_digests`` uses; no new PE parser, no invented
-    fixups.  Read-only: touches no store, writes no file, and never proves
-    an adopt — a ``reloc-equal``/``exact`` row is byte evidence only;
-    re-verification after any apply is still required."""
+    Returns ``(rows, inputs_digest)``: SHA-256 over sorted
+    ``dst_va|src_va|src_digest|dst_digest`` lines. The relocation mask comes
+    from the image's base-relocation table via
+    :func:`rebrew.formats.relocations.relocation_spans` (the loaders
+    ``ops.binary_function_digests`` uses; no invented fixups). Read-only and
+    never proves an adopt: ``reloc-equal``/``exact`` rows are byte evidence
+    only, and any apply still needs re-verification."""
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     source_vas = dict(source_vas or {})
@@ -648,20 +621,17 @@ def interior_preview_rows(
 ) -> tuple[list[dict[str, Any]], str]:
     """Per-VA interior-entry evidence against the destination inventory head.
 
-    For each VA, the containing function start is the greatest inventory
-    start at or below the VA.  ``head_end`` is that head plus its inventory
-    size (falling back to the next inventory start, then the VA itself, when
-    the head size is zero or missing).  ``external_callers`` counts
-    ``call``/``jmp`` sites the existing disassembly/xref helper
-    (:func:`rebrew.binary.analysis.scan_references`) finds outside
-    ``[head_va, head_end)`` whose target is the VA exactly.  ``prologue``
-    reports whether the bytes at the VA open with a function prologue.
+    The head is the greatest inventory start at or below the VA; ``head_end``
+    adds its inventory size (else the next inventory start, else the VA).
+    ``external_callers`` counts ``call``/``jmp`` sites
+    (:func:`rebrew.binary.analysis.scan_references`) outside
+    ``[head_va, head_end)`` targeting the VA exactly; ``prologue`` says whether
+    the VA's bytes open with a function prologue.
 
-    Returns ``(rows, inputs_digest)`` with a SHA-256 over the sorted
-    ``va|head_va|head_offset|head_end|external_callers|prologue`` lines,
-    mirroring :func:`same_va_preview_rows`.  Read-only: touches no store,
-    writes no file, records no alias; a VA with no inventory head below it
-    reports null head fields and zero external callers.
+    Returns ``(rows, inputs_digest)``: SHA-256 over sorted
+    ``va|head_va|head_offset|head_end|external_callers|prologue`` lines, like
+    :func:`same_va_preview_rows`. Read-only, records no alias; a VA with no
+    head below reports null head fields and zero external callers.
     """
     from bisect import bisect_right
 
@@ -695,9 +665,7 @@ def interior_preview_rows(
                 }
             )
         return rows, hashlib.sha256(b"").hexdigest()
-    # One full scan for every VA: scan_references(target_va=...) disassembles
-    # the whole code section per call, so the per-VA loop below was N full
-    # disassemblies.  Index the single result by target instead.
+    # One scan indexed by target; scan_references(target_va=...) disassembles the whole section per call.
     callers_by_target: dict[int, list[int]] = {}
     wanted = set(vas)
     if wanted:

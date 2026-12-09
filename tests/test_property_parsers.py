@@ -40,10 +40,9 @@ def test_bytes_to_pat_line_structure(code: list[bytes]) -> None:
 
 @given(st.binary(min_size=0, max_size=40), st.integers(min_value=0, max_value=7))
 def test_bytes_to_pat_line_reloc_masking(code: bytes, reloc_byte: int) -> None:
-    # Draw the masked byte from inside the body as well as past its end
-    # (and past the 32-byte lead on long bodies): the unmasked branch is
-    # pinned too, so a mask applied at the wrong offset or to every byte
-    # fails instead of passing on the draws that never entered the guard.
+    # Draw the masked byte inside the body and past its end (and past the
+    # 32-byte lead on long bodies) to pin the unmasked branch too: a mask at
+    # the wrong offset or on every byte must fail.
     relocs = {reloc_byte} if reloc_byte < len(code) else set()
     line = bytes_to_pat_line("_f", code, relocs)
     lead = line.split()[0]

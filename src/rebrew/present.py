@@ -24,9 +24,8 @@ def filled_cells(part: float, whole: float, width: int = BAR_WIDTH) -> int:
         return 0
     if isinstance(part, bool) or isinstance(whole, bool):
         return 0
-    # Integer inputs: exact integer division, no float conversion. A huge
-    # int (corrupt size field past float range) used to raise OverflowError
-    # out of math.isfinite / part / whole, crashing the report.
+    # Integer inputs: exact integer division, no float conversion, so a huge
+    # int (corrupt size field past float range) cannot raise OverflowError.
     if isinstance(part, int) and isinstance(whole, int):
         if whole <= 0 or part <= 0:
             return 0

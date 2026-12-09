@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- `toml.py`, `db.py`, `project.py`, `history.py`, `input_contract.py`, and `site_data.py` are library modules and must not import CLI commands. (`dashboard.py` is in `COMPOSITION_LAYER`).
+- `toml.py`, `db.py`, `project.py`, `history.py`, `input_contract.py`, and `site_data.py` are library modules and never import CLI commands (`dashboard.py` is in `COMPOSITION_LAYER`).

@@ -181,7 +181,7 @@ def find_orphans(
         if module and va is not None:
             live.add((module, int(va)))
     # known_vas is the safety net that keeps unreversed-but-real functions
-    # from looking like orphans.  An unreadable inventory must fail closed —
+    # from looking like orphans.  An unreadable inventory must fail closed:
     # treating it as empty would make every metadata-only block look prunable
     # and ``orphans prune`` / ``verify --prune-orphans`` would delete earned STATUS.
     known_vas: set[int] = set()
@@ -222,7 +222,7 @@ def find_orphans(
         )
         and (module, va) not in live
         and va not in known_vas
-        # Import slots (.idata/.edata) never have a source binding by design —
+        # Import slots (.idata/.edata) never have a source binding by design:
         # they are inventory, not annotations.  Pruning them would delete the
         # import inventory `rebrew data list` maintains.
         and str(data_entries[(module, va)].get("section") or "") not in (".idata", ".edata")
@@ -354,8 +354,8 @@ def manage_orphans(
         )
         return
 
-    # Earned orphans (EXACT/RELOC/PROVEN with no source binding) are held back
-    # — split_prunable is the shared gate with verify --prune-orphans.
+    # Earned orphans (EXACT/RELOC/PROVEN with no source binding) are held back:
+    # split_prunable is the shared gate with verify --prune-orphans.
     try:
         doomed = split_prunable(cfg, fn_orphans, data_orphans, include_matched=include_matched)
     except OrphanInventoryError as exc:

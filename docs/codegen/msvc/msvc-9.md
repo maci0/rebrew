@@ -1,7 +1,7 @@
 # MSVC 9.0: codegen patterns
 
-MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
-**unroll small loops** in the probe; /GS unchanged.
+MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729). First to **unroll
+small probe loops**; /GS unchanged.
 
 **Profiles:** `msvc-9.0`; `msvc-9.0-sp1` is withdrawn. Rich builds 21022, 30729; linker
 9.0.
@@ -22,12 +22,11 @@ MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 ## Loops
 
 - **Loop unrolling**: `bsum` (unsigned char sum over `len`) becomes a
-  peeled 2-iteration loop; `cmp edi,2; jl <epilogue>; dec edi; …`
-  (74B vs 33B in VC 6.0).  `bigstack`'s 6000-iteration loop stays
-  rolled but gains the `lea ebx,[ebx]` alignment nop at the head.
-- Loop-align nops: `lea ebx,[ebx]` (`8d 9b 00 00 00 00`) in
-  `bigstack`; census also shows 2× `8d 64 24 00` (`lea esp,[esp]`) in
-  the same object, both forms coexist.
+  peeled 2-iteration loop, `cmp edi,2; jl <epilogue>; dec edi; …` (74B
+  vs 33B in VC 6.0). `bigstack`'s 6000-iteration loop stays rolled with
+  a `lea ebx,[ebx]` nop at the head.
+- Loop-align nops: `lea ebx,[ebx]` (`8d 9b 00 00 00 00`) in `bigstack`
+  coexists with 2× `8d 64 24 00` (`lea esp,[esp]`) in the same object.
 
 ## Register conventions
 
@@ -54,17 +53,16 @@ MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 
 ## 100% unique to this version
 
-- **None proven per version.**  Loop unrolling of the probe's shapes is
-  verified in 9.0, 10.0 and 11.0 (all three `bsum`s 74–78B; `dot`
-  unrolled ×4 in 9.0+); the Probe2 variable-count left rotate uses `rol` as in 8.0; /GS and
-  nops are shared with 8.0+. The early census was identical for 8.0, 9.0
-  and 10.0 (`lea esp,[esp]`=2, `movsx`=2, `movzx`=5, same magic set).
-  Later probes distinguish specific shapes. Identity via Rich build
-  21022/30729 + linker 9.0.
-- **Service pack:** The archived VC 9.0 SP1 compiler targets Itanium
+- **None proven per version.** Probe-shape unrolling is verified in
+  9.0–11.0 (`bsum` 74–78B; `dot` ×4 in 9.0+); Probe2 variable left
+  rotate uses `rol` as in 8.0; /GS and nops are shared with 8.0+. The
+  early census matched for 8.0–10.0 (`lea esp,[esp]`=2, `movsx`=2,
+  `movzx`=5, same magic set); later probes distinguish specific shapes.
+  Identity via Rich build 21022/30729 + linker 9.0.
+- **Service pack:** the archived VC 9.0 SP1 compiler targets Itanium
   (COFF machine `0x0200`). The toolchain manifest withdraws the x86
-  profile until an x86 compiler archive is available. The packaged
-  x86 corpus contains no VC 9.0 SP1 rows. See the [Probe15 retraction](#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
+  profile until an x86 archive exists; the packaged x86 corpus has no
+  VC 9.0 SP1 rows. See the [Probe15 retraction](#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
 
 ## Version deltas
 
@@ -74,8 +72,7 @@ MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1, matching
-the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
+Small static helpers inline at /O2 and /O1 (the VC 7.0+ era marker). Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -96,14 +93,13 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 - **signed setcc**: `a < b` = `cmp ecx,[esp+8]` against MEMORY
   (`8b 4c 24 04 33 c0 3b 4c 24 08 0f 9c c0`), the 8.0+ form
   (5.0–7.1 load both operands; 2.0/4.x use branch + `mov eax,1`).
-- **VC 9.0 SP1 workaround retracted.** Staging `sched.dll` from the
-  XP SP1 SDK cross-tools let the archived SP1 compiler start. The
-  compiler itself targets Itanium and emitted IA-64 objects (COFF
-  machine `0x0200`, with IA-64 instruction bundles in the sections).
-  The corpus generator found zero x86 symbols. The earlier result
-  claiming byte identity with RTM on 54 probe functions compared empty
-  parses and was retracted. The `/O1`/`/O2` comparison needs an x86
-  VS2008 SP1 compiler archive.
+- **VC 9.0 SP1 workaround retracted.** Staging `sched.dll` from the XP
+  SP1 SDK cross-tools let the archived SP1 compiler start, but it targets
+  Itanium and emitted IA-64 objects (COFF machine `0x0200`, IA-64
+  bundles); the corpus generator found zero x86 symbols. The earlier
+  "byte-identical to RTM on 54 functions" result compared empty parses
+  and was retracted. The `/O1`/`/O2` comparison needs an x86 VS2008 SP1
+  compiler archive.
 
 ## Probe16: 64-bit division: verified
 

@@ -146,12 +146,11 @@ class TestBuildGraph:
         assert "Other" not in callees_b
 
     def test_multi_function_file(self, tmp_path) -> None:
-        """build_graph should capture ALL annotations from multi-function files.
+        """build_graph captures ALL annotations of a multi-function file.
 
-        Regression test: previously used parse_c_file (single) instead of
-        read_source_bindings, so only the first annotation was processed.
+        Regression: using parse_c_file (single) instead of read_source_bindings
+        processed only the first annotation.
         """
-        # Write a single .c file containing two function annotations
         write_source(
             tmp_path / "multi.c",
             "/* ADDRESS: SERVER 0x10001000 */\nint __cdecl FirstFunc(void) { return 0; }\n/* ADDRESS: SERVER 0x10002000 */\nint __cdecl SecondFunc(void) { return 0; }\n",
@@ -181,7 +180,7 @@ class TestBuildGraph:
             entries=[
                 DispatchEntry(target_va=0x10001000, name="_FuncA", status="RELOC"),
                 DispatchEntry(target_va=0x10002000, name="_FuncB", status="EXACT"),
-                # Unresolved target — becomes a VA-based placeholder node
+                # Unresolved target: becomes a VA-based placeholder node
                 DispatchEntry(target_va=0x10003000, name="", status=""),
             ],
         )
@@ -203,7 +202,7 @@ class TestBuildGraph:
         assert "fn_0x10003000" in dispatch_targets
 
     def test_no_dispatch_when_tables_none(self, tmp_path) -> None:
-        """dispatch_tables=None produces empty dispatch_edges (default behaviour)."""
+        """dispatch_tables=None (default) produces empty dispatch_edges."""
         self._make_c_file(tmp_path, "FuncA", 0x10001000, "EXACT", "GAME")
         _, _, dispatch_edges = build_graph(tmp_path, cfg=self._cfg(tmp_path), dispatch_tables=None)
         assert dispatch_edges == []

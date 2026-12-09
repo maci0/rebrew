@@ -59,7 +59,7 @@ class TestSplicePipeline:
     ) -> None:
         """No matched functions → reasm == original → exit 0."""
         cfg = _make_fake_cfg(tmp_path)
-        # Stub enumeration + catalog loading — neither has annotated sources to walk.
+        # Stub enumeration + catalog loading: no annotated sources to walk.
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([], [], 0)
         )
@@ -144,9 +144,9 @@ class TestSplicePipeline:
     def test_allow_naked_appends_define(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--allow-naked must add the REBREW_ALLOW_NAKED define (style-correct
-        for the toolchain) to every splice compile — the round-trip-only switch
-        that selects the fenced __declspec(naked) branch of naked sources."""
+        """--allow-naked adds the REBREW_ALLOW_NAKED define (toolchain style) to
+        every splice compile, selecting the fenced __declspec(naked) branch of
+        naked sources (round-trip only)."""
         cfg = _make_fake_cfg(tmp_path)
         cfg.posix_style = False
         fn = SimpleNamespace(
@@ -167,7 +167,7 @@ class TestSplicePipeline:
         def _fake_compile(cfg, fn, work_dir):
             seen["cflags"] = list(fn.cflags)
             # ok=False avoids the post-compile binary parse (fake.dll is not a
-            # real PE) — the cflags capture is what this test asserts.
+            # real PE); the cflags capture is what this test asserts.
             return (b"", [], {}, {}, "compile_drift", "skip")
 
         monkeypatch.setattr("rebrew.matching.round_trip._compile_and_extract", _fake_compile)
@@ -857,7 +857,7 @@ class TestRoundTripGoldenPe:
 
         cfg = self._cfg(tmp_path)
         # Real pipeline: parse_obj_symbol_bytes strips trailing NOP padding, so
-        # the compile result is the 11 real code bytes — matching the target's
+        # the compile result is the 11 real code bytes, matching the target's
         # trimmed span (the golden blob has 53 trailing NOPs).
         code = b"\x55\x8b\xec\x83\xec\x08\x8b\x45\x08\xc9\xc3"
         monkeypatch.setattr(
@@ -897,9 +897,8 @@ class TestPaddingInclusiveSize:
         """SIZE including trailing NOP padding must not false-'oversize'.
 
         Regression: cm_ExAllocThemaPredigt has SIZE 176 but compiles to 172
-        (4 trailing padding bytes in the target). round-trip required
-        len(compiled) >= SIZE and reported 'oversize'; test/verify (which
-        trim trailing padding) pass such functions.
+        (4 trailing padding bytes). round-trip required len(compiled) >= SIZE
+        and reported 'oversize'; test/verify trim padding and pass.
         """
         blob = b"\x00" * 0x100 + b"\xc3\x90\x90\x90\x90" + b"\x00" * 0xFB
         binary = tmp_path / "fake.dll"
@@ -924,7 +923,7 @@ class TestPaddingInclusiveSize:
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
         monkeypatch.setattr("rebrew.matching.round_trip._load_catalogs", lambda cfg: ({}, {}))
-        # The compiler emits only the real code — no trailing padding.
+        # The compiler emits only the real code, no trailing padding.
         monkeypatch.setattr(
             "rebrew.matching.round_trip._compile_and_extract",
             lambda cfg, fn, work_dir: (b"\xc3", [], {}, {}, "", ""),
@@ -971,7 +970,7 @@ class TestPaddingInclusiveSize:
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
         monkeypatch.setattr("rebrew.matching.round_trip._load_catalogs", lambda cfg: ({}, {}))
-        # Compiled is 2 bytes but the real function is 5 — genuine oversize.
+        # Compiled is 2 bytes, the real function 5: genuine oversize.
         monkeypatch.setattr(
             "rebrew.matching.round_trip._compile_and_extract",
             lambda cfg, fn, work_dir: (b"\x55\x8b", [], {}, {}, "", ""),
@@ -994,9 +993,8 @@ class TestPaddingInclusiveSize:
     def test_oversize_detected_when_compile_longer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A compile LONGER than the target's real code span must fail too —
-        its tail would be silently dropped by the splice, so it is not
-        verified."""
+        """A compile LONGER than the target's code span fails: the splice would
+        silently drop its unverified tail."""
         blob = b"\x00" * 0x100 + b"\x55\x8b\xec\x5d\xc3" + b"\x00" * 0xFB
         binary = tmp_path / "fake.dll"
         binary.write_bytes(blob)
@@ -1431,7 +1429,7 @@ class TestNameEncodedVa:
         assert _name_encoded_va("_g_myvar_12345678") == 0x12345678
 
     def test_nine_digit_suffix_rejected(self) -> None:
-        # 9+ trailing hex digits are not a 32-bit VA — the decoder must not
+        # 9+ trailing hex digits are not a 32-bit VA; the decoder must not
         # truncate the run to 8 and invent a plausible-but-wrong VA.
         from rebrew.matching.round_trip import _name_encoded_va
 
@@ -1439,7 +1437,7 @@ class TestNameEncodedVa:
         assert _name_encoded_va("_g_abcdef0123456789") is None
 
     def test_four_digit_suffix_ignored(self) -> None:
-        # "_g_timestamp_0b6c" — 4 hex digits is not a VA-sized suffix.
+        # "_g_timestamp_0b6c": 4 hex digits is not a VA-sized suffix.
         from rebrew.matching.round_trip import _name_encoded_va
 
         assert _name_encoded_va("_g_timestamp_0b6c") is None
@@ -1551,8 +1549,8 @@ class TestLocalLabels:
         assert out == {"$SG3": 0x10001008}
 
     def test_cleanup_loop_labels_mapped(self, tmp_path: Path) -> None:
-        """``$cleanup_loop$<N>`` is another MSVC ``$``-prefixed .text label
-        form (goto/cleanup blocks) with the same offset semantics as ``$L``."""
+        """MSVC ``$cleanup_loop$<N>`` .text labels (goto/cleanup blocks) use
+        ``$L`` offset semantics."""
         from bin_util import make_coff_obj
 
         from rebrew.matching.round_trip import _extract_local_labels
@@ -1716,9 +1714,9 @@ class TestFixHeaders:
         assert fields["timestamp"] == 0x37F6657C
 
     def test_malformed_link_version_warns(self, tmp_path: Path) -> None:
-        """A malformed `linker_version` ("5", "abc") must warn, not silently
-        drop the patch — the old `except ValueError: pass` made --fix-headers
-        skip the field while the parity report showed an unexplained mismatch."""
+        """A malformed `linker_version` ("5", "abc") warns; the old
+        `except ValueError: pass` made --fix-headers skip the field, leaving an
+        unexplained parity mismatch."""
         import pytest
 
         from rebrew.config import LinkConfig

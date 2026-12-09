@@ -7,7 +7,7 @@ reproduce.  This module reads those fields from a PE, patches a byte copy
 (the ``rebrew build round-trip --fix-headers`` path), and reports parity between
 the original and the patched copy.
 
-File alignment / section merge are NOT patched here — they require a relink
+File alignment / section merge are NOT patched here: they require a relink
 (`/ALIGN`, `/MERGE`) because they change raw section offsets.  Parity still
 reports them so the gap is visible.
 """
@@ -39,10 +39,9 @@ _FIELD_SPECS: list[tuple[int, int, str]] = [
     (0x3C, 4, "file_align"),  # parity only — needs relink to change
 ]
 
-#: The same fields for a PE32+ (64-bit) optional header.  Everything up to
-#: DllCharacteristics shares the PE32 offsets because the ImageBase widening
-#: is offset by PE32+ omitting BaseOfData; past it the stack/heap sizes are
-#: 8 bytes each, which pushes HeapReserve and HeapCommit eight bytes later.
+#: The same fields for PE32+. Up to DllCharacteristics offsets match PE32
+#: (the wider ImageBase replaces BaseOfData); past it 8-byte stack/heap sizes
+#: push HeapReserve and HeapCommit eight bytes later.
 _PE32_PLUS_STACK_HEAP: dict[str, tuple[int, int]] = {
     "stack_reserve": (0x60, 8),
     "stack_commit": (0x68, 8),
@@ -63,9 +62,8 @@ PATCHABLE = {label for _o, _s, label in _FIELD_SPECS if label != "file_align"}
 #: Section-table entry size, fixed by the PE/COFF spec.
 SECTION_ENTRY_SIZE = 40
 
-#: Optional-header magic values: IMAGE_NT_OPTIONAL_HDR32_MAGIC and
-#: IMAGE_NT_OPTIONAL_HDR64_MAGIC.  They select the optional header's field
-#: widths (a PE32+ ImageBase is 8 bytes and starts four bytes earlier).
+#: IMAGE_NT_OPTIONAL_HDR32_MAGIC and IMAGE_NT_OPTIONAL_HDR64_MAGIC; they select
+#: field widths (a PE32+ ImageBase is 8 bytes, starting four bytes earlier).
 PE32_MAGIC = 0x10B
 PE32_PLUS_MAGIC = 0x20B
 
@@ -74,10 +72,9 @@ _COFF_NUMBER_OF_SECTIONS = 0x06
 _COFF_SIZE_OF_OPTIONAL_HEADER = 0x14
 _OPTIONAL_HEADER_OFFSET = 0x18
 
-#: Offset of the last optional-header byte an image walker reads
-#: unconditionally (basereloc directory size, at optional+140).  A
-#: SizeOfOptionalHeader can claim fewer bytes than that while the file ends
-#: on the claim; the reads would raise ``struct.error``.
+#: Offset of the last optional-header byte image walkers always read
+#: (basereloc directory size, optional+140). A shorter SizeOfOptionalHeader
+#: in a file ending on the claim would make those reads raise ``struct.error``.
 _OPT_FIELD_END = 144
 
 
@@ -202,9 +199,8 @@ def pe_header(data: bytes) -> tuple[int, int, int, int, int]:
     nsec = int(struct.unpack_from("<H", data, e + _COFF_NUMBER_OF_SECTIONS)[0])
     optsz = int(struct.unpack_from("<H", data, e + _COFF_SIZE_OF_OPTIONAL_HEADER)[0])
     opt = e + _OPTIONAL_HEADER_OFFSET
-    # ImageBase ends at optional+32; the layout walkers read basereloc at
-    # optional+140, so a claim shorter than that is truncated even when the
-    # file ends on the claim.
+    # Walkers read basereloc at optional+140 (ImageBase ends at +32), so a
+    # shorter claim is truncated even when the file ends on it.
     if optsz < _OPT_FIELD_END or opt + optsz > len(data):
         raise ValueError("truncated optional header")
     if opt + optsz + SECTION_ENTRY_SIZE * nsec > len(data):
@@ -284,10 +280,9 @@ def _pe_checksum(data: bytes) -> int:
     buf_len = mv.nbytes
     lfanew = pe_lfanew(data)
     cksum_off = (lfanew + 0x58) if lfanew is not None else -1
-    # Sum then fold is equivalent to fold-after-each for this reduction;
-    # sum directly over *data* without a full-file bytearray copy, then add
-    # any odd trailing byte (zero-padded high byte per spec) and subtract
-    # the 4-byte checksum field when it fits completely inside the buffer.
+    # Sum-then-fold equals fold-after-each here. Sum *data* without a
+    # bytearray copy, add an odd trailing byte (zero high byte per spec), and
+    # subtract the 4-byte checksum field when it lies fully in the buffer.
     total = int(np.frombuffer(mv, dtype="<u2", count=buf_len // 2).sum(dtype=np.uint64))
     if buf_len & 1:
         total += mv[-1]
@@ -304,14 +299,11 @@ def _pe_checksum(data: bytes) -> int:
             )
     while total >> 16:
         total = (total & 0xFFFF) + (total >> 16)
-    # The spec (and pefile's reference implementation) ends with the ORIGINAL
-    # file length added to the folded 16-bit sum — the result may exceed 0xFFFF
-    # and is stored as a u32.  Folding again here destroyed the length term
-    # (e.g. 0x2A492 -> 0xA494), so every non-trivial PE got a checksum that
-    # Windows/pefile reject. Mask to the DWORD the field occupies: a
-    # near-4GiB image's folded sum plus length passes 2**32, and
-    # ``pack_into("<I", ...)`` would raise instead of wrapping as the
-    # u32 field does.
+    # Per spec (and pefile), add the ORIGINAL file length to the folded
+    # 16-bit sum; the u32 result may exceed 0xFFFF. Folding again destroyed
+    # the length term (0x2A492 -> 0xA494), a checksum Windows/pefile reject.
+    # Mask to the DWORD: near 4 GiB the sum passes 2**32 and
+    # ``pack_into("<I", ...)`` would raise instead of wrapping.
     return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
 
 
@@ -319,7 +311,7 @@ def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:
     """Patch *fields* into a byte copy of *data*.
 
     *fields* is ``{label: value}`` for any PATCHABLE label (file_align is
-    ignored — it needs a relink).  The checksum is always recomputed last.
+    ignored: it needs a relink).  The checksum is always recomputed last.
     """
     out = bytearray(data)
     lfanew = pe_lfanew(out)
@@ -331,14 +323,13 @@ def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:
         pos = lfanew + offset
         if pos + size > len(out):
             continue
-        # Write exactly *size* bytes: a 4-byte pack would clobber the
-        # adjacent fields (e.g. linker_version_major at 1 byte would zero
-        # linker_version_minor and spill into SizeOfCode).
+        # Write exactly *size* bytes: a 4-byte pack of 1-byte
+        # linker_version_major would zero linker_version_minor and spill
+        # into SizeOfCode.
         value = fields[label] & ((1 << (8 * size)) - 1)
         out[pos : pos + size] = value.to_bytes(size, "little")
-    # Recompute checksum over the patched image.  A file whose optional header
-    # stops before the checksum field is left as-is rather than raising
-    # struct.error out of pack_into.
+    # Recompute the checksum; an optional header ending before the checksum
+    # field is left as-is rather than raising struct.error.
     cksum_pos = lfanew + 0x58
     if cksum_pos + 4 <= len(out):
         struct.pack_into("<I", out, cksum_pos, _pe_checksum(bytes(out)))

@@ -1,4 +1,4 @@
-"""Tests for rebrew.compiler.headless — persistent Xvfb management for headless wine."""
+"""Tests for rebrew.compiler.headless: persistent Xvfb management for headless wine."""
 
 import logging
 import os
@@ -150,7 +150,7 @@ class TestEnsureXvfb:
         from rebrew.compiler import headless
 
         # A stale REBREW_XVFB_DISPLAY (socket present, no live Xvfb process)
-        # must NOT be reused — only a process-backed display qualifies.
+        # must NOT be reused; only a process-backed display qualifies.
         monkeypatch.setattr(headless, "_display_alive", lambda d: d == ":99")
         monkeypatch.setattr(headless, "_running_xvfb_displays", lambda: {":99": 1234})
         monkeypatch.setattr(headless, "_server_cookie", lambda pid: tmp_path / "cookie")
@@ -288,11 +288,11 @@ class TestEnsureXvfb:
             "0",
             "1280x1024x24",
             "-nolisten",
-        ]  # screen geometry as separate argv tokens — a single joined
-        # "-screen 0 1280x1024x24" string makes Xvfb fail to start and
-        # silently degrades every wine compile to the 3 s xvfb-run wrapper.
-        # The display is not pinned: in the full suite the process may
-        # already own a server on :90, so the spawn lands on the next free.
+        ]  # screen geometry as separate argv tokens: a joined
+        # "-screen 0 1280x1024x24" string makes Xvfb fail to start, silently
+        # degrading every wine compile to the 3 s xvfb-run wrapper.
+        # Display unpinned: in the full suite the process may already own
+        # :90, so the spawn lands on the next free one.
         assert spawned[0][1] == result
         assert spawned[0][6:] == ["tcp", "-auth", os.environ["XAUTHORITY"]]
         assert Path(os.environ["XAUTHORITY"]).is_file()
@@ -357,8 +357,7 @@ class TestEnsureXvfb:
         assert "exited 1" in warnings[0]
 
     def test_socket_timeout_terminates_proc(self, monkeypatch) -> None:
-        """Xvfb spawned but never comes up → terminated AND reaped (no
-        zombie), returns None."""
+        """Xvfb spawned but never up: terminated AND reaped (no zombie), returns None."""
         from rebrew.compiler import headless
 
         monkeypatch.delenv("REBREW_XVFB_DISPLAY", raising=False)
@@ -391,8 +390,8 @@ class TestEnsureXvfb:
         assert headless._owned_xvfb == []
 
     def test_shutdown_escalates_to_kill_on_terminate_timeout(self, tmp_path: Path) -> None:
-        """An Xvfb that ignores SIGTERM is SIGKILLed and reaped instead of
-        lingering (holding its display socket / unreaped zombie)."""
+        """An Xvfb ignoring SIGTERM is SIGKILLed and reaped, not left holding its
+        display socket or as an unreaped zombie."""
         import subprocess as sp
 
         from rebrew.compiler.headless import _shutdown_xvfb
@@ -683,9 +682,8 @@ class TestEnsureXvfb:
 
         monkeypatch.delenv("REBREW_XVFB_DISPLAY", raising=False)
         monkeypatch.delenv("DISPLAY", raising=False)
-        # Stateful /proc scan: once a worker spawns Xvfb, later workers must
-        # see the live process (the env-display reuse now requires process
-        # liveness, not just a socket).
+        # Stateful /proc scan: after a spawn, later workers see the live process
+        # (env-display reuse requires process liveness, not just a socket).
         spawned_displays: list[str] = []
 
         def _fake_running() -> dict[str, int]:
@@ -713,11 +711,10 @@ class TestEnsureXvfb:
                 return 0
 
         def _fake_popen(argv: list[str], *a: Any, **k: Any) -> _FakeProc:
-            # Deterministic, no sleep: the barrier above releases all four
-            # workers at once so they contend for the init lock; the first
-            # spawns and records its display (env + /proc-scan state), the
-            # rest reuse it.  Either order of lock acquisition gives one
-            # spawn and one agreed display.
+            # Deterministic, no sleep: the barrier releases all four workers to
+            # contend for the init lock; the first spawns and records its
+            # display (env + /proc-scan state), the rest reuse it. Any lock
+            # order gives one spawn and one agreed display.
             assert headless._XVFB_INIT_LOCK.locked(), "spawn must hold the init lock"
             spawned.append(argv[1])
             spawned_displays.append(argv[1])
@@ -772,9 +769,8 @@ class TestWaitForSocket:
     def test_bails_early_when_proc_dies(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A server that exits during startup must fail fast (bad args burn
-        the whole timeout otherwise — the screen-argv bug cost 3 s per
-        compile before this check)."""
+        """A server exiting during startup fails fast; otherwise bad args burn the
+        whole timeout (the screen-argv bug cost 3 s per compile)."""
         from rebrew.compiler import headless
 
         monkeypatch.setattr(headless, "_XVFB_SOCKET_DIR", tmp_path)  # socket never appears
@@ -945,11 +941,10 @@ class TestXvfbCookieFor:
 
             reader = threading.Thread(target=read, daemon=True)
             reader.start()
-            # The reader started and is parked on the lock, so nothing is
-            # observed yet.  started proves the thread was scheduled; the
-            # join below proves it cannot complete while the writer holds
-            # the lock (a plain ``join(timeout)`` without ``started`` would
-            # pass vacuously if the thread had not even run yet).
+            # The reader is parked on the lock, so nothing is observed yet.
+            # started proves it was scheduled; the join proves it cannot finish
+            # while the writer holds the lock (``join(timeout)`` alone passes
+            # vacuously if the thread never ran).
             assert started.wait(timeout=5.0)
             reader.join(timeout=0.5)
             assert reader.is_alive()

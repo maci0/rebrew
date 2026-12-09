@@ -36,10 +36,9 @@ RETRY_BASE_DELAY_SECONDS=5
 dest="${1:-${REBREW_BUN_DIR:-${HOME}/.cache/rebrew/bun}}"
 bin_dir="${dest}"
 
-# Refuse a dest that could turn the rm -rf below into deleting the caller:
-# empty, root, $HOME itself, or any path whose basename is not this tool.
-# The explicit arg and REBREW_BUN_DIR are operator-chosen, but a typo
-# ("REBREW_BUN_DIR=$HOME") must not widen into wiping a home tree.
+# Refuse a dest the rm -rf below could turn against the caller: empty, root,
+# $HOME, or a basename other than this tool. Operator-chosen arg or
+# REBREW_BUN_DIR, but a typo ("REBREW_BUN_DIR=$HOME") must not wipe a home tree.
 if [[ -z "${dest}" || "${dest}" == "/" || "${dest}" == "${HOME}" ]] \
   || [[ "$(basename -- "${dest}")" != "bun" ]]; then
   echo "refusing dest that is not a bun install dir: '${dest}'" >&2
@@ -74,11 +73,9 @@ sha256_of() {
   fi
 }
 
-# Already installed and matching both pins: nothing to download. The
-# reported version alone is not a pin: a restored cache entry, a
-# hand-placed binary, or a tampered file can print the right version
-# string while being different bytes, and the tests would then run
-# unchecked code under the pinned name.
+# Already installed and matching both pins: skip download. Version alone
+# is no pin: a restored cache, hand-placed or tampered binary can print
+# it with different bytes, and the tests would run unchecked code under the pinned name.
 if [[ -x "${bin_dir}/bun" ]]; then
   have="$("${bin_dir}/bun" --version 2>/dev/null || true)"
   have_sha="$(sha256_of "${bin_dir}/bun")"

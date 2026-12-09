@@ -33,10 +33,9 @@ if TYPE_CHECKING:
 #: size field cannot pull a multi-gigabyte file into memory.
 MAX_BINARY_SIZE = 512 * BYTES_PER_MIB  # 512 MiB
 
-# Guards the lazy ``BinaryInfo.data`` fill.  One global lock rather than a
-# per-instance one: the instance cache holds at most _LOAD_BINARY_CACHE_MAX
-# entries and in practice a run touches one target binary, so contention is
-# a non-issue.  Make it per-instance if that ever stops being true.
+# Guards the lazy ``BinaryInfo.data`` fill. Global, not per-instance: the
+# cache holds at most _LOAD_BINARY_CACHE_MAX entries and a run touches one
+# target, so contention is negligible. Go per-instance if that changes.
 _data_load_lock = threading.Lock()
 
 
@@ -45,11 +44,9 @@ def _stat_identity(stat: os.stat_result) -> tuple[int, int, int, int]:
     return (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
 
 
-#: Conventional code names used only when the loader supplies no explicit flag.
-#: Every reader of :attr:`SectionInfo.is_code` resolves that unknown case here.
-#: Stored casefolded; the fallback compares casefolded NFC so a ``.TEXT``
-#: or NFD-spelled section a loader left unstated still resolves as code
-#: (a stated flag always wins, so this never reclassifies flagged sections).
+#: Conventional code names, used by :attr:`SectionInfo.is_code` only when the
+#: loader gave no flag (a stated flag always wins). Stored casefolded and
+#: compared as casefolded NFC, so ``.TEXT`` or NFD spellings still match.
 CODE_SECTION_NAMES = frozenset({".text", "text", "__text", "code"})
 
 
@@ -123,11 +120,10 @@ class BinaryInfo:
     # Lazy-loaded; shared across workers via ``_load_binary_cache``.
     _data: bytes | None = field(default=None, repr=False)
 
-    # Sorted section index for binary-search lookups (``section_at_va``):
-    # ``((starts, ends, sections), key)`` built once per ``sections``
-    # identity.  Key and index publish as one tuple store: two fields would
-    # tear under concurrent workers sharing this cached instance (new key,
-    # stale index), answering from a replaced section map.
+    # Sorted index for ``section_at_va`` binary search:
+    # ``((starts, ends, sections), key)``, built once per ``sections``
+    # identity. One tuple store, since two fields could tear across workers
+    # sharing this instance (new key, stale index).
     _section_index: (
         tuple[
             tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]],
@@ -136,25 +132,20 @@ class BinaryInfo:
         | None
     ) = field(default=None, repr=False)
 
-    # Filled by ``load_binary`` for cache invalidation.  Inode is required:
-    # a same-size rename-over (``atomic_write_bytes``, ``cp -p`` + ``mv``)
-    # in one mtime tick changes the inode and not the size, and mtime+size
-    # alone would keep serving the previous image's section map and bytes.
-    # Change time catches an in-place rewrite that restores the old mtime and
-    # keeps the inode.
+    # Filled by ``load_binary`` for cache invalidation. Inode catches a
+    # same-size rename-over in one mtime tick (``atomic_write_bytes``,
+    # ``cp -p`` + ``mv``); change time catches an in-place rewrite that
+    # restores the old mtime and keeps the inode.
     _cache_mtime_ns: int = field(default=0, repr=False)
     _cache_ctime_ns: int = field(default=0, repr=False)
     _cache_fsize: int = field(default=0, repr=False)
     _cache_ino: int = field(default=0, repr=False)
-    # SHA-256 of the bytes parsed, set only for a fresh (racy-stat) file:
-    # its stat identity can tie across an equal-size rewrite, so the memo
-    # key also carries this digest.  ``""`` outside the racy window.
+    # SHA-256 of the parsed bytes, set only for a racy-stat file, whose stat
+    # identity can tie across an equal-size rewrite. ``""`` otherwise.
     _cache_content_sha256: str = field(default="", repr=False)
-    # SHA-256 of the image the parse read, when ``load_binary`` could take it.
-    # Stat identity alone cannot tell a same-size in-place rewrite apart when
-    # it lands in the same timestamp tick (ext4 ticks at 4 ms): the content
-    # digest can.  Empty means no digest was taken, so the stat identity
-    # alone decides, as before.
+    # SHA-256 of the image the parse read, when available: it tells a
+    # same-size in-place rewrite in one timestamp tick (ext4: 4 ms) apart.
+    # Empty means stat identity alone decides.
     _cache_digest: bytes = field(default=b"", repr=False)
 
     @property
@@ -190,11 +181,9 @@ class BinaryInfo:
                         if bound and _stat_identity(opened) != expected:
                             raise ValueError(f"Binary changed after it was loaded: {self.path}")
                         if opened.st_size > MAX_BINARY_SIZE:
-                            # Ceiling in integers, not ``:.0f`` on the float
-                            # quotient: round-half-even read a 512.5 MiB file
-                            # as "512 MiB" — under the 512 MiB cap it had just
-                            # exceeded — and a past-2**53-byte sparse file
-                            # lost whole MiB to float rounding.
+                            # Integer ceiling: float ``:.0f`` printed 512.5 MiB
+                            # as "512 MiB" (under the cap it exceeded) and lost
+                            # whole MiB past 2**53 bytes.
                             mib = -(-opened.st_size // BYTES_PER_MIB)
                             raise ValueError(f"Binary file too large ({mib} MiB): {self.path}")
                         raw = stream.read(opened.st_size + 1)
@@ -219,12 +208,10 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     from bisect import bisect_right
 
     sections = info.sections
-    # Key on identity/length: a mutation that keeps the mapping's identity
-    # and length (``sections[".text"].size = 0``) changes extents in place,
-    # so the walk below reads each candidate's current extent rather than a
-    # snapshot, and a replaced object rebuilds the index (identity check).
-    # One tuple field holds key+index so a concurrent rebuild cannot tear
-    # the pair (new key over a stale index) on this shared instance.
+    # Key on identity/length. In-place mutations (``sections[".text"].size
+    # = 0``) are seen because the walk reads current extents; a replaced
+    # object rebuilds the index. Key+index share one tuple field so a
+    # concurrent rebuild cannot tear them.
     key = (id(sections), len(sections))
     published = getattr(info, "_section_index", None)
     if published is None or published[1] != key:
@@ -245,20 +232,17 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     else:
         index = published[0]
     starts, prefix_max_ends, rows = index
-    # Overlapping sections (``.inner`` nested in ``.text``): the old linear
-    # scan returned the first containing section in mapping order, so walk
-    # back from the last start <= va while earlier sections still contain it.
-    # The candidate's identity is re-checked against the mapping: a same-length
-    # replacement (``sections[".text"] = ...``) swaps the object, and its stale
-    # row must rebuild the index rather than answer from the old extent.
+    # Overlaps (``.inner`` in ``.text``) resolve to the first containing
+    # section in mapping order: walk back from the last start <= va while
+    # earlier sections contain it. A same-length replacement
+    # (``sections[".text"] = ...``) fails the identity re-check and rebuilds.
     at = bisect_right(starts, va) - 1
     while at >= 0:
         if va >= prefix_max_ends[at]:
             break
         section: SectionInfo | None = rows[at]
-        # ``.get`` with the section's own key (falling back to a scan for
-        # sections that carry no name): a same-length replacement swaps the
-        # object under that key, so identity must be re-checked.
+        # Re-check identity via ``.get`` on the section's key (scan when
+        # unnamed): a same-length replacement swaps the object.
         section_name = getattr(section, "name", None) if section is not None else None
         still_mapped = (
             sections.get(section_name) is section

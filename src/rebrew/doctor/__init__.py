@@ -230,7 +230,7 @@ def main(
 
     if not report.passed:
         # A failing check is always a missing prerequisite, an unreadable
-        # config, or an unusable toolchain — never a byte mismatch, which is
+        # config, or an unusable toolchain; never a byte mismatch, which is
         # what EXIT_MISMATCH is reserved for.  `rebrew todo` in the same
         # directory reports the same missing rebrew-project.toml as
         # EXIT_ERROR, and a script must not have to special-case doctor.

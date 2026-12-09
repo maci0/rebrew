@@ -150,24 +150,21 @@ class StatusReport:
     unattributed_ranges: list[tuple[int, int]] = field(default_factory=list)
     # Alignment fill found inside those tails; counted as padding.
     tail_padding_bytes: int = 0
-    # Discoverer extent beyond the body a compile measured.  Attributed to the
-    # function, never compared, so it stays out of the matched bytes; listed
-    # here so a reader can audit which bytes those are instead of trusting a
-    # lump sum.
+    # Discoverer extent beyond the compiled body: attributed to the function,
+    # never compared, so out of the matched bytes; listed for auditing.
     unverified_tail_ranges: list[tuple[int, int]] = field(default_factory=list)
     unattributed_bytes: int | None = None
 
-    # Naked reconstructions (`source = "naked"`) that are byte-exact via a
-    # generated skeleton — reproduced, NOT decompiled.  Counted separately so
-    # coverage can distinguish "decompiled" from "byte-covered via asm".
+    # Naked reconstructions (`source = "naked"`), byte-exact via a generated
+    # skeleton: reproduced, NOT decompiled, so counted apart from decompiled coverage.
     naked_matched: int = 0
     naked_bytes: int = 0
 
     # Per-module status breakdown: {module: {status: count}}
     module_status: dict[str, dict[str, int]] = field(default_factory=dict)
 
-    # Library attributions (library match identifications) excluded from the
-    # progress table — counted here so the number stays visible.
+    # Library match identifications, excluded from the progress table but
+    # counted here so the number stays visible.
     library_identified: int = 0
     #: LIBRARY bytes attributed by derived span: an identified row without a
     #: recorded extent owns the unclaimed bytes up to the next known start.
@@ -182,20 +179,18 @@ class StatusReport:
 
     verify_info: VerifyInfo | None = None
 
-    # Set when the function inventory could not be loaded and every count on
-    # this report is thus zero rather than measured.  Empty on a normal
-    # run.  Rendered and serialized so a degraded report never reads as
-    # "nothing left to do".
+    # Set when the function inventory failed to load (every count is an
+    # unmeasured zero). Rendered and serialized so a degraded report never
+    # reads as "nothing left to do".
     load_error: str = ""
 
-    # Effective-status overlay: how many functions' reported status differs
-    # from their metadata status because the verify cache overrode it, and
-    # how many are stuck on MISSING_SIZE (metadata SIZE missing → verify
-    # could not extract).  Surfaced so the overlay is not emergent behavior.
+    # Effective-status overlay: functions whose status the verify cache
+    # overrode, and those stuck on MISSING_SIZE (no metadata SIZE, so verify
+    # could not extract). Surfaced so the overlay is not emergent behavior.
     verify_overrides: int = 0
     verify_missing_size: int = 0
     # Functions whose entire byte delta is register allocation
-    # (effective_match in the verify cache) — the prove queue.
+    # (effective_match in the verify cache): the prove queue.
     effective_matches: int = 0
 
     # Data verification verdicts from rebrew-data.toml STATUS (written by
@@ -224,10 +219,9 @@ class StatusReport:
     file_total_bytes: int = 0
     file_built: str = ""
     file_sections: dict[str, dict[str, int]] = field(default_factory=dict)
-    #: Configured `[targets.<name>].raw_link` that names no file. Empty when
-    #: unset, or when the file is there. Reported rather than scored as
-    #: zero: a mistyped path would otherwise look like a project that has
-    #: never been built.
+    #: Configured `[targets.<name>].raw_link` naming no file; empty when unset
+    #: or present. Reported, not scored as zero, so a mistyped path does not
+    #: look like a never-built project.
     file_missing_raw_link: str = ""
     #: NE only: reference bytes inside runs of at least ``file_content_window``
     #: bytes found anywhere in the built image, the `binary ne-compare`
@@ -630,10 +624,9 @@ def load_verify_info(
         else:
             failed += 1
 
-    # ISO-8601 with an explicit offset, like every other instant the package
-    # emits: a trailing " UTC" would make the field unreadable by
-    # ``datetime.fromisoformat``, and minute truncation reports the same
-    # instant for two consecutive runs.
+    # ISO-8601 with explicit offset, like every instant the package emits:
+    # " UTC" breaks ``datetime.fromisoformat``; minute truncation would merge
+    # consecutive runs.
     cache_mtime_ns: int | None
     try:
         st = cache_path.stat()
@@ -644,12 +637,10 @@ def load_verify_info(
     except OSError:
         timestamp = ""
         cache_mtime_ns = None
-    # Freshness: a source or function metadata changed after the cache makes
-    # the summary stale; SIZE/CFLAGS/TOOLCHAIN edits need no source rewrite.
-    # ``last_change_ns`` includes ctime, so a same-size rewrite that restored
-    # the old mtime still reads as newer.  Stat once per path and compare
-    # against the cache snapshot.  An unreadable cache mtime leaves freshness
-    # unknown, which reports stale rather than current.
+    # Stale when a source or function metadata (SIZE/CFLAGS/TOOLCHAIN need no
+    # source rewrite) changed after the cache. ``last_change_ns`` includes
+    # ctime, so a same-size rewrite restoring the old mtime still reads newer.
+    # Stat each path once. An unreadable cache mtime reports stale.
     stale = cache_mtime_ns is None
     if cache_mtime_ns:
         paths = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
@@ -777,10 +768,9 @@ def _similarity_mean(values: list[float]) -> float:
     """
     finite: list[float] = []
     for value in values:
-        # Compare/isfinite in the input type first: math.isfinite coerces
-        # to float and raises OverflowError on a huge int past float range,
-        # where a finite huge entry's mean is beyond float anyway and the
-        # entry reads as unmeasured instead of crashing the report.
+        # Check in the input type first: math.isfinite coerces to float and
+        # raises OverflowError past float range; such an entry reads as
+        # unmeasured instead of crashing the report.
         if isinstance(value, float) and not math.isfinite(value):
             continue
         try:
@@ -895,10 +885,9 @@ def _text_gap_ranges(
     merged = merge_claimed([(va, va + size) for va, size in spans if size > 0])
     starts = [lo for lo, _hi in merged]
     ends = [hi for _lo, hi in merged]
-    # The sibling half: gap fill is the configured arch's preset table
-    # (``ProjectConfig.padding_bytes`` via ``arch_padding_bytes``), not the
-    # x86 set hardcoded above. ``_PADDING_BYTES`` stays the default for a
-    # caller that names no arch.
+    # Gap fill is the configured arch's preset table (``ProjectConfig.padding_bytes``
+    # via ``arch_padding_bytes``); ``_PADDING_BYTES`` (x86) is the default when no
+    # arch is named.
     fill_bytes = bytes(getattr(cfg, "padding_bytes", _PADDING_BYTES))
     padding = 0
     ranges: list[tuple[int, int]] = []
@@ -934,10 +923,9 @@ def _matching_embedded_bytes(
             return 0
         built = load_binary(raw_path)
     except (OSError, ValueError) as exc:
-        # A configured raw_link that exists but cannot be read/parsed is not
-        # "nothing reproduced": it is a broken link the operator configured.
-        # Log it so the zero credit is diagnosable, while keeping the
-        # status report (a best-effort view) from failing on the link.
+        # An unreadable configured raw_link is a broken link, not "nothing
+        # reproduced": log it so the zero credit is diagnosable, without
+        # failing the best-effort status report.
         log.warning(
             "raw_link %s could not be read for status credit; counting no reproduced bytes: %s",
             raw_path,
@@ -1118,9 +1106,8 @@ def data_byte_coverage(
     total = merged_span_bytes(ranges)
     if not spans or not ranges:
         return 0, total
-    # Ranges in real use are the .data/.rdata file extents (a handful), but a
-    # symbol can span several when they are fragmented; walk both lists in
-    # sorted order once instead of testing every (span, range) pair.
+    # Ranges are the .data/.rdata file extents (a handful), but a fragmented
+    # symbol can span several; walk both sorted lists once, not every pair.
     sorted_ranges = sorted((lo, hi) for lo, hi in ranges if hi > lo)
     clipped: list[tuple[int, int]] = []
     ri = 0
@@ -1352,10 +1339,10 @@ def collect_status(
             ghidra_funcs, existing, _covered_vas = load_data(cfg, tree=tree, metadata=metadata)
         from rebrew.naming import external_vas, inside_annotated_vas, scope_to_target
 
-        # Before scoping: external .lib rows carry library modules
-        # (D3DX8, MSVCRT, …) and must leave the denominators whatever the
-        # module — identified external code is not pending work.  The flag
-        # is `targets.<name>.external_libs` (plus LIBRARY binding rows).
+        # Before scoping: external .lib rows (library modules such as D3DX8,
+        # MSVCRT) leave the denominators whatever the module; identified
+        # external code is not pending work. Flagged by
+        # `targets.<name>.external_libs` plus LIBRARY binding rows.
         library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
         existing = scope_to_target(existing, cfg)
         if trusted is not None:
@@ -1390,11 +1377,9 @@ def collect_status(
     except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
         if trusted is not None:
             raise
-        # Graceful degradation: return zeroed report.  ValueError is what the
-        # loaders raise for a corrupt structure JSON, so omitting it meant the
-        # documented fallback skipped exactly the case it exists for.  The
-        # failure is reported because a zeroed panel reads as "no work left"
-        # on a project that has thousands of pending functions.
+        # Degrade to a zeroed report. ValueError is what loaders raise for a
+        # corrupt structure JSON. Report the failure: a zeroed panel reads as
+        # "no work left" on a project with thousands of pending functions.
         log.warning(
             "status: could not load the function inventory (%s: %s); reporting zeroed coverage",
             type(exc).__name__,
@@ -1420,13 +1405,11 @@ def collect_status(
     sources = iter_sources(src_dir, cfg, scanned=tree)
     report.source_files = len(sources)
 
-    # Load the verify cache for the effective-status overlay.
-    # Metadata statuses may be optimistic (e.g. STATUS: RELOC) while
-    # the actual verify result is STUB.  A cached byte verdict wins except
-    # against metadata PROVEN/SKIP, and a metadata STUB wins over the cache's
-    # STUB/SIZE_MISMATCH/MISSING_SIZE placeholders (effective_status).
-    # One validated read serves both the per-VA details below and the
-    # summary: each load deep-copies the whole document.
+    # Verify cache for the effective-status overlay: metadata may say RELOC
+    # while verify says STUB. A cached byte verdict wins except against
+    # metadata PROVEN/SKIP; metadata STUB wins over cached STUB/SIZE_MISMATCH/
+    # MISSING_SIZE placeholders (effective_status). One validated read serves
+    # per-VA details and the summary, since each load deep-copies the document.
     cache_raw = load_cache_raw(cfg) if trusted is None else None
     verify_details = load_verify_details(cfg, cache_raw) if trusted is None else {}
     verify_statuses = {va: status for va, (status, _eff) in verify_details.items()}
@@ -1478,13 +1461,11 @@ def collect_status(
     library_identified = 0
     derived_starts: list[int] = []
     for va, info in existing.items():
-        # External .lib attributions (library match identifications + modules
-        # flagged in external_libs) are not reversing progress: count them
-        # separately so the progress table answers "how much of this
-        # binary's code is reversed".  They DO count toward .text byte
-        # coverage: the deliverable must reproduce the whole image, and
-        # stock-linked library bytes are reproduced bytes.  The row's own
-        # STATUS is ignored: the attribution is the identification.
+        # External .lib attributions (library match identifications, modules in
+        # external_libs) are not reversing progress, so the progress table counts
+        # them apart. They DO count toward .text byte coverage: the deliverable
+        # reproduces the whole image, stock-linked library bytes included. The
+        # row's STATUS is ignored: the attribution is the identification.
         if va in library_vas:
             library_identified += 1
             span_va, size = _span(va, info)
@@ -1513,10 +1494,9 @@ def collect_status(
             )
             continue
         ann_status = info.get("status", "STUB")
-        # A naked reconstruction (`source = "naked"`) is byte-exact via a
-        # generated skeleton — reproduced, not decompiled (ct-recomp's
-        # NAKED_REQUIRED vs PURE_C_EXACT distinction).  Detected from the
-        # source annotation so the bucket survives metadata status churn.
+        # Naked reconstruction (`source = "naked"`): byte-exact via a generated
+        # skeleton, reproduced, not decompiled (ct-recomp's NAKED_REQUIRED vs
+        # PURE_C_EXACT). Read from the source annotation to survive status churn.
         naked = info.get("source") == "naked"
         effective = effective_status(ann_status, verify_statuses.get(va))
         if effective != ann_status:
@@ -1528,9 +1508,8 @@ def collect_status(
         status_counts[effective] = status_counts.get(effective, 0) + 1
         score = info.get("similarity")
         if score is not None and effective == ann_status:
-            # Hand-edited metadata can hold a non-finite or non-numeric
-            # similarity: one NaN poisons the mean and breaks JSON output
-            # (allow_nan=False), aborting status entirely.
+            # Hand-edited non-finite/non-numeric similarity: one NaN poisons
+            # the mean and breaks JSON output (allow_nan=False).
             try:
                 score_value = float(score)
             except TypeError, ValueError, OverflowError:
@@ -1593,10 +1572,8 @@ def collect_status(
             tail_ranges.append((lo, hi - lo))
             spans.append((lo, hi - lo))
     if tail_ranges:
-        # The discoverer extent runs to the next start, so a tail is usually the
-        # alignment fill after the body.  Fill is padding, not function bytes:
-        # counting it as unverified code made the coverage table read as if
-        # whole functions were missing when only their alignment was.
+        # The discoverer extent runs to the next start, so a tail is usually
+        # alignment fill after the body: padding, not unverified function bytes.
         fill_bytes, measured = _split_tail_fill(
             cfg, tail_ranges, loaded[1] if loaded is not None else None
         )
@@ -1607,10 +1584,9 @@ def collect_status(
         unmatched_bytes += tail_bytes
         report.status_bytes["UNVERIFIED_TAIL"] = tail_bytes
 
-    # An identified LIBRARY row without a recorded extent still owns the bytes
-    # up to the next known start. Attribute only bytes no other span claims, so
-    # a coarse inventory function or a started row always wins, and never extend
-    # past .text.
+    # An identified LIBRARY row without a recorded extent owns the bytes up to
+    # the next known start: only bytes no other span claims (coarse inventory
+    # functions and started rows win), never past .text.
     if derived_starts and text_section is not None:
         text_lo = text_section.va
         text_hi = text_section.va + text_section.size

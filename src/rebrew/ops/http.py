@@ -530,24 +530,21 @@ class OpsServer(ThreadingHTTPServer):
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
         """Record one answered request; bad latencies count as zero."""
-        # A non-finite or negative latency poisons every aggregate:
-        # NaN makes the average NaN (invalid JSON, invalid Prometheus
-        # text), ``max`` keeps NaN depending on argument order, and a
-        # negative lands in the first bucket. Count the request, drop
-        # the measurement.
+        # A non-finite or negative latency poisons every aggregate (NaN
+        # average is invalid JSON and Prometheus text, ``max`` keeps NaN
+        # by argument order, a negative lands in the first bucket): count
+        # the request, drop the measurement.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
         # A finite sample past float-max ns still counts (buckets/max
         # keep it), but ``round(elapsed_ms * 1e6)`` would overflow to inf
         # and raise; saturate only the integer-ns contribution.
         elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
-        # Accumulate in integer nanoseconds: a float running sum over a
-        # long-lived server drifts (each add rounds), so the reported
-        # total/mean slowly walk away from the sum of the samples. Integer
-        # ns sums exactly; the snapshot converts back to float ms once.
-        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
-        # (the float product lands a hair below 1005000), silently
-        # shaving 1ns off every such sample.
+        # Accumulate in integer nanoseconds: a float running sum drifts
+        # (each add rounds) on a long-lived server; integer ns sums
+        # exactly and the snapshot converts to float ms once. Round, not
+        # truncate: ``int(1.005 * 1e6)`` is 1004999, shaving 1ns off such
+        # samples.
         elapsed_ns = round(elapsed_for_ns * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
@@ -1259,7 +1256,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         finally:
             # A claim still held here produced no reply (every answered
             # path completes or abandons it): an escape between the claim
-            # and the reply — starting the caller watcher, joining it —
+            # and the reply (starting or joining the caller watcher)
             # must free the key, or a retry draws in-progress forever.
             self._abandon_idempotency()
             self._free_slot()

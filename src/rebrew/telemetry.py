@@ -38,8 +38,7 @@ lazy from rebrew.utils import escape_log_text
 logger = logging.getLogger(__name__)
 
 #: Environment variable holding the collector's OTLP/HTTP base URL; unset leaves export off.
-#: Single source is :data:`rebrew.config.OTLP_ENDPOINT_ENV`; this alias keeps
-#: the telemetry module's call sites short.
+#: Alias of :data:`rebrew.config.OTLP_ENDPOINT_ENV` for short call sites.
 
 #: Environment variable that hands the open span to a child process (the W3C trace context variable).
 TRACEPARENT_ENV = "TRACEPARENT"
@@ -191,9 +190,8 @@ def span(
         time.time_ns(),
         _start_mono_ns=time.monotonic_ns(),
     )
-    # Correlation ids on every span, not only server spans that set them:
-    # a child (internal/client) span exported without them cannot be
-    # joined to the log lines or the request id that explain it.
+    # Correlation ids on every span, not only server spans: without them a
+    # child span cannot be joined to its log lines or request id.
     opened.set("trace_id", opened.trace_id)
     opened.set("span_id", opened.span_id)
     opened.set("traceparent", opened.traceparent)
@@ -201,18 +199,16 @@ def span(
     try:
         yield opened
     except BaseException as exc:
-        # SystemExit/KeyboardInterrupt are control flow, not failures: a CLI
-        # span over a successful command sees SystemExit(0) on every clean
-        # exit, and marking it ERROR painted every good trace red. A caller
-        # that wants those recorded as failures calls fail() itself.
+        # SystemExit/KeyboardInterrupt are control flow, not failures (every
+        # clean CLI exit raises SystemExit(0)). Callers wanting them recorded
+        # as failures call fail() themselves.
         if not isinstance(exc, (SystemExit, KeyboardInterrupt)):
             opened.fail(type(exc).__name__)
         raise
     finally:
         _current.reset(token)
-        # OTLP requires epoch nanos, so wire times stay wall-clock; duration
-        # comes from the monotonic clock so an NTP/manual step during the
-        # span cannot zero or inflate it. Anchor end at start + elapsed.
+        # Wire times are epoch nanos (OTLP); end = start + monotonic elapsed,
+        # so a clock step cannot zero or inflate the duration.
         elapsed_ns = max(0, time.monotonic_ns() - opened._start_mono_ns)
         opened.end_ns = opened.start_ns + elapsed_ns
         exporter = _current_exporter()
@@ -231,9 +227,8 @@ def _value(value: Attribute) -> dict[str, Any]:
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
-        # JSON cannot represent NaN/Infinity: httpx's json= encodes with
-        # allow_nan=False semantics downstream, so a non-finite attribute
-        # would fail the whole batch POST. Read it as unmeasured 0.0.
+        # JSON has no NaN/Infinity; one non-finite attribute would fail the
+        # whole batch POST, so send it as unmeasured 0.0.
         return {"doubleValue": value if math.isfinite(value) else 0.0}
     return {"stringValue": value}
 
@@ -268,33 +263,28 @@ class _Exporter:
         self._queue: queue.Queue[Span | None] = queue.Queue(QUEUE_SIZE)
         self._lock = threading.Lock()
         self._close_lock = threading.Lock()
-        # Serializes pooled-client create/use (exporter thread) against
-        # close's teardown: a join that times out mid-POST must not close
-        # the client under the in-flight request, nor race the lazy
-        # assignment in ``_post``.
+        # Serializes pooled-client create/use (exporter thread) against close:
+        # a join timing out mid-POST must not close the client under the
+        # request, nor race the lazy assignment in ``_post``.
         self._client_lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
         # Spans lost (dropped or failed) since the collector last accepted a
         # batch: the current state health reports, unlike the lifetime totals.
         self._losing = False
-        # One pooled client for the exporter's lifetime (created lazily in
-        # _post): httpx.post per batch opened a fresh TCP/TLS connection
-        # (and left TIME_WAIT) every flush.
+        # One pooled client per exporter (created lazily in _post), not a
+        # fresh TCP/TLS connection per flush.
         self._client: Any = None
         self._thread = threading.Thread(target=self._run, name="rebrew-otlp", daemon=True)
         self._thread.start()
 
     def submit(self, opened: Span) -> None:
-        # A full queue drops the span: a request never waits for the collector.
-        # The drop is counted and logged once per exporter (not per span, so a
-        # saturated collector cannot spam the log): an operator whose traces
-        # silently vanish has no way to know the pipeline, not the service, is
-        # the blind spot.  See dropped_spans for the count.
-        # Check-and-enqueue under ``_lock``: ``close`` sets ``_closed``
-        # under the same lock before its sentinel, so a span can never
-        # land behind the sentinel (where the exited thread would never
-        # read it and the loss would go uncounted).
+        # A full queue drops the span (requests never wait for the collector),
+        # counted in dropped_spans and logged once per exporter so a saturated
+        # collector cannot spam the log yet lost traces stay visible.
+        # Check-and-enqueue under ``_lock``: ``close`` sets ``_closed`` under
+        # it before its sentinel, so no span lands behind the sentinel unread
+        # and uncounted.
         with self._lock:
             if self._closed.is_set():
                 return
@@ -332,22 +322,17 @@ class _Exporter:
             return self._losing
 
     def close(self) -> None:
-        # Serialized: two concurrent closers (a reconfigure racing a
-        # shutdown) would both pass the ``is_set`` check, both enqueue a
-        # sentinel, and both close the pooled client -- the second
-        # ``client.close()`` on an already-closed client, and a client
-        # the export thread may still be assigning in ``_post``.
+        # Serialized: concurrent closers (reconfigure racing shutdown) would
+        # both pass ``is_set``, enqueue two sentinels, and double-close the
+        # pooled client, which ``_post`` may still be assigning.
         with self._close_lock:
             if not self._closed.is_set():
                 with self._lock:
                     self._closed.set()
-                # Blocking put: a full queue at shutdown would silently drop the
-                # drain batch's sentinel and leave the thread parked on get(),
-                # so join() below would time out while the thread was still alive.
-                # Bounded slices while the thread lives: an unbounded put
-                # hangs close() forever if the thread already died (an
-                # unhandled BaseException in _run/_post) with a full queue,
-                # because no consumer will ever free a slot.
+                # Blocking put: a dropped sentinel would leave the thread parked
+                # on get() and join() timing out. Bounded slices while the
+                # thread lives: if it died (unhandled BaseException in
+                # _run/_post) with a full queue, an unbounded put hangs forever.
                 while self._thread.is_alive():
                     try:
                         self._queue.put(None, timeout=0.5)
@@ -396,10 +381,9 @@ class _Exporter:
                     }
                 ]
             }
-            # trust_env=False on the pooled client (see __init__): ambient
-            # `*_proxy` / `SSL_CERT_FILE` must not reroute the span POST.
-            # Lazily created so instances built without __init__ (tests)
-            # still export through a client closed on the next _post.
+            # trust_env=False: ambient `*_proxy` / `SSL_CERT_FILE` must not
+            # reroute the POST. Lazy so instances built without __init__
+            # (tests) still export.
             with self._client_lock:
                 client = getattr(self, "_client", None)
                 if client is None:
@@ -411,9 +395,8 @@ class _Exporter:
                 if raise_for_status is not None:
                     raise_for_status()
             finally:
-                # Close (and drain) so the pooled connection is reusable
-                # rather than pinned by an unread body; stand-ins may
-                # lack close(), hence getattr.
+                # Close (and drain) so an unread body does not pin the pooled
+                # connection; getattr because stand-ins may lack close().
                 close = getattr(resp, "close", None)
                 if close is not None:
                     with suppress(Exception):
@@ -421,19 +404,16 @@ class _Exporter:
             with self._lock:
                 self._losing = False
         except Exception as exc:
-            # The exporter is a long-lived worker. A protocol-level HTTP error
-            # must count this batch as lost, not kill the thread and silently
-            # fill the queue on every later span.
+            # A protocol-level HTTP error counts the batch as lost instead of
+            # killing the long-lived worker and silently filling the queue.
             with self._lock:
                 self._export_failed += len(batch)
                 self._losing = True
                 first_failure = self._export_failed == len(batch)
                 total_failed = self._export_failed
-            # Once per exporter like the queue-full drop above: a dead
-            # collector would otherwise warn per batch (every flush) for the
-            # life of the process, burying the request lines the lost traces
-            # were supposed to explain.  The counter on /health + /metrics
-            # still moves per batch.
+            # Logged once per exporter, like the queue-full drop, so a dead
+            # collector does not bury request lines; the /health + /metrics
+            # counter still moves per batch.
             if first_failure:
                 logger.warning(
                     "trace export failed (%d spans, %d lost so far): %s",
@@ -502,10 +482,8 @@ def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Call
     ):
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
     if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
-        # Spans carry op names, sizes and trace ids; plaintext to a remote
-        # collector exposes them on the wire. Refuse, like the LLM and
-        # recompile endpoint gates: loopback http stays allowed (local dev
-        # collector), anything else must be https or opted in.
+        # Spans carry op names, sizes and trace ids; like the LLM and recompile
+        # gates, plain http is allowed only to loopback or when opted in.
         if not parse_env_bool(ALLOW_HTTP_ENV, os.environ.get(ALLOW_HTTP_ENV, ""), default=False):
             raise ValueError(
                 f"{ENDPOINT_ENV} must use https for a non-loopback host "
@@ -525,8 +503,8 @@ def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Call
         old = _exporter
         _exporter = exporter
     if old is not None:
-        # Orphan the previous exporter: its thread would otherwise keep
-        # posting spans forever, and its queue would fill and drop silently.
+        # Close the previous exporter, else its thread posts forever and its
+        # queue fills and drops silently.
         old.close()
 
     def shutdown() -> None:

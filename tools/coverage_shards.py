@@ -1,43 +1,35 @@
 """coverage_shards.py: the coverage gate, as parallel serial slipcover shards.
 
-``make coverage`` runs this.  One slipcover process over the whole suite took
-8 minutes in CI.  slipcover's pytest-xdist mode is faster but reported 85.2%
-against 89.5% serially: workers miss lines.  Each shard here is a plain serial
-slipcover run over a subset of the test files, so its counts are exact, and
-``slipcover --merge`` unions the shards and applies the floor.
+``make coverage`` runs this. One slipcover process over the suite took 8
+minutes in CI; slipcover's pytest-xdist mode is faster but reported 85.2% vs
+89.5% serially (workers miss lines). Each shard is a plain serial slipcover
+run over a subset of test files, so counts are exact; ``slipcover --merge``
+unions them and applies the floor.
 
-Files are assigned longest first to the least loaded shard.  The load is
-the previous run's recorded per-test time for the file when the kept
-``junit-*.xml`` beside this script's output cover it (a new or renamed file
-takes the median recorded file time, so one unmeasured file neither piles
-onto the shortest shard nor is treated as free), and byte size otherwise:
-four shards balanced by size alone ran 99-159 s each, because size is a
-poor proxy for run time.  The split decides which test files share a
-process, so its default is fixed at the CI runner's count, not this host's
-CPUs: a test that leaks state into a later file then fails here exactly as
-it does in CI.
+Files go longest first to the least loaded shard. Load is the file's recorded
+per-test time from the previous run's kept ``junit-*.xml`` beside the output
+(a new or renamed file takes the median recorded file time, so it neither
+piles onto the shortest shard nor counts as free), else byte size: four
+shards balanced by size alone ran 99-159 s each. The split decides which
+files share a process, so the default shard count is CI's, not this host's
+CPUs: a test leaking state into a later file fails here as in CI.
 
-Discovery mirrors pytest's own collection (``testpaths = ["tests"]`` with
-the default ``python_files``): every ``test_*.py`` and ``*_test.py`` under
-``tests/``, recursively, skipping pytest's default ``norecursedirs``.  A
-non-recursive glob would silently drop a nested test file from this gate
-while ``make test`` still ran it under xdist, so a green coverage job
-could pass a suite it never measured.
+Discovery mirrors pytest collection (``testpaths = ["tests"]``, default
+``python_files``): every ``test_*.py`` and ``*_test.py`` under ``tests/``,
+recursively, skipping pytest's default ``norecursedirs``. A non-recursive
+glob would drop nested files from this gate while ``make test`` still ran
+them, so coverage could pass a suite it never measured.
 
 Each shard also writes ``junit-{index}.xml`` (per-test times) beside its
-coverage JSON, kept even when a shard fails so a crashed or slow shard
-still leaves its record; CI uploads them (see ``.github/workflows/ci.yml``)
-rather than discarding the timings with the log.  Those records are read
-before the stale ones are cleared, so one run's timings balance the next;
-an unreadable record is named on stderr and ignored (the size fallback
-covers it), never treated as a zero load.  ``--timings-dir`` reads the
-balancing records from a separate directory (CI restores the last run's
-upload artifact there, since a fresh runner has no previous run beside
-the output) and leaves them untouched; without it the previous run's
-records in ``--out-dir`` are read, then cleared for this run's. The
-whole-suite ``junit-test.xml`` ``make test`` writes beside them also
-balances (never proves a file ran, never cleared here), so the
-pre-push hook's durations feed the next local coverage run.
+coverage JSON, kept even when the shard fails; CI uploads them (see
+``.github/workflows/ci.yml``). Records are read before stale ones are
+cleared, so one run's timings balance the next; an unreadable record is named
+on stderr and ignored (size fallback), never a zero load. ``--timings-dir``
+reads balancing records from a separate directory, untouched (CI restores the
+last run's artifact there, since a fresh runner has none); without it, the
+previous records in ``--out-dir`` are read, then cleared. ``make test``'s
+whole-suite ``junit-test.xml`` beside them also balances (never proves a file
+ran, never cleared here), so pre-push durations feed the next local run.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
@@ -60,29 +52,23 @@ from pathlib import Path
 from typing import IO
 from xml.etree import ElementTree as ET
 
-#: Shards when ``--shards`` is not given: the CPUs of CI's ``ubuntu-24.04``
-#: runner, which runs ``make coverage`` with this default.
+#: Default ``--shards``: CPUs of CI's ``ubuntu-24.04`` runner, which runs ``make coverage`` with it.
 DEFAULT_SHARDS = 4
 
-#: Per-shard wall-clock bound. A shard normally finishes in ~1-3 minutes;
-#: 10 minutes is well above that and well below the CI test job's 30-minute
-#: timeout, so a hung pytest (deadlocked test, wedged slipcover) becomes a
-#: named failure here, with its log tail kept, instead of the job-level
-#: kill consuming it unnamed. The bound is per shard waited on, and shards
-#: start together: four hung shards must not stack four bounds past the
-#: job timeout, so ``main`` waits each shard only for the time left in
-#: one shared deadline (see ``shard_wait_timeout``).
+#: Per-shard wall-clock bound. Shards normally take ~1-3 minutes; 10 is well
+#: below the CI test job's 30-minute timeout, so a hung pytest (deadlocked
+#: test, wedged slipcover) becomes a named failure with its log tail kept, not
+#: an unnamed job kill. Shards start together, so ``main`` waits each only for
+#: the time left in one shared deadline (see ``shard_wait_timeout``).
 SHARD_TIMEOUT_S = 10 * 60
 
 #: Bound for the final slipcover merge (seconds of file I/O, no tests).
 MERGE_TIMEOUT_S = 600
 
-#: Maximum age of a balancing record (seconds). CI uploads carry a 14-day
-#: retention, and a local ``build/coverage`` record outlives that; without
-#: a bound a months-old record keeps balancing shards long after the
-#: suite it measured changed, and the gate cannot tell a fresh balance
-#: from a stale one. Older than this reads as no reuse (named on
-#: stderr, size fallback), like an unreadable record.
+#: Maximum balancing-record age (seconds). CI uploads keep 14 days, but a
+#: local ``build/coverage`` record outlives that and would keep balancing
+#: after the suite changed. Older records are treated like unreadable ones
+#: (named on stderr, size fallback).
 TIMING_MAX_AGE_S = 14 * 24 * 60 * 60
 
 
@@ -97,25 +83,21 @@ def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
 def shard_wait_timeout(deadline: float, now: float) -> float:
     """Seconds left to wait for the next shard under one shared deadline.
 
-    Shards start together, so their bounds must not stack: waiting each
-    for a full ``SHARD_TIMEOUT_S`` lets N hung shards consume N bounds,
-    past the CI job timeout, and the job kill lands unnamed. Counting
-    down from the first wait's deadline keeps the whole wait phase to
-    one bound; a shard already past it gets a minimal grace wait so a
-    process that finished as the deadline passed still reports its
-    real exit code instead of a timeout.
+    Shards start together; a full ``SHARD_TIMEOUT_S`` each would let N hung
+    shards stack N bounds past the CI job timeout. Counting down from the
+    first wait's deadline keeps the wait phase to one bound; a shard past
+    it gets a minimal grace wait so one that just finished reports its real
+    exit code, not a timeout.
     """
     return max(0.0, deadline - now) if now < deadline else 1.0
 
 
-#: Directory patterns pytest skips while recursing from a testpath: its
-#: default ``norecursedirs`` (pyproject sets no override) plus the
-#: unconditional ``__pycache__`` ignore in ``pytest_ignore_collect``,
-#: verified in ``test_discovery_mirrors_pytest_norecursedirs`` against a
-#: real ``--collect-only`` run.  ``.*`` covers dot-directories
-#: (``.tox``, ``.venv``); the rest are build and cache trees pytest
-#: never collects from, so listing a file there as a shard would prove
-#: a run that never happens.
+#: Directories pytest skips recursing from a testpath: default
+#: ``norecursedirs`` (no pyproject override) plus the unconditional
+#: ``__pycache__`` ignore in ``pytest_ignore_collect``, verified by
+#: ``test_discovery_mirrors_pytest_norecursedirs`` against real
+#: ``--collect-only``. ``.*`` covers dot-directories (``.tox``, ``.venv``);
+#: sharding a file in any of these would prove a run that never happens.
 _NO_RECURSE = (
     "__pycache__",
     "*.egg",
@@ -133,11 +115,9 @@ _NO_RECURSE = (
 def discover_test_files(tests_dir: Path) -> list[Path]:
     """Every file pytest collection from *tests_dir* would visit, sorted.
 
-    pytest's default ``python_files`` matches ``test_*.py`` and
-    ``*_test.py`` recursively.  Passing the result to pytest explicitly
-    does not change what runs -- collection still applies the same names --
-    but it makes the shard split cover exactly the collected set, so a
-    nested file cannot fall out of the coverage gate unnoticed.
+    Default ``python_files``: ``test_*.py`` and ``*_test.py``, recursively.
+    Passing these explicitly does not change what runs, but makes the
+    shards cover exactly the collected set, so no nested file drops out.
     """
     found = [
         path
@@ -166,18 +146,15 @@ def partition(
 ) -> list[list[Path]]:
     """*files* in at most *count* non-empty shards, balanced by *weights*.
 
-    Longest first to the least loaded shard.  A file missing from
-    *weights* (a new test's first measured run aside, every file the
-    previous run covered has a recorded time) takes the median weight of
-    the files that do have one; with no weights at all, byte size is the
-    load, as before.
+    Longest first to the least loaded shard. A file missing from *weights*
+    (e.g. a new test) takes the median weight; with no weights, byte size
+    is the load.
     """
     shards: list[list[Path]] = [[] for _ in range(min(count, len(files)))]
     if not shards:
         return shards
-    # Defense in depth for direct callers: a non-finite or negative weight
-    # (recorded_weights drops those now) must not poison the median or the
-    # least-loaded picks below; read a file's sanitized load, once.
+    # Direct callers may pass non-finite or negative weights (recorded_weights
+    # drops them); sanitize each load once so the median and picks stay sound.
     usable = (
         {path: value for path, value in weights.items() if math.isfinite(value) and value >= 0}
         if weights
@@ -203,15 +180,13 @@ def partition(
 def _resolve_classname(root: Path, classname: str) -> Path | None:
     """Map a junit classname to the test file it ran in, or None.
 
-    pytest writes dotted module paths with an optional class suffix:
-    ``tests.test_alpha``, ``tests.test_alpha.TestAlpha``,
-    ``tests.sub.test_nested``, ``tests.sub.test_nested.TestNested`` (and,
-    without the ``tests`` package on the path, the same minus the prefix).
-    The longest dotted prefix that names a real ``.py`` file under
-    *root/tests* wins, so a class suffix never steals a nested file's
-    time and a nested file never collapses onto a top-level one.  A
-    ``tests/test_<name>.py`` path form is accepted too.  Unknown shapes
-    return None: their time is dropped, never credited to a guessed file.
+    pytest writes dotted module paths with an optional class suffix
+    (``tests.test_alpha``, ``tests.test_alpha.TestAlpha``,
+    ``tests.sub.test_nested``, ``tests.sub.test_nested.TestNested``; without
+    the ``tests`` package on the path, minus the prefix). The longest dotted
+    prefix naming a real ``.py`` under *root/tests* wins, so class suffixes
+    and nested files resolve correctly. ``tests/test_<name>.py`` is accepted
+    too. Unknown shapes return None: time dropped, never guessed.
     """
     if not classname:
         return None
@@ -219,12 +194,10 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
         candidate = root / classname
         return candidate if candidate.suffix == ".py" and candidate.is_file() else None
     parts = [part for part in classname.split(".") if part]
-    # Prefer the ``tests``-package reading (drop the leading segment);
-    # fall back to the whole dotted path for a run without that package.
+    # Prefer the ``tests``-package reading; else the whole dotted path.
     sequences = [parts[1:], parts] if parts[:1] == ["tests"] else [parts]
     for module_parts in sequences:
-        # A class suffix is one trailing segment that is not a module:
-        # try the full remainder first, then drop trailing segments.
+        # Try the full remainder, then drop trailing (class) segments.
         for end in range(len(module_parts), 0, -1):
             candidate = root / "tests" / Path(*module_parts[:end]).with_suffix(".py")
             if candidate.is_file():
@@ -235,10 +208,9 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
 def _shard_records(out_dir: Path) -> list[Path]:
     """Shard junit records only: ``junit-<digits>.xml``.
 
-    ``make test-one`` writes ``junit-test-one.xml`` into the same
-    ``build/coverage/`` directory; counting it here mixed a single-file
-    run's times into shard weights and proved this gate's files ran
-    from a record this gate never wrote.
+    Excludes ``make test-one``'s ``junit-test-one.xml`` in the same
+    ``build/coverage/``: it would mix single-file times into weights and
+    prove files ran from a record this gate never wrote.
     """
     return sorted(
         record
@@ -247,31 +219,25 @@ def _shard_records(out_dir: Path) -> list[Path]:
     )
 
 
-#: Gauges whose records may balance shards: this gate's own
-#: ``junit-<digits>.xml``, plus ``make test``'s whole-suite
-#: ``junit-test.xml`` -- the pre-push hook's only full-suite timing
-#: record. Naming it here lets a local ``make coverage`` after the
-#: hook balance by durations instead of byte size; a partial
-#: ``make test-one`` record still never counts, and ``make test``'s
-#: record never proves a file ran (only shard records do that).
+#: Records that may balance shards: this gate's ``junit-<digits>.xml`` plus
+#: ``make test``'s whole-suite ``junit-test.xml`` (the pre-push hook's only
+#: full-suite timing record), so local ``make coverage`` after the hook
+#: balances by duration. ``make test-one`` records never count, and only
+#: shard records prove a file ran.
 _TIMING_RECORDS = frozenset({"junit-test.xml"})
 
 
 def _timing_records(out_dir: Path) -> list[Path]:
     """Records that may balance shards: shard records plus ``make test``'s.
 
-    ``make test`` runs the whole suite and writes ``junit-test.xml``;
-    its per-test times are a valid balancing input for the next local
-    ``make coverage`` run, which otherwise balances by byte size alone
-    despite the test's own docstring promising those records are read.
-    They never prove a file ran (``junit_problems`` stays shard-only):
-    a partial or stale ``make test`` record only misbalances, never a
-    false pass. ``junit-test-one.xml`` stays excluded on both paths: a
-    single-file run's times for one file must not stand in for the
-    suite, and its file would win every least-loaded pick. ``main``
-    consumes the ``make test`` record after reading it (same-dir
-    timings only), so a later artifact upload cannot publish a stale
-    record as this run's.
+    ``make test``'s whole-suite ``junit-test.xml`` balances the next local
+    ``make coverage`` (else byte size), but never proves a file ran
+    (``junit_problems`` stays shard-only): a partial or stale record only
+    misbalances. ``junit-test-one.xml`` stays excluded on both paths: one
+    file's times must not stand in for the suite, and that file would win
+    every least-loaded pick. ``main`` consumes the ``make test`` record
+    after reading (same-dir timings only), so a later upload cannot
+    publish it as this run's.
     """
     return sorted(
         record
@@ -283,20 +249,14 @@ def _timing_records(out_dir: Path) -> list[Path]:
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
-    A record older than ``TIMING_MAX_AGE_S`` is stale and contributes
-    nothing (named on stderr, like an unreadable record): reuse must
-    never silently trust a balance measured against a suite that has
-    since changed.  A record that cannot be read is named on stderr
-    and contributes nothing: its files then fall back to the median
-    recorded load, not
-    zero.  Classnames resolve through :func:`_resolve_classname`; a case
-    whose file cannot be found contributes nothing rather than a guessed
-    path, so stale records for deleted files never invent a load.  Cases
+    A record older than ``TIMING_MAX_AGE_S`` or unreadable is named on
+    stderr and contributes nothing (its files fall back to the median, not
+    zero). Classnames resolve via :func:`_resolve_classname`; a case whose
+    file is not found contributes nothing, never a guessed path. Cases
     dropped for an unresolvable classname or a missing, empty or
-    unparseable ``time`` are counted and named once per record on
-    stderr: a stale record (deleted file, renamed module, corrupt
-    time) must not silently demote its files to the median load, and a
-    case carrying no time must not be credited as a measured zero load.
+    unparseable ``time`` are counted and named once per record on stderr,
+    so stale records cannot silently demote files to the median and no
+    timeless case counts as a measured zero.
     """
     weights: dict[Path, float] = {}
     for record in _timing_records(out_dir):
@@ -305,10 +265,8 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
         except (OSError, ET.ParseError) as error:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
-        # Age from the record's own ``timestamp`` when present: a CI
-        # restore (download-artifact) resets mtime to restore time, so
-        # mtime alone reads a months-old upload as fresh on every run.
-        # Fall back to mtime only when no parseable timestamp exists.
+        # Age from the record's ``timestamp``: a CI restore (download-artifact)
+        # resets mtime, making old uploads look fresh. mtime only as fallback.
         age_s: float | None = None
         for suite in tree.iter("testsuite"):
             raw_ts = suite.get("timestamp")
@@ -322,8 +280,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             if stamp.tzinfo is None:
                 continue
             age_s = time.time() - stamp.timestamp()
-            # A future timestamp is corrupt/host-clock-skew, not fresh
-            # evidence: distrust it like a stale record.
+            # A future timestamp (corruption, clock skew) is treated as stale.
             if age_s < 0:
                 age_s = TIMING_MAX_AGE_S + 1
             break
@@ -353,11 +310,9 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             except TypeError, ValueError:
                 dropped += 1
                 continue
-            # A junit record from a corrupt or hand-edited run can carry
-            # ``nan``/``inf``/negative times: NaN poisons the median and
-            # every shard load (min() then piles all files on one shard),
-            # and a negative load wins every least-loaded pick. Drop the
-            # case like an unparseable time instead of crediting it.
+            # Drop ``nan``/``inf``/negative times like unparseable ones: NaN
+            # poisons the median and every load (min() piles all files on one
+            # shard), and a negative load wins every least-loaded pick.
             if not math.isfinite(seconds) or seconds < 0:
                 dropped += 1
                 continue
@@ -375,20 +330,16 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
 def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]:
     """Proof each discovered file ran once: uncovered files and duplicates.
 
-    A shard that exits 0 can still leave a file with no testcase in any
-    ``junit-*.xml`` (a truncated record, a file pytest collected nothing
-    from): the merge would pass on the surviving shards and the missing
-    file's tests would go green having never run. Naming the uncovered
-    files and any testcase repeated across shard records makes the gate
-    fail instead. An unreadable record is a problem, not a pass.
+    A shard exiting 0 can still leave a file with no testcase in any
+    ``junit-*.xml`` (truncated record, nothing collected), and the merge
+    would pass without it. Uncovered files, testcases repeated across shard
+    records, and unreadable records all fail the gate.
     """
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
-    # A shard record that names a file this run never handed out cannot
-    # be this run's: it is a stale record the clear missed or a copy of
-    # another run's. It must not cover an expected file by classname
-    # coincidence, nor ride along as extra proof; name it and fail.
+    # A record naming a file this run never handed out is stale or another
+    # run's; it must not cover an expected file by coincidence. Fail.
     expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
     for record in _shard_records(out_dir):
         try:
@@ -402,10 +353,8 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             key = (classname, name)
             first = seen.get(key)
             if first is not None:
-                # A repeat inside one record is the same double-run as a
-                # repeat across records (one file handed to two shards,
-                # or a filter naming it twice): the first wins nothing,
-                # the second is proof the partition promise broke.
+                # A repeat within one record is a double-run like one across
+                # records (file in two shards, or named twice by a filter).
                 problems.append(
                     f"duplicate testcase {classname}::{name} in {first} and {record.name}"
                 )
@@ -447,13 +396,11 @@ def main() -> int:
     )
     args = parser.parse_args()
     if sys.flags.optimize:
-        # The parent strips its own asserts under -O, so shard timing
-        # records it balances by would mix modes silently. Refuse like
-        # the bench tools and pytest_ansi_env. The shards/merge below
-        # still pin PYTHONOPTIMIZE=0: the parent flag never reaches
-        # them (bare ``sys.executable``), but an ambient
-        # ``PYTHONOPTIMIZE=1`` export does, and would strip asserts in
-        # the shipped code whose coverage the floor gate reads.
+        # Refuse -O (like the bench tools and pytest_ansi_env): balancing
+        # timings would silently mix modes. Shards/merge still pin
+        # PYTHONOPTIMIZE=0: the parent flag does not reach them (bare
+        # ``sys.executable``), but an ambient ``PYTHONOPTIMIZE=1`` export
+        # would strip asserts in the code whose coverage the floor reads.
         parser.error(
             "refusing to run coverage under -O: asserts are stripped, so "
             "shard timings and coverage cannot stand in for the shipped "
@@ -465,21 +412,18 @@ def main() -> int:
     root = _project_root()
     out_dir = args.out_dir if args.out_dir.is_absolute() else root / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Read the previous run's timings before clearing them: they balance
-    # this run, and the cleared names are rewritten below.  With an
-    # explicit --timings-dir the restored records are read-only; the
-    # clear below still removes this run's own previous shard records
-    # from --out-dir.
+    # Read the previous timings before clearing; they balance this run. An
+    # explicit --timings-dir is read-only; the clear still empties --out-dir's
+    # previous shard records.
     timings_dir = (
         (args.timings_dir if args.timings_dir.is_absolute() else root / args.timings_dir)
         if args.timings_dir is not None
         else out_dir
     )
     if args.timings_dir is not None and not timings_dir.is_dir():
-        # An explicit dir CI restored records into: unreadable must refuse,
-        # not fall back to byte-size balancing. A missing dir here means
-        # the restore/upload contract broke; silently degrading hides it
-        # for every later run. (No flag = local first run: size fallback.)
+        # An explicit (CI-restored) dir that is missing or unreadable means
+        # the restore/upload contract broke: refuse, never size-fallback.
+        # (No flag = local first run: size fallback.)
         parser.error(
             f"--timings-dir {timings_dir} does not exist; refusing to balance "
             "by byte size alone (omit the flag for a first/local run)"
@@ -487,18 +431,14 @@ def main() -> int:
     weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
-    # Always clear this run's previous shard records from --out-dir:
-    # a stale ``junit-0.xml`` left beside a restored --timings-dir would
-    # otherwise be read as this run's proof by ``junit_problems``
-    # (duplicate testcase, or a pass for a file no shard ran).
+    # Always clear previous shard records from --out-dir, or ``junit_problems``
+    # would read a stale ``junit-0.xml`` as this run's proof.
     for stale in _shard_records(out_dir):
         stale.unlink()
-    # A stale ``junit-test.xml`` in --out-dir (same dir as timings here)
-    # is this run's balancing input only when it was read above; left
-    # in place, a later upload of junit records publishes a record whose
-    # contents predate this run. Consume it: unlink after weights are
-    # read, so the next run balances by this run's shard records only.
-    # With a separate --timings-dir, that dir stays untouched.
+    # Consume a ``junit-test.xml`` read from --out-dir (same-dir timings) so a
+    # later upload cannot publish a record predating this run; the next run
+    # balances by this run's shard records. A separate --timings-dir stays
+    # untouched.
     if timings_dir == out_dir:
         (out_dir / "junit-test.xml").unlink(missing_ok=True)
     files = discover_test_files(root / "tests")
@@ -517,10 +457,8 @@ def main() -> int:
             "SKIPPED-coverage-balancing: no recorded per-test times; balancing by file size alone",
             file=sys.stderr,
         )
-    # Name the shard floor: one file heavier than the mean load decides
-    # the wall time no matter how the rest balance, and adding shards
-    # cannot beat it. Recorded times only (byte size is not a time), so
-    # the line fires on a measured floor, not a large file.
+    # Name the shard floor: a file heavier than the mean load sets wall time
+    # regardless of balance or shard count. Recorded times only, not size.
     if weights and len(shards) > 1:
         total = sum(weights.get(path, 0.0) for path in files)
         floor_path, floor_seconds = max(
@@ -534,8 +472,7 @@ def main() -> int:
                 "wall time cannot beat that file",
                 file=sys.stderr,
             )
-    # A separate interpreter per shard: slipcover instruments the process it
-    # starts, so in-process parallelism would not be measured.
+    # One interpreter per shard: slipcover instruments only the process it starts.
     runs = []
     try:
         for index, shard_files in enumerate(shards):
@@ -553,25 +490,20 @@ def main() -> int:
                 raise
             runs.append((index, log, proc, time.monotonic()))
     except BaseException:
-        # A spawn failure or Ctrl+C mid-launch: kill already-spawned shards
-        # and close their log handles instead of orphaning them.
+        # Spawn failure or Ctrl+C mid-launch: kill spawned shards, close logs.
         for _index, log, proc, _t0 in runs:
             with contextlib.suppress(OSError):
                 proc.kill()
             log.close()
         raise
     failed = []
-    # One shared deadline for the whole wait phase: shards started
-    # together, so stacking a full bound per shard would let four hung
-    # shards consume four bounds, past the CI job timeout, and the job
-    # kill would land unnamed with no log tail kept.
+    # One shared deadline for the wait phase (see ``shard_wait_timeout``).
     shard_deadline = time.monotonic() + SHARD_TIMEOUT_S
 
     def finish(index: int, log: IO[bytes], rc: int, t0: float) -> None:
-        # Print each shard as it ends, with its own elapsed time: waiting
-        # in index order and stamping one shared clock at print time
-        # reported every later shard at the slowest shard's duration and
-        # withheld a failed shard's log behind a hung earlier shard.
+        # Report each shard as it ends with its own elapsed time; index-order
+        # waits gave later shards the slowest one's duration and held a failed
+        # shard's log behind a hung earlier one.
         if rc != 0:
             failed.append(index)
         log.close()
@@ -602,8 +534,7 @@ def main() -> int:
                 index, log, process, t0 = entry
                 poll = getattr(process, "poll", None)
                 if poll is None:
-                    # Stand-in processes without poll (tests): fall back to
-                    # the bounded wait in index order, as before.
+                    # Test stand-ins without poll: bounded wait in index order.
                     try:
                         rc = _wait_bounded(
                             process, shard_wait_timeout(shard_deadline, time.monotonic())
@@ -645,12 +576,8 @@ def main() -> int:
     if failed:
         print(f"coverage_shards.py: shards {failed} failed", file=sys.stderr)
         return 1
-    # A shard that exited 0 but wrote no record leaves this run only
-    # stale shard records (cleared above, so none survive), and the
-    # merge below would read the missing shard JSON as an error only
-    # after ``junit_problems`` already passed on whatever remains.
-    # Name a missing record here, before merge, so the failure says
-    # which shard never reported instead of a merge traceback.
+    # A shard exiting 0 without a record would surface only as a merge
+    # traceback after ``junit_problems`` passed; name it here first.
     missing_records = [
         index for index in range(len(shards)) if not (out_dir / f"junit-{index}.xml").is_file()
     ]

@@ -1538,7 +1538,7 @@ def find_dispatch_tables(
         sec_va = sec["va"]
 
         # Borland NE data segments carry the 2-byte [index\x00] marker
-        # before their content — the VMT far pointers start after it.  MSVC
+        # before their content; the VMT far pointers start after it.  MSVC
         # 16-bit NE segments (e.g. the 1991 SkiFree) have no marker, so the
         # skip is applied only when the marker is actually present.
         if info is not None and info.format == "ne":
@@ -1556,7 +1556,7 @@ def find_dispatch_tables(
         sec_bytes = binary_data[sec_offset : sec_offset + sec_raw_size]
 
         # Walk every pointer-sized slot.  *stride* bounds the maximum allowed
-        # gap between consecutive entries of one table — it must not be the
+        # gap between consecutive entries of one table; it must not be the
         # scan step: advancing by `stride` on a miss skipped past valid
         # pointers (0/8/16 with garbage at 4/12 were never visited).
         current_entries: list[DispatchEntry] = []
@@ -1638,7 +1638,7 @@ def find_dispatch_tables(
                 at = bisect_right(code_starts, val) - 1
                 if at >= 0 and val < code_ranges[at][1]:
                     hit_pairs.append((i, val))
-                # else: not a text pointer — do NOT flush.  Non-pointer slots
+                # else: not a text pointer; do NOT flush.  Non-pointer slots
                 # within stride of the last pointer are tolerated (sparse tables);
                 # the next pointer's gap check decides whether the run continues.
                 i += ptr_size  # always advance by ptr_size; stride only bounds gaps
@@ -1646,7 +1646,7 @@ def find_dispatch_tables(
         for slot_off, target_va in hit_pairs:
             gap = (slot_off - last_ptr_i) if last_ptr_i is not None else 0
             if current_entries and gap > stride:
-                # Gap exceeds the stride — the table ended; start a new run.
+                # Gap exceeds the stride: the table ended; start a new run.
                 _flush_run()
             if not current_entries:
                 current_start_va = sec_va + slot_off
@@ -1692,7 +1692,7 @@ class BssEntry:
 
 @dataclass
 class BssGap:
-    """A gap between known BSS globals — likely an undeclared variable."""
+    """A gap between known BSS globals: likely an undeclared variable."""
 
     offset: int
     size: int

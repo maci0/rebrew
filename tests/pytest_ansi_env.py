@@ -59,7 +59,7 @@ lazy from collections.abc import Callable, Iterator
 
 import pytest
 
-# Applied at plugin import — before CliRunner tests invoke typer/Rich.
+# Applied at plugin import: before CliRunner tests invoke typer/Rich.
 os.environ["NO_COLOR"] = "1"
 # Default (never override) the pinned make-test env a bare run lacks:
 # TZ/LC_ALL/SOURCE_DATE_EPOCH steer __DATE__ expansion and cache keys.
@@ -310,22 +310,20 @@ _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
     ("m2c", "'m2c' group (m2c)", "SKIPPED-m2c: m2c end-to-end test not run"),
-    # Core dependency (not an extra): ``make test`` installs it with the
-    # default groups, but a bare ``uv run --no-default-groups pytest``
-    # venv lacks it and ``test_drift`` then collects zero tests. Named
-    # here so that skip prints like the extra gates instead of reading
-    # as a full green run; the fix line below still applies (``make
-    # setup`` restores the default groups).
+    # Core dependency in the default groups, but a ``uv run
+    # --no-default-groups pytest`` venv lacks it and ``test_drift``
+    # collects zero tests; named so the skip prints instead of a false
+    # full green. ``make setup`` (fix line below) restores the groups.
     (
         "capstone",
         "core 'capstone' (no-default-groups venv)",
         "SKIPPED-capstone: capstone tests not run",
     ),
-    # Optional fuzzy-hash backends no declared gate ships (user-installed
-    # PyPI distributions; ``test_package_metadata`` records them that way):
-    # only ``test_fingerprints`` reads the branch, and it says so when a
-    # bare run lacks them instead of reading a bundle without the
-    # tlsh/ssdeep keys as the full branch coverage CI does not run either.
+    # Optional fuzzy-hash backends no gate ships (user-installed PyPI
+    # distributions, per ``test_package_metadata``): only
+    # ``test_fingerprints`` reads the branch, and a bare run without them
+    # says so instead of passing a bundle lacking the tlsh/ssdeep keys
+    # off as full branch coverage (CI does not run it either).
     (
         "tlsh",
         "optional fuzzy backend 'tlsh' (user-installed, no gate ships it)",
@@ -364,17 +362,16 @@ def _selection_paths(config: Any) -> list[str]:
 def _warn_missing_test_extras(config: Any) -> None:
     """Name the extras a bare run skips, at the scope the caller selected.
 
-    ``make test`` refuses a venv without CI's extras via
-    ``ensure-test-extras``; the documented bare ``uv run --frozen pytest``
-    reaches the same suite through this plugin without that check. A
-    full-suite selection (bare, ``tests``, or ``tests`` filtered by ``-k``/
-    ``-m``, which still runs every collectable file's gated tests) warns
-    that green is not CI coverage. A narrower selection names only the
-    gates it actually reaches: a file that probes a missing extra (a
-    whole-module ``importorskip``/``find_spec`` gate, or the ``resembl``
-    similarity fixture) prints its ``SKIPPED-`` line instead of reading
-    as a full run, because ``-rs`` only surfaces a skip once the gated
-    test is collected. An unrelated file prints nothing.
+    ``make test`` refuses a venv without CI's extras (``ensure-test-extras``);
+    the documented bare ``uv run --frozen pytest`` reaches the suite through
+    this plugin without that check. A full-suite selection (bare, ``tests``,
+    or ``tests`` with ``-k``/``-m``, which still runs every collectable
+    file's gated tests) warns that green is not CI coverage. A narrower
+    selection names only the gates it reaches: a file probing a missing
+    extra (whole-module ``importorskip``/``find_spec`` gate, or the
+    ``resembl`` similarity fixture) prints its ``SKIPPED-`` line, since
+    ``-rs`` surfaces a skip only once the gated test is collected. An
+    unrelated file prints nothing.
     """
     if os.environ.get("PYTEST_XDIST_WORKER"):
         return
@@ -394,10 +391,9 @@ def _warn_missing_test_extras(config: Any) -> None:
             + fix
         )
         return
-    # Narrow run: only a gated file inherits a skip. Match on the file
-    # stem the caller named (``tests/test_prove.py::TestX`` included);
-    # a directory below ``tests/`` cannot be full-suite-checked here, so
-    # it names every missing gate it could contain.
+    # Narrow run: only a gated file inherits a skip. Match the named file
+    # stem (``tests/test_prove.py::TestX`` included); ``tests`` itself
+    # names every missing gate it could contain.
     missing_modules = {module for module, _label in missing}
     for raw in _selection_paths(config):
         norm = raw.rstrip("/")
@@ -427,9 +423,8 @@ _GATED_FILES: dict[str, frozenset[str]] = {
         }
     ),
     # Whole-module ``importorskip("declib")`` files collect zero tests
-    # without the extra, so ``-rs`` stays silent; ``test_doctor`` and
-    # ``test_binsync_state`` gate only some tests on it, named here so a
-    # bare run says so.
+    # without it, so ``-rs`` stays silent; ``test_doctor`` and
+    # ``test_binsync_state`` gate only some tests on it.
     "declib": frozenset(
         {
             "test_binsync_cli",
@@ -445,19 +440,16 @@ _GATED_FILES: dict[str, frozenset[str]] = {
         }
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
-    # ``test_m2c_end_to_end`` skipif-gates on the m2c group, which no gate
-    # installed: it skipped in every run, CI included, with only its ``-rs``
-    # reason naming it. The CI test job syncs the group now; a bare run
-    # without it names the skip here instead.
+    # ``test_m2c_end_to_end`` skipif-gates on the m2c group, which the CI
+    # test job syncs.
     "m2c": frozenset({"test_decompiler"}),
-    # Whole-module ``importorskip("capstone")`` in ``test_drift`` collects
-    # zero tests without it, so ``-rs`` stays silent on a bare run;
-    # ``test_cu_map`` gates only some tests on it, named here so a bare
-    # run says so.
+    # ``test_drift``'s whole-module ``importorskip("capstone")`` collects
+    # zero tests without it (``-rs`` silent); ``test_cu_map`` gates only
+    # some tests on it.
     "capstone": frozenset({"test_drift", "test_cu_map"}),
     # ``test_fingerprints`` probes ``tlsh``/``ppdeep`` via ``find_spec`` and
-    # passes with the keys absent; named here so a bare run says the fuzzy
-    # branch did not execute (its stub-backend halves run either way).
+    # passes with the keys absent; named so a bare run says the fuzzy
+    # branch did not run (stub-backend halves run either way).
     "tlsh": frozenset({"test_fingerprints"}),
     "ppdeep": frozenset({"test_fingerprints"}),
 }

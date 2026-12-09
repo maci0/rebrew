@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Sync compiler flag definitions from decomp.me into rebrew.
 
-Clones the decomp.me repo (sparse, depth-1), reads their flags.py,
-and generates src/rebrew/flag_data.py using rebrew's own
-FlagSet/Checkbox classes (same data structure as decomp.me).
-
-Use ``--ref`` to pin an upstream commit (40 hex). Each run prints the resolved
-commit. Set SOURCE_DATE_EPOCH to control the generated ``Synced:`` date.
+Sparse depth-1 clones decomp.me, reads its flags.py, and generates
+src/rebrew/flag_data.py with rebrew's FlagSet/Checkbox classes (decomp.me's
+data structure). ``--ref`` pins the upstream commit (40 hex); each run prints
+the resolved commit. SOURCE_DATE_EPOCH sets the ``Synced:`` date.
 
 Usage:
     export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
@@ -37,19 +35,16 @@ from rebrew.flags import Checkbox, FlagSet
 REPO_URL = "https://github.com/decompme/decomp.me.git"
 FLAGS_PATH = "backend/coreapp/flags.py"
 
-# The generated header's two moving parts: the day the sync ran and the
-# upstream commit it resolved.  A check run on another day (or against a
-# branch that moved) would otherwise report drift on an unchanged input, so
-# the comparison masks both lines and nothing else.
+# The header's moving parts (sync date, resolved commit); --check masks only
+# these so another day or a moved branch reports no drift on unchanged input.
 _SYNCED_LINE_RE = re.compile(r"(?m)^Synced: \d{4}-\d{2}-\d{2}$")
 _COMMIT_LINE_RE = re.compile(r"(?m)^Commit: [0-9a-f]{7,40}$")
 
 # Flag IDs that only exist in MSVC 7.x+ (not available in MSVC 6.0)
 MSVC7_ONLY_IDS = {"msvc_fp", "msvc_disable_buffer_security_checks"}
 
-# rebrew-local axes that decomp.me does not model but MSVC6 codegen needs:
-# /Oy (frame-pointer omission, with /Oy- to force keeping it) and
-# /Op (floating-point consistency).  Appended after the synced entries.
+# rebrew-local MSVC6 axes decomp.me lacks, appended after synced entries:
+# /Oy (frame-pointer omission; /Oy- keeps it) and /Op (FP consistency).
 LOCAL_MSVC_FLAGS = [
     FlagSet(id="msvc_fpo", flags=("/Oy", "/Oy-")),
     Checkbox(id="msvc_fp_consistency", flag="/Op"),
@@ -97,11 +92,8 @@ MSVC_SWEEP_TIERS = {
 def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
     """Sparse-clone decomp.me into tmp_dir at *ref*, return repo root.
 
-    *ref* is required and must be a full 40-hex commit:
-    following the remote's default branch (or a retargetable tag) makes a
-    sync read whatever upstream pushed last, so the same source would
-    regenerate different
-    ``flag_data.py`` bytes on different days.
+    *ref* must be a full 40-hex commit: a branch or retargetable tag would
+    regenerate different ``flag_data.py`` bytes as upstream moves.
     """
     repo_dir = Path(tmp_dir) / "decomp.me"
     command = [
@@ -116,11 +108,8 @@ def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
         "--filter=blob:none",
         "--sparse",
     ]
-    # `--branch` accepts a tag or branch name whose target can move
-    # upstream between runs; refusing anything but a full 40-hex commit
-    # keeps one ref naming one tree, so a retag cannot silently change
-    # the generated flag_data.py. resolved_commit() below still records
-    # what was cloned, for the header stamp.
+    # Only a full 40-hex commit names one tree (a `--branch` tag or branch can
+    # move). resolved_commit() records what was cloned for the header stamp.
     if not (len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)):
         raise ValueError(
             f"--ref must be a full 40-hex decomp.me commit, got {ref!r}; "
@@ -146,8 +135,7 @@ def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
 def resolved_commit(repo_dir: Path) -> str:
     """Commit the clone actually resolved.
 
-    Printed on every run so a sync records which upstream state produced the
-    generated file; the flag axes it wrote are only as stable as that commit.
+    Printed every run to record which upstream state produced the file.
     """
     result = subprocess.run(
         ["git", "-c", "protocol.allow=never", "rev-parse", "HEAD"],
@@ -165,17 +153,14 @@ def resolved_commit(repo_dir: Path) -> str:
 def sync_date() -> str:
     """Date to stamp into the generated header.
 
-    Require SOURCE_DATE_EPOCH as decimal UTC seconds so the same inputs
-    produce the same timestamp on every run.
+    Requires SOURCE_DATE_EPOCH (decimal UTC seconds) for reproducible output.
     """
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
-    # ASCII digits and datetime-representable range only, matching
-    # rebrew.config.env.check_env_source_date_epoch: ``"²".isdigit()`` passes
-    # ``isdigit`` but ``int()`` raises, and an unbounded digit string lands
-    # past year 9999 where ``fromtimestamp``/``strftime`` break.
+    # ASCII digits in datetime range only, matching
+    # rebrew.config.env.check_env_source_date_epoch: ``"²".isdigit()`` is true
+    # but ``int()`` raises, and past year 9999 ``fromtimestamp``/``strftime`` break.
     significant = epoch.lstrip("0") if epoch.isascii() else ""
-    # Bound is the epoch value, not the digit count: 12 digits admit
-    # 999999999999 (year 33658), past the datetime range -- same contract as
+    # Bound the value, not digit count (12 digits reach year 33658); same as
     # check_env_source_date_epoch / tools/generate_sbom.py.
     if (
         epoch.isascii()
@@ -210,7 +195,7 @@ def format_flags_list(var_name: str, flag_list: list[Any]) -> str:
     for item in flag_list:
         type_name = type(item).__name__
         if type_name == "FlagSet":
-            # FlagSet.flags is typed tuple[str, ...] — decomp.me uses lists.
+            # FlagSet.flags is typed tuple[str, ...]; decomp.me uses lists.
             flags_tuple = tuple(item.flags)
             if len(flags_tuple) <= 4:
                 flags_repr = repr(flags_tuple)
@@ -223,7 +208,7 @@ def format_flags_list(var_name: str, flag_list: list[Any]) -> str:
         elif type_name == "Checkbox":
             lines.append(f"    Checkbox(id={item.id!r}, flag={item.flag!r}),")
         elif type_name == "LanguageFlagSet":
-            # Convert LanguageFlagSet → FlagSet (we don't need language metadata)
+            # LanguageFlagSet becomes FlagSet; language metadata is unused.
             flag_strs = tuple(item.flags.keys())
             lines.append(f"    FlagSet(id={item.id!r}, flags={flag_strs!r}),")
     lines.append("]")
@@ -272,9 +257,8 @@ from rebrew.flags import Checkbox, Flags, FlagSet
     tiers_lines.append("")
     tiers_lines.append("")
     tiers_lines.append("# Flag IDs only available in MSVC 7.x+")
-    # Sorted tuple in JSON spelling: a bare set's repr order follows
-    # PYTHONHASHSEED, and tuple repr uses single quotes the format gate
-    # rejects, so either would make the same sync write different bytes.
+    # Sorted tuple in JSON spelling: set repr order follows PYTHONHASHSEED,
+    # and tuple repr's single quotes fail the format gate.
     ids = ", ".join(json.dumps(i) for i in sorted(MSVC7_ONLY_IDS))
     tiers_lines.append(f"MSVC7_ONLY_IDS = ({ids})")
     tiers_lines.append("")
@@ -293,19 +277,17 @@ from rebrew.flags import Checkbox, Flags, FlagSet
     return header + body + "\n".join(tiers_lines)
 
 
-#: Marker comment separating the auto-generated MSVC sections from the
-#: hand-maintained flag families below (see flag_data.py).
+#: Marker between generated MSVC sections and hand-maintained families (see flag_data.py).
 _PRESERVED_TAIL_MARKER = "# --- Hand-maintained flag families below"
 
 
 def splice_preserved_tail(generated: str, output_path: Path) -> str:
     """Re-append the hand-maintained tail of an existing flag_data.py.
 
-    ``generate_flag_data_py`` rebuilds only the MSVC sections; the Watcom /
-    Borland / MSVC152 / GCC flag families are written by hand below the
-    marker comment and must survive a sync.  Returns *generated* with the
-    existing tail (from the marker onward) re-attached, or *generated*
-    unchanged when the file is absent or has no marker."""
+    ``generate_flag_data_py`` rebuilds only the MSVC sections; the
+    hand-written Watcom / Borland / MSVC152 / GCC families below the marker
+    must survive. Returns *generated* plus the existing tail from the marker,
+    or *generated* unchanged when the file is absent or has no marker."""
     try:
         existing = output_path.read_text(encoding="utf-8")
     except OSError:
@@ -320,8 +302,8 @@ def splice_preserved_tail(generated: str, output_path: Path) -> str:
 def drifted_lines(committed: str, generated: str) -> list[str]:
     """Diff of a re-sync against the committed file, or ``[]`` when it is current.
 
-    Mask the ``Synced:`` date and ``Commit:`` stamp on both sides. This compares
-    the imported flag data independently of sync date and upstream revision.
+    Masks the ``Synced:`` date and ``Commit:`` stamp on both sides, so only
+    the imported flag data is compared.
     """
     return list(
         difflib.unified_diff(
@@ -384,7 +366,7 @@ def main() -> None:
         # Append the rebrew-local MSVC6 axes decomp.me does not model.
         msvc_flags = list(msvc_flags) + LOCAL_MSVC_FLAGS
 
-        # Filter out 7.x-only flags for MSVC6
+        # Drop 7.x-only flags for MSVC6
         msvc6_flags = [item for item in msvc_flags if item.id not in MSVC7_ONLY_IDS]
 
         print(f"  → MSVC:  {len(msvc_flags)} flag entries")
@@ -400,8 +382,7 @@ def main() -> None:
         source = generate_flag_data_py(
             msvc_flags, msvc6_flags, timestamp, resolved_commit(repo_dir)
         )
-        # Preserve the hand-maintained flag families (Watcom/Borland/MSVC152/
-        # GCC …): everything from the marker comment to EOF survives a sync.
+        # Keep hand-maintained families (Watcom/Borland/MSVC152/GCC …): marker to EOF.
         source = splice_preserved_tail(source, output_path)
 
         if args.dry_run:
@@ -419,8 +400,7 @@ def main() -> None:
             print(f"\n{output_path} matches {source_desc}")
         else:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            # newline="": LF bytes must stay LF on every platform; the
-            # default translates to CRLF on Windows.
+            # newline="": keep LF on Windows.
             output_path.write_text(source, encoding="utf-8", newline="")
             print(f"\nWrote {output_path}")
 

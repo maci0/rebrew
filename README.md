@@ -26,13 +26,13 @@ by sha256. Qualified CPython 3.15 hosts (Linux x86_64/aarch64 with glibc 2.28+,
 macOS ARM64, Windows AMD64) install the prebuilt wheel; other hosts build
 the pinned sdist (needs Rust: `cargo`, `rustc`). Markers cannot express the
 libc, so Linux musl and glibc <2.28 hosts select the manylinux wheel, then
-reject it — override with the pinned sdist
+reject it. Override with the pinned sdist
 (`python_flirt-0.10.2+relumea.1.tar.gz`, sha256 in `pyproject.toml`) via
 `tool.uv.override-dependencies`, or `--overrides` / `UV_OVERRIDE` with
 `uv tool install`. Use the same override to force any other artifact.
 
-Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).
-Install it from its download directory.
+Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases)
+and install it from its download directory.
 
 ```bash
 uv tool install ./rebrew-*.whl
@@ -63,8 +63,8 @@ or use the [manual setup guide](https://github.com/maci0/rebrew/blob/main/docs/O
 
 ### Optional features
 
-Add the `prove` extra for symbolic proving. Reinstall from the same source and use
-the full path for a downloaded wheel.
+Add the `prove` extra for symbolic proving by reinstalling from the same
+source (full path for a downloaded wheel).
 
 ```bash
 uv tool install --reinstall "rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl"
@@ -89,6 +89,6 @@ for host tools and the sibling `resembl` checkout (tag `v7.0.1`). `make help` li
 
 ## License
 
-MIT. Dependency grants and required notices are recorded alongside the
-[license](https://github.com/maci0/rebrew/blob/main/LICENSE) in
+MIT ([license](https://github.com/maci0/rebrew/blob/main/LICENSE)). Dependency
+grants and required notices are in
 [NOTICE](https://github.com/maci0/rebrew/blob/main/NOTICE).

@@ -32,20 +32,17 @@ class WiboError(RebrewError, RuntimeError):
 
 _WIBO_VERSION = "1.2.0"
 _WIBO_API_URL = f"https://api.github.com/repos/decompals/wibo/releases/tags/{_WIBO_VERSION}"
-#: Asset digests for ``_WIBO_VERSION``, verified by ``download_wibo`` against
-#: the bytes it fetched.  The release metadata's own ``digest`` field is a
-#: second source of truth, so a republished asset with a rewritten digest in
-#: the metadata could pass on its own say-so; the in-tree pins stop that.
-#: Bump both together when moving the version.
+#: Asset digests for ``_WIBO_VERSION``, checked by ``download_wibo`` against the
+#: fetched bytes. The metadata ``digest`` alone would let a republished asset
+#: vouch for itself; these pins stop that. Bump with the version.
 _WIBO_SHA256: dict[str, str] = {
     "wibo-i686": "2575d3b0a2f408b2c2b0850db56f1af5d005a138394a6774eba77b6708ecc304",
     "wibo-x86_64": "13f86a2d618f0dbe67179d349625345eabf9b46450295cb4c904e49f6aff85af",
 }
 _WIBO_DEFAULT_PATH = Path("tools/wibo")
 
-#: Hosts GitHub release assets may resolve to.  A compromised or MITM'd
-#: release JSON must not redirect ``httpx`` at arbitrary URLs (SSRF /
-#: internal-metadata pivot).
+#: Hosts GitHub release assets may resolve to, so a compromised or MITM'd
+#: release JSON cannot point ``httpx`` anywhere (SSRF, internal-metadata pivot).
 _WIBO_DOWNLOAD_HOSTS = frozenset(
     {
         "github.com",
@@ -80,13 +77,11 @@ def _wibo_asset_name() -> str:
 
 _NETWORK_TIMEOUT_S = 30  # Fail fast rather than hang indefinitely in CI/automation
 
-#: Cap on a wibo asset's body, applied while it streams in, so an oversized
-#: asset is refused before it is all in memory and before the sha256 digest
-#: runs.  A wibo binary is a few MiB.
+#: Streaming cap on a wibo asset body: oversized assets are refused before
+#: buffering and hashing. A wibo binary is a few MiB.
 _MAX_WIBO_DOWNLOAD_BYTES = 64 * 1024**2
 
-#: Cap on the release metadata JSON body, applied while it streams in and
-#: before parsing.  The metadata is a few KiB; 1 MiB is generous.
+#: Streaming cap on the release metadata JSON, before parsing (a few KiB typical).
 _MAX_WIBO_METADATA_BYTES = 1024**2
 
 
@@ -248,9 +243,8 @@ def download_wibo(dest: Path) -> str:
     ):
         raise WiboError(f"wibo release asset has malformed SHA256 digest: {asset_name}")
     expected_sha256 = expected_sha256.lower()
-    # The metadata digest only corroborates: the in-tree pin is what the
-    # fetched bytes must match, so a republished asset (or a rewritten
-    # metadata digest) cannot silently substitute a different binary.
+    # The metadata digest only corroborates; fetched bytes must match the
+    # in-tree pin, so a republished asset or rewritten digest cannot substitute.
     pinned_sha256 = _WIBO_SHA256.get(asset_name)
     if pinned_sha256 is None:
         raise WiboError(f"no in-tree SHA256 pin for wibo asset: {asset_name}")
@@ -260,8 +254,8 @@ def download_wibo(dest: Path) -> str:
             f"metadata {expected_sha256}, pin {_WIBO_VERSION} {pinned_sha256}"
         )
     expected_sha256 = pinned_sha256
-    # Validate before the GET so a poisoned browser_download_url never leaves
-    # the process (SSRF against link-local / intranet listeners).
+    # Validate before the GET: a poisoned browser_download_url never leaves
+    # the process (SSRF against link-local/intranet listeners).
     download_url = _trusted_wibo_download_url(download_url)
 
     body = _download_with_trusted_redirects(download_url, asset_name)

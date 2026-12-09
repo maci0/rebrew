@@ -1,4 +1,4 @@
-"""Tests for rebrew.c_syntax.signature_parser — function signature extraction via tree-sitter."""
+"""Tests for rebrew.c_syntax.signature_parser, function signature extraction via tree-sitter."""
 
 lazy from pathlib import Path
 

@@ -1097,13 +1097,11 @@ def install_wibo(
     tag_name = download_wibo(wibo_path)
     console.print(f"Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}")
 
-    # Docker-backed profiles execute through their image, which runs
+    # Docker-backed profiles run through their image (config runner obsolete),
     # WINE by default (REBREW_RUNNER defaults to wine; wibo is opt-in and
-    # fails on some tools).  The config runner is obsolete for them, so
-    # install-wibo must NOT rewrite runner = "tools/wibo" — that would
-    # silently steer a docker-only project toward the less-compatible
-    # runtime the user just reported failing.  Only legacy host-runner
-    # profiles (native/wine/wibo without an image) get the rewrite.
+    # fails on some tools), so install-wibo must NOT rewrite their runner = "tools/wibo".
+    # Only legacy host-runner profiles (native/wine/wibo without an image)
+    # get the rewrite.
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     profile = str(getattr(cfg, "compiler_profile", ""))

@@ -151,7 +151,7 @@ def run_single_ga(
     """
     out_dir_path = Path(out_dir)
     if not out_dir_path.is_absolute():
-        # Resolve relative to the project root, not the CWD — running
+        # Resolve relative to the project root, not the CWD: running
         # `rebrew match run` from anywhere must write into the project's
         # output/ga_runs (consistent with the batch path).
         out_dir_path = getattr(p.cfg, "root", Path.cwd()) / out_dir_path
@@ -200,7 +200,7 @@ def run_single_ga(
                     "[yellow]warning:[/yellow] --seed-llm set but no LLM endpoint configured "
                     "(set \\[llm] endpoint or REBREW_LLM_ENDPOINT) — running without LLM seeds"
                 )
-                # --dry-run promised "preview, no GA" — without an endpoint there
+                # --dry-run promised "preview, no GA": without an endpoint there
                 # is nothing to preview and the GA must NOT run (falling through
                 # would burn hours of Wine compiles despite --dry-run).
                 if dry_run:
@@ -210,7 +210,7 @@ def run_single_ga(
                     )
                     return
             elif dry_run:
-                # Prompt preview only — never bill the endpoint or run the GA.
+                # Prompt preview only: never bill the endpoint or run the GA.
                 console.print("\n[bold]LLM seed prompt (dry-run):[/bold]\n")
                 # Verbatim: C subscripts like b[i] would otherwise parse as
                 # markup.  Stripped of terminal controls and invisible
@@ -348,7 +348,7 @@ def run_single_ga(
             except Exception as exc:
                 # WARNING, not DEBUG: the parse failure skips ceiling
                 # documentation entirely, so at the default level the run
-                # looks identical to one with no ceiling — the operator
+                # looks identical to one with no ceiling: the operator
                 # cannot tell why no BLOCKER was written.
                 log.warning(
                     "ceiling annotation parse failed for %s: %s", p.seed_c, exc, exc_info=True
@@ -627,13 +627,13 @@ def _run_one_stub_ga(
             best_c = out_dir / f"{filename_component(stub.symbol)}.best.c"
             atomic_write_text(best_c, best_src, encoding="utf-8", errors="surrogateescape")
             # Persist the RAW user-facing flags (swept override or the stub's
-            # own metadata) — never the base-prefixed compile string.  The
+            # own metadata): never the base-prefixed compile string.  The
             # metadata convention stores user-facing flags only; compile_to_obj
             # prepends base_cflags itself, and embedding the prefix would
             # break later base_cflags changes (duplicate /MT etc.).
             persist_cflags = cflags_override if cflags_override is not None else stub.cflags
             # Authoritative validation before splicing/promoting: the GA
-            # scores with score_candidate, which masks every reloc slot —
+            # scores with score_candidate, which masks every reloc slot:
             # a candidate differing ONLY in a call/mov displacement scores
             # 0.0 without checking the reloc TARGET against the catalog, so
             # a wrong-callee source would be spliced and promoted RELOC that
@@ -720,7 +720,7 @@ def _run_one_stub_ga(
                                 best_c,
                             )
                         # Under `--algorithm flags-then-ga` the GA ran with swept
-                        # flags that differ from stub.cflags — persist them or the
+                        # flags that differ from stub.cflags: persist them or the
                         # next test/verify (which compiles with metadata CFLAGS)
                         # demotes the match immediately.
                         if spliced_ok and cflags_override is not None:
@@ -768,7 +768,7 @@ def _run_one_stub_ga(
                             exc_info=True,
                         )
             if spliced_ok:
-                # Append-only JSONL / in-memory collect — no metadata lock.
+                # Append-only JSONL / in-memory collect: no metadata lock.
                 _save_solution(
                     cfg,
                     stub.symbol,
@@ -784,7 +784,7 @@ def _run_one_stub_ga(
                     collect_out=solutions_out,
                     now=now,
                 )
-            # Only claim a match when the source was actually updated — a
+            # Only claim a match when the source was actually updated: a
             # stub whose block could not be spliced is still a stub, and
             # must not pollute ga_runs/solutions with a false "solved".
             matched = spliced_ok
@@ -1288,7 +1288,7 @@ def run_all(
         from rebrew.compare.coff_reloc import build_name_to_va
 
         # Shared relocation-validation catalog (same as test/verify): the
-        # sweep's reloc-masked score alone cannot certify a match — a
+        # sweep's reloc-masked score alone cannot certify a match: a
         # candidate differing only in a call/mov displacement scores 0.0
         # without checking the reloc TARGET, so a wrong-callee source could
         # be promoted EXACT/RELOC and demoted by the next test/verify.
@@ -1333,7 +1333,7 @@ def run_all(
 
     # Precompute cross-function seeding (read-only; main thread, so the
     # dim "Seeding from solved" lines stay deterministic).  Load the
-    # solutions list once — find_similar re-reads the whole file per stub
+    # solutions list once: find_similar re-reads the whole file per stub
     # otherwise (N file reads + parses for N stubs).
     seed_solutions: list[Any] = []
     if seed_from_solved:
@@ -1343,7 +1343,7 @@ def run_all(
             seed_solutions = load_solutions(cfg.root)
             if seed_solutions_path is not None:
                 # Cross-project seeding: merge another project's solutions,
-                # deduped by (target, symbol) — local entries win.
+                # deduped by (target, symbol): local entries win.
                 extra = load_solutions_file(seed_solutions_path)
                 seen = {(s.target, s.symbol) for s in seed_solutions}
                 for sol in extra:
@@ -1396,7 +1396,7 @@ def run_all(
                             )
                     elif seed_cflags is None and sol.cflags:
                         # Cross-project: the source file lives in another
-                        # project, but the winning cflags are transferable —
+                        # project, but the winning cflags are transferable:
                         # same size + same compiler often means same flags.
                         seed_cflags = sol.cflags
                         if not json_output:
@@ -1408,11 +1408,11 @@ def run_all(
                     # The winning run's mutation operators transfer too: bias
                     # this GA toward what solved the lookalike.  First usable
                     # seed's mutations win (batch --mutation-focus overrides
-                    # per-stub weights — see _run_stub).
+                    # per-stub weights: see _run_stub).
                     if not seed_mutations and sol.mutations:
                         seed_mutations = tuple(sol.mutations)
             except Exception:
-                # Per-stub seed lookup failure — warn so a stub that would
+                # Per-stub seed lookup failure: warn so a stub that would
                 # otherwise have been seed-informed is not silently run from
                 # its bare seed.
                 log.warning("Solution lookup failed for %s", stub.symbol, exc_info=True)
@@ -1466,7 +1466,7 @@ def run_all(
                         )
             except Exception:  # sweep failure falls back to stub flags
                 # A sweep failure silently degrades the GA to the stub's own
-                # cflags — visible at WARNING (batch workflow default hides
+                # cflags: visible at WARNING (batch workflow default hides
                 # DEBUG), so the user can tell the result was not
                 # sweep-informed.
                 log.warning(
@@ -1476,7 +1476,7 @@ def run_all(
                 )
 
         # --resume: continue from the stub's last checkpoint (the GA
-        # constructor re-validates args_hash — a stale one restarts fresh).
+        # constructor re-validates args_hash: a stale one restarts fresh).
         resume_from: GACheckpoint | None = None
         if resume:
             try:
@@ -1631,7 +1631,7 @@ def run_all(
         console.print(f"[bold]{'=' * 60}[/]")
 
     # Append the collected solutions in one batch (see
-    # solutions_out) — mirrors the batch flag-sweep path.
+    # solutions_out): mirrors the batch flag-sweep path.
     if solutions_out:
         try:
             from rebrew.matcher import save_solutions
@@ -1760,7 +1760,7 @@ def _run_batch_flag_sweep(
             # The sweep's reloc-masked score alone cannot certify a match:
             # score_candidate masks every reloc slot, so a candidate that
             # differs ONLY in a call/mov displacement scores 0.0 without
-            # checking the reloc TARGET — promoting it would write
+            # checking the reloc TARGET: promoting it would write
             # EXACT/RELOC that the next test/verify (which validates reloc
             # targets against the catalog) immediately demotes.
             # Re-verify with the authoritative
@@ -1777,7 +1777,7 @@ def _run_batch_flag_sweep(
                     # resolved stub overrides (per-function → library →
                     # preset → compiler.cflags) PLUS the winning combo.
                     # compile_and_compare prepends cfg.base_cflags itself, so
-                    # pass the raw resolved set — bare best_flags would drop
+                    # pass the raw resolved set: bare best_flags would drop
                     # the stub's own cflags and validate a DIFFERENT compile
                     # than the sweep scored.
                     resolved_tc, resolved = resolve_compile_overrides(
@@ -1826,7 +1826,7 @@ def _run_batch_flag_sweep(
                     exc,
                 )
         # The report's `exact` field is the sweep's score-based finding and is
-        # NEVER downgraded — the console marks every row scoring below
+        # NEVER downgraded: the console marks every row scoring below
         # EXACT_SCORE_THRESHOLD as EXACT, so the JSON must agree.  Promotion is the
         # separate, gated action below.
         result_entry["promoted"] = bool(confirmed)
@@ -1834,7 +1834,7 @@ def _run_batch_flag_sweep(
             # Validated exact: the authoritative compare agreed with the
             # sweep's reloc-masked score.
             exact_count += 1
-            # Persist the FULL effective flag set the sweep validated — bare
+            # Persist the FULL effective flag set the sweep validated: bare
             # best_flags would drop the stub's own non-axis cflags (/GX, /Zp)
             # and the next test/verify would compile different flags and
             # demote the match.
@@ -1868,7 +1868,7 @@ def _run_batch_flag_sweep(
                 # The promotion policy refused (parked SKIP, documented STUB):
                 # nothing is recorded, so do not claim a promotion and do not
                 # patch the verify cache to a STATUS the store does not hold.
-                # The solution itself still stands — only the promotion did
+                # The solution itself still stands: only the promotion did
                 # not land.
                 result_entry["promoted"] = False
                 log.warning(

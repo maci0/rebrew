@@ -123,7 +123,7 @@ def _mcp_apply(
 
     ReVa MCP is the default transport; when the config names ``ghidra_backend
     = "cli"`` (or MCP is unreachable), the ghidra-cli binary backend applies
-    the same structural ops — the no-MCP escape hatch for the ops that remain.
+    the same structural ops, the no-MCP escape hatch for the ops that remain.
 
     A completed apply with ``errors > 0`` keeps the progress document and
     exits ``EXIT_ERROR``. ``report=False`` returns the counts so a caller can
@@ -163,10 +163,9 @@ def _mcp_apply(
     try:
         ok, err = apply_commands_via_mcp(ops, endpoint)
     except McpApplyAborted as exc:
-        # The transport died after earlier ops landed (or the failed op may
-        # have landed server-side): re-running the full list via the CLI
-        # backend would duplicate them.  Error with the progress instead —
-        # only a clean transport failure (nothing applied) falls back.
+        # Earlier ops landed (the failed one may have too): a CLI-backend
+        # rerun would duplicate them, so error with progress. Only a clean
+        # transport failure (nothing applied) falls back.
         detail = str(exc).strip() or type(exc).__name__
         error_exit(
             f"MCP apply aborted mid-loop ({detail}) — "
@@ -241,9 +240,8 @@ def execute_sync(
 
     cfg = require_config(target=target, json_mode=json_output)
 
-    # ``ghidra_backend = "cli"`` executes the structural ops through the
-    # ghidra-cli subprocess, so probing MCP first would refuse the run the
-    # config asks to make without MCP.  ``sync pull-data`` is MCP-only either way.
+    # ``ghidra_backend = "cli"`` runs structural ops via ghidra-cli, so an MCP
+    # probe would wrongly refuse. ``sync pull-data`` is MCP-only either way.
     cli_backend = getattr(cfg, "ghidra_backend", "reva") == "cli"
     needs_mcp = pull_data or not cli_backend
 
@@ -358,9 +356,8 @@ def execute_sync(
 
     # --- MCP structural ops ---
     program_path = resolve_program_path(cfg)
-    # A dry run only previews the ops: it must not POST them, and it must not
-    # require Ghidra to be reachable.  Neither may the ghidra-cli backend,
-    # which never speaks MCP.
+    # Dry runs and the ghidra-cli backend (never MCP) must not POST ops or
+    # require Ghidra reachable.
     if not dry_run and needs_mcp:
         program_path = _probe_program_path(endpoint, program_path, json_output)
 

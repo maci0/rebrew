@@ -49,10 +49,9 @@ RULE_FILES = (
     *sorted(PACKAGE_ROOT.glob("*/AGENTS.md")),
 )
 
-#: The docs a human contributor follows from a clean clone to a merged change.
-#: Every ``make <target>`` in these is a command to run, so a renamed target is
-#: a command that fails before any work starts.  The rest of ``docs/`` is design
-#: prose, where "make a bridge" is a sentence and not an invocation.
+#: Docs a contributor follows from clean clone to merged change. Each
+#: ``make <target>`` there is a command, so a renamed target fails before work
+#: starts. The rest of ``docs/`` is prose, where "make a bridge" is no invocation.
 CONTRIBUTOR_DOCS = (
     ROOT / "README.md",
     ROOT / "CONTRIBUTING.md",
@@ -161,8 +160,7 @@ def test_every_nested_cli_route_is_documented() -> None:
     while pending:
         path, command = pending.pop()
         route = " ".join(path)
-        # A match starts at an occurrence of the literal, so the search starts
-        # at the first one.
+        # A match starts at an occurrence of the literal; search from the first.
         first = reference.find(f"rebrew {route}")
         pattern = re.compile(r"\brebrew " + re.escape(route) + r"(?![\w-])")
         if first == -1 or not pattern.search(reference, first):
@@ -264,9 +262,9 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
         f"and {groups} groups, including the root."
     )
     assert expected in cli, f"docs/CLI.md header should say: {expected}"
-    # The Entry Points table repeats one count per top-level command
-    # (group itself plus nested operations); pin each against the tree so
-    # a new subcommand cannot leave the table summing short of the header.
+    # The Entry Points table counts each top-level command (group plus nested
+    # operations); pin each to the tree so a new subcommand cannot leave the
+    # table summing short of the header.
     reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
 
     def surface_count(command: object) -> int:
@@ -294,10 +292,9 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
         )
 
 
-#: Commands intentionally absent from the agent skills — meta/niche tooling
-#: agents never drive (PE resource compare, skill discovery, the clispec
-#: document, the relumea backend worker).  Every
-#: other command must be named in a SKILL.md or a progressive-disclosure
+#: Commands deliberately absent from agent skills: meta/niche tooling agents
+#: never drive (PE resource compare, skill discovery, the clispec document, the
+#: relumea backend worker). Every other command must be named in a SKILL.md or a
 #: reference under agent-skills/ (e.g. workflow references/advanced-commands.md).
 _SKILL_OUT_OF_SCOPE = {"resource", "skills", "schema", "ops"}
 
@@ -525,9 +522,8 @@ def test_option_help_survives_rich_markup() -> None:
     assert "[targets.<t>.layout]" not in result.stdout
 
 
-#: Status values the ADR convention in ``docs/adr/README.md`` defines.  A
-#: record outside these is a decision whose lifecycle state a reader cannot
-#: resolve, which is worse than no record.
+#: Status values defined by the ADR convention in ``docs/adr/README.md``. A record
+#: outside them has an unresolvable lifecycle state, worse than no record.
 _ADR_STATUS = r"(?:Accepted|Amended by|Superseded by)"
 
 _ADR_REQUIRED_SECTIONS = ("## Context", "## Decision", "## Consequences")

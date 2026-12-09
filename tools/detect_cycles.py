@@ -1,16 +1,12 @@
 """detect_cycles.py — find import-time cycles within the ``rebrew`` package.
 
-Parses every ``.py`` file under a package root for **module-level**
-``import rebrew.*`` / ``from rebrew.* import ...`` and relative
-``from .x import ...`` references, builds a module
-dependency graph, and runs Tarjan's strongly-connected-components algorithm to
-report any cycles.
+Builds a module graph from the **module-level** ``import rebrew.*`` /
+``from rebrew.* import ...`` and relative ``from .x import ...`` references in
+every ``.py`` under a package root, and reports cycles via Tarjan's SCC.
 
-Only module-scope imports count as edges: imports inside function bodies and
-``if TYPE_CHECKING:`` guards are import-time-safe by construction and do not
-create cycles that break loading.  A PEP 810 ``lazy import`` at module scope
-still counts as an edge: it defers the dependency to first use, so a cycle
-through it surfaces there rather than at load, and the graph keeps it visible.
+Imports in function bodies and ``if TYPE_CHECKING:`` guards are
+import-time-safe and not edges. A module-scope PEP 810 ``lazy import`` is an
+edge: a cycle through it surfaces at first use instead of load.
 
 Run from the repo root::
 
@@ -62,9 +58,8 @@ def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str 
                     imports.append(alias.name)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
-                # ``from .sibling import x`` / ``from ..pkg import y``:
-                # resolve against *module_name*'s package. Without this a
-                # cycle spelled relatively is invisible to the graph.
+                # Resolve ``from .sibling``/``from ..pkg`` against
+                # *module_name*'s package, or relative cycles go unseen.
                 if not module_name:
                     continue
                 parts = module_name.split(".")
@@ -86,10 +81,9 @@ def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str 
 def detect_cycles(root: str) -> list[list[str]]:
     """Return strongly-connected components (size > 1) of the import graph.
 
-    *root* is the package directory, e.g. ``"src/rebrew"``.  Module names are
-    derived from file paths relative to the directory that contains *root*
-    (``src/`` for the default layout), so absolute paths and non-``src/``
-    checkouts work the same way.
+    *root* is the package directory, e.g. ``"src/rebrew"``. Module names come
+    from paths relative to *root*'s parent, so absolute paths and non-``src/``
+    checkouts work alike.
     """
     root = os.path.normpath(root)
     package_root = str(Path(root).parent)

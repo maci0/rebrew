@@ -72,10 +72,9 @@ class TestConventionEnforced:
         )
         monkeypatch.setattr("rebrew.matching.cli.require_config", lambda **kw: SimpleNamespace())
 
-        # Minimal single-function watch run: the retest closure must carry
-        # every CLI param, including the recently-added batch/sweep ones.
-        # The fixture .c does not exist, but _retest only forwards kwargs —
-        # the assertion is on the forwarded set, before any file work.
+        # Single-function watch run: the retest closure must carry every CLI
+        # param, batch/sweep included. The fixture .c is absent; the assertion
+        # checks forwarded kwargs before any file work.
         params = SimpleNamespace(
             cfg=SimpleNamespace(metadata_dir=Path("/tmp"), reversed_dir=Path("/tmp")),
             cl="cl",

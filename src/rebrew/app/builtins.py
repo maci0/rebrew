@@ -768,13 +768,12 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
 
 _DOMAIN_SCOPES: dict[str, tuple[Context, CoeffectScope]] = {}
 
-#: Serializes first composition of each ``<domain>_app``.  Without it, two
-#: threads racing a first access both compose separate apps/scopes, and
-#: the later store silently replaces the earlier scope while a caller
-#: already holds the orphaned app.  Held across the compose so check,
-#: compose, and publish are one section.  RLock, not Lock: composition
-#: imports command modules, and a module that asks this package for
-#: another domain app on the same thread would otherwise self-deadlock.
+#: Serializes first composition of each ``<domain>_app``; otherwise two
+#: threads racing first access compose separate apps/scopes and the later
+#: store replaces the earlier scope while a caller holds the orphaned app.
+#: Held across check, compose, and publish. RLock: composition imports
+#: command modules, and one asking for another domain app on the same
+#: thread would self-deadlock.
 _DOMAIN_APP_LOCK = threading.RLock()
 
 _DOMAIN_GUIDANCE = {

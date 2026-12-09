@@ -4,8 +4,8 @@
   (superseded by [ADR-030](030-address-only-source.md), itself amended by
   [ADR-033](033-consolidated-source-evidence.md): identity and state live
   in the metadata stores, and a `.c` carries optional ADDRESS anchors
-  only; the inline identity and `SIZE`/`CFLAGS` co-read below is the
-  state at acceptance, not a current reader), [ADR-031](031-live-coverage-views.md)
+  only; the inline identity and `SIZE`/`CFLAGS` co-read below describe
+  acceptance, not a current reader), [ADR-031](031-live-coverage-views.md)
   (live coverage and durable history), [ADR-034](034-metadata-storage-backends.md)
   (amended by [ADR-035](035-metadata-replication.md): storage backends behind one
   `MetadataStore`)
@@ -13,144 +13,52 @@
 
 ## Context
 
-Rebrew persisted state in `.c` annotation
-markers, three TOML stores (`rebrew-functions.toml`, `rebrew-data.toml`,
-`rebrew-libraries.toml`), `functions.txt`, a coverage grid JSON, a SQLite
-coverage DB, a verify cache, compile caches, and GA solutions/history
-files.  New contributors (and the agent docs) repeatedly asked "why are
-there so many places, and which one is the truth?"
+Rebrew persisted state in `.c` annotation markers, three TOML stores (`rebrew-functions.toml`, `rebrew-data.toml`, `rebrew-libraries.toml`), `functions.txt`, a coverage grid JSON, a SQLite coverage DB, a verify cache, compile caches, and GA solutions/history files. Contributors (and agent docs) kept asking which one is the truth.
 
-An audit (2026-08) found the architecture was *mostly* sound (STATUS has a
-single gate, function-list parsing is centralized) but the tier structure
-was undocumented, and the code carried real drift that made the boundaries
-harder to see:
+A 2026-08 audit found the architecture *mostly* sound (STATUS has one gate, function-list parsing is centralized) but the tiers undocumented, with drift blurring the boundaries:
 
-- Three hand-rolled TOML loaders (function/data/library stores) with an
-  inconsistent parser choice (`tomllib` vs `tomlkit`) and a missing write
-  lock on the data store.
-- Dead and duplicate parsing code (`load_all_sources_parallel`, two rizin
-  `afl` parsers, a second function-list projection cache, a double
-  functions.txt parse per verify run).
-- Schema drift: `TOOLCHAIN` was a live metadata field missing from
-  `METADATA_FIELDS` (bypassing the routing gate); module-less `0xVA`
-  metadata keys could be written but never read back.
-- BinSync import still emitted the deprecated inline `// STATUS: STUB`
-  form (lint W019 existed then to migrate it; [ADR-030](030-address-only-source.md)
-  has since removed the inline reader and that migration).
-- Docs claimed the grid JSON was keyed by name (it is keyed by VA) and
-  reported the wrong `db_version`.
+- Three hand-rolled TOML loaders (function/data/library) with inconsistent parsers (`tomllib` vs `tomlkit`) and no write lock on the data store.
+- Dead and duplicate parsing (`load_all_sources_parallel`, two rizin `afl` parsers, a second function-list projection cache, functions.txt parsed twice per verify run).
+- Schema drift: `TOOLCHAIN` was a live metadata field missing from `METADATA_FIELDS` (bypassing the routing gate); module-less `0xVA` keys could be written but never read back.
+- BinSync import still emitted the deprecated inline `// STATUS: STUB` (lint W019 then migrated it; [ADR-030](030-address-only-source.md) removed the inline reader and that migration).
+- Docs claimed the grid JSON was keyed by name (it is keyed by VA) and gave the wrong `db_version`.
 
 ## Decision
 
-Adopt an explicit **four-tier model**. The tier membership and the
-per-fact ownership are the table in [METADATA.md](../METADATA.md); this
-record keeps the rules, and the citing ADRs in the status line record
-what has changed since:
+Adopt an explicit **four-tier model**. Tier membership and per-fact ownership are the table in [METADATA.md](../METADATA.md); this record keeps the rules, and the ADRs in the status line record later changes:
 
-- **Canonical** holds the non-derivable facts: the C sources,
-  `rebrew-project.toml`, and the managed metadata stores. At acceptance
-  those stores were `rebrew-functions.toml`, `rebrew-data.toml` and
-  `rebrew-libraries.toml`, and the `.c` files carried identity as inline
-  marker lines. The current source-binding rule appears below.
-- **Derived, VCS-intended** is generated from the binary and committed so
-  a rebuild never needs `original/` around: the discovery inventory
-  (`function_structure.json`, replacing the removed `functions.txt` /
-  `CATALOG.md`), the layout package, the link scaffolding and the FLIRT
-  signatures. Regenerable by the command that writes each one (`rebrew
-  build layout`, `rebrew binary functions`, `rebrew build link-stubs`).
-- **Derived, gitignored** is rebuildable build output and is never
-  hand-edited. At acceptance this tier held a coverage grid JSON, a
-  SQLite `coverage.db` and a reccmp CSV, all three since removed
-  ([ADR-031](031-live-coverage-views.md) and the amendment below). The
-  `--compare` baseline lives in `.rebrew/verify_baseline.toml`; the
-  unguarded `db/verify_results.json` snapshots are no longer written
-  (`verify_cache.load_baseline`).
-- **Cache** is delete-safe: the verify cache, Ghidra sync-state, the
-  compile caches, GA run checkpoints (`out_dir/checkpoints`,
-  `out_dir/best.c`) and the in-memory mtime caches. There is no per-run
-  GA build cache; same-run compiles memoize in memory and cross-run
-  persistence is the shared compile cache's job.
-- **Durable GA history** lives in `.rebrew/ga_runs.jsonl`, outside the
-  delete-safe cache tier. It contains run records and win fingerprints
-  (`matcher/solutions.py`; `load_solutions` derives winners from the
-  log). The `.rebrew/solutions.json` store is gone.
+- **Canonical** holds non-derivable facts: C sources, `rebrew-project.toml`, and the managed metadata stores. At acceptance those were `rebrew-functions.toml`, `rebrew-data.toml` and `rebrew-libraries.toml`, and `.c` files carried identity as inline marker lines. The current source-binding rule is below.
+- **Derived, VCS-intended** is generated from the binary and committed so a rebuild never needs `original/`: the discovery inventory (`function_structure.json`, replacing the removed `functions.txt` / `CATALOG.md`), the layout package, link scaffolding and FLIRT signatures. Each is regenerated by its writer (`rebrew build layout`, `rebrew binary functions`, `rebrew build link-stubs`).
+- **Derived, gitignored** is rebuildable build output, never hand-edited. At acceptance it held a coverage grid JSON, a SQLite `coverage.db` and a reccmp CSV, all since removed ([ADR-031](031-live-coverage-views.md) and the amendment below). The `--compare` baseline lives in `.rebrew/verify_baseline.toml`; unguarded `db/verify_results.json` snapshots are no longer written (`verify_cache.load_baseline`).
+- **Cache** is delete-safe: the verify cache, Ghidra sync-state, compile caches, GA run checkpoints (`out_dir/checkpoints`, `out_dir/best.c`) and in-memory mtime caches. No per-run GA build cache: same-run compiles memoize in memory; cross-run persistence is the shared compile cache's job.
+- **Durable GA history** lives in `.rebrew/ga_runs.jsonl`, outside the cache tier: run records and win fingerprints (`matcher/solutions.py`; `load_solutions` derives winners from the log). `.rebrew/solutions.json` is gone.
 
-Single-source rules enforced by code where cheap:
+Single-source rules, code-enforced where cheap:
 
-- One parser per file format, in shared modules (`catalog/loaders.py`,
-  `rebrew.metadata.document`).
-- The managed metadata stores load through one `load_metadata_doc`
-  (`metadata/document.py`, mtime-cached) and serialize writes through one
-  `metadata_write_lock`, which takes the store transaction.
-  `rebrew-libraries.toml` is not qualified-key data, so
-  `parse_library_metadata` keeps its own flat-table validation, but it
-  reads through the same `MetadataStore` and `rebrew library set` / `rebrew library remove`
-  write under `metadata_write_lock`. [ADR-034](034-metadata-storage-backends.md)
-  introduced the shared TOML and SQLite store interface. PostgreSQL landed
-  with [ADR-035](035-metadata-replication.md).
-- Writes to canonical stores go through the gated APIs only. STATUS goes
-  strictly through `update_source_status` / `update_statuses_batch` (one
-  promotion gate). `rebrew verify` and `rebrew intake` collect a run and
-  apply it with `update_statuses_batch`; `rebrew test` calls
-  `update_source_status` once per changed function, and that writer funnels
-  through the same batch helper.
+- One parser per file format, in shared modules (`catalog/loaders.py`, `rebrew.metadata.document`).
+- Managed metadata stores load through one `load_metadata_doc` (`metadata/document.py`, mtime-cached) and serialize writes through one `metadata_write_lock`, which takes the store transaction. `rebrew-libraries.toml` is not qualified-key data, so `parse_library_metadata` keeps its own flat-table validation, but it reads through the same `MetadataStore`, and `rebrew library set` / `rebrew library remove` write under `metadata_write_lock`. [ADR-034](034-metadata-storage-backends.md) introduced the shared TOML and SQLite store interface; PostgreSQL landed with [ADR-035](035-metadata-replication.md).
+- Canonical writes go through the gated APIs only. STATUS goes strictly through `update_source_status` / `update_statuses_batch` (one promotion gate). `rebrew verify` and `rebrew intake` collect a run and apply it with `update_statuses_batch`; `rebrew test` calls `update_source_status` once per changed function, which funnels through the same batch helper.
 - No module-less metadata keys; `TOOLCHAIN` is a declared metadata field.
 - BinSync import routes STATUS through the metadata gate.
-- No state is parsed from inline `.c` comments. An optional
-  `/* ADDRESS: MODULE 0xVA */` anchor binds exactly the next C definition
-  or variable declaration ([ADR-030](030-address-only-source.md)); STATUS,
-  SIZE, CFLAGS, TOOLCHAIN, reconstruction kind, STRUCT/CALLERS, and
-  support purposes all live in the metadata stores. At acceptance only
-  the volatile keys had moved, and `SIZE`/`CFLAGS`/`TOOLCHAIN` were still
-  co-read inline.
+- No state is parsed from inline `.c` comments. An optional `/* ADDRESS: MODULE 0xVA */` anchor binds exactly the next C definition or variable declaration ([ADR-030](030-address-only-source.md)); STATUS, SIZE, CFLAGS, TOOLCHAIN, reconstruction kind, STRUCT/CALLERS, and support purposes all live in the metadata stores. At acceptance only the volatile keys had moved; `SIZE`/`CFLAGS`/`TOOLCHAIN` were still co-read inline.
 
 ## Consequences
 
 **Positive**
 
-- The tier map (docs/METADATA.md) answers "which store is the truth?" for
-  every fact in one table; new contributors stop guessing.
-- Loader/lock unification removes a class of subtle bugs: the data store
-  previously could not serialize concurrent writers, and the two TOML
-  parsers could disagree on edge-case files.
-- Deleted ~250 lines of dead/duplicate parsing; verify parses the
-  function list once instead of twice.
+- The tier map (docs/METADATA.md) answers "which store is the truth?" for every fact in one table.
+- Loader/lock unification removes subtle bugs: the data store could not serialize concurrent writers, and the two TOML parsers could disagree on edge-case files.
+- ~250 lines of dead/duplicate parsing deleted; verify parses the function list once instead of twice.
 - BinSync-created stubs record their state in metadata.
 
 **Negative**
 
-- Behavioral strictness: empty-module metadata writes now raise instead of
-  silently writing an unreadable key. Import paths stopped producing inline
-  `// STATUS:`/`// NOTE:` (and the other volatile keys), and nothing parses
-  them back out of a `.c`. Readers reject an inline state block and an older
-  store format outright ([ADR-030](030-address-only-source.md)); there is no
-  `lint --fix` migration of inline keys. At acceptance, `lint --fix` / W019
-  moved existing inline keys into `rebrew-functions.toml`. A file still
-  carrying them now fails lint E024.
-- The docs and ADR must be kept current when the store map changes (the
-  ADR convention already requires this); [METADATA.md](../METADATA.md) is
-  the living store map.
+- Stricter behavior: empty-module metadata writes raise instead of silently writing an unreadable key. Import paths stopped producing inline `// STATUS:`/`// NOTE:` (and the other volatile keys), and nothing parses them back out of a `.c`. Readers reject an inline state block and an older store format outright ([ADR-030](030-address-only-source.md)); no `lint --fix` migrates inline keys. At acceptance, `lint --fix` / W019 moved them into `rebrew-functions.toml`; a file still carrying them now fails lint E024.
+- Docs and ADR must track store-map changes (already required by the ADR convention); [METADATA.md](../METADATA.md) is the living store map.
 
 **Trade-offs accepted**
 
-- We deliberately did **not** merge `rebrew-data.toml` into
-  `rebrew-functions.toml` or drop `coverage.db`: distinct key spaces
-  (functions vs data symbols) and a real query consumer (dashboard,
-  recovery) justify the split.  Simplification came from shared
-  mechanics and documented tiers, not fewer files.  The layout package
-  (`layout/<target>/`) is a derived-but-VCS-intended tier of its own:
-  committed so postlink never needs `original/` around, regenerable from
-  the reference binary on change.
-- `verify_cache.toml` stays a *measured-result mirror* (not folded into
-  metadata) so `rebrew status`/`todo` serve without recompiling and
-  demotions aren't masked; its overlay precedence is documented.
+- We deliberately did **not** merge `rebrew-data.toml` into `rebrew-functions.toml` or drop `coverage.db`: distinct key spaces (functions vs data symbols) and a real query consumer (dashboard, recovery) justified the split. Simplification came from shared mechanics and documented tiers, not fewer files. The layout package (`layout/<target>/`) is its own derived-but-VCS-intended tier: committed so postlink never needs `original/`, regenerated from the reference binary on change.
+- `verify_cache.toml` stays a *measured-result mirror* (not folded into metadata) so `rebrew status`/`todo` serve without recompiling and demotions aren't masked; its overlay precedence is documented.
 
-The intermediate coverage writer ignored previous documents with another
-`version`. [ADR-031](031-live-coverage-views.md) superseded the
-`coverage.db` trade-off with live views and optional portable exports.
-`rebrew coverage export --output <dir>` replaces complete
-`coverage-<target>.toml` files for offline use. It refuses to replace a
-malformed or foreign-version document, or one with unimported history.
-The command has no `--force` unlink or schema migration. See
-[the coverage document reference](../COVERAGE_DOCUMENT.md) for
-`rebrew coverage import-history` and the overwrite rules.
+The intermediate coverage writer ignored previous documents with another `version`. [ADR-031](031-live-coverage-views.md) superseded the `coverage.db` trade-off with live views and optional portable exports. `rebrew coverage export --output <dir>` replaces complete `coverage-<target>.toml` files for offline use, refusing to replace a malformed or foreign-version document or one with unimported history. It has no `--force` unlink or schema migration. See [the coverage document reference](../COVERAGE_DOCUMENT.md) for `rebrew coverage import-history` and the overwrite rules.

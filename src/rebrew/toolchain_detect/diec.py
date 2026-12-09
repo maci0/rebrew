@@ -83,10 +83,9 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
             env=env_fn(diec),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        # None is also "diec ran and recognised nothing", so a detector that
-        # could not start is logged: without it the era/PDB heuristics below
-        # pin a profile on partial evidence with no record the primary
-        # detector was skipped.
+        # None also means "recognised nothing", so log a failed start: otherwise
+        # the era/PDB heuristics pin a profile on partial evidence with no
+        # record that the primary detector was skipped.
         logger.warning("diec failed on %s (%s); falling back to the other detectors", path, exc)
         return None
     if r.returncode != 0:
@@ -247,9 +246,8 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         hint_fn = resolve_pkg_hook(diec_version_hint, _ORIG_DIEC_VERSION_HINT, "diec_version_hint")
         info.version_hint = hint_fn(dets)
     else:
-        # DIE ran but found no compiler/linker signature (e.g. MinGW GCC
-        # PE builds have none) — report the scan but let lower backends
-        # decide the family.
+        # DIE found no compiler/linker signature (e.g. MinGW GCC PE builds):
+        # report the scan; lower backends decide the family.
         info.add("DIE: no compiler/linker signature (scanned)")
         info.family = "unknown"
         info.confidence = "low"

@@ -1,4 +1,4 @@
-"""compiler/recompile_client.py — HTTP client for the recompile compile service.
+"""compiler/recompile_client.py: HTTP client for the recompile compile service.
 
 The recompile service (sibling ``recompile`` checkout) exposes the same
 pinned toolchain images rebrew compiles against locally
@@ -103,8 +103,8 @@ _MAX_FEATURES_BYTES = 64 * 1024
 #: bundle path must stop.  Same window as the compilers listing below.
 _FEATURES_WINDOW_SECONDS = 30.0
 
-#: Base URL -> advertised feature names (bounded TTL cache).  The full set —
-#: including the empty set — is cached, so probing an old service costs one
+#: Base URL -> advertised feature names (bounded TTL cache).  The full set,
+#: including the empty set, is cached, so probing an old service costs one
 #: request per window, not one per compile.  A failed probe is kept for the
 #: same window (see :data:`_feature_failures`), so a down service costs one
 #: request per window, not one per caller: without it every follower of a
@@ -130,7 +130,7 @@ _feature_services: TTLCache[str, frozenset[str]] = _new_feature_services_cache()
 #: :func:`_new_feature_failures_cache` below, past :class:`RecompileError`).
 #: Followers of a failed leader raise the same error instead of each
 #: re-probing a down service; sequential compiles inside the window fail
-#: fast on the cached error (retryable failures only — see
+#: fast on the cached error (retryable failures only; see
 #: :func:`_accepts_feature`).  Same bound and window as the positive cache.
 _feature_services_lock = threading.Lock()
 #: One features refresh per base URL, so parallel compile workers expiring
@@ -191,7 +191,7 @@ _COMPILERS_WAIT_TIMEOUT_S = 30.0
 #: wedged service, so the request-level timeout bounds it regardless.
 _DISCOVERY_TIMEOUT_SECONDS = 10.0
 
-#: How a :class:`RecompileError` arose — callers branch on this instead of
+#: How a :class:`RecompileError` arose; callers branch on this instead of
 #: matching message substrings.  ``service`` is a compile the service answered
 #: but could not run; its ``error_code`` names why.  ``deadline`` is a compile
 #: the call's deadline left no time to send or to retry.
@@ -429,7 +429,7 @@ class HttpResponse(Protocol):
     supply these five members (and nothing else): the transport reads the
     status, the body text for the error message, the decoded JSON body, the
     artifact bytes, and the response headers (for the Content-Length bound
-    on the artifact).  ``close()`` is absent on purpose —
+    on the artifact).  ``close()`` is absent on purpose:
     :func:`rebrew.utils.close_response` probes for it, so a stand-in holding
     no connection is still a valid reply.
     """
@@ -464,7 +464,7 @@ class HttpClient(Protocol):
     """Minimal HTTP client surface used by :func:`compile_source`.
 
     Matches ``httpx.Client`` (``.post`` / ``.get``).  Inject a fake that
-    implements this protocol in consumer tests — no live service required;
+    implements this protocol in consumer tests; no live service required;
     its replies must satisfy :class:`HttpResponse`.
     """
 
@@ -598,18 +598,18 @@ class RecompileError(RebrewError, RuntimeError):
 
     Structured fields let callers recover without string-matching ``str(exc)``:
 
-    - ``kind`` — ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"`` /
+    - ``kind``: ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"`` /
       ``"service"`` / ``"deadline"``
-    - ``status_code`` — HTTP status when ``kind == "http"``, else ``None``
-    - ``error_code`` — the service's failure kind when ``kind == "service"``
+    - ``status_code``: HTTP status when ``kind == "http"``, else ``None``
+    - ``error_code``: the service's failure kind when ``kind == "service"``
       (``capacity``, ``timeout``, ``runner_unavailable``, ``publish_failed``,
       ``provenance_unavailable``, ``missing_artifact``, ``replay_rejected``),
       the error body's ``code`` when ``kind == "http"`` and it sent one
       (recompile 11: ``admission_expired``, ``settlement_pending``, ...), else
       ``None``
-    - ``retryable`` — ``True`` for transport blips, transient HTTP codes and
+    - ``retryable``: ``True`` for transport blips, transient HTTP codes and
       the service's infrastructure failures
-    - ``retry_after`` — the seconds the reply's ``Retry-After`` header asked
+    - ``retry_after``: the seconds the reply's ``Retry-After`` header asked
       to wait (at most :data:`MAX_RETRY_AFTER_SECONDS`), else ``None``
 
     ``cost`` is what the call's last key cost, set by :func:`compile_source` on the
@@ -1040,8 +1040,8 @@ def _download_artifact(
             error_code=code,
             retry_after=_retry_after(art.headers.get("Retry-After")),
         )
-    # A declared length made of digits that is not a plain number — a Unicode
-    # digit, or a digit string past int's conversion limit — is a protocol
+    # A declared length made of digits that is not a plain number: a Unicode
+    # digit, or a digit string past int's conversion limit, is a protocol
     # error, not a length to trust; a non-numeric declaration is ignored and
     # the capped read above is the bound.
     declared = str(art.headers.get("content-length", "") or "").strip()

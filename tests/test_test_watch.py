@@ -11,10 +11,9 @@ import typer
 import rebrew.verify.test as test_mod
 from rebrew.cli import EXIT_ERROR
 
-#: ``main`` leaves omitted parameters as typer ``OptionInfo`` sentinels, which
-#: are truthy, so a partial direct call trips an unrelated guard (the
-#: ``--linked``/``--fix-sizes`` check) before reaching the one under test. Every
-#: parameter is thus passed explicitly.
+#: ``main`` leaves omitted parameters as truthy typer ``OptionInfo`` sentinels,
+#: so a partial direct call trips an unrelated guard (``--linked``/``--fix-sizes``)
+#: first; pass every parameter explicitly.
 _CLI_DEFAULTS: dict[str, Any] = {
     "va": None,
     "symbol": None,
@@ -171,8 +170,7 @@ class TestWatchCli:
             seen["retest"] = retest
 
         monkeypatch.setattr(test_mod, "_watch_loop", fake_loop)
-        # Note: typer's callback wrapper misbinds partial keyword sets on direct
-        # calls, so every parameter must be passed explicitly.
+        # typer's callback wrapper misbinds partial keyword sets on direct calls.
         test_mod.main(
             source="func.c",
             va="0x10001000",

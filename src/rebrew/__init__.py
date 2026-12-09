@@ -1,22 +1,21 @@
-"""rebrew — compiler-in-the-loop decompilation workbench.
+"""rebrew: compiler-in-the-loop decompilation workbench.
 
-A toolkit for binary-matching game reversing, providing a genetic algorithm
-engine, annotation pipeline, verification framework, and CLI tools for
-reconstructing C that compiles to matching machine code.
+Binary-matching game reversing: GA engine, annotation pipeline, verification,
+and CLI tools for reconstructing C that compiles to matching machine code.
 
-Library consumers typically import submodules directly, for example:
+Library consumers import submodules directly, e.g.:
 
-* ``rebrew.errors`` — ``RebrewError``, the base of every error raised below
-* ``rebrew.compiler.compile`` — ``CompareResult``, ``CompareStatus``, ``compile_and_compare``
-* ``rebrew.config`` — ``ProjectConfig``, ``load_config``, ``ConfigError``
-* ``rebrew.source.discovery`` — ``iter_sources``, ``iter_library_headers``
-* ``rebrew.compiler.toolchain`` — ``ToolchainError``, ``get_toolchain``, ``require_toolchains_repo``
-* ``rebrew.compiler.recompile_client`` — remote compile transport
-* ``rebrew.decompme`` — decomp.me scratch upload, same injectable-client shape
-* ``rebrew.registry`` / ``rebrew.app.plugin`` — entry-point extension hooks
-* ``rebrew.workspace`` — stdlib-light project/root, target and STATUS/VA helpers
-* ``rebrew.matcher`` — GA mutations and scoring
-* ``rebrew.ghidra`` — ``McpError``, ``McpErrorKind``, structural ReVa ops
+* ``rebrew.errors``: ``RebrewError``, base of every error below
+* ``rebrew.compiler.compile``: ``CompareResult``, ``CompareStatus``, ``compile_and_compare``
+* ``rebrew.config``: ``ProjectConfig``, ``load_config``, ``ConfigError``
+* ``rebrew.source.discovery``: ``iter_sources``, ``iter_library_headers``
+* ``rebrew.compiler.toolchain``: ``ToolchainError``, ``get_toolchain``, ``require_toolchains_repo``
+* ``rebrew.compiler.recompile_client``: remote compile transport
+* ``rebrew.decompme``: decomp.me scratch upload, same injectable-client shape
+* ``rebrew.registry`` / ``rebrew.app.plugin``: entry-point extension hooks
+* ``rebrew.workspace``: stdlib-light project/root, target and STATUS/VA helpers
+* ``rebrew.matcher``: GA mutations and scoring
+* ``rebrew.ghidra``: ``McpError``, ``McpErrorKind``, structural ReVa ops
 
 Importing Rebrew defaults ``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS`` and
 ``MKL_NUM_THREADS`` to ``1`` when unset.
@@ -25,8 +24,8 @@ Importing Rebrew defaults ``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS`` and
 import os
 from typing import TYPE_CHECKING
 
-# Names below are bound at type-check time only.  Runtime access stays in
-# ``__getattr__`` so importing the package does not load the compile stack.
+# Type-check only; runtime access goes through ``__getattr__`` so importing
+# the package does not load the compile stack.
 if TYPE_CHECKING:
     from rebrew.compiler.compile import CompareResult as CompareResult
     from rebrew.compiler.compile import CompareStatus as CompareStatus
@@ -40,14 +39,12 @@ if TYPE_CHECKING:
     from rebrew.source.discovery import iter_library_headers as iter_library_headers
     from rebrew.source.discovery import iter_sources as iter_sources
 
-# NumPy's OpenBLAS starts a full-width pool on import and spins during
-# interpreter startup. Importing rebrew.app.main used 1.7-2.1 CPU-seconds
-# versus 0.20 with one thread (wall 0.24 -> 0.20) on every CLI run. The pool
-# contended with --jobs verify / GA and did not help small relocation and
-# similarity arrays. setdefault preserves explicit user settings. MKL is
-# capped too: a numpy wheel built on MKL ignores the OpenBLAS/OMP caps and
-# would otherwise let the BLAS bands in similarity.py/cfg_ged.py oversubscribe
-# --jobs workers with a second, hidden thread pool.
+# NumPy's OpenBLAS starts a full-width spinning pool on import: importing
+# rebrew.app.main cost 1.7-2.1 CPU-s vs 0.20 single-threaded (wall 0.24 ->
+# 0.20) per CLI run, contended with --jobs verify / GA, and did not help small
+# relocation/similarity arrays. setdefault keeps user settings. MKL too: an
+# MKL numpy wheel ignores the OpenBLAS/OMP caps, so the BLAS bands in
+# similarity.py/cfg_ged.py would oversubscribe --jobs workers.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
@@ -85,8 +82,8 @@ def __dir__() -> list[str]:
     return sorted(globals().keys() | _LAZY_EXPORTS.keys())
 
 
-# Keep the lazy package aliases visible to star imports. Ruff requires literal
-# entries, and tests/test_package_metadata.py checks them against _LAZY_EXPORTS.
+# Lazy aliases visible to star imports. Ruff requires literal entries;
+# tests/test_package_metadata.py checks them against _LAZY_EXPORTS.
 __all__ = [
     "CompareResult",
     "CompareStatus",

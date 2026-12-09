@@ -45,11 +45,11 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
     """Refuse config paths outside the retained snapshot."""
     from rebrew.config import inventory_path_for
 
-    # Library files are read by an unbounded ancestor walk (coverage inputs),
-    # so any ancestor ``rebrew-libraries.toml`` breaks self-containment.  The
-    # project-root and metadata walk-ups stop at the nearest project file, so
-    # an ancestor project file or ``.rebrew`` past that barrier is unreachable
-    # and must not refuse every snapshot (e.g. a stray ``/tmp/.rebrew``).
+    # Library files are found by an unbounded ancestor walk, so any ancestor
+    # ``rebrew-libraries.toml`` breaks self-containment. Project-root and
+    # metadata walk-ups stop at the nearest project file, so an ancestor
+    # project file or ``.rebrew`` beyond it (e.g. a stray ``/tmp/.rebrew``)
+    # is unreachable and must not refuse every snapshot.
     for parent in root.parents:
         if (parent / "rebrew-libraries.toml").exists():
             raise CoverageInputError("retained snapshot has project metadata outside its root")
@@ -114,11 +114,9 @@ def canonical_coverage_input(value: Any) -> bytes:
             raise CoverageInputError(f"invalid {key}")
     if type(value["generation"]) is not str or not _GENERATION.fullmatch(value["generation"]):
         raise CoverageInputError("invalid generation")
-    # NFC like ``_path`` and the verification ids: the digest is computed over
-    # the identity bytes, so an NFD ``target`` (a macOS volume spelling) would
-    # encode a second digest for one target and never match the NFC digest the
-    # reader computes.  A lone surrogate is rejected here too, not left to the
-    # strict UTF-8 encode below to reject as generic invalid text.
+    # NFC like ``_path`` and the verification ids: an NFD ``target`` (macOS
+    # spelling) would yield a second digest that never matches the reader's.
+    # Reject a lone surrogate here, not as generic invalid text in the encode below.
     if (
         type(value["target"]) is not str
         or not value["target"]
@@ -340,10 +338,8 @@ def canonical_verification_records(records: Any) -> bytes:
         status = row["status"]
         if type(status) is not str:
             raise CoverageInputError("verification status is not yet qualified")
-        # The metadata layer canonicalizes case and folds the NEAR_MATCH alias
-        # at every read/write, so a worker's persisted verdict may arrive in
-        # either spelling; the digest must be computed over the canonical form
-        # the rest of the trust chain compares against.
+        # A worker's verdict may arrive in either case or as the NEAR_MATCH
+        # alias; digest the canonical form the trust chain compares.
         from rebrew.metadata.functions import canonical_status
 
         status = canonical_status(status)

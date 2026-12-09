@@ -89,9 +89,8 @@ class TestVoidFunctionGuard:
         reason="angr not installed (run 'uv sync --all-extras' to enable prove tests)",
     )
     def test_void_with_watch_vas_not_refused(self) -> None:
-        # Guard passes; angr executes and reports what it compared (the exact
-        # equivalence verdict depends on the blobs, but the refusal message
-        # must be absent and the label must mention the watched memory).
+        # Guard passes; angr reports what it compared. The verdict depends on
+        # the blobs, but the refusal is absent and the label names watched memory.
         proven, msg = prove_equivalence(
             b"\xc3",
             b"\xc3",
@@ -205,9 +204,8 @@ class TestProveCLIStatusGuard:
         from rebrew.verify.hash import compiler_config_hash, headers_hash
 
         proj_dir, src = self._make_project(tmp_path, "STUB")
-        # Write an identity-matching verify cache claiming NEAR_MATCHING for the
-        # VA: the overlay is consulted only for a cache the project owns, so a
-        # foreign one would be ignored and the gate would reject on metadata.
+        # Identity-matching verify cache claiming NEAR_MATCHING: the overlay
+        # ignores a foreign cache, so the gate would reject on metadata.
         cfg = load_config(proj_dir, target="GAME")
         va = 0x1000
         cache_dir = proj_dir / ".rebrew"

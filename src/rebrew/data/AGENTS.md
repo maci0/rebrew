@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- Follow the [global ownership rules](../agent-skills/rebrew-data-analysis/references/global-ownership.md) when attributing storage, consolidating headers, or recording backing allocations.
+- Attributing storage, consolidating headers, or recording backing allocations follows the [global ownership rules](../agent-skills/rebrew-data-analysis/references/global-ownership.md).

@@ -56,8 +56,7 @@ def validate_native_identity(value: Any) -> dict[str, Any]:
     if not isinstance(value["reviewed_at"], str):
         raise ValueError("native identity review time requires a timezone")
     stamp = parse_stamp(value["reviewed_at"], field="native identity review time")
-    # Normalize to UTC like status_history / binding_history, so one instant
-    # has one spelling regardless of the offset it was reviewed in.
+    # UTC like status_history / binding_history: one spelling per instant.
     value = {**value, "reviewed_at": stamp.astimezone(UTC).isoformat()}
     if not isinstance(value["bindings"], dict) or any(
         not isinstance(k, str) or type(v) is not int or v < 0 for k, v in value["bindings"].items()
@@ -108,18 +107,14 @@ def record_native_identity(
             or {k: entry[k] for k in FUNCTION_IDENTITY_FIELDS if k in entry} != evidence["claim"]
         ):
             raise ValueError("native library claim changed since review")
-        # A re-review of the same proof (retry, crash-restart, rerun) must
-        # not rewrite the store: the receipt it would publish differs only
-        # in ``reviewed_at`` (wall clock fresh on every receipt), so an
-        # unconditional write churns the TOML on every replay.  Compare
-        # with the instant aside, as ``record_verification`` does: an
-        # identical proof keeps the stored receipt, its instant included.
+        # A re-review of the same proof (retry, restart, rerun) must not
+        # rewrite the store: only ``reviewed_at`` (fresh wall clock) would
+        # differ. Compare without the instant, as ``record_verification``
+        # does; an identical proof keeps the stored receipt and instant.
         stored = entry.get("native_identity")
         if isinstance(stored, dict):
-            # tomlkit Tables are not plain dicts (``size`` arrives as a
-            # tomlkit Integer, so the validator's ``type(...) is int``
-            # rejects it): compare the stored proof in plain Python
-            # instead, with the instant aside.
+            # tomlkit ``size`` is an Integer that the validator's
+            # ``type(...) is int`` rejects: compare plain values instead.
             from rebrew.utils import clone_plain
 
             stored_proof = stored.unwrap() if hasattr(stored, "unwrap") else clone_plain(stored)

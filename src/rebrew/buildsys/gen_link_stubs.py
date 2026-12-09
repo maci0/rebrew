@@ -124,7 +124,7 @@ def gen_link_stubs(metadata: Path, tail: int = _TAIL_DEFAULT) -> str:
     for addr, name, _type in symbols:
         if not is_safe_c_ident(name):
             # Non-identifier names (mangled/corrupt metadata) emitted verbatim
-            # would produce an uncompilable TU — fall back to an
+            # would produce an uncompilable TU; fall back to an
             # address-derived identifier.
             name = f"g_data_{addr:x}"
         if name in emitted:

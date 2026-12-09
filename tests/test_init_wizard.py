@@ -45,7 +45,7 @@ def _place_mini_pe(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Gating — the wizard never interferes with unattended runs
+# Gating: the wizard never interferes with unattended runs
 # ---------------------------------------------------------------------------
 
 
@@ -78,7 +78,7 @@ class TestWizardGating:
         """CliRunner provides no TTY, so the wizard gate stays off: the run
         completes with zero prompts and names the reason on stderr.
 
-        ``_no_prompts`` is the assertion that matters — any Prompt/Confirm.ask
+        ``_no_prompts`` is the assertion that matters: any Prompt/Confirm.ask
         raises.  The stderr note is the deliberate counterpart: a run that asks
         nothing says why, and how to get the questions back."""
         monkeypatch.chdir(tmp_path)
@@ -127,7 +127,7 @@ class TestWizardGating:
 
     def test_direct_python_call_unaffected(self, tmp_path: Path, monkeypatch, capsys) -> None:
         """ctx=None (the unit-test convention) means every value counts as
-        explicit — no prompts even with the gate forced on."""
+        explicit: no prompts even with the gate forced on."""
         _force_wizard(monkeypatch)
         _no_prompts(monkeypatch)
         image_present(monkeypatch, True)
@@ -258,7 +258,7 @@ class TestWizardFlow:
         assert (tmp_path / "src" / "valid_name").is_dir()
 
     def test_manual_binary_entry(self, tmp_path: Path, monkeypatch) -> None:
-        """The 'm' choice takes a free-form path/name — missing targets warn
+        """The 'm' choice takes a free-form path/name; missing targets warn
         but keep the entered name verbatim for later staging."""
         _place_mini_pe(tmp_path)
         _force_wizard(monkeypatch)
@@ -355,7 +355,7 @@ class TestWizardInterrupt:
         """Ctrl+D at a prompt is the same abort as Ctrl+C: recovery line, 130.
 
         Without the EOF arm Rich's EOFError reached click, which printed a
-        bare ``Aborted.`` and exited 1 — the mismatch code — with no next step.
+        bare ``Aborted.`` and exited 1 (the mismatch code) with no next step.
         """
         from rebrew.init import Prompt
 
@@ -491,7 +491,7 @@ class TestToolchainImageStep:
         assert "build failed" in result.stderr
 
     def test_image_backed_native_profile_offers_build(self, tmp_path: Path, monkeypatch) -> None:
-        """mingw-16.2.0 is image-backed now — the wizard offers to build its image
+        """mingw-16.2.0 is image-backed now; the wizard offers to build its image
         (rebrew/mingw:16.2.0-win32) like any other profile instead of
         reporting nothing to build."""
         _place_mini_pe(tmp_path)

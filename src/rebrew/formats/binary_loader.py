@@ -54,15 +54,12 @@ if TYPE_CHECKING:
 #: Makes the one-shot LIEF log-level change in ``__getattr__`` single-threaded.
 _LIEF_LOGGING_LOCK = threading.Lock()
 
-# Capstone ``Cs`` objects wrap a libcapstone handle mutated on every
-# ``disasm`` call, so one instance cannot be shared across threads.  The
-# extent walk runs per function over whole sections in long-lived worker
-# pools; a per-thread cache elides repeated constructor calls (each
-# ``cs_open`` is a native handle closed only by GC) without handle races.
-# This is the one shared table behind :func:`capstone_handle`: the binary,
-# scoring and format layers each kept a table of their own, so a thread
-# paid one native construction per layer and the tables evicted
-# independently.  Bounded oldest-first; a victim is rebuilt on demand.
+# Capstone ``Cs`` objects wrap a libcapstone handle mutated by every
+# ``disasm`` call, so they are not thread-safe. The per-thread cache avoids
+# repeated constructions (each ``cs_open`` handle is closed only by GC) in
+# long-lived worker pools. It is the single table behind
+# :func:`capstone_handle`, shared by the binary, scoring and format layers.
+# Bounded oldest-first; an evicted handle is rebuilt on demand.
 _extent_disassemblers = threading.local()
 _CAPSTONE_HANDLE_MAX = 16
 
@@ -88,7 +85,7 @@ def __getattr__(name: str) -> Any:
             already = "lief" in globals()
             globals()["lief"] = _lief
             if not already:
-                # cordis-boundary: process lifetime — LIEF's logger is a native
+                # cordis-boundary: process lifetime, LIEF's logger is a native
                 # global. One disable for the process, no restore.
                 with contextlib.suppress(Exception):
                     _lief.logging.disable()
@@ -122,11 +119,10 @@ def _discover_binary_loaders() -> list[tuple[str, Any]]:
     ]
 
 
-#: Published loader list.  ``load_binary`` runs from batch worker threads
-#: while a long-lived process may refresh it, so the writer builds a fresh
-#: list off-lock and rebinds it here, and the reader takes the list under the
-#: same lock; a refresh that lands mid-parse then applies to the next load
-#: rather than splitting one load across two generations.
+#: Guards the published loader list. ``load_binary`` runs on worker threads
+#: while a refresh may run, so the writer builds a new list off-lock and
+#: rebinds it under this lock, and the reader takes it under the same lock:
+#: a mid-parse refresh applies to the next load, never splitting one load.
 _PLUGIN_LOADERS_LOCK = threading.Lock()
 _PLUGIN_LOADERS: list[tuple[str, Any]] = _discover_binary_loaders()
 
@@ -159,8 +155,8 @@ REAL_MODE_ADDRESS_MASK = 0xFFFFF
 #: ``Segment.FLAGS.X``.
 _ELF_SEGMENT_FLAG_EXEC = 1
 
-# x86 padding opcodes inserted by MSVC linker for alignment (INT3 and NOP).
-# Shared across catalog, matcher, and binary loader for consistent trimming.
+# MSVC linker alignment padding (INT3, NOP); shared by catalog, matcher and
+# binary loader so trimming agrees.
 PADDING_BYTES: tuple[int, ...] = (0xCC, 0x90)
 
 
@@ -247,11 +243,9 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
 
     if ".text" not in sections and exec_sections:
         # Borland, Delphi and Watcom name their code section `CODE` or
-        # `text`, not `.text`.  Without the alias below they keep
-        # `text_va == image_base` and `text_size == 0`, and every consumer
-        # that reads those (the FLIRT scan, the jump-table probe behind
-        # `_resolve_canonical_size`) sees an empty code region.  The ELF
-        # loader already aliases the largest executable section the same way.
+        # `text`. Without this alias, `text_va == image_base` and
+        # `text_size == 0`, so the FLIRT scan and the jump-table probe behind
+        # `_resolve_canonical_size` see no code. Same alias as the ELF loader.
         best = max(exec_sections, key=lambda sec: sec.size)
         sections[".text"] = _text_alias(best)
         text_va, text_size, text_raw_offset = best.va, best.size, best.file_offset
@@ -380,12 +374,10 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
             text_raw_offset = raw_offset
 
     if ".text" not in sections:
-        # Bare-metal toolchains rarely call it .text: devkitARM links an NDS
-        # ARM9 image with the code in `.main` (plus `.itcm`, `.crt0`, …), and
-        # the ELF also carries .debug_* sections larger than any of them, so
-        # the section *flags* have to decide.  Aliasing the largest executable
-        # section as `.text` keeps every consumer working instead of teaching
-        # each one about another section name.
+        # Bare-metal toolchains rarely use .text (devkitARM puts NDS ARM9 code
+        # in `.main`, `.itcm`, `.crt0`, …) and .debug_* sections can be
+        # larger, so section flags decide. Aliasing the largest executable
+        # section as `.text` spares every consumer another section name.
         code_sections = [
             sec
             for sec in binary.sections
@@ -399,20 +391,16 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
                 text_va, text_size, text_raw_offset = alias.va, alias.size, alias.file_offset
 
     if not any(section.is_code for section in sections.values()):
-        # sstrip'd images — every OpenWrt package, and most stripped firmware —
-        # carry *no section headers at all*: `file` says "no section header"
-        # and `readelf -S` prints "There are no sections in this file".  The
-        # code is still described by the program headers, so code regions are
-        # synthesised from the executable PT_LOAD segments, which is the same
-        # information a loader uses to map the image.  Without this the FLIRT
-        # scanner exits with "Could not find .text section" on the binaries
-        # this library was built to identify.
+        # sstrip'd images, OpenWrt packages and most stripped firmware have
+        # no section headers (`readelf -S`: "There are no sections in this
+        # file"), so code regions come from executable PT_LOAD segments, as
+        # a loader maps them. Without this the FLIRT scanner fails with
+        # "Could not find .text section".
         segment_sections = _sections_from_exec_segments(load_segments)
         for synth in segment_sections:
             sections[synth.name] = synth
         if segment_sections and ".text" not in sections:
-            # Same alias the section path uses, for consumers that ask for
-            # `.text` by name.
+            # Same `.text` alias as the section path.
             best = max(segment_sections, key=lambda info: info.raw_size)
             sections[".text"] = _text_alias(best)
             text_va, text_size, text_raw_offset = best.va, best.size, best.file_offset
@@ -533,12 +521,12 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 _load_binary_cache: OrderedDict[tuple[str, str], BinaryInfo] = OrderedDict()
 _load_binary_cache_bytes = 0
 _LOAD_BINARY_CACHE_MAX = 16
-#: Most file bytes the cached entries may hold together, counting each by its file size (what
-#: ``BinaryInfo.data`` keeps once read). A larger file is loaded and not kept. An entry keeps no
-#: LIEF object: measured with tracemalloc after the bytes were read, its model beside them was
-#: 6 KB (tcmd1100x32.exe, 5.6 MB PE), 12 KB (dotnetastgen-win.exe, 60 MB PE) and 15 KB
-#: (libLLVM.so.23.1, 154 MB ELF), so a full cache holds at most this plus 16 x ~16 KB. A load in
-#: flight is not cached: its parse peaked at 1.9x the file (dotnetastgen) and was released after.
+#: Total file bytes cached entries may hold, each counted by file size (what
+#: ``BinaryInfo.data`` keeps once read); a larger file is loaded, not kept. Entries keep
+#: no LIEF object; tracemalloc measured the model beside the bytes at 6 KB (tcmd1100x32.exe,
+#: 5.6 MB PE), 12 KB (dotnetastgen-win.exe, 60 MB PE) and 15 KB (libLLVM.so.23.1, 154 MB
+#: ELF), so a full cache holds at most this plus 16 x ~16 KB. An in-flight load is not
+#: cached; its parse peaked at 1.9x the file (dotnetastgen) and was released after.
 _LOAD_BINARY_CACHE_MAX_BYTES = MAX_BINARY_SIZE
 _load_binary_lock = threading.Lock()
 _cache_pe_layouts = ContextVar("rebrew_cache_pe_layouts", default=False)
@@ -591,26 +579,23 @@ def _image_digest(path: Path, expected_size: int) -> bytes | None:
         return None
 
 
-# Bounded memo for :func:`iat_slot_vas` (IAT slot VAs).  Keyed on
+# Bounded memo for :func:`iat_slot_vas`, keyed on
 # ``resolved:mtime_ns:ctime_ns:size:ino`` plus, while the stat is racily
-# fresh, the content digest of the scanned bytes, so a rebuilt binary at
-# the same path is re-scanned, including a same-size rename-over in one
-# mtime tick, an in-place rewrite that restores the old mtime, and a
-# same-size in-place rewrite in the same timestamp tick.
-# Same lock/bounded-dict discipline as ``_load_binary_cache``
-# so tests can clear it when they rewrite a fixture.
+# fresh, the scanned bytes' digest, so a rebuilt binary is re-scanned (also
+# a same-size rename-over in one mtime tick, an in-place rewrite restoring
+# the old mtime, and a same-size in-place rewrite in one tick). Same
+# lock/bounded-dict discipline as ``_load_binary_cache``; tests clear it
+# when they rewrite a fixture.
 _iat_slot_cache: dict[str, frozenset[int]] = {}
 _IAT_SLOT_CACHE_MAX = 32
 _iat_slot_lock = threading.Lock()
 
 
 def is_ne(path: str | Path) -> bool:
-    """True when *path* is a 16-bit Windows NE executable (MZ stub + "NE"
-    header at the MZ ``e_lfanew`` offset).  Windows 3.x binaries use this
-    format.  The NE header offset is read from ``e_lfanew`` rather than
-    assumed to sit within the MZ stub: Borland linkers emit it close to the
-    start (e.g. 0x40) but MSVC 16-bit linkers place it far past the stub
-    (e.g. 0x400), which a fixed-length header read would miss."""
+    """True when *path* is a 16-bit Windows (3.x) NE executable: MZ stub plus
+    "NE" header at ``e_lfanew``. The offset is read, not assumed inside the
+    stub: Borland linkers put it near the start (e.g. 0x40), MSVC 16-bit
+    linkers far past the stub (e.g. 0x400)."""
     try:
         with open(path, "rb") as f:
             head = f.read(0x40)
@@ -651,36 +636,27 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
     Note:
         The returned ``BinaryInfo`` is shared: a cache hit (same resolved
-        path, format, mtime, change time, size, and inode — plus, while the
-        file is fresh, its content SHA-256) hands back the identical object,
-        so a change one caller makes in place is visible to every other
-        holder.  A rebuilt binary re-parses on its own.  A replacement
-        during parsing or before the first lazy byte read raises ``ValueError``
-        rather than combining one image's sections with another image's bytes.
-        Inside the racily-clean window the stat identity alone can tie
-        across an equal-size rewrite, so the content digest joins the key
-        (as in ``utils.binary_fingerprint``); an unchanged fresh file still
-        hits the memo, a rewritten one re-parses.
+        path, format, mtime, change time, size and inode, plus content
+        SHA-256 while the file is racily fresh, as in
+        ``utils.binary_fingerprint``) returns the identical object, so
+        in-place changes are visible to every holder. A rebuilt binary
+        re-parses. A replacement during parsing or before the first lazy
+        byte read raises ``ValueError`` instead of mixing two images.
     """
     global _load_binary_cache_bytes
     path = Path(path)
 
-    # The documented contract (and round_trip's error handling) expects a
-    # missing binary to raise FileNotFoundError; lief.parse only logs to
-    # stderr and returns None for missing files.
+    # Contract (and round_trip) expects FileNotFoundError; lief.parse only
+    # logs and returns None.
     if not path.exists():
         raise FileNotFoundError(f"Binary not found: {path}")
 
-    # Bounded cache keyed on resolved path + format to avoid re-parsing.
-    # mtime, change time, size, and inode invalidate a rebuilt binary.  Size
-    # catches a same-ns rewrite that grew or shrank; inode catches a same-size
-    # rename-over that lands in the same mtime tick; change time catches an
-    # in-place rewrite that restores the old mtime.  Inside the racily-clean
-    # window all four can tie across an equal-size rewrite, so the content
-    # digest joins the key there (and only there, to keep aged files cheap);
-    # none catches a same-size in-place rewrite in the same timestamp tick
-    # (ext4 stamps at 4 ms granularity), so a stat-matching entry is also
-    # checked against the digest of the bytes its parse read.
+    # Bounded cache keyed on resolved path + format. Invalidation: size
+    # (same-ns rewrite that resized), inode (same-size rename-over in one
+    # mtime tick), change time (in-place rewrite restoring mtime). In the
+    # racily-clean window all four can tie, so only there the content digest
+    # joins the key; a same-size in-place rewrite in one tick (ext4: 4 ms)
+    # is caught by checking a stat-matching entry against its parse digest.
     resolved = str(path.resolve())
     cache_key = (resolved, fmt)
     try:
@@ -698,13 +674,10 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     if fsize > MAX_BINARY_SIZE:
         raise ValueError(f"Binary file too large ({fsize} bytes): {path}")
     racy = bool(mtime_ns) and is_racy_stat(mtime_ns)
-    # Hashing is the price of memoizing a fresh file at all; an
-    # unreadable one keeps "" and simply never matches a tagged entry.
-    # A stat-matching entry's recorded digest: only a racily fresh stat can
-    # hide a same-size rewrite, so only then is it consulted, and after the
-    # window the stat identity alone decides (no re-read of a large image).
-    # No recorded digest (a foreign entry, or the image was unreadable when
-    # it was parsed) likewise leaves the stat identity deciding.
+    # Only a racily fresh stat can hide a same-size rewrite, so only then is
+    # the file hashed and a recorded digest consulted; otherwise (or with no
+    # recorded digest) stat identity decides. Unreadable keeps "", which
+    # never matches a tagged entry.
     content_sha256 = ""
     if racy:
         try:
@@ -724,9 +697,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         recorded = getattr(cached, "_cache_digest", b"") or b""
         recorded_sha256 = getattr(cached, "_cache_content_sha256", "") or ""
         if not racy or (
-            # A digest tagged at parse must match the current bytes: HEAD's
-            # hex tag against the hash taken above, else the incoming bytes
-            # digest against a fresh streaming digest.
+            # The parse-time digest must match current bytes: hex tag vs the
+            # hash above, else bytes digest vs a fresh streaming digest.
             (recorded_sha256 and content_sha256 and recorded_sha256 == content_sha256)
             or (
                 not recorded_sha256
@@ -743,9 +715,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
                 if stale is not None:
                     _load_binary_cache_bytes -= getattr(stale, "_cache_fsize", 0) or 0
 
-    # 16-bit Windows NE executables are parsed natively (Borland Delphi /
-    # Turbo Pascal Windows targets) — segments become sections with synthetic
-    # flat section starts of ((segment_index - 1) << 16).
+    # NE (Borland Delphi / Turbo Pascal Windows) parses natively; segments
+    # become sections starting at ((segment_index - 1) << 16).
     if is_ne(path):
         from rebrew.formats.ne_loader import NeParseError, load_ne_binary
 
@@ -755,9 +726,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             raise_malformed_binary(path, exc)
         result.arch = "x86_16"
     elif is_mz(path):
-        # Plain DOS MZ executables: one pseudo code section spanning the
-        # load module, with a base of zero and entry at CS * 16 + IP
-        # in the real-mode linear address space.
+        # Plain DOS MZ: one pseudo code section over the load module, base
+        # zero, entry at real-mode linear CS * 16 + IP.
         result = _load_mz(path)
         result.arch = "x86_16"
     else:
@@ -767,8 +737,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             else:
                 result = _parse_regular(path, fmt)
         except ValueError as exc:
-            # LIEF cannot parse it — a plugin binary loader (novel container
-            # format) gets the fallback before we give up.
+            # LIEF failed: try plugin loaders (novel containers) first.
             loaders = _plugin_loaders()
             if not loaders:
                 raise_malformed_binary(path, exc)
@@ -793,8 +762,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             if result is None:
                 raise_malformed_binary(path, exc)
 
-    # Every branch above either assigned a BinaryInfo or raised; narrow for
-    # the cache tagging below (mypy cannot see through the bare `raise`).
+    # Every branch assigned or raised; the checker cannot see through `raise`.
     assert result is not None
 
     current = _binary_stat(path)
@@ -812,11 +780,10 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     result._cache_fsize = fsize
     result._cache_ino = ino
     result._cache_content_sha256 = content_sha256
-    # A parse that retained its bytes already knows the digest; any other
-    # parse is re-read for it once here, beside the re-stat above, so the
-    # next lookup can tell a same-tick same-size rewrite from this image.
-    # When the re-read cannot be taken (unreadable, or changed since the
-    # stat) the entry keeps no digest and the stat identity decides.
+    # Digest retained bytes, else re-read once, so the next lookup can tell
+    # a same-tick same-size rewrite from this image. If the re-read fails
+    # (unreadable, or changed since the stat) no digest is kept and stat
+    # identity decides.
     retained = getattr(result, "_data", None)
     if retained is not None and len(retained) == fsize:
         result._cache_digest = hashlib.sha256(retained).digest()
@@ -824,15 +791,11 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         result._cache_digest = _image_digest(path, fsize) or b""
     with _load_binary_lock:
         existing = _load_binary_cache.get(cache_key)
-        # A racing loader may have published an entry while we parsed.  Reuse
-        # it only when it describes the image we stat'ed: an entry from a
-        # build that started before ours carries a different fingerprint, and
-        # returning it would hand the caller a pre-rebuild parse.  Our own
-        # bytes were read after our stat, so they are at least as fresh as the
-        # fingerprint we publish with them.  While racy the content digest
-        # must also match (HEAD's hex tag, or the incoming bytes digest
-        # against this parse's), or a same-tick rewrite's parse handed to
-        # this caller would pair this stat with another image's sections.
+        # Reuse a racing loader's entry only if it describes the image we
+        # stat'ed (an older build's fingerprint differs; returning it would
+        # hand back a pre-rebuild parse). Our bytes postdate our stat. While
+        # racy the content digest (hex tag or bytes digest) must also match,
+        # or a same-tick rewrite's sections would pair with this stat.
         if (
             existing is not None
             and _stat_matches(existing, current)
@@ -905,10 +868,9 @@ _PE_LAYOUT_CACHE_LIMIT = 1 << 20
 #: process: ``_load_regular`` folds it into every PE-layout cache key, and
 #: re-reading both files on every uncached parse was pure overhead.
 _extractor_digest: str | None = None
-#: Guards the lazy fill above: ``_load_regular`` runs from discovery pool
-#: threads (the capstone sweep) and verify workers, so an unguarded
-#: check-then-act re-reads and re-hashes both files once per racing thread
-#: and publishes the result without a synchronization point.
+#: Guards the lazy fill above: ``_load_regular`` runs on discovery (capstone
+#: sweep) and verify threads; unguarded, each racing thread re-hashes both
+#: files and publishes unsynchronized.
 _extractor_digest_lock = threading.Lock()
 
 
@@ -946,8 +908,8 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
             lief_version = importlib.metadata.version("lief")
             cache = xdg_cache_home() / "rebrew" / "pe-layout"
             entry = cache / (hashlib.sha256(os.fsencode(resolved)).hexdigest() + ".cache")
-            # A development install keeps one release number across commits,
-            # so the extractor's source retires layouts written by other code.
+            # Dev installs keep one version across commits; the extractor
+            # source digest retires layouts written by other code.
             key = [
                 hashlib.sha256(data).hexdigest(),
                 lief_version,
@@ -1132,7 +1094,7 @@ def extract_bytes_at_va(
             return None
         data = info.data[file_pos : file_pos + max_read]
         # A request that runs past the raw bytes but inside the mapped
-        # extent (BSS tail) returns what is on disk — same rule as
+        # extent (BSS tail) returns what is on disk, same rule as
         # va_to_file_offset's containment.
         if trim_padding:
             # Same tail strip as sections.trim_trailing_padding. The byte
@@ -1145,9 +1107,9 @@ def extract_bytes_at_va(
 def va_to_file_offset(info: BinaryInfo, va: int) -> int:
     """Convert a virtual address to a raw file offset.
 
-    Containment uses the mapped extent (virtual size, raw as fallback) —
-    the same rule as :func:`extract_bytes_at_va`.  Falls back to the .text
-    section shortcut if no section contains the VA.
+    Containment uses the mapped extent (virtual size, else raw), as in
+    :func:`extract_bytes_at_va`. Falls back to the .text section shortcut
+    when no section contains the VA.
     """
     section = section_at_va(info, va)
     if section is not None:
@@ -1227,21 +1189,20 @@ def function_extent_from_disasm(
     is an early exit, not the end: the walk continues through that target.
     Other architectures retain the linear terminator rule.
 
-    Conservative by design: the walk stops at an unconditional jump, so a
-    ``jmp`` that is really a loop branch yields a *smaller* extent — callers
-    must treat ``extent != compiled size`` as "cannot confirm", not as a
-    contradiction.  Returns ``None`` when the region cannot be cleanly
-    decoded (malformed opcode, hits the section end).
+    Conservative: the walk stops at an unconditional jump, so a loop-branch
+    ``jmp`` yields a *smaller* extent; callers must treat
+    ``extent != compiled size`` as "cannot confirm", not a contradiction.
+    Returns ``None`` when the region cannot be cleanly decoded (malformed
+    opcode, section end).
 
-    *max_size* must cover the function, or the walk runs out of buffer and
-    returns ``None`` — which callers read as "no evidence", so they fall back
-    to the declared size.  The default was 512, and on
-    guild-rebrew ``CrashDumpUnhandledExceptionFilter`` is 2115 bytes: the walk
-    gave up, the caller trusted the function-list size, and that size runs 116
-    bytes past the code into ``0x09`` padding, which disassembles as
-    ``or dword ptr [ecx], ecx`` and inflated the instruction count from 673 to
-    724. The walk stops once a terminator covers the observed forward targets;
-    a generous default does not turn trailing padding into function code.
+    *max_size* must cover the function, else the walk returns ``None``
+    ("no evidence") and callers fall back to the declared size. With the old
+    512 default, guild-rebrew's 2115-byte
+    ``CrashDumpUnhandledExceptionFilter`` fell back to a function-list size
+    running 116 bytes into ``0x09`` padding (``or dword ptr [ecx], ecx``),
+    inflating the instruction count from 673 to 724. The walk stops once a
+    terminator covers the observed forward targets, so a generous default
+    does not absorb trailing padding.
     """
     path = Path(binary_path)
     if not path.exists():
@@ -1264,9 +1225,8 @@ def capstone_handle(
     """Return a cached thread-local ``capstone.Cs`` instance.
 
     Keyed on ``(cs_arch, cs_mode, detail, skipdata)``: ``skipdata`` is part
-    of the key because it is a property of the handle, not of one ``disasm``
-    call — a caller that flips it on a shared handle changes every other
-    caller reusing that entry.  One table serves every layer
+    of the key because it is a handle property: flipping it on a shared
+    handle would change it for every caller. One table serves every layer
     (``binary.analysis`` re-exports this; ``matcher.scoring.get_cs``
     delegates), so a thread constructs each distinct handle once.
     """
@@ -1340,8 +1300,7 @@ def function_extent_from_bytes(
     Uses the same terminator and forward-target rules as
     :func:`function_extent_from_disasm`, without reading beyond *data*.
     With ``with_kind=True`` the kind is ``"ret"``, ``"jmp"``, ``"padding"``
-    (int3), or ``"ud2"`` (ud2/hlt) — the same set as
-    :func:`function_extent_from_disasm`.
+    (int3), or ``"ud2"`` (ud2/hlt).
     """
     import capstone
 
@@ -1363,8 +1322,8 @@ def function_extent_from_bytes(
     ) -> int | tuple[int, str] | None:
         forward_target = va
         pos = 0
-        # Progressive chunking: a 64 KiB max_size buffer otherwise disassembles
-        # ~20k instructions up front in C just to find a 40-byte function's ret.
+        # Progressive chunks: a whole 64 KiB buffer decodes ~20k instructions
+        # to find a 40-byte function's ret.
         for chunk_limit in (256, 1024, 4096, total_len):
             chunk_end = min(chunk_limit, total_len)
             if pos >= chunk_end:
@@ -1399,8 +1358,8 @@ def function_extent_from_bytes(
                         mnem == "pop" and "pc" in op_str
                     )
                 if is_return and insn_addr >= forward_target:
-                    # Delayed terminators keep the following instruction,
-                    # which can restore the stack or finish computing a result.
+                    # Keep the delay-slot instruction (may restore the stack
+                    # or finish the result).
                     extent = offset + insn_size + delay_slot
                     if extent > total_len:
                         return None
@@ -1409,9 +1368,8 @@ def function_extent_from_bytes(
                     extent = offset + insn_size
                     return (extent, "padding") if with_kind else extent
                 if mnem in jmps:
-                    # Unconditional jump: tail call / thunk terminator (a backward
-                    # loop jump underestimates the extent — callers refuse, which is
-                    # the safe direction).
+                    # Unconditional jump ends a tail call / thunk (a backward
+                    # loop jump underestimates; callers refuse, the safe side).
                     extent = offset + insn_size + delay_slot
                     if extent > total_len:
                         return None
@@ -1432,9 +1390,8 @@ def function_extent_from_bytes(
         return None
 
     if arch in ("mips32", "mips64"):
-        # capstone 5 decodes MIPS branch/jump words only in the matching
-        # endianness; some MIPS targets (PlayStation) are little-endian, so
-        # try the file's own endianness first and fall back to the other.
+        # capstone 5 decodes MIPS branches only in the matching endianness
+        # (PlayStation is little-endian): try the file's, then the other.
         rets, jmps = {"jr", "jrc"}, {"j"}
         base = capstone.CS_MODE_MIPS64 if arch == "mips64" else capstone.CS_MODE_MIPS32
         modes = [
@@ -1465,8 +1422,7 @@ def function_extent_from_bytes(
         md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
         return _walk(md, {"rts"}, {"bra", "jmp"}, delay_slot=2)
 
-    # x86_16/x86_32/x86_64 (and unknown arches — default to the historical
-    # x86 walker).
+    # x86_16/x86_32/x86_64; unknown arches default to the x86 walker.
     md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
     return _walk(md, {"ret", "retf", "iret", "iretd"}, {"jmp"})
 
@@ -1511,25 +1467,22 @@ def parse_exports(binary_path: Path) -> list[str]:
 def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
     """Absolute VAs of the PE import-address-table slots, or ``frozenset()``.
 
-    MSVC PEs place the IAT at the START of ``.text`` (before the code), so
-    linear-sweep discovery walks it as code and emits a fake function per
-    slot (``sym.imp.`` entries from rizin, or generic ``fcn.`` names from
-    other sweeps).  The registry must not treat those data slots as
-    functions, and reloc masking must know their addresses.  Returns
-    ``frozenset()`` on any failure (non-PE, unparsable, absent file).
+    MSVC PEs place the IAT at the START of ``.text``, so linear-sweep
+    discovery emits a fake function per slot (rizin ``sym.imp.``, or
+    generic ``fcn.``). The registry must not treat them as functions, and
+    reloc masking needs their addresses. Returns ``frozenset()`` on any
+    failure (non-PE, unparsable, absent file).
 
-    Shared by ``rebrew.compare.coff_reloc.build_iat_region`` (reloc masking) and the
-    catalog registry (function filtering) — one LIEF scan, two consumers.
-
-    A cache hit returns the stored immutable ``frozenset`` directly.
+    One LIEF scan serves ``rebrew.compare.coff_reloc.build_iat_region``
+    (reloc masking) and the catalog registry (function filtering). A cache
+    hit returns the stored immutable ``frozenset``.
 
     Memoized per ``(resolved path, mtime_ns, change time, size, inode)``
-    (bounded dict + lock, mirroring ``_load_binary_cache``):
-    ``compile_and_compare`` calls this once per function (via
-    :func:`rebrew.compare.coff_reloc.build_iat_region`) even on compile-cache hits, so
-    a full verify/test batch re-parsed the *same PE* N times (0.05-0.3s each).
-    A rebuild at the same path invalidates via any changed stat field, and
-    while the stat is racily fresh via the content digest as well.
+    (bounded dict + lock, as ``_load_binary_cache``), plus the content
+    digest while the stat is racily fresh: ``compile_and_compare`` calls
+    this per function (via :func:`rebrew.compare.coff_reloc.build_iat_region`)
+    even on compile-cache hits, which re-parsed the same PE N times per
+    batch (0.05-0.3s each).
     """
     path = Path(binary_path)
     if not path.exists():
@@ -1547,9 +1500,8 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         ino = 0
     cache_key = f"{path.resolve()}:{mtime_ns}:{ctime_ns}:{fsize}:{ino}"
     if is_racy_stat(mtime_ns):
-        # A same-size in-place rewrite in this tick shares the stat key;
-        # only the bytes tell it from the scanned image.  When the digest
-        # cannot be taken the stat key alone decides, as before.
+        # A same-size in-place rewrite in this tick shares the stat key; only
+        # the bytes differ. Without a digest the stat key decides.
         digest = _image_digest(path, fsize)
         if digest is not None:
             cache_key += f":{digest.hex()}"
@@ -1581,9 +1533,8 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
                 _iat_slot_cache.pop(next(iter(_iat_slot_cache)))
         return frozen
     except Exception as exc:
-        # A silent empty result here would silently disable IAT reloc
-        # masking (DIR32 slots into the IAT then fail validation and
-        # demote true RELOC matches) — surface the failure once.
+        # A silent empty result would disable IAT reloc masking (DIR32 IAT
+        # slots fail validation, demoting true RELOC matches); warn once.
         log.warning(
             "iat_slot_vas: IAT scan failed for %s (reloc masking degraded): %s",
             path,
@@ -1595,8 +1546,7 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
 def detect_source_language(binary_path: Path) -> tuple[str, str]:
     """Detect likely source language from binary symbol names and sections.
 
-    Examines exported/imported symbol mangling schemes and well-known section
-    names to infer the original source language.
+    Infers it from export/import mangling and well-known section names.
 
     Args:
         binary_path: Path to the binary file.
@@ -1749,10 +1699,9 @@ def _elf_endian(identity_data: Any) -> str:
     """ELF endianness from the ident EI_DATA byte (``ELF_DATA.MSB`` = big).
 
     ``header.identity_data`` is an ``ELF_DATA`` enum (not reachable as a
-    named ``lief.ELF`` attribute — access the members through its type);
-    MSB marks big-endian files (MIPS/PPC console targets), everything else
-    is little-endian.  For malformed headers LIEF falls back to a raw int
-    (``ELFDATA2MSB == 2``), which we treat the same way.
+    named ``lief.ELF`` attribute; reach members through its type). MSB is
+    big-endian (MIPS/PPC console targets), anything else little-endian.
+    Malformed headers give a raw int; ``ELFDATA2MSB == 2`` counts as MSB.
     """
     msb = 2  # ELFDATA2MSB
     cls = type(identity_data)
@@ -2017,8 +1966,7 @@ def is_mz(path: str | Path) -> bool:
                 return False
             if len(head) == 0x40:
                 offset = int.from_bytes(head[0x3C:0x40], "little")
-                # The 2-byte signature is all is_ne needs, so a file ending
-                # right after it is still a wrapper, never plain MZ.
+                # is_ne needs only the 2-byte signature: still a wrapper.
                 if 0 < offset <= os.fstat(f.fileno()).st_size - 2:
                     f.seek(offset)
                     if f.read(2) in (b"NE", b"PE", b"LE", b"LX"):
@@ -2031,54 +1979,43 @@ def is_mz(path: str | Path) -> bool:
 def parse_mz_header(path: str | Path) -> dict[str, int]:
     """Parse a DOS MZ header, returning the code-region geometry.
 
-    Returns ``code_offset`` (file offset where the load module starts:
-    ``e_cparhdr * 16``, the end of the header paragraphs), ``code_size`` (remaining file bytes),
-    ``entry_va`` (the CS:IP entry expressed as a linear ``segment*16+offset``
-    address, the classic DOS convention used for function VAs), and
-    ``va_base`` (linear address of ``code_offset`` — the first code byte's
-    segment is unknown for a bare MZ, so 0 is assumed, matching how
-    ``extract_raw_bytes`` would address it).
+    Returns ``code_offset`` (load module start, ``e_cparhdr * 16``),
+    ``code_size`` (remaining file bytes), ``entry_va`` (CS:IP as linear
+    ``segment*16+offset``, the DOS convention for function VAs), and
+    ``va_base`` (linear address of ``code_offset``: 0, since a bare MZ has
+    no known first segment, matching ``extract_raw_bytes``).
 
-    Segment semantics: the MZ header's CS/SS fields are *relative to the
-    image start* (the loader maps the image content — file ``code_offset``
-    onward — to a contiguous block, and ``e_cs``/``e_ss`` count paragraphs
-    into it).  Consequently the file itself IS the load image minus the
-    header, and ``VA(file F) = F - code_offset`` — code segment ``e_cs``
-    lands at linear ``e_cs*16`` and the entry at ``e_cs*16 + e_ip``, both
-    matching what a DOS disassembler would show.  (``e_cs`` lives at offset
-    0x16; ``e_ss`` at 0x0E is the stack segment, a common mix-up that
-    silently shifts every VA when the two differ — as in any program with
-    separate code and data segments.)"""
+    The header's CS/SS count paragraphs from the image start (the loader
+    maps file ``code_offset`` onward contiguously), so
+    ``VA(file F) = F - code_offset``: ``e_cs`` lands at linear ``e_cs*16``
+    and the entry at ``e_cs*16 + e_ip``, as a DOS disassembler shows.
+    ``e_cs`` is at 0x16; ``e_ss`` at 0x0E is the stack segment, and mixing
+    them silently shifts every VA in programs with separate code and data
+    segments."""
     with open(path, "rb") as f:
         head = f.read(0x40)
     if len(head) < 0x40 or head[:2] != b"MZ":
         raise _unparseable(path, "an MZ executable")
     cparhdr = int.from_bytes(head[0x08:0x0A], "little")
-    cs = int.from_bytes(head[0x16:0x18], "little")  # e_cs — NOT e_ss (0x0E)!
+    cs = int.from_bytes(head[0x16:0x18], "little")  # e_cs, NOT e_ss (0x0E)
     ip = int.from_bytes(head[0x14:0x16], "little")
     cblp = int.from_bytes(head[0x02:0x04], "little")
     cp = int.from_bytes(head[0x04:0x06], "little")
 
-    # Degenerate header (no header paragraphs, no pages) — not a real MZ.
+    # No header paragraphs and no pages: not a real MZ.
     if cparhdr == 0 and cp == 0:
         raise _unparseable(path, "an MZ executable")
-    # Per the MZ spec, cblp == 0 means the last page is exactly 512 bytes
-    # (a full page), so the true size is cp * 512 — the (cp-1)*512 + cblp
-    # formula would undercount by 512 and yield an empty code region for
-    # files whose size is an exact multiple of 512.
+    # cblp == 0 means a full last page (size cp * 512); (cp-1)*512 + cblp
+    # would undercount by 512 and empty the code region of 512-multiples.
     file_size = ((cp - 1) * 512 + cblp) if cp > 0 and cblp > 0 else (cp * 512 if cp > 0 else 0)
 
-    # A truncated file holds fewer bytes than its page count claims; the
-    # code region must not run past EOF.
+    # A truncated file must not push the code region past EOF.
     actual_size = Path(path).stat().st_size
     file_size = min(file_size, actual_size) if file_size else actual_size
-    # The load module starts at the end of the header paragraphs whatever
-    # e_lfarlc says: DOS maps the file from cparhdr*16 onward, so a relocation
-    # table that runs past the header is part of the image, and mz_code_spans
-    # addresses relocation sites from the same origin.  A truncated or forged
-    # header can place it past EOF; clamp it to the last byte so every
-    # consumer of the offset (section file_offset, text_raw_offset) stays
-    # inside the image.
+    # DOS maps from cparhdr*16 whatever e_lfarlc says (a relocation table
+    # past the header is image; mz_code_spans uses the same origin). Clamp
+    # to EOF so section file_offset and text_raw_offset stay in the image
+    # for truncated or forged headers.
     code_offset = min(cparhdr * 16, actual_size)
     code_size = max(0, file_size - code_offset)
     entry_va = (cs * 16 + ip) & REAL_MODE_ADDRESS_MASK
@@ -2093,12 +2030,10 @@ def parse_mz_header(path: str | Path) -> dict[str, int]:
 def _load_mz(path: Path) -> BinaryInfo:
     """Build a BinaryInfo for a plain DOS MZ executable.
 
-    The load module (everything after the header paragraphs) becomes a single
-    pseudo ``.text`` section in segment-relative linear space: ``VA(F) =
-    F - code_offset``, so the header's code segment ``e_cs`` lands at
-    linear ``e_cs*16`` and the entry at ``e_cs*16 + e_ip`` — matching the
-    addresses a DOS disassembler shows.  ``va_to_file_offset`` and
-    ``extract_raw_bytes`` therefore work for DOS targets.
+    The load module becomes one pseudo ``.text`` section in segment-relative
+    linear space (``VA(F) = F - code_offset``, see :func:`parse_mz_header`),
+    matching a DOS disassembler, so ``va_to_file_offset`` and
+    ``extract_raw_bytes`` work for DOS targets.
     """
     h = parse_mz_header(path)
     code_size = h["code_size"]
@@ -2122,16 +2057,16 @@ def _load_mz(path: Path) -> BinaryInfo:
 #: word three bytes after one names a frame that holds code.
 _FAR_TRANSFER_OPCODES = frozenset({0x9A, 0xEA})
 
-#: Spans of one MZ image the NE segment probe may examine.  One probe decodes
+#: Spans of one MZ image the NE segment probe may examine. One probe decodes
 #: at most ``PROBE_MAX_CANDIDATES * PROBE_DECODE_INSTRUCTIONS`` instructions
-#: (about 10 ms of CPU); a crafted 1 MB image of 640 spans took 6.7 s.  A real
-#: program needs few probes: a far call proves most code spans without one.
+#: (~10 ms); a crafted 1 MB image of 640 spans took 6.7 s. Real programs need
+#: few probes: a far call proves most code spans.
 MZ_PROBED_SPANS_MAX = 64
 
-#: Load-module bytes of an MZ image that :func:`mz_code_spans` reaches: 640 KiB of
-#: conventional memory, the most DOS can load.  A header may declare 65,535 pages
-#: (about 32 MiB); the largest real load module measured was 183,204 bytes
-#: (DOSXNT.EXE, an extender, whose 210 KB payload sits past its load module).
+#: Load-module bytes :func:`mz_code_spans` reaches: 640 KiB, the most DOS can
+#: load. A header may declare 65,535 pages (~32 MiB); the largest real load
+#: module measured was 183,204 bytes (DOSXNT.EXE, an extender whose 210 KB
+#: payload sits past its load module).
 MZ_LOAD_MODULE_MAX = 640 * 1024
 
 

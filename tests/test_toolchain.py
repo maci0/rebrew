@@ -69,8 +69,8 @@ class _DownloadResponse:
 def _git_tracked_files(repo: Path) -> set[str] | None:
     """Repo-relative paths git tracks, or None when git cannot answer.
 
-    The git index is the only record of what a fresh clone receives, so a
-    Dockerfile's mere presence on disk proves nothing about reproducibility.
+    Only the git index records what a fresh clone receives; a Dockerfile on
+    disk proves nothing about reproducibility.
     """
     import subprocess
 
@@ -108,11 +108,10 @@ class TestRegistry:
     ) -> None:
         """A row's profile and its origin come from the same snapshot.
 
-        ``list_toolchains`` is the one reader that pairs the two tables, so
-        reading the module globals separately let a ``refresh_all()`` landing
-        between the rows straddle two generations.  The snapshot's origin
-        deliberately disagrees with the ambient ``TOOLCHAIN_ORIGINS`` so a
-        reader that goes back to the globals fails here.
+        ``list_toolchains`` pairs the two tables; reading the globals
+        separately let a mid-listing ``refresh_all()`` straddle two
+        generations. The snapshot's origin disagrees with the ambient
+        ``TOOLCHAIN_ORIGINS`` so a globals reader fails here.
         """
         import rebrew.compiler.toolchain as tc
 
@@ -190,8 +189,8 @@ class TestRegistry:
             "native_compiler_env",
             "profile_family",
             "pull_toolchain",
-            # Public per registry.refresh_all's docstring — a long-lived
-            # process re-discovers plugin toolchains through it.
+            # Public per registry.refresh_all's docstring: long-lived
+            # processes re-discover plugin toolchains through it.
             "refresh_toolchain_registry",
             "registry_snapshot",
             "require_toolchains_repo",
@@ -228,18 +227,16 @@ class TestRegistry:
         assert TOOLCHAINS["ido-7.1"].family == "ido"
 
     def test_delphi_1_0_host_binary_name(self) -> None:
-        # The host executable is DCC.EXE (uppercase on disk); the docker
-        # image's ENTRYPOINT is the dcc wrapper, published so a consumer
-        # that overrides the entrypoint names the same wrapper.
+        # Host executable DCC.EXE (uppercase on disk); the image ENTRYPOINT is
+        # the dcc wrapper, published for consumers overriding the entrypoint.
         spec = TOOLCHAINS["delphi-1.0"]
         assert spec.binary == "DCC.EXE"
         assert spec.image_entrypoint == "/usr/local/bin/dcc"
 
     def test_image_backed_native_specs(self) -> None:
-        """The compiler profiles that used to be native PATH binaries are
-        image-backed like the rest of the matrix: the image ENTRYPOINT is the
-        wrapper, nothing runs from a host tree, and the default profiles point
-        at the newest version."""
+        """Formerly native PATH profiles are image-backed: the ENTRYPOINT is
+        the wrapper, nothing runs from a host tree, defaults point at the
+        newest version."""
         expected = {
             "gcc-16.2.0": "rebrew/gcc:16.2.0-linux-x64",
             "clang-23.1.4": "rebrew/clang:23.1.4-linux-x64",
@@ -288,8 +285,8 @@ class TestRegistry:
             assert name in SMOKE_GOLDEN, name
 
     def test_every_image_spec_publishes_entrypoint(self) -> None:
-        """Every image-backed spec names its image's ENTRYPOINT wrapper in
-        absolute form; a consumer that overrides the entrypoint uses it."""
+        """Every image-backed spec names its ENTRYPOINT wrapper as an absolute
+        path, for consumers overriding the entrypoint."""
         for name, spec in TOOLCHAINS.items():
             if spec.image is None:
                 continue
@@ -297,8 +294,8 @@ class TestRegistry:
             assert spec.image_entrypoint.startswith("/"), name
 
     def test_image_backed_native_sources_pinned(self) -> None:
-        """Each image-backed native profile has a pinned source (the
-        image build source) — no unpinned host-tree dependency."""
+        """Each image-backed native profile pins its image build source; no
+        unpinned host-tree dependency."""
         from rebrew.compiler.toolchain_data import pinned_sources
 
         for name in (
@@ -318,11 +315,10 @@ class TestRegistry:
             assert "/" in src.host_dir, name
 
     def test_sixteen_bit_sources_are_url_pinned(self) -> None:
-        """The six 16-bit toolchains build their images by downloading a
-        pinned archaic-toolchains codeload tarball, so `rebrew toolchain
-        vendor <name>` must be able to reproduce that tree from the URL —
-        requiring a media tarball nobody ships made vendor unusable for
-        exactly these profiles."""
+        """The six 16-bit toolchain images download a pinned
+        archaic-toolchains codeload tarball, so `rebrew toolchain vendor
+        <name>` reproduces that tree from the URL (requiring an unshipped
+        media tarball made vendor unusable for them)."""
         from rebrew.compiler.toolchain_data import pinned_sources
 
         for name in (
@@ -341,9 +337,8 @@ class TestRegistry:
 
     def test_family_derived_from_image_tag(self) -> None:
         """The toolchain-images/ top-level dir is the unversioned family
-        (Godbolt-style), derived from the image repository — never the
-        version-encoded profile id (msvc-1.52 -> msvc/, delphi-1.0 ->
-        delphi/)."""
+        (Godbolt-style) from the image repository, never the versioned
+        profile id (msvc-1.52 -> msvc/, delphi-1.0 -> delphi/)."""
         assert TOOLCHAINS["msvc-6.0"].family == "msvc"
         assert TOOLCHAINS["msvc-1.52"].family == "msvc"
         assert TOOLCHAINS["delphi-1.0"].family == "delphi"
@@ -356,10 +351,9 @@ class TestRegistry:
 class TestImageMsvcEnv:
     """Every MSVC 6.0 image needs INCLUDE/LIB from its own tree.
 
-    The service-pack images' ``cl`` wrappers do not all export them, and a
-    missing export surfaces as a C1083 that the flag sweep reports as a
-    compile failure — five of the seven MSVC 6.0 builds were unusable that
-    way before the runner supplied the env itself.
+    Not every service-pack ``cl`` wrapper exports them; a missing export is
+    a C1083 the flag sweep reports as a compile failure (five of seven MSVC
+    6.0 builds failed so before the runner supplied the env).
     """
 
     def test_every_msvc_6_0_profile_declares_the_container_root(self) -> None:
@@ -382,11 +376,10 @@ class TestImageMsvcEnv:
     def test_tool_root_matches_the_image_install_tree(self) -> None:
         """``tool_root`` must be the dir the image's ``CL.EXE`` lives in.
 
-        A stale root points INCLUDE/LIB at a tree that does not exist and the
-        compile fails with C1083.  Every msvc-6.0 image but the win9x repack
-        unpacks to ``<install>/VC98/Bin``: the flat ``<install>/Bin`` layout an
-        older 6.0-sp3 build had is gone now that the image is rebuilt from its
-        Dockerfile.  The win9x repack is flat (its Dockerfile checks
+        A stale root points INCLUDE/LIB at a missing tree: C1083. Every
+        msvc-6.0 image but the win9x repack unpacks to ``<install>/VC98/Bin``
+        (an older 6.0-sp3 build's flat ``<install>/Bin`` is gone since the
+        image is rebuilt from its Dockerfile).  The win9x repack is flat (its Dockerfile checks
         ``/opt/msvc6.0-win9x/Bin/CL.EXE`` and its wrapper sets ``INCLUDE`` to
         ``Z:\\opt\\msvc6.0-win9x\\Include``).
         """
@@ -412,7 +405,7 @@ class TestImageMsvcEnv:
                 assert spec.tool_root.lower() == f"{install_root.lower()}/vc98/bin", (
                     f"{name}: tool_root {spec.tool_root!r} is not the image's VC98/Bin dir"
                 )
-        # A renamed image tag or runtime must not turn the loop into a no-op.
+        # A renamed tag or runtime must not make the loop a no-op.
         assert "msvc-6.0" in checked, checked
 
     def test_dirs_are_derived_from_tool_root(self) -> None:
@@ -466,8 +459,8 @@ class TestImageMsvcEnv:
 
 class TestBindMount:
     def test_host_path_is_absolute_and_resolved(self, tmp_path: Path) -> None:
-        # docker reads a relative -v source against the daemon's cwd, so every
-        # call site goes through this helper rather than f-strings.
+        # docker resolves a relative -v source against the daemon's cwd; call
+        # sites use this helper, not f-strings.
         assert bind_mount(tmp_path, "/work") == f"{tmp_path.resolve()}:/work"
 
     def test_relative_host_path_resolves_against_cwd(self, tmp_path: Path, monkeypatch) -> None:
@@ -479,8 +472,8 @@ class TestBindMount:
         assert bind_mount(tmp_path, "/work", readonly=True) == f"{tmp_path.resolve()}:/work:ro"
 
     def test_container_path_is_left_verbatim(self, tmp_path: Path) -> None:
-        # The same path inside the container is what the toolchain sees, so it
-        # must not be rewritten by the host-side resolve.
+        # The container-side path is what the toolchain sees; the host resolve
+        # must not rewrite it.
         assert bind_mount(tmp_path, str(tmp_path)) == f"{tmp_path.resolve()}:{tmp_path}"
 
 
@@ -514,9 +507,8 @@ class TestRunToolchain:
             assert index < calls[0].index(spec.image)
 
     def test_kvm_device_omitted_without_host_device(self, tmp_path: Path, monkeypatch) -> None:
-        """A dosemu2 compile on a host without /dev/kvm must not pass
-        --device: docker fails the run outright for a missing device node,
-        so the profile would error instead of compiling."""
+        """Without /dev/kvm a dosemu2 compile passes no --device: docker fails
+        outright on a missing device node."""
         calls = _monkey_docker(monkeypatch)
         monkeypatch.setattr("rebrew.compiler.toolchain.Path.exists", lambda self: False)
         spec = ToolchainSpec(name="dos", image="rebrew/dos:1", runtime="dosemu2")
@@ -533,9 +525,8 @@ class TestRunToolchain:
         assert calls[0].index("SOURCE_DATE_EPOCH=1071482016") < calls[0].index(spec.image)
 
     def test_source_date_epoch_pins_tz_to_utc(self, tmp_path: Path, monkeypatch) -> None:
-        """__DATE__/__TIME__ expand in local time but the cache key hashes
-        only the epoch, so the container clock is pinned to UTC with or
-        without an epoch."""
+        """__DATE__/__TIME__ expand in local time but the cache key hashes only
+        the epoch, so the container clock is UTC with or without an epoch."""
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1071482016")
         monkeypatch.setenv("TZ", "Pacific/Kiritimati")
         calls = _monkey_docker(monkeypatch)
@@ -544,9 +535,9 @@ class TestRunToolchain:
         assert calls[0].index("TZ=UTC0") < calls[0].index(spec.image)
 
     def test_image_compile_pins_tz_without_epoch(self, tmp_path: Path, monkeypatch) -> None:
-        """Without an epoch the image's ambient zone must not reach the
-        compile: the cache key hashes no clock, so a stale zone would
-        change __DATE__/__TIME__ bytes under the same key."""
+        """Without an epoch the ambient zone must not reach the compile: the
+        key hashes no clock, so a zone would change __DATE__/__TIME__ bytes
+        under the same key."""
         monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         monkeypatch.setenv("TZ", "Pacific/Kiritimati")
         calls = _monkey_docker(monkeypatch)
@@ -569,8 +560,8 @@ class TestRunToolchain:
         epoch: str | None,
         expected_tz: str | None,
     ) -> None:
-        """Native compiles pin TZ=UTC0 with or without an epoch, so an
-        ambient zone never reaches __DATE__/__TIME__ expansion."""
+        """Native compiles pin TZ=UTC0 with or without an epoch, keeping the
+        ambient zone out of __DATE__/__TIME__."""
         if epoch is None:
             monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         else:
@@ -634,9 +625,9 @@ class TestRunToolchain:
         }
 
     def test_docker_compile_runs_as_the_image_user(self, tmp_path: Path, monkeypatch) -> None:
-        # The toolchain images run as their own unprivileged user (rebrew, uid 1000), which owns the baked
-        # /opt/wineprefix; Wine refuses a prefix another uid owns ("'/opt/wineprefix' is not owned by you"), so a
-        # --user of the host's uid breaks every compile on a host whose uid is not 1000 (a CI runner is 1001).
+        # Images run as user rebrew (uid 1000), owner of the baked /opt/wineprefix; Wine refuses another
+        # uid's prefix ("'/opt/wineprefix' is not owned by you"), so --user <host uid> breaks every compile
+        # on a host whose uid is not 1000 (a CI runner is 1001).
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )
@@ -657,8 +648,8 @@ class TestRunToolchain:
 
         assert calls[0][:3] == ["docker", "run", "--rm"]
         assert calls[0][3 : 3 + len(docker_hardening_args())] == docker_hardening_args()
-        # Named container: the timeout path must be able to kill it (a killed
-        # docker CLI alone leaves the container running under dockerd).
+        # Named so the timeout path can kill it (killing the docker CLI leaves
+        # the container running under dockerd).
         name_at = 3 + len(docker_hardening_args())
         assert calls[0][name_at] == "--name"
         assert calls[0][name_at + 1].startswith("rebrew-")
@@ -668,10 +659,9 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        # LC_ALL=C, TZ=UTC0 and ZERO_AR_DATE=1 are pinned unconditionally
-        # (image_compile_env); with no epoch those are the only -e pairs
-        # before --entrypoint.  No BUILD_PATH_PREFIX_MAP: the /work mount
-        # is already a stable spelling.
+        # image_compile_env always pins LC_ALL=C, TZ=UTC0, ZERO_AR_DATE=1;
+        # without an epoch those are the only -e pairs before --entrypoint.
+        # No BUILD_PATH_PREFIX_MAP: /work is already stable.
         assert calls[0][name_at + 6 : name_at + 15] == [
             "-e",
             "LC_ALL=C",
@@ -687,8 +677,8 @@ class TestRunToolchain:
         assert calls[0][name_at + 16 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
-        """Include trees (the project root included) are mounted read-only so
-        the compiler cannot rewrite the host project tree."""
+        """Include trees (project root included) mount read-only so the
+        compiler cannot rewrite the host tree."""
         spec = ToolchainSpec(name="t", image="rebrew/t:latest", binary="cl")
         inc = tmp_path / "inc"
         inc.mkdir()
@@ -701,8 +691,8 @@ class TestRunToolchain:
         ]
 
     def test_docker_msvc_image_exports_include_and_lib(self, tmp_path: Path, monkeypatch) -> None:
-        """An image-backed MSVC spec carries its own INCLUDE/LIB (the SP
-        wrappers that do not export them would otherwise fail with C1083)."""
+        """An image-backed MSVC spec carries its own INCLUDE/LIB (SP wrappers
+        that do not export them fail with C1083)."""
         spec = ToolchainSpec(
             name="t",
             image="rebrew/msvc:6.0-sp1-win32",
@@ -720,8 +710,8 @@ class TestRunToolchain:
         assert cmd.index(include) < cmd.index(spec.image)
 
     def test_docker_without_entrypoint_passes_no_command(self, tmp_path: Path, monkeypatch) -> None:
-        """A spec with no image_entrypoint appends no command after the image
-        tag: the image ENTRYPOINT is used as-is (Godbolt convention)."""
+        """Without image_entrypoint nothing follows the image tag: the image
+        ENTRYPOINT runs as-is (Godbolt convention)."""
         spec = ToolchainSpec(name="t", image="rebrew/t:latest", binary="wcc386")
         calls = _monkey_docker(monkeypatch)
         run_toolchain(spec, ["-zq", "f.c"], workdir=tmp_path)
@@ -729,9 +719,8 @@ class TestRunToolchain:
         assert calls[0][calls[0].index(spec.image) + 1 :] == ["-zq", "f.c"]
 
     def test_docker_passes_entrypoint_wrapper(self, tmp_path: Path, monkeypatch) -> None:
-        """An explicit image_entrypoint is passed as ``--entrypoint``
-        immediately before the image, so a consumer that overrides the image
-        entrypoint still names the same wrapper."""
+        """An explicit image_entrypoint is passed as ``--entrypoint`` right
+        before the image, so an overriding consumer names the same wrapper."""
         spec = ToolchainSpec(
             name="t",
             image="rebrew/t:latest",
@@ -922,8 +911,8 @@ class TestRunToolchain:
         )
 
     def test_wine_runtime_without_image_raises(self, tmp_path: Path, monkeypatch) -> None:
-        """A wine-runtime spec without an image is not runnable — execution
-        is docker-only for every Windows toolchain (no host wine path)."""
+        """A wine-runtime spec without an image is not runnable: every Windows
+        toolchain is docker-only (no host wine path)."""
         spec = ToolchainSpec(
             name="t",
             image=None,
@@ -989,9 +978,9 @@ class TestRunToolchain:
             assert calls[-1][1:] == ["rm", "-f", cid]
 
     def test_docker_timeout_kills_named_container(self, tmp_path: Path, monkeypatch) -> None:
-        """A timed-out compile must kill its container by name: killing the
-        docker CLI leaves the container running under dockerd, so a GA sweep
-        would otherwise accumulate one hung wine process per timeout."""
+        """A timed-out compile kills its container by name: the docker CLI's
+        death leaves it under dockerd, and a GA sweep would pile up one hung
+        wine process per timeout."""
         import subprocess as sp
 
         spec = ToolchainSpec(
@@ -1017,8 +1006,8 @@ class TestRunToolchain:
         assert calls[1:] == [[calls[0][0], "kill", name]]
 
     def test_docker_interrupt_kills_named_container(self, tmp_path: Path, monkeypatch) -> None:
-        """Ctrl+C mid-compile kills only the docker CLI; the container must
-        be killed by name too, and the interrupt must still propagate."""
+        """Ctrl+C mid-compile kills only the docker CLI; the container is also
+        killed by name and the interrupt propagates."""
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )
@@ -1041,8 +1030,7 @@ class TestRunToolchain:
         assert calls[1:] == [[calls[0][0], "kill", name]]
 
     def test_docker_os_error_skips_kill(self, tmp_path: Path, monkeypatch) -> None:
-        """No container exists when docker itself cannot be exec'd — the
-        error path must not fire a kill."""
+        """If docker cannot be exec'd no container exists: no kill fires."""
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )
@@ -1064,9 +1052,8 @@ class TestRunToolchain:
     def test_native_runtime_without_image_uses_vendored_path(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """An image-less spec (a plugin toolchain) execs its vendored/PATH
-        binary directly — it is not a Windows binary, so no wine glue is
-        involved."""
+        """An image-less (plugin) spec execs its vendored/PATH binary directly,
+        without wine glue."""
         cl = tmp_path / "vc" / "bin" / "cl.exe"
         cl.parent.mkdir(parents=True)
         cl.write_bytes(b"MZ")
@@ -1090,8 +1077,8 @@ class TestRunToolchain:
         assert calls[0] == [str(cl), "/c", "t.c"]
 
     def test_missing_image_raises_with_build_hint(self, tmp_path: Path, monkeypatch) -> None:
-        """A docker toolchain whose image is not built is a hard error that
-        tells the user to build it — there is no host fallback anymore."""
+        """An unbuilt image is a hard error telling the user to build it; no
+        host fallback."""
         spec = ToolchainSpec(name="t", image="rebrew/t:latest", binary="cl")
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
@@ -1259,8 +1246,7 @@ class TestCli:
 
         from rebrew.app.main import app as umbrella
 
-        # No checkout needed: point the build source at an empty dir so the
-        # command reaches the Dockerfile check (a real checkout has the file).
+        # An empty build-source dir reaches the Dockerfile check without a checkout.
         monkeypatch.setattr("rebrew.compiler.toolchain.require_toolchains_repo", lambda: tmp_path)
         result = CliRunner().invoke(umbrella, ["toolchain", "build", "watcom-2.0-win32"])
         assert result.exit_code == 2
@@ -1271,9 +1257,8 @@ class TestCli:
     ) -> None:
         """The pins are recompile-toolchains': ``update`` only reports one.
 
-        ``--apply`` rewrote rebrew's pin table and the first 64-hex string of the
-        image's Dockerfile, a file recompile-toolchains generates from its
-        ``sources.json``.
+        ``--apply`` rewrote rebrew's pin table and the first 64-hex string of
+        the Dockerfile, which recompile-toolchains generates from ``sources.json``.
         """
         import hashlib
 
@@ -1303,7 +1288,7 @@ class TestCli:
         monkeypatch.setattr("rebrew.toolchain_cli.updates.live_commit_sha", live)
         result = CliRunner().invoke(umbrella, ["toolchain", "update", "msvc-6.0", "--json"])
         assert result.exit_code == 0, result.output
-        # The pin names a commit, so the new one is the default branch head's archive.
+        # The pin names a commit: the new one is the default branch head's archive.
         assert asked == [("archaic-msvc", "msvc600", "HEAD")]
         assert fetched == ["https://codeload.github.com/archaic-msvc/msvc600/tar.gz/" + "c" * 40]
         report = cli_payload(result)
@@ -1315,8 +1300,8 @@ class TestCli:
 
 
 class TestPullToolchain:
-    """pull_toolchain treats locally-present images as a successful no-op
-    (they are built via `toolchain build`, not pulled from a registry)."""
+    """pull_toolchain is a successful no-op for local images (built via
+    `toolchain build`, not pulled)."""
 
     def test_already_present_skips_docker_pull(self, monkeypatch) -> None:
         from rebrew.compiler.toolchain import pull_toolchain
@@ -1338,8 +1323,7 @@ class TestPullToolchain:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
-        # Model the swap's inspect calls: backup inspect fails (absent),
-        # then the pull succeeds and the verify inspect resolves a new id.
+        # Swap inspects: backup absent, pull succeeds, verify sees a new id.
         calls = {"n": 0}
 
         def _run(cmd, **kwargs):
@@ -1396,11 +1380,10 @@ class TestPullToolchain:
         assert "pull" in str(exc_info.value)
 
     def test_every_wine_image_spec_declares_tool_root(self) -> None:
-        """Every image-backed MSVC wine spec carries tool_root, so the CMake
-        bridge and INCLUDE/LIB derivation work for all of them.  (mingw-16.2.0's
-        image is wine-driven too but holds a single gcc, no CL/LINK/LIB
-        tools, so it declares no tool_root — the bridge refuses it, see
-        tests/test_cmake_tc.py.)."""
+        """Every image-backed MSVC wine spec carries tool_root for the CMake
+        bridge and INCLUDE/LIB derivation. (mingw-16.2.0 is wine-driven but
+        holds only gcc, no CL/LINK/LIB, so it has no tool_root and the bridge
+        refuses it; see tests/test_cmake_tc.py)."""
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         missing = [
@@ -1431,9 +1414,8 @@ class TestPullToolchain:
 class TestSwapToolchainImage:
     """swap_toolchain_image: backup→swap→rollback for toolchain images.
 
-    A failed build/pull must leave the previously registered image under the
-    tag (or restore it if the tag was left dangling) — never a half-registered
-    state.
+    A failed build/pull leaves (or, if the tag dangles, restores) the
+    previous image under the tag; never a half-registered state.
     """
 
     TAG = "rebrew/msvc:6.0-win32"
@@ -1643,8 +1625,8 @@ class TestSwapToolchainImage:
 
 
 class TestResolveBinaryCaseInsensitive:
-    """DOS-era vendored trees use uppercase subdirs (BIN) — the resolver
-    must match host_bin case-insensitively (MSVC 1.52 regression)."""
+    """DOS-era vendored trees use uppercase subdirs (BIN): host_bin matches
+    case-insensitively (MSVC 1.52 regression)."""
 
     def test_uppercase_bin_resolves(self, tmp_path: Path) -> None:
         from rebrew.compiler.toolchain import ToolchainSpec, _resolve_binary
@@ -1676,8 +1658,8 @@ class TestResolveBinaryCaseInsensitive:
         assert _resolve_binary(spec) == str(tmp_path / "Bin" / "cl")
 
     def test_exe_suffix_tolerated_in_subdir(self, tmp_path: Path) -> None:
-        """binary="cl" must resolve CL.EXE in the host_bin subdir (vendored
-        Windows trees store the .exe; specs name the bare binary)."""
+        """binary="cl" resolves CL.EXE in host_bin (vendored trees store the
+        .exe; specs name the bare binary)."""
         from rebrew.compiler.toolchain import ToolchainSpec, _resolve_binary
 
         (tmp_path / "Bin").mkdir()
@@ -1705,8 +1687,8 @@ class TestResolveBinaryCaseInsensitive:
         assert _resolve_binary(spec) == str(tmp_path / "cl.exe")
 
     def test_status_uses_shared_resolver(self, monkeypatch, tmp_path: Path) -> None:
-        """toolchain status must agree with _resolve_binary (case-insensitive
-        host_bin) instead of its own case-sensitive path check."""
+        """toolchain status agrees with _resolve_binary (case-insensitive
+        host_bin), not its own case-sensitive check."""
 
         from typer.testing import CliRunner
 
@@ -1736,11 +1718,10 @@ class TestResolveBinaryCaseInsensitive:
 
 
 class TestDockerOnlyGuard:
-    """run_toolchain is docker-only: every Windows/DOS toolchain (wine- and
-    dosbox-runtime) must fail with a clear build hint when its image is
-    absent — never exec the vendored binary directly (EACCES / Exec format
-    error).  An image-less plugin spec keeps the direct vendored-host path;
-    it is not a shipped profile."""
+    """run_toolchain is docker-only: a wine/dosbox toolchain with no image
+    fails with a build hint, never execs the vendored binary (EACCES / Exec
+    format error). An image-less plugin spec (not a shipped profile) keeps
+    the direct vendored-host path."""
 
     def test_msvc152_image_missing_raises(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.compiler.toolchain import TOOLCHAINS, ToolchainError, run_toolchain
@@ -1759,9 +1740,8 @@ class TestDockerOnlyGuard:
             run_toolchain(TOOLCHAINS["delphi-1.0"], ["hello.dpr"], workdir=tmp_path)
 
     def test_watcom_2_0_win16_image_backed(self, tmp_path: Path, monkeypatch) -> None:
-        """watcom-2.0-win16 runs through its own image (the 16-bit wcc) — a missing
-        image is a hard error like every other image-backed profile, never a
-        direct vendored-binary exec."""
+        """watcom-2.0-win16 runs through its own image (16-bit wcc); a missing
+        image is a hard error, never a direct vendored-binary exec."""
         from rebrew.compiler.toolchain import TOOLCHAINS, ToolchainError, run_toolchain
 
         spec = TOOLCHAINS["watcom-2.0-win16"]
@@ -1779,10 +1759,9 @@ class TestToolchainSources:
     def test_every_manifest_source_is_sha256_pinned(self) -> None:
         """Every vendored profile's source URL is https with a full sha256 pin.
 
-        ``pinned_sources()`` covers only the host-vendored subset; the image
-        profiles' downloads are gated by the pin in this manifest alone, so a
-        re-vendored release that dropped or truncated one would ship an
-        unverifiable toolchain download with no test noticing.
+        ``pinned_sources()`` covers only the host-vendored subset; image
+        downloads are gated by this manifest's pin alone, so a dropped or
+        truncated pin would ship unverified unnoticed.
         """
         from rebrew.compiler.toolchain_data import toolchains_manifest
 
@@ -1795,10 +1774,10 @@ class TestToolchainSources:
     def test_sources_are_the_image_pins_of_the_vendored_release(self) -> None:
         """Every pin comes from the vendored recompile-toolchains ``toolchains.json``.
 
-        rebrew kept its own copy of the pins, and five profiles named another
-        archive, commit or directory than the image builds from (v1.15.0
-        ``sources.json``): ``vendor`` assembled a tree that was not the image's,
-        for ido into another profile's directory.  No sibling checkout is read.
+        rebrew's own pin copy had five profiles naming an archive, commit or
+        directory other than the image's (v1.15.0 ``sources.json``), so
+        ``vendor`` assembled the wrong tree (ido into another profile's
+        directory). No sibling checkout is read.
         """
         from rebrew.compiler.toolchain_data import pinned_sources, toolchains_manifest
 
@@ -1847,10 +1826,9 @@ class TestToolchainSources:
         assert caught.value.kind == "validation"
 
     def test_old_msvc_sources_pinned(self) -> None:
-        """msvc-4.0/msvc-4.2/msvc-5.0 must have pinned, sha256-verified sources:
-        their host trees are smoke-gated for byte-reproducibility, so a fresh
-        clone must be able to reproduce them via `rebrew toolchain vendor`
-        (they were vendored but unpinnable before)."""
+        """msvc-4.0/msvc-4.2/msvc-5.0 have pinned sha256 sources: their
+        smoke-gated host trees must be reproducible on a fresh clone via
+        `rebrew toolchain vendor` (formerly vendored but unpinnable)."""
         from rebrew.compiler.toolchain_data import pinned_sources
 
         for name, expected_dir in (
@@ -1869,9 +1847,8 @@ class TestToolchainSources:
 
         ``release`` (pret/agbcc), ``cp`` (agbccpp), ``initial``
         (powerpc-darwin-cross) and ``n64`` (pcsx-redux) name no immutable
-        version, so check-updates must re-hash them instead of reporting
-        the source static. Versioned tags (``0.17``, ``fe8j-v1``) stay
-        static."""
+        version, so check-updates re-hashes them. Versioned tags (``0.17``,
+        ``fe8j-v1``) stay static."""
         from rebrew.toolchain_cli.updates import is_moving_release_url
 
         for url in (
@@ -1886,8 +1863,7 @@ class TestToolchainSources:
             "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz",
         ):
             assert not is_moving_release_url(url), url
-        # Any other versionless spelling (stable/nightly/beta) is moving too:
-        # the rule is "tag names no version", not a list of seen spellings.
+        # The rule is "tag names no version", so stable/nightly/beta move too.
         for url in (
             "https://github.com/x/y/releases/download/stable/tool.tar.gz",
             "https://github.com/x/y/releases/download/nightly/tool.tar.gz",
@@ -1900,8 +1876,7 @@ class TestToolchainSources:
             "https://github.com/foo/bar/releases/download/0.7/x.tar.gz",
         ):
             assert not is_moving_release_url(url), url
-        # A `-latest` asset name under a versioned tag can still be
-        # re-cut in place (ps2dev/pspdev in the vendored manifest).
+        # A `-latest` asset under a versioned tag can be re-cut in place (ps2dev/pspdev).
         for url in (
             "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-latest.tar.gz",
             "https://github.com/pspdev/pspdev/releases/download/v20261001/pspdev-debian-latest.tar.gz",
@@ -1912,10 +1887,9 @@ class TestToolchainSources:
         )
 
     def test_manifest_sources_cover_every_profile(self) -> None:
-        """``manifest_sources()`` spans the vendored manifest, not the
-        host-vendored subset: image-only profiles (``gcc-egcs-1.1.2-4`` etc.)
-        carry pins the images build from, so drift checks must see them.
-        Host-dir/layout stay empty — image builds unpack in-container."""
+        """``manifest_sources()`` spans the whole vendored manifest: drift
+        checks must see image-only pins (``gcc-egcs-1.1.2-4`` etc.).
+        Host-dir/layout stay empty; image builds unpack in-container."""
         from rebrew.compiler.toolchain_data import manifest_sources, toolchains_manifest
 
         sources = manifest_sources()
@@ -1929,9 +1903,8 @@ class TestToolchainSources:
     def test_check_updates_rehashes_image_only_moving_pins(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A ``download/latest/`` pin outside ``pinned_sources()`` is
-        re-downloaded and re-hashed (drift reported), and two profiles
-        sharing one pin cost one download."""
+        """A ``download/latest/`` pin outside ``pinned_sources()`` is re-hashed
+        (drift reported); two profiles sharing a pin cost one download."""
         import hashlib
 
         from typer.testing import CliRunner
@@ -1958,8 +1931,7 @@ class TestToolchainSources:
 
         monkeypatch.setattr("rebrew.toolchain_cli.vendor.download_pinned_url", download)
         result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
-        # Drift is an actionable finding: exit 1 after the report, so a shell
-        # caller gates on the exit code without parsing the JSON.
+        # Drift exits 1 after the report, so shells gate without parsing JSON.
         assert result.exit_code == 1, result.output
         actual = hashlib.sha256(payload).hexdigest()[:12]
         assert cli_payload(result) == {
@@ -1973,9 +1945,8 @@ class TestToolchainSources:
 
 
 class TestCompatLinksRemoved:
-    """The legacy `tools/<name> → toolchain/<dir>` compat symlinks are gone:
-    the vendored trees now live in the recompile-toolchains checkout, so there
-    is nothing to alias and vendor must not recreate them."""
+    """The legacy `tools/<name> → toolchain/<dir>` symlinks are gone (trees
+    live in the recompile-toolchains checkout); vendor must not recreate them."""
 
     def test_ensure_compat_links_no_longer_exists(self) -> None:
         import rebrew.toolchain_cli as cli
@@ -1984,10 +1955,9 @@ class TestCompatLinksRemoved:
         assert not hasattr(cli, "_COMPAT_LINK_ALIASES")
 
     def test_toolchain_dir_is_gitignored(self) -> None:
-        """A stray/accidentally-recreated repo `toolchain/` must never stage
-        (the build source lives in the recompile-toolchains checkout).  Docker
-        bind-mount tests may recreate the empty dir as a side effect — the
-        guarantee is that git ignores it."""
+        """A stray repo `toolchain/` never stages (the build source is the
+        recompile-toolchains checkout). Bind-mount tests may recreate the
+        empty dir; git ignores it."""
         import subprocess
 
         repo = Path(__file__).resolve().parents[1]
@@ -2058,8 +2028,8 @@ class TestToolchainsRepoResolver:
         return repo
 
     def test_require_git_checkout_off_release_raises(self, tmp_path: Path, monkeypatch) -> None:
-        """A git checkout at any other commit is refused: its Dockerfiles
-        would otherwise stamp different bytes under the same image tag."""
+        """A checkout at another commit is refused: its Dockerfiles would
+        stamp different bytes under the same tag."""
         from rebrew.compiler.toolchain import ToolchainError, require_toolchains_repo
 
         monkeypatch.setenv(
@@ -2076,8 +2046,8 @@ class TestToolchainsRepoResolver:
         assert require_toolchains_repo() == repo
 
     def test_require_plain_dir_passes(self, tmp_path: Path, monkeypatch) -> None:
-        """A non-git directory (a release tarball unpack) carries no commit
-        to check and passes on the directory check alone."""
+        """A non-git directory (release tarball unpack) has no commit; the
+        directory check alone passes it."""
         from rebrew.compiler.toolchain import require_toolchains_repo
 
         repo = tmp_path / "recompile-toolchains"
@@ -2087,13 +2057,12 @@ class TestToolchainsRepoResolver:
 
 
 class TestDockerfileSanity:
-    """The toolchain Dockerfiles must stay parseable — a prior commit that
-    added OCI labels to toolchain/base/Dockerfile accidentally deleted the
-    leading `RUN dpkg --add-architecture i386` line, leaving a lone
-    `&& apt-get update` that broke `rebrew toolchain build` for EVERY
-    image (build_cmd rebuilds base first).  Static, CI-safe checks (no
-    docker required) pin the structure.  The Dockerfiles live in the
-    sibling recompile-toolchains checkout now."""
+    """Toolchain Dockerfiles stay parseable: adding OCI labels to
+    toolchain/base/Dockerfile once dropped `RUN dpkg --add-architecture
+    i386`, leaving a lone `&& apt-get update` that broke `rebrew toolchain
+    build` for EVERY image (build_cmd rebuilds base first). Static checks
+    (no docker) pin the structure of the Dockerfiles in the sibling
+    recompile-toolchains checkout."""
 
     _REPO: Path | None = None
 
@@ -2116,8 +2085,7 @@ class TestDockerfileSanity:
 
     def test_base_apt_block_has_run(self) -> None:
         text = self._read("base/Dockerfile")
-        # The apt block must be a single RUN continuation — a lone
-        # `&& apt-get` (missing RUN) is a parse error.
+        # One RUN continuation; a lone `&& apt-get` is a parse error.
         block = re.search(r"^RUN dpkg --add-architecture i386 \\\n(?:.*\\\n)*.*$", text, re.M)
         assert block, "base Dockerfile lost its `RUN dpkg --add-architecture i386` block"
         assert re.search(r"&& apt-get (?:-o \S+ )*update\b", block[0]), (
@@ -2125,9 +2093,8 @@ class TestDockerfileSanity:
         )
 
     def test_no_lone_continuation_after_label_blocks(self) -> None:
-        """Every tracked Dockerfile: any `&& ` line must be preceded (within
-        the same block) by a `RUN ` line — the OCI-label insertion pattern
-        dropped RUN prefixes in some files."""
+        """In every tracked Dockerfile an `&& ` line follows a `RUN ` line in
+        its block (OCI-label insertion dropped RUN prefixes)."""
         dockerfiles = sorted((self._repo()).rglob("Dockerfile"))
         assert dockerfiles, "no Dockerfiles found in the recompile-toolchains checkout"
         for f in dockerfiles:
@@ -2143,10 +2110,9 @@ class TestDockerfileSanity:
                     in_run = False  # new instruction (RUN/LABEL/ENV/COPY/...)
 
     def test_every_image_spec_has_dockerfile_in_checkout(self) -> None:
-        """Every image-backed toolchain must have its Dockerfile in the
-        recompile-toolchains checkout — a fresh clone must be able to rebuild
-        the image (borland-3.1/borland-2.0 images were built from UNTRACKED Dockerfiles,
-        silently unreproducible)."""
+        """Every image-backed toolchain's Dockerfile is in the
+        recompile-toolchains checkout so a fresh clone can rebuild it
+        (borland-3.1/borland-2.0 were built from UNTRACKED Dockerfiles)."""
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         repo = self._repo()
@@ -2168,9 +2134,8 @@ class TestDockerfileSanity:
         )
 
     def test_image_entrypoint_matches_dockerfile(self) -> None:
-        """ToolchainSpec.image_entrypoint must equal the wrapper its
-        Dockerfile declares as ENTRYPOINT, so the published value and the
-        image can never drift."""
+        """ToolchainSpec.image_entrypoint equals its Dockerfile's ENTRYPOINT
+        wrapper, so the two cannot drift."""
         import re
 
         from rebrew.compiler.toolchain import TOOLCHAINS
@@ -2193,8 +2158,8 @@ class TestDockerfileSanity:
 
 
 class TestEffectiveArgStyle:
-    """The argument dialect comes from the spec: explicit ``arg_style``, else
-    derived from ``flags_style`` — no profile-name list in the compile path."""
+    """The argument dialect comes from the spec (``arg_style``, else
+    ``flags_style``), never a profile-name list."""
 
     def test_derived_from_flags_style(self) -> None:
         assert ToolchainSpec(name="a", image=None, flags_style="msvc").effective_arg_style == "msvc"
@@ -2217,8 +2182,8 @@ class TestEffectiveArgStyle:
 
 
 class TestToolchainRuntime:
-    """``runtime`` gates switch on the exact string (PE-runner override, KVM,
-    wine); a typo must fail at the declaration boundary, not be skipped."""
+    """``runtime`` gates match the exact string (PE-runner override, KVM,
+    wine); a typo fails at declaration, not skipped."""
 
     def test_toml_rejects_unknown_runtime(self) -> None:
         from rebrew.compiler.toolchain import toolchain_from_toml
@@ -2242,8 +2207,8 @@ class TestToolchainRuntime:
         assert ToolchainSpec(name="probe-1.0", image=None, runtime="exec").runtime == "native"  # type: ignore[arg-type]
 
     def test_direct_construction_rejects_unknown_styles(self) -> None:
-        # Entry-point providers bypass toolchain_from_toml's validators; the
-        # spec itself must refuse axes it would silently misdrive compiles with.
+        # Entry-point providers bypass toolchain_from_toml's validators, so
+        # the spec itself refuses bad axes.
         with pytest.raises(ValueError, match="flags_style must be"):
             ToolchainSpec(name="probe-1.0", image=None, flags_style="posixx")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="arg_style must be one of"):
@@ -2265,8 +2230,8 @@ class TestToolchainRuntime:
         assert "zine" in TOOLCHAIN_RUNTIMES  # PE_RUNNERS member with no packaged spec yet
 
     def test_source_layout_rejects_unknown(self) -> None:
-        # The vendor extractor falls through to plain tar for any layout it
-        # does not name; a typo must fail at construction, before download.
+        # The extractor falls back to plain tar for unknown layouts; a typo
+        # fails at construction, before download.
         from rebrew.compiler.toolchain_data import pinned_sources
         from rebrew.compiler.toolchain_spec import SOURCE_LAYOUTS_KNOWN, ToolchainSource
 
@@ -2290,9 +2255,8 @@ class TestProfileFamily:
 
 
 class TestSmokeGoldenCoverage:
-    """`SMOKE_GOLDEN` is hand-maintained per toolchain, so it must cover
-    exactly the packaged image-backed set — a new registry toolchain without a
-    golden would be silently ungated by `toolchain smoke`."""
+    """Hand-maintained `SMOKE_GOLDEN` covers exactly the packaged
+    image-backed set; a toolchain without a golden would escape `toolchain smoke`."""
 
     def test_covers_every_packaged_image_backed_toolchain(self) -> None:
         from rebrew.compiler.toolchain_data import BUILTIN_TOOLCHAINS
@@ -2307,9 +2271,8 @@ class TestSmokeGoldenCoverage:
 
 
 class TestSmokePrintGoldens:
-    """`toolchain smoke --print-goldens` recomputes the masked hashes
-    without comparing (the regeneration path for SMOKE_GOLDEN after a
-    toolchain source change)."""
+    """`toolchain smoke --print-goldens` recomputes masked hashes without
+    comparing (regenerates SMOKE_GOLDEN after a source change)."""
 
     @pytest.mark.parametrize(
         ("fixture", "print_goldens", "expected_exit", "expected_runs"),
@@ -2365,19 +2328,16 @@ class TestSmokePrintGoldens:
             masked[4:8] = b"\x00" * 4
             assert payload == {"goldens": {name: hashlib.sha256(masked).hexdigest()}}
         elif fixture is not None and not print_goldens:
-            # --fixture without --print-goldens is a usage error, not a
-            # smoke result: pin the exact JSON error envelope. The old
-            # `"error" in payload or "FAIL" ...` passed for any error
-            # payload, including a wrong message/kind.
-            # cli_payload maps the clispec envelope to its legacy view.
+            # --fixture without --print-goldens is a usage error: pin the
+            # exact envelope (`"error" in payload or "FAIL" ...` passed any
+            # error). cli_payload maps the clispec envelope to its legacy view.
             assert payload == {
                 "error": "--fixture requires a named toolchain and --print-goldens",
                 "code": 2,
             }, payload
         else:
-            # No fixture with --print-goldens: the named overlay has no
-            # golden entry, so smoke must FAIL naming the missing fixture
-            # (not silently skip or print a hash).
+            # --print-goldens without fixture: the overlay has no golden, so
+            # smoke FAILs naming it (no silent skip or hash).
             recipe = fixture or name
             assert payload == {
                 "goldens": {
@@ -2446,8 +2406,8 @@ class TestSmokePrintGoldens:
         obj = b"OBJ" + b"\x01\x02\x03\x04" + b"TAIL"
 
         def _fake_run(cmd, **kwargs):
-            # docker run ... -v <host>:/work ... image /c t.c → writes the
-            # object into /work (the mounted host workdir).
+            # docker run ... -v <host>:/work ... image /c t.c writes the
+            # object into the mounted host workdir.
             from pathlib import Path
 
             v = cmd[cmd.index("-v") + 1]
@@ -2490,8 +2450,8 @@ class TestSmokePrintGoldens:
         assert names[0].startswith("rebrew-smoke-msvc-6.0-")
 
     def test_golden_drift_exits_mismatch_not_error(self, monkeypatch) -> None:
-        """A reproducible-but-different object is the finding the gate exists
-        to report (exit 1), not a broken toolchain (exit 2)."""
+        """A reproducible but different object is the gate's finding (exit 1),
+        not a broken toolchain (exit 2)."""
         from types import SimpleNamespace
 
         from typer.testing import CliRunner
@@ -2529,9 +2489,8 @@ class TestSmokePrintGoldens:
 
 
 class TestPullToolchainHint:
-    """pull on an absent locally-built image must point at `toolchain
-    build` — rebrew images are built from pinned sources, not on a
-    registry, so a raw docker-pull failure is a dead end."""
+    """pull on an absent image points at `toolchain build`: images come from
+    pinned sources, not a registry."""
 
     def test_pull_failure_suggests_build(self, monkeypatch) -> None:
         from types import SimpleNamespace
@@ -2549,9 +2508,8 @@ class TestPullToolchainHint:
 
 
 class TestVendorFlatten:
-    """A 7z archive whose payload sits under one top-level wrapper dir
-    (7z-strip1 — the mingw-builds assets carry ``mingw32/``) is flattened
-    so the vendored host tree matches every other toolchain."""
+    """A 7z payload under one wrapper dir (7z-strip1; mingw-builds carry
+    ``mingw32/``) is flattened to match every other vendored tree."""
 
     def test_unwraps_the_single_top_level_dir(self, tmp_path: Path) -> None:
         from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
@@ -2585,8 +2543,8 @@ class TestVendorFlatten:
         assert {p.name for p in dest.iterdir()} == {"bin", "README"}
 
     def test_moves_across_filesystems(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """The payload is staged in the system temp dir (tmpfs on many hosts)
-        while *dest* sits on disk: a plain rename raises EXDEV there."""
+        """Payload staged in the system temp dir (often tmpfs), *dest* on disk:
+        a plain rename raises EXDEV."""
         import errno
         import os
 
@@ -2759,8 +2717,8 @@ class TestSafeArchiveExtract:
         from rebrew.toolchain_cli.vendor import validate_7z_listing
 
         dest = tmp_path.resolve()
-        # Plain file + directory pass; the archive's own absolute header
-        # line is skipped by path when named (the `7z l` first line).
+        # File + directory pass; the named archive's absolute header (`7z l`
+        # first line) is skipped.
         archive = dest / "toolchain.7z"
         listing = (
             f"Path = {archive}\nAttributes = A\n\n"
@@ -2808,13 +2766,11 @@ class TestTrustedToolchainDownload:
     def test_every_manifest_source_host_is_trusted(self) -> None:
         """A published pin its own downloader rejects can never be vendored.
 
-        ``toolchains.json`` carries non-GitHub publishers (LLVM, GNU,
+        ``toolchains.json`` has non-GitHub publishers (LLVM, GNU,
         SourceForge, devkitPro, Bootlin, archive.org, a Launchpad PPA,
-        tho-otto.de); the allow-list named only github/gnu, so
-        ``toolchain vendor`` refused those 18 sources before fetching a
-        byte while the sha256 pin sat unused.  The manifest is the
-        publisher list: every host it names must pass the same check
-        the download runs first.
+        tho-otto.de); an allow-list of only github/gnu made ``toolchain
+        vendor`` refuse those 18 sources. Every manifest host must pass the
+        download's first check.
         """
         from urllib.parse import urlparse
 
@@ -2827,8 +2783,8 @@ class TestTrustedToolchainDownload:
             assert urlparse(url).scheme == "https", entry["id"]
 
     def test_host_folding_accepts_trailing_dot_and_case_variants(self) -> None:
-        """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: a trailing-dot
-        or upper-case spelling of an allow-listed host names the same host."""
+        """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: trailing-dot
+        and upper-case spellings name the same allow-listed host."""
         from rebrew.toolchain_cli.vendor import (
             trusted_toolchain_download_host,
             trusted_toolchain_download_url,
@@ -2869,9 +2825,8 @@ class TestTrustedToolchainDownload:
     def test_mid_stream_failure_unlinks_partial_download(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A transport failure part-way through the body must not leave a
-        short archive at *dest* — a later sha256 check would report a
-        mismatch for a file that looks like a complete download."""
+        """A mid-body transport failure leaves no short archive at *dest*
+        (a later sha256 check would misreport it as a complete download)."""
         import httpx
 
         from rebrew.compiler.toolchain import ToolchainError
@@ -2945,13 +2900,13 @@ def _streamed(get: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class TestLiveCommitShaRetry:
-    """`check-updates` calls `live_commit_sha` once per codeload source, and
-    the nightly drift gate fails the job on a `check failed` row. A single
-    502 or reset connection must not read as a pin that moved."""
+    """`check-updates` calls `live_commit_sha` per codeload source and the
+    nightly gate fails on a `check failed` row; one 502 or reset must not
+    read as a moved pin."""
 
     def test_github_token_is_stripped_and_validated(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A token read from a file keeps no trailing newline; an embedded
-        control character is refused instead of sent in the header."""
+        """A file-read token loses its trailing newline; an embedded control
+        character is refused, not sent."""
         from rebrew.toolchain_cli import ToolchainError
         from rebrew.toolchain_cli.updates import github_auth_headers
 
@@ -3052,10 +3007,9 @@ class TestLiveCommitShaRetry:
 
 
 class TestLiveCommitShaReply:
-    """GitHub's commit JSON lists the commit's files with their patches: for the
-    archaic-msvc/msvc710_sp1 import it is 1,184,601 bytes, past
-    `MAX_LIVE_SHA_BYTES`, and the nightly drift gate read `check failed
-    (ToolchainError)` for a pin that had not moved."""
+    """GitHub's commit JSON includes file patches: 1,184,601 bytes for the
+    archaic-msvc/msvc710_sp1 import, past `MAX_LIVE_SHA_BYTES`, so the
+    nightly gate read `check failed (ToolchainError)` for an unmoved pin."""
 
     def test_a_large_commit_reads_current(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
@@ -3095,9 +3049,9 @@ class TestLiveCommitShaReply:
     def test_an_oversized_reply_stops_being_read_at_the_cap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A reply with no Content-Length, four times the cap, is refused once the
-        bytes read pass `MAX_LIVE_SHA_BYTES`, not buffered whole first. The body is
-        finite so a broken cap fails the test instead of hanging it."""
+        """A Content-Length-less reply four times the cap is refused once reads
+        pass `MAX_LIVE_SHA_BYTES`, not buffered whole. The finite body makes a
+        broken cap fail, not hang."""
         import httpx
 
         from rebrew.toolchain_cli.updates import MAX_LIVE_SHA_BYTES, live_commit_sha
@@ -3122,9 +3076,8 @@ class TestLiveCommitShaReply:
 
 
 class TestVendorRetryAfterPartialFailure:
-    """A crashed/failed ``vendor`` must leave the tree retryable — empty or
-    binary-less ``source/`` is wiped so the next run is not blocked by
-    ``already has files``."""
+    """A failed ``vendor`` leaves the tree retryable: an empty or binary-less
+    ``source/`` is wiped so ``already has files`` does not block the next run."""
 
     def test_empty_source_is_incomplete(self, tmp_path: Path) -> None:
         from rebrew.toolchain_cli.vendor import vendor_tree_complete
@@ -3211,8 +3164,8 @@ class TestVendorRetryAfterPartialFailure:
     def test_vendor_runs_serialize(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A concurrent vendor run waits, then sees the finished tree.
 
-        Without the install lock the second run wipes the first run's
-        partial tree mid-extract and both extract into the same host dir.
+        Without the install lock the second run wipes the first's partial
+        tree mid-extract and both extract into one host dir.
         """
         import hashlib
         import io
@@ -3305,7 +3258,7 @@ class TestDockerAvailableCache:
         assert tc.docker_available() is False
         assert tc.docker_available() is True
         assert calls["n"] == 2
-        # Positive hit is memoized — no third inspect.
+        # Positive hit is memoized: no third inspect.
         assert tc.docker_available() is True
         assert calls["n"] == 2
 
@@ -3378,8 +3331,8 @@ class TestDockerAvailableCache:
 
 
 class TestKillContainerReporting:
-    """A kill that exits non-zero must be visible: the caller only announces
-    the timeout, so an unlogged orphan runs to completion unnoticed."""
+    """A non-zero kill exit is logged: the caller announces only the timeout,
+    so an orphan would run on unnoticed."""
 
     def test_daemon_failure_is_warned(self, monkeypatch: pytest.MonkeyPatch, caplog) -> None:
         import rebrew.compiler.toolchain as tc
@@ -3420,8 +3373,8 @@ class TestKillContainerReporting:
 
 class TestDockerBuildProcessGroup:
     """`rebrew toolchain build` runs `docker build` in its own process group:
-    a plain `subprocess.run` timeout or Ctrl+C SIGKILLs only the docker CLI and
-    leaves the daemon-side build holding a build slot."""
+    a `subprocess.run` timeout or Ctrl+C kills only the CLI, leaving the
+    daemon-side build holding a slot."""
 
     def test_build_uses_run_process_group(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.toolchain_cli import smoke
@@ -3521,10 +3474,9 @@ class TestGeneratedBaseDependency:
 class TestBuildPullPolicy:
     """`rebrew toolchain build` never fetches a `rebrew/` base from a registry.
 
-    `docker build --pull` is a boolean ("always pull"), so a `--pull=never`
-    policy is refused by Docker's flag parser before anything builds.  The
-    command passes no pull flag and checks a `rebrew/` base it does not build
-    itself for local presence instead.
+    `docker build --pull` is boolean ("always pull"); Docker's parser refuses
+    `--pull=never`. The command passes no pull flag and checks that a
+    `rebrew/` base it does not build is present locally.
     """
 
     @staticmethod
@@ -3692,9 +3644,8 @@ class TestRegistryFollowsTheCatalogue:
                 if ours != theirs
             ]
         assert disagree == []
-        # Profiles whose spec leaves bits unset (e.g. msvc-6.0) are covered via
-        # the manifest alone: arch determines word size across every row, so a
-        # row-side bits drift on such a profile breaks the mapping.
+        # Specs without bits (e.g. msvc-6.0) are covered by the manifest: arch
+        # determines word size across rows, so a row's bits drift breaks it.
         arch_bits: dict[str, set[int]] = {}
         for row in rows.values():
             if row.get("bits") is not None:

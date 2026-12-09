@@ -22,9 +22,9 @@ lazy from rebrew.compiler.cache import (
 )
 lazy from rebrew.utils import BYTES_PER_MIB
 
-#: Re-exported for callers that render the CLI's own default (the JSON report
-#: exposes ``size_limit_mib``): mypy's implicit-reexport rule needs the name in
-#: ``__all__`` before a test may read it off this module.
+#: Re-exported for callers rendering the CLI default (JSON exposes
+#: ``size_limit_mib``); mypy's implicit-reexport rule requires the name in
+#: ``__all__`` before a test reads it off this module.
 __all__ = [
     "DEFAULT_CACHE_BACKEND",
     "DEFAULT_CACHE_SIZE_LIMIT_MIB",
@@ -74,8 +74,8 @@ def stats(
     size_limit = getattr(cfg, "cache_size_limit", DEFAULT_CACHE_SIZE_LIMIT_MIB * BYTES_PER_MIB)
     if backend == "diskcache" and not cache_dir.exists():
         if json_output:
-            # Keep the present-cache schema and configured budget.
-            # No lookups have run, so all counters are zero.
+            # Present-cache schema and configured budget; no lookups ran, so
+            # counters are zero.
             emit(
                 {
                     "exists": False,
@@ -105,9 +105,8 @@ def stats(
             console.print(f"Entries:         {info['entries']}")
             console.print(f"Disk usage:      {info['volume_mib']} MiB")
             console.print(f"Size limit:      {info['size_limit_mib']} MiB")
-            # The session counters are per-process: a shared or remote store
-            # cannot attribute them, so a backend omits them rather than
-            # counting someone else's lookups (see CacheBackend).
+            # Session counters are per-process; a shared or remote backend
+            # omits them rather than count others' lookups (see CacheBackend).
             hits = int(info.get("session_hits", 0))
             misses = int(info.get("session_misses", 0))
             if hits + misses > 0:
@@ -169,8 +168,8 @@ def clear(
         count = cache.count
         if not force and not json_output:
             console.print(f"About to delete {count} cached entries from {cache_dir}")
-            # Prompt on stderr. stdout is the pipe; a prompt there disappears
-            # when stdout is redirected and the command still blocks on stdin.
+            # Prompt on stderr: on a redirected stdout the prompt would vanish
+            # while the command still blocks on stdin.
             confirm_abort(f"Delete {count} cached compile results?")
         try:
             cache.clear()

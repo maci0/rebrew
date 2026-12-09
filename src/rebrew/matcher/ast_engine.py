@@ -16,7 +16,7 @@ C_LANGUAGE = ts.Language(tsc.language())
 
 # tree-sitter documents TSParser as per-thread state; batch GA runs N worker
 # threads through mutate_code/quick_validate concurrently, and the GIL is
-# released inside ts_parser_parse — a shared parser is a C-level data race
+# released inside ts_parser_parse: a shared parser is a C-level data race
 # (corrupted ASTs or a segfault).  One parser per thread, like the capstone
 # TLS pattern used elsewhere.
 _tls = threading.local()

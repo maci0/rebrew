@@ -248,9 +248,8 @@ def check_layout_freshness(pkg_dir: Path, binary_path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {"match": True, "status": "unknown", "expected": None, "actual": None}
     except (OSError, ValueError) as exc:
-        # Present but unreadable is not the same as absent: reporting it as
-        # "unknown" would pass the freshness gate for a package scaffolded
-        # against a different reference binary.
+        # Unreadable is not absent: "unknown" would pass the freshness gate
+        # for a package scaffolded against another reference binary.
         return {
             "match": False,
             "status": "unreadable",
@@ -261,11 +260,8 @@ def check_layout_freshness(pkg_dir: Path, binary_path: Path) -> dict[str, Any]:
     try:
         actual = layout_fingerprint(binary_path)
     except ValueError as exc:
-        # A stored fingerprint exists but the reference binary cannot be
-        # fingerprinted: freshness is unproven, not unknown.  Reporting it
-        # as "unknown" (match) would pass the gate for a package built
-        # against a different binary — the same failure the unreadable-file
-        # arm above already refuses.
+        # Stored fingerprint but unfingerprintable binary: freshness is
+        # unproven, refused like the unreadable-file arm above.
         return {
             "match": False,
             "status": "unreadable",

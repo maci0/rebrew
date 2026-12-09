@@ -1,14 +1,12 @@
 """Round-trip integration tests for the rebrew docker toolchain images.
 
-Each test compiles a snippet with one of the docker toolchain images
-(rebrew/msvc:<ver>-win32 — the byte-identical containerization of the
-archaic-msvc / decomp.me sources), extracts the function bytes from the
-produced COFF object, and re-runs the compile+compare pipeline — the
-profile is proven when the result classifies EXACT (compile → parse →
-byte-compare all agree).
+Each test compiles a snippet with a docker toolchain image
+(rebrew/msvc:<ver>-win32, the byte-identical containerization of the
+archaic-msvc / decomp.me sources), extracts the function bytes from the COFF
+object, and re-runs compile+compare; the profile is proven when it classifies
+EXACT (compile → parse → byte-compare agree).
 
-These tests SKIP when docker is unavailable or the image is not built
-locally (run `rebrew toolchain build <name>` first).
+SKIP without docker or the locally built image (`rebrew toolchain build <name>`).
 """
 
 from __future__ import annotations
@@ -39,8 +37,8 @@ int f(int n)
 
 
 def _cfg(root: Path, profile: str) -> SimpleNamespace:
-    """Build a compile config that routes through the profile's docker image
-    (execution is docker-only; the vendored tree is never exec'd)."""
+    """Compile config routed through the profile's docker image (docker-only;
+    the vendored tree is never exec'd)."""
     return SimpleNamespace(
         root=root,
         compiler_command="",
@@ -72,10 +70,9 @@ def _compile_extract_compare(tmp_path: Path, profile: str, cflags: list[str]) ->
     src = tmp_path / "rt.c"
     src.write_text(SNIPPET, encoding="utf-8")
     cfg = _cfg(tmp_path, profile)
-    # The compile workdir must be docker-visible (mounted at /work), so it
-    # lives under the repo's .cache/ instead of pytest's tmp dir.  The name
-    # carries the pid and a fresh suffix: a shared per-toolchain directory
-    # would have two concurrent runs deleting each other's staged sources.
+    # The workdir must be docker-visible (mounted at /work): repo .cache/, not
+    # pytest's tmp dir. Pid plus fresh suffix keep concurrent runs from
+    # deleting each other's staged sources.
     workdir = _REPO / ".cache" / "rt" / f"{profile}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     workdir.mkdir(parents=True, exist_ok=True)
 
@@ -83,8 +80,8 @@ def _compile_extract_compare(tmp_path: Path, profile: str, cflags: list[str]) ->
     obj_path, err = compile_to_obj(
         cast("ProjectConfig", cfg), src, cflags, workdir, use_cache=False, backend_errors=not_run
     )
-    # A runtime that could not start the container (docker exit 125) is no verdict on the
-    # source: the product records it as a backend error, and so does this message.
+    # Docker exit 125 (container never started) is no verdict on the source:
+    # a backend error, as the product records it.
     assert not not_run, f"the compiler did not run (no compile verdict): {not_run[0]}"
     assert obj_path is not None, f"the compiler rejected the source: {err}"
 

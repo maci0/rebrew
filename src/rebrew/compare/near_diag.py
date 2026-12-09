@@ -110,10 +110,9 @@ def _diagnose_one(
         with contextlib.suppress(OSError):
             remove_temp_dir(workdir)
 
-    # Mask ONLY the relocation sites that survive the same DIR32/REL32 address
-    # validation as `rebrew test` / `rebrew verify` — an invalid reloc (wrong
-    # call target or global address) is a REAL byte delta, not reloc noise.
-    # A blanket mask could hide byte differences outside validated sites.
+    # Mask ONLY reloc sites passing the DIR32/REL32 validation `rebrew test` /
+    # `rebrew verify` apply: an invalid reloc (wrong call target or global
+    # address) is a REAL byte delta, and a blanket mask could hide others.
     reloc_offsets: set[int] = set()
     coff_relocs = full_relocs if full_relocs else reloc_dict
     if coff_relocs:
@@ -158,17 +157,14 @@ def _diagnose_one(
             "blocker", ""
         ) or ""
         if existing_blocker.startswith(GA_CEILING_PREFIX):
-            # A GA_CEILING marker is the terminal classification (register- or
-            # encoding-only delta, not byte-reproducible from C — written when
-            # the GA exhausted).  Replacing it with a plain verdict would
-            # silently reopen the GA loop; leave it and say so.
+            # GA_CEILING is terminal (register- or encoding-only delta, not
+            # reproducible from C, written when the GA exhausted). Replacing it
+            # would silently reopen the GA loop; keep it and say so.
             result["blocker_skipped_ceiling"] = True
         elif dry_run:
             blocker_written = True  # would write, but --dry-run skips it
         elif pending is not None:
-            # One update carries both the BLOCKER field and the implied
-            # NEAR_MATCHING status, so the batch flush costs one store write
-            # rather than one per field.
+            # BLOCKER and implied NEAR_MATCHING in one update: one store write.
             pending.append(
                 {
                     "module": ann.module,
@@ -189,9 +185,8 @@ def _diagnose_one(
                 module=ann.module,
                 updated_by="near-diag",
             )
-            # A blocker note implies NEAR_MATCHING — keep the documented state
-            # consistent so status reports count it as documented, not as a
-            # bare STUB.
+            # A blocker implies NEAR_MATCHING, so status counts it as
+            # documented, not a bare STUB.
             update_source_status(
                 cfg.metadata_dir,
                 "NEAR_MATCHING",
@@ -265,9 +260,8 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
             continue
         all_annos.extend(annos)
         for a in annos:
-            # Mirror prove --all: SIZE_MISMATCH functions are equally valid
-            # classification targets (they do not byte-match and deserve a
-            # blocker note); NEAR_MATCHING is not the only candidate status.
+            # As prove --all: SIZE_MISMATCH functions also get blocker notes,
+            # not only NEAR_MATCHING.
             if a.status in NEAR_MATCH_CANDIDATE_STATUSES and a.size:
                 candidates.append((src, a))
 
@@ -355,9 +349,8 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         results.append(entry)
 
     if pending:
-        # Every BLOCKER + implied STATUS lands in one read-modify-write; the
-        # per-function path above would parse and rewrite the full store twice
-        # per candidate.
+        # One read-modify-write for every BLOCKER + STATUS; the per-function
+        # path would rewrite the store twice per candidate.
         from rebrew.metadata.functions import update_statuses_batch
 
         update_statuses_batch(metadata_dir, pending)
@@ -466,9 +459,8 @@ def main(
 
     from rebrew.cli import require_source_arg
 
-    # Accept a hex VA or symbol name in addition to a .c path, like
-    # `rebrew diff`/`rebrew prove`/`rebrew test` — a VA resolves to its
-    # source file via the catalog.
+    # Accept a .c path, hex VA, or symbol like `rebrew diff`/`prove`/`test`;
+    # a VA resolves to its source via the catalog.
     raw_source = source  # keep the original positional (may itself be a VA)
     source = str(require_source_arg(cfg, source, json_mode=json_output))
     source_path = Path(source).resolve()
@@ -492,12 +484,10 @@ def main(
             va_int = matched.va
     if va_int is None:
         va_int = annos[0].va
-    # In a multi-function file, pick the annotation matching the requested VA
-    # (the first annotation is the wrong function — it has its own VA/size).
-    # When the VA was DERIVED (positional/file) and no annotation matches,
-    # refuse rather than silently diagnosing the wrong function with its
-    # cflags/symbol/size.  An explicit --va is a user override — the file's
-    # compile settings are still intended.
+    # Pick the annotation matching the requested VA, not the first. When the
+    # VA was DERIVED (positional/file) and none matches, refuse instead of
+    # diagnosing the wrong function. An explicit --va overrides and keeps the
+    # file's compile settings.
     ann = annos[0]
     matched_annotation = False
     for candidate in annos:

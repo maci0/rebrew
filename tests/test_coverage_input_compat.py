@@ -1,11 +1,10 @@
 """Coverage input envelopes retained from earlier releases still verify.
 
-The backend keeps envelopes captured by the rebrew version running at the time
-and later verifies them with a newer one. Fixtures under
-``tests/fixtures/coverage_input_compat/`` were produced by released code (see the
-README there). A deliberate contract change must add a migration note to the
-CHANGELOG and update the fixtures in the same commit; do not edit a committed
-envelope to turn this test green.
+The backend verifies envelopes captured by older rebrew versions with a newer
+one. Fixtures under ``tests/fixtures/coverage_input_compat/`` come from
+released code (see its README). A deliberate contract change adds a CHANGELOG
+migration note and updates the fixtures in the same commit; never edit a
+committed envelope to turn this test green.
 """
 
 from __future__ import annotations
@@ -28,8 +27,7 @@ _CASES = sorted(path.parent for path in _ROOT.glob("v*/*/envelope.json"))
 
 
 def test_fixtures_exist() -> None:
-    # Both retained shapes must be present: a glob that silently shrinks
-    # to one case would drop the with/without-shared compat claim.
+    # Both shapes must exist, or the with/without-shared claim silently drops.
     assert {(c.parent.name, c.name) for c in _CASES} == {
         ("v6.24.0", "with_shared"),
         ("v6.24.0", "without_shared"),
@@ -44,13 +42,12 @@ def test_retained_envelope_verifies_under_current_code(case: Path, tmp_path: Pat
     shutil.copytree(case / "project", project)
     assert coverage_input_digest(envelope) == recorded["digest"]
     required = rebrew_coverage_paths(project, envelope["target"])
-    # The readset must be exactly the reader's current inputs — not a
-    # subset the verifier would accept if its membership check were
-    # dropped (set(entries) != required_paths in verify_coverage_readset).
+    # Exactly the reader's current inputs, not a subset a verifier without
+    # its membership check (set(entries) != required_paths in
+    # verify_coverage_readset) would accept.
     assert {entry["path"] for entry in envelope["readset"]} == required
     verify_coverage_readset(project, envelope, required)
-    # Negative control: a tampered present-file digest must be refused,
-    # so a verify that stopped checking content still fails here.
+    # Negative control: a tampered present-file digest is refused.
     present = b"verify_cache"  # any present entry; flip its digest
     tampered = json.loads(json.dumps(envelope))
     for entry in tampered["readset"]:

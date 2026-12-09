@@ -75,9 +75,8 @@ def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
 
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte]
     body_node = caps["body"]
-    # Brace-stripping below assumes a compound body; a single-statement
-    # body (while (c) x++;) would have its first/last characters cut off
-    # (x++; → ++), emitting uncompilable code.
+    # Brace-stripping below assumes a compound body; a single statement
+    # (while (c) x++;) would lose its first/last chars (x++; → ++).
     if body_node.type != "compound_statement":
         return None
     body = b_source[body_node.start_byte : body_node.end_byte]
@@ -250,7 +249,7 @@ def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
         return None
 
     hoisted_decl = b"\n    int " + off_name + b";"
-    # (off = i * N, off) — valid C comma-expression with the same value as
+    # (off = i * N, off): valid C comma-expression with the same value as
     # i * N, computed before the subscript is evaluated.
     new_expr = (
         arr + b"[(" + off_name + b" = " + idx_left + b" * " + idx_right + b", " + off_name + b")]"
@@ -462,11 +461,10 @@ def mut_reorder_register_vars(s: str, rng: random.Random) -> str | None:
     n2_text = b_source[n2.start_byte : n2.end_byte]
     mid_text = b_source[n1.end_byte : n2.start_byte]
     if mid_text.strip():
-        # Statements between the two declarations (e.g. a use of n1's
-        # variable: `register int a = 0; use(a); register int b = 0;`)
-        # would leave the moved declaration after the use — undeclared
-        # identifier, a guaranteed wasted compile.  Only swap ADJACENT
-        # declarations.
+        # Swap only ADJACENT declarations: with an intervening use
+        # (`register int a = 0; use(a); register int b = 0;`) the moved
+        # declaration lands after the use (undeclared identifier, wasted
+        # compile).
         return None
 
     result = b_source[: n1.start_byte] + n2_text + mid_text + n1_text + b_source[n2.end_byte :]

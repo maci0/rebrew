@@ -419,7 +419,7 @@ class TestBinsyncRoundTrip:
         doc["name"] = "_RenamedFromIDA"
         p.write_text(tomlkit.dumps(doc), encoding="utf-8")
 
-        # Import with accept — should apply the rename via cross-reference rewrite
+        # Import with accept: should apply the rename via cross-reference rewrite
         result = _invoke_import(
             tmp_path, tmp_path / "state", monkeypatch, "--accept-binsync", "--json"
         )
@@ -612,9 +612,9 @@ class TestBinsyncRoundTrip:
         assert result.exit_code == 0, result.output
         assert (src / "MyApiFunc.c").exists()
         text = (src / "MyApiFunc.c").read_text()
-        # Exact stub body from _stub_text: the BinSync prototype verbatim.
-        # `__stdcall in text or MyApiFunc in text` passed on the filename
-        # alone even if the prototype was dropped for a void stub.
+        # Exact _stub_text body: the BinSync prototype verbatim. `__stdcall in
+        # text or MyApiFunc in text` passed on the filename alone even with
+        # the prototype dropped for a void stub.
         assert text == "int __stdcall MyApiFunc(int a, int b) {}\n"
 
     def test_create_missing_refuses_injected_prototype(
@@ -712,7 +712,7 @@ class TestBinsyncRoundTrip:
         assert data["touched_vas"] == ["0x10002000", "0x10003000"]
         assert (src / "AlsoBinSync.c").exists()
         assert (src / "FromBinSync.c").exists()
-        # The stub carries only the marker — STATUS/SIZE/NOTE are
+        # The stub carries only the marker: STATUS/SIZE/NOTE are
         # metadata-owned keys and must land in rebrew-functions.toml, not
         # as deprecated inline // STATUS://SIZE://NOTE: forms (lint W019).
         text = (src / "FromBinSync.c").read_text()

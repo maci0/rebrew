@@ -330,7 +330,7 @@ def main(
             table.add_row(r["candidate"], str(r["diff_count"]), names)
         console.print(table)
         if not linked_any:
-            # Every candidate failed to link — "differ in every candidate" would
+            # Every candidate failed to link; "differ in every candidate" would
             # wrongly blame all fields on the metadata/objects.
             console.print("\n[yellow]No candidate linked — field classification skipped.[/]")
             if keep:

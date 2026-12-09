@@ -1,14 +1,11 @@
 """render_skills.py – render the packaged agent-skills into a target tree.
 
-``src/rebrew/agent-skills/`` is the canonical tree; ``rebrew init`` copies it
-into a project with ``<target>`` replaced by the target name.  This repo's own
-``.agents/skills/`` is such a rendered copy, and ``tests/test_skills_sync.py``
-keeps the two in sync.  Regenerating it with a ``cp -r`` + ``sed -i`` pipeline
-depends on GNU-only ``sed``, on ``find`` visiting files in a stable order, and
-on nothing failing between the copy and the substitution.
-
-Walking the tree here instead makes the render deterministic (sorted, UTF-8,
-LF) and lets a failure name the file.  The substitution mirrors
+``src/rebrew/agent-skills/`` is canonical; ``rebrew init`` copies it into a
+project with ``<target>`` replaced by the target name. This repo's
+``.agents/skills/`` is such a copy, kept in sync by
+``tests/test_skills_sync.py``. Unlike ``cp -r`` + ``sed -i`` (GNU-only
+``sed``, ``find`` order, partial failure), this render is deterministic
+(sorted, UTF-8, LF) and names the failing file. The substitution mirrors
 ``rebrew.init.agent_skill_files``.
 
 Usage:
@@ -27,12 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "rebrew" / "agent-skills"
 DEST = ROOT / ".agents" / "skills"
 
-#: Target name this repo's .agents/skills/ copy is rendered with.  Must match
-#: ``tests/test_skills_sync.py``'s RENDER_TARGET.
+#: Target name for this repo's .agents/skills/; must match ``tests/test_skills_sync.py``'s RENDER_TARGET.
 RENDER_TARGET = "bench"
 
-#: Only these carry the ``<target>`` placeholder; binary skill assets are
-#: copied byte for byte.
+#: Only these carry ``<target>``; binary assets are copied byte for byte.
 _TEXT_SUFFIXES = frozenset({".md"})
 
 PLACEHOLDER = "<target>"
@@ -41,8 +36,7 @@ PLACEHOLDER = "<target>"
 def render(relative: Path, data: bytes) -> bytes:
     """Return *data* with the target placeholder substituted, or unchanged.
 
-    Substitution is text-only and restricted to the suffixes that can hold
-    prose, so a binary asset is never decoded and re-encoded.
+    Only prose suffixes are substituted; binary assets are never decoded.
     """
     if relative.suffix not in _TEXT_SUFFIXES:
         return data
@@ -101,8 +95,7 @@ def main() -> int:
         print(f"{len(wanted)} rendered skill files up to date")
         return 0
 
-    # Replace the tree wholesale: a leftover file from a renamed skill would
-    # otherwise survive and drift from the packaged source.
+    # Replace wholesale so a renamed skill leaves no stale file.
     if DEST.exists():
         for path in sorted(DEST.rglob("*"), reverse=True):
             if path.is_file():

@@ -45,8 +45,8 @@ class TestWatchOutputContract:
             "error": "--watch is terminal-only; omit --json",
             "code": 2,
         }
-        # The JSON-mode refusal carries the declared tty_required kind, the
-        # same kind ensure_watch_terminal uses without one.
+        # JSON-mode refusal carries the declared tty_required kind, as
+        # ensure_watch_terminal does without one.
         envelope = json.loads(result.stderr.strip().splitlines()[-1])
         assert envelope == {
             "error": {

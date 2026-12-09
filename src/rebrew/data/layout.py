@@ -7,11 +7,11 @@ reference's VirtualSize.  This module provides the shared machinery used by
 ``rebrew data layout audit`` and ``rebrew data layout fill`` (and
 ``rebrew build check-data-placement``):
 
-- ``link_objects`` — the link's object files in link order (objects*.rsp);
+- ``link_objects``: the link's object files in link order (objects*.rsp);
 - ``obj_section_symbols`` lists section sizes and owned symbols;
-- ``data_symbols`` — the .data symbol map from ``rebrew-data.toml``;
-- ``owner_of`` — the most-referencing TU for a set of symbols;
-- ``fill_data`` / ``insert_definition`` — write ``_dpad_<addr>[N]`` pads into
+- ``data_symbols``: the .data symbol map from ``rebrew-data.toml``;
+- ``owner_of``: the most-referencing TU for a set of symbols;
+- ``fill_data`` / ``insert_definition``: write ``_dpad_<addr>[N]`` pads into
   an owning TU's source.
 
 All addresses are full image VAs; the section geometry (``data_base``,
@@ -67,10 +67,8 @@ def scan_files(src_dir: Path, shared_dir: Path | None = None) -> list[Path]:
         except OSError:
             is_same = False
         if not is_same and shared_dir.is_dir():
-            # Resolve each candidate once via the lstat memo: the set build
-            # and the membership test previously resolved every shared file
-            # twice (and every src file once) per scan, each resolve walking
-            # path components. Repeated scans (status/todo/layout) reuse it.
+            # Resolve each candidate once via the lstat memo, which repeated
+            # scans (status/todo/layout) reuse.
             seen = {resolved_path(p) for p in files}
             for p in files_with_ext(shared_dir, {".c"}):
                 if resolved_path(p) not in seen:
@@ -319,7 +317,7 @@ def obj_text_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
     """(obj .text size, {symbol: offset within the obj's .text}).
 
     The key is the C name. ``__foo`` becomes ``_foo`` and ``hook@@12`` becomes ``hook``.
-    Same shape as :func:`obj_data_symbol_offsets`, for the ``.text`` side —
+    Same shape as :func:`obj_data_symbol_offsets`, for the ``.text`` side;
     the primitive ``rebrew build check-text-placement`` walks per TU in link order.
     """
     from rebrew.source.rename_ops import c_name_from_symbol
@@ -353,7 +351,7 @@ def data_symbols(
 
     *section* is one name, a set of names, or ``None`` for every section.  The
     default (``.data``) is the historical contract; callers that model the
-    section tail pass ``(".data", ".bss")`` — BSS globals carry
+    section tail pass ``(".data", ".bss")``: BSS globals carry
     ``section=".bss"`` (``rebrew data set --type`` / the Ghidra import), so a
     ``.data``-only read silently drops them.
     """
@@ -845,14 +843,14 @@ def insert_definition(
         return _replace_span(extern_span)
 
     # Idempotent re-run: an existing definition (with initializer) must be
-    # replaced in place — appending would leave two definitions of *name*.
+    # replaced in place; appending would leave two definitions of *name*.
     found = _find_definition(text, name)
     if found is not None:
         start, end, _typ, _sz = found
         return _replace_span((start, end))
 
     # No-init pads / tentative defs (``unsigned char _dpad_N[K];``) are not
-    # matched by ``_find_definition`` (it requires ``=``) — replace those too.
+    # matched by ``_find_definition`` (it requires ``=``); replace those too.
     existing_span = _find_matching_decl_span(text, name, is_array=is_array, extern=False)
     if existing_span is not None:
         return _replace_span(existing_span)
@@ -899,7 +897,7 @@ def audit_layout(
         try:
             sizes, buckets = obj_section_symbols(obj, section, *extra)
         except RuntimeError as exc:
-            # Record the broken TU and keep auditing the rest — a visible
+            # Record the broken TU and keep auditing the rest; a visible
             # OBJDUMP_ERROR row beats both a crash and silent zero sizes.
             rows.append(
                 {
@@ -934,7 +932,7 @@ def audit_layout(
     prev_max: int | None = None
     for r in rows:
         if "error" in r:
-            continue  # already flagged — nothing to order/score
+            continue  # already flagged; nothing to order/score
         all_syms: set[str] = set(r["dsyms"]) | set(r["bsyms"])
         vas = sorted(toml[s] for s in all_syms if s in toml)
         lo = vas[0] if vas else 0
@@ -1416,7 +1414,7 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     target's ``struct`` prefix.
 
     Raises ``ValueError`` when an element has no valid C89 literal
-    (a non-finite float/double — ``nan``/``inf`` are not constant
+    (a non-finite float/double; ``nan``/``inf`` are not constant
     expressions), so callers can skip the symbol instead of emitting a
     definition that cannot compile.
     """
@@ -1530,8 +1528,8 @@ def own_data_globals(
     For every .data symbol in the data metadata that is still defined only as
     a placeholder in *stub_file* (e.g. ``src/link_stubs.c``), read the
     original bytes from *bin_path* and turn the owner TU's ``extern`` into a
-    real definition — ``TYPE name = value;`` for scalars, ``TYPE name[N] =
-    {...};`` for arrays — so the global is defined once, in the TU whose
+    real definition (``TYPE name = value;`` for scalars, ``TYPE name[N] =
+    {...};`` for arrays) so the global is defined once, in the TU whose
     .data slot lands at the original address (link-order placement).
     Arrays keep the stub's declared element count, and one that does not fit
     the gap to the next metadata symbol (capped at the raw end) is skipped; a
@@ -1570,7 +1568,7 @@ def own_data_globals(
             continue
         addr = toml[name]
         if addr >= raw_end:
-            continue  # BSS region — zero-init, nothing to materialize
+            continue  # BSS region: zero-init, nothing to materialize
         base = _ARRAY_SUFFIX_RE.sub("", ctype).strip()
         base_ctype = base
         elemsize = c_type_size(base)
@@ -1615,7 +1613,7 @@ def own_data_globals(
             try:
                 value, dim = typed_array_literal(base, data, byte_order)
             except ValueError:
-                skipped.append(name)  # non-finite float bytes — no C89 literal exists
+                skipped.append(name)  # non-finite float bytes; no C89 literal exists
                 continue
             is_array = True
         owner = owner_of([name], files, references)
@@ -1836,7 +1834,7 @@ def _merged_definition_line(dtyp: str, dsize: int | None, name: str, def_line: s
     *def_line* is the intended definition (e.g. ``char g_buf[4] = {…};``).  A
     DEFINITION must not keep a declaration's ``extern``, and a brace
     initializer needs the array form: an unsized ``extern char g_buf[];`` used
-    to produce ``extern char g_buf = { … };`` — uncompilable C.
+    to produce ``extern char g_buf = { … };``: uncompilable C.
     """
     dtyp = _EXTERN_WORD_RE.sub("", dtyp).strip() or dtyp
     init_m = _INIT_RE.search(def_line)
@@ -1959,7 +1957,7 @@ def fix_ownership(
             try:
                 init, count = typed_array_literal(typ, data, byte_order)
             except ValueError:
-                # Non-finite float bytes have no C89 literal — leave the
+                # Non-finite float bytes have no C89 literal; leave the
                 # definition in its current TU rather than emit invalid C.
                 continue
             def_line = f"{typ} {name}[{count}] = {init};"
@@ -2279,7 +2277,7 @@ def converge_layout(
             elif new_size > 0:
                 decl_line = f"{indent}unsigned char {pad_name}[{new_size}];\n"
             else:
-                # The pad shrank to nothing — emit NO declaration.  `[0]` is
+                # The pad shrank to nothing; emit NO declaration.  `[0]` is
                 # not valid C89 and would break the very build this tool
                 # converges.
                 decl_line = ""

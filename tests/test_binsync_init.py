@@ -31,9 +31,9 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 _BINARY = b"MZ\x90\x00" + bytes(range(64))
 
 #: Seconds a killed process may take to disappear from the process table.
-#: Generous on purpose: the poll is a bounded liveness check, so a wedged
-#: child still fails, while a runner under heavy parallel load (the full
-#: suite plus other jobs) may need more than a few seconds to reap the group.
+#: Generous: the bounded poll still fails a wedged child, while a runner under
+#: heavy parallel load (full suite plus other jobs) may need more than a few
+#: seconds to reap the group.
 _EXIT_POLL_SECONDS = 30.0
 
 
@@ -620,7 +620,7 @@ class TestValidateUser:
     """``validate_user``/``resolve_user`` pick the BinSync branch rebrew
     writes as: accepting ``a/b`` or ``__root__`` would split one user into
     two branches or overwrite the root, and a typo'd name that git would
-    reject must fail here — before any branch is created — not mid-push."""
+    reject must fail here, before any branch is created, not mid-push."""
 
     def test_valid_user_passes_through(self, tmp_path: Path) -> None:
         from rebrew.binsync.repo import validate_user

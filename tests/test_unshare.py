@@ -730,13 +730,11 @@ class TestUnshareNative:
         assert invoke(first, ["exit125"]).returncode == 125
         with pytest.raises(unshare.UnshareError, match="timed out"):
             invoke(first, ["sleep"], timeout=1)
-        # A child that called setsid must also stop: PID-namespace teardown,
-        # rather than the caller's process-group kill alone, owns its lifetime.
-        # A single 0.1s sleep is flaky both ways: too short to prove the
-        # writer (20ms appends) is dead, and the heartbeat file may not
-        # have been flushed/created yet when first statted.  Poll for
-        # stability over several intervals, requiring growth was possible
-        # before the timeout (the sleep invoke above already ran 1s).
+        # A setsid child must also stop: PID-namespace teardown, not the
+        # caller's process-group kill, owns its lifetime. One 0.1s sleep
+        # flakes both ways (too short to prove the 20ms writer dead; the
+        # heartbeat may not exist yet), so poll for stability over several
+        # intervals; the 1s sleep invoke above already allowed growth.
         heartbeat = first / "heartbeat"
         assert heartbeat.exists()
         import time
@@ -1024,12 +1022,10 @@ class TestUnshareParentDeath:
                     signal.SIGINT if victim == "interrupt" else signal.SIGKILL,
                 )
                 caller.wait(timeout=_NATIVE_RUN_TIMEOUT)
-                # Detached descendants would continue appending after either
-                # parent died.  Two fixed 0.2s sleeps flakes on a loaded
-                # runner (a live writer just hasn't been scheduled) and
-                # proves little if it has.  Poll until the size is stable
-                # across three 0.2s intervals (writer appends every 20ms
-                # while alive), with a bounded deadline.
+                # Detached descendants would keep appending after either
+                # parent died. Fixed sleeps flake on a loaded runner, so poll
+                # until the size holds across three 0.2s intervals (a live
+                # writer appends every 20ms), with a bounded deadline.
                 size = heartbeat.stat().st_size
                 stable_checks = 0
                 deadline = time.monotonic() + _NATIVE_RUN_TIMEOUT

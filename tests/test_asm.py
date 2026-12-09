@@ -1,4 +1,4 @@
-"""Tests for rebrew.binary.asm — build_function_lookup helper."""
+"""Tests for rebrew.binary.asm: build_function_lookup helper."""
 
 import json
 lazy from pathlib import Path
@@ -199,7 +199,7 @@ class TestBuildFunctionLookup:
     def test_nonexistent_reversed_dir(self, tmp_path: Path) -> None:
         """Non-existent reversed_dir returns only Ghidra data."""
         nonexistent = tmp_path / "nonexistent"
-        # No ghidra JSON either — directory doesn't exist
+        # No ghidra JSON either: directory doesn't exist
         cfg = ProjectConfig(root=tmp_path, reversed_dir=nonexistent)
         result = build_function_lookup(cfg)
         assert result == {}

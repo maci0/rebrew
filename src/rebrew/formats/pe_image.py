@@ -3,7 +3,7 @@
 Sections, exports, imports, and the header fields that map onto LINK
 options (``/BASE``, ``/ALIGN``, ``/SUBSYSTEM``, ``/STACK``, ``/HEAP``).
 This stays out of :mod:`rebrew.buildsys.gen_layout` so a caller can parse a
-reference binary without importing that Typer command — and the CLI
+reference binary without importing that Typer command, and the CLI
 graph under it.  :func:`rebrew.buildsys.layout_meta.extract_layout` walks the
 same export and import tables for the text layout package; the two
 agree on exports and on resolved imports.
@@ -184,13 +184,13 @@ def derive_link_options(pe: dict[str, Any]) -> tuple[list[str], str]:
       CheckSum!=0    -> /RELEASE         Characteristics 0x20 -> /LARGEADDRESSAWARE
       Machine        -> /MACHINE
 
-    Returns ``(link_options, link_toml)`` — the option strings for the link
+    Returns ``(link_options, link_toml)``: the option strings for the link
     line, and a ``[link]`` block for ``rebrew-project.toml`` (the fields
     ``rebrew build round-trip --fix-headers`` consumes).
 
     The options are emitted as *deltas from the VC6 linker defaults*: adding
     an option that equals the default can change fields the default leaves
-    alone (e.g. ``/ALIGN:0x1000`` is NOT a no-op — it forces FileAlignment to
+    alone (e.g. ``/ALIGN:0x1000`` is NOT a no-op: it forces FileAlignment to
     0x200 and shrinks SizeOfHeaders, while the plain default produces
     FileAlignment=0x1000).  Only emit what the original deviates on.
     """

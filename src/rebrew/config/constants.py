@@ -31,20 +31,16 @@ def config_warn(msg: str) -> None:
     import warnings
 
     warnings.warn(msg, ConfigWarning, stacklevel=2)
-    # The message quotes values read from rebrew-project.toml, so it renders
-    # as literal text: a `[bold]` in a project name must not be read as
-    # markup, and an ESC must not reach the terminal.
+    # Quotes rebrew-project.toml values: render literally (no markup, no ESC).
     console.print(f"[yellow]warning:[/yellow] {untrusted_text(msg)}")
 
 
 # ---------------------------------------------------------------------------
 # Canonical project filenames and env-var names
 #
-# These live here because config is the layer every other module is allowed to
-# import.  Each constant is *used* by a higher layer (``rebrew.metadata.functions``,
-# ``rebrew.compiler.toolchain``, ``rebrew.skills``) but is part of the project layout
-# and environment this module describes, so a reader that needs one does
-# not import a higher module and close an import cycle.
+# Defined in config (importable by every module) to avoid cycles with higher
+# layers (``rebrew.metadata.functions``, ``rebrew.compiler.toolchain``,
+# ``rebrew.skills``).
 # ---------------------------------------------------------------------------
 
 METADATA_FILENAME = "rebrew-functions.toml"
@@ -55,9 +51,8 @@ METADATA_FILENAME = "rebrew-functions.toml"
 def project_toml_lock(root: Path | str) -> Generator[Path]:
     """Hold the ``rebrew-project.toml`` read-modify-write lock and yield its path.
 
-    Hold it across the entire read, edit and write so concurrent config edits
-    retain each other's changes. The project config uses TOML file locking
-    regardless of the managed metadata backend.
+    Hold it across read, edit and write so concurrent edits keep each other's
+    changes. Uses TOML file locking whatever the metadata backend.
     """
     root_path = Path(root)
     with metadata_write_lock(root_path, CONFIG_NAME):
@@ -165,8 +160,7 @@ ENV_DISPLAY_RE = re.compile(r":\d+(?:\.\d+)?")
 
 KEY_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
-#: Host label validators shared by env/ops entry points; compiled once here
-#: rather than via ``re.fullmatch`` string patterns at each call site.
+#: Host label validators shared by env/ops entry points, compiled once.
 HOSTNAME_RE = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
 SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -177,23 +171,17 @@ SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 FUNCTION_STRUCTURE_JSON = "function_structure.json"
 """Tool-agnostic structural cache: ``[{va, size, name?}]``.
 
-This file stores function *boundaries* (VA + size) discovered by any RE
-tool (Ghidra, radare2, rizin).  Names are optional hints used only when
-no source annotation exists.  Source annotations are always authoritative
-for naming.
+Function *boundaries* (VA + size) from any RE tool (Ghidra, radare2, rizin).
+Names are hints used only without a source annotation, which always wins.
 """
 
-#: Seconds before a compile subprocess is killed.  The single source for
-#: ``ProjectConfig.compile_timeout``: its dataclass default, the
-#: ``[compiler] timeout`` fallback, and the ``getattr(cfg, ...)`` fallbacks in
-#: ``rebrew.compiler.compile`` all read this, so a mock-backed call cannot get a
-#: different budget than a configured one.
+#: Seconds before a compile subprocess is killed. Single source for the
+#: ``ProjectConfig.compile_timeout`` default, the ``[compiler] timeout``
+#: fallback, and ``getattr(cfg, ...)`` fallbacks in ``rebrew.compiler.compile``.
 DEFAULT_COMPILE_TIMEOUT = 60
 
-#: Default ``[project] jobs`` parallelism.  The single source for
-#: ``ProjectConfig.default_jobs``, the ``[project] jobs`` fallback, and the
-#: value ``rebrew init`` writes into a new project file, so a generated
-#: project and a hand-written one start at the same budget.
+#: Default ``[project] jobs``. Single source for ``ProjectConfig.default_jobs``,
+#: the ``[project] jobs`` fallback, and the value ``rebrew init`` writes.
 DEFAULT_PROJECT_JOBS = 4
 
 #: Default ``[targets.<name>] content_window``: the minimum run of reference
@@ -205,71 +193,58 @@ DEFAULT_CONTENT_WINDOW = 32
 #: 65,536 bytes).  Overlap is counted per segment, so a longer window could match no segment.
 MAX_CONTENT_WINDOW = 0x10000
 
-#: Re-attempts of a retryable remote-compile failure, and the single source
-#: for ``ProjectConfig.recompile_retries``, its ``[compiler]`` fallback, and
+#: Re-attempts of a retryable remote-compile failure; single source for ``ProjectConfig.recompile_retries``, its ``[compiler]`` fallback, and
 #: the ``getattr`` fallback in ``rebrew.compiler.compile``.
 DEFAULT_RECOMPILE_RETRIES = 2
-#: Highest ``[compiler] recompile_retries`` honored before clamping, on the
-#: same terms as :data:`MAX_LLM_MAX_REQUESTS`.  Each re-attempt waits
-#: ``retry_backoff_delay`` (capped at ``RETRY_BACKOFF_CAP``), so a value left
-#: unclamped is a wall-clock budget nobody sized: a mistyped 20000 turns one
-#: transient 503 into a compile that retries for about 44 hours before
-#: reporting the error it could have reported in seconds.
+#: Highest ``[compiler] recompile_retries`` honored before clamping (as
+#: :data:`MAX_LLM_MAX_REQUESTS`). Each re-attempt waits ``retry_backoff_delay``
+#: (capped at ``RETRY_BACKOFF_CAP``); unclamped, a mistyped 20000 retries one
+#: transient 503 for about 44 hours.
 MAX_RECOMPILE_RETRIES = 20
-#: Highest ``[project] jobs`` honored before clamping.  The pool size is a
-#: thread count, so a mistyped 10**400 overflows thread creation; 1024 is far
-#: above any useful compile parallelism on one host.
+#: Highest ``[project] jobs`` honored before clamping: a thread count, so
+#: 10**400 overflows thread creation; 1024 exceeds useful host parallelism.
 MAX_PROJECT_JOBS = 1024
-#: Highest ``[compiler] timeout`` honored before clamping, in seconds (one
-#: day).  Consumers convert it with ``float()`` for elapsed-time math, so an
-#: unbounded int raises ``OverflowError`` there instead of timing out.
+#: Highest ``[compiler] timeout`` honored before clamping (seconds, one day);
+#: consumers ``float()`` it, so unbounded ints raise ``OverflowError``.
 MAX_COMPILE_TIMEOUT = 86_400
 #: Highest ``[compiler] recompile_concurrency`` honored before clamping.
 MAX_RECOMPILE_CONCURRENCY = 1024
-#: Highest ops serve/worker cap honored before refusing.  Concurrency becomes a
-#: ``BoundedSemaphore`` count and ``max_jobs`` a thread-pool/jobs clamp, so a
-#: mistyped 10**400 is a resource-exhaustion knob, not a limit; the same
-#: ceiling as ``[project] jobs`` (``MAX_PROJECT_JOBS``).
+#: Highest ops serve/worker cap honored before refusing (as
+#: ``MAX_PROJECT_JOBS``): concurrency is a ``BoundedSemaphore`` count and
+#: ``max_jobs`` a thread-pool/jobs clamp, so 10**400 would exhaust resources.
 MAX_OPS_CONCURRENCY = 1024
-#: Highest ``REBREW_OPS_MAX_DOWNLOAD`` honored, in bytes (16 GiB).  The value
-#: bounds a presigned-binary download streamed to disk one chunk at a time,
-#: so the ceiling is a disk-fill budget: the 256 MiB default is far above a
-#: game binary, and 16 GiB leaves room for deliberate raises without letting
-#: a typo (extra digits) disable the cap.
+#: Highest ``REBREW_OPS_MAX_DOWNLOAD`` honored (bytes, 16 GiB): a disk-fill
+#: budget for presigned-binary downloads streamed to disk. The 256 MiB default
+#: exceeds any game binary; 16 GiB allows deliberate raises, not typos.
 MAX_OPS_DOWNLOAD_BYTES = 16 << 30
-#: Highest ``[cache] size_limit_mib`` honored before clamping.  The byte cap
-#: lands in diskcache's SQLite ``INTEGER`` column, so it must fit a signed
-#: 64-bit int; past that the store fails to open and every compile degrades
-#: to a cache miss.  The bound leaves headroom for the MiB-to-bytes multiply.
+#: Highest ``[cache] size_limit_mib`` honored before clamping: the byte cap
+#: (after MiB-to-bytes) must fit diskcache's signed 64-bit SQLite ``INTEGER``,
+#: else the store fails to open and every compile misses.
 MAX_CACHE_SIZE_LIMIT_MIB = (2**63 - 1) // (1024 * 1024)
 
-#: Remote compiles one process runs at once, the single source for
-#: ``ProjectConfig.recompile_concurrency``, its ``[compiler]`` fallback, and
-#: the ``getattr`` fallback in ``rebrew.compiler.compile``.  Below the default
-#: 4 jobs (:data:`DEFAULT_PROJECT_JOBS`), so a whole-target run keeps fewer
-#: compiles in flight at one service than it has workers.
+#: Remote compiles one process runs at once; single source for
+#: ``ProjectConfig.recompile_concurrency``, its ``[compiler]`` fallback, and the
+#: ``getattr`` fallback in ``rebrew.compiler.compile``. Below
+#: :data:`DEFAULT_PROJECT_JOBS` so a service sees fewer in-flight compiles than
+#: workers.
 DEFAULT_RECOMPILE_CONCURRENCY = 2
 
-#: Maximum C source line length for lint W027 (0 disables the check).  Single
-#: source for ``ProjectConfig.lint_max_line_length``, the
+#: Maximum C source line length for lint W027 (0 disables). Single source for ``ProjectConfig.lint_max_line_length``, the
 #: ``[project.lint] max_line_length`` fallback, and ``rebrew.lint``.
 DEFAULT_LINT_MAX_LINE_LENGTH = 200
 #: ``REBREW_LLM_MAX_REQUESTS`` process ceiling: the default budget, and the
 #: highest value honored before clamping.
 DEFAULT_LLM_MAX_REQUESTS = 32
 MAX_LLM_MAX_REQUESTS = 10_000
-#: ``REBREW_LLM_MAX_TOKENS`` process ceiling on billed LLM tokens.  A call
-#: ceiling alone does not bound spend: one request bills a prompt plus a capped
-#: completion, and raising ``REBREW_LLM_MAX_REQUESTS`` multiplies both, so a
-#: ``--watch`` run on a long function can buy tens of millions of tokens under
-#: a call count that reads small.  The default sits above what the default call
-#: budget can spend, so it only binds once an operator has deliberately raised
-#: that budget.
+#: ``REBREW_LLM_MAX_TOKENS`` process ceiling on billed LLM tokens. A call
+#: ceiling alone does not bound spend (a ``--watch`` run on a long function can
+#: buy tens of millions of tokens). The default exceeds what the default call
+#: budget can spend, so it binds only after that budget is raised.
 DEFAULT_LLM_MAX_TOKENS = 500_000
 MAX_LLM_MAX_TOKENS = 100_000_000
-#: ``REBREW_LLM_TIMEOUT`` per-request HTTP budget, in seconds.  The default
-#: suits a hosted chat API; a local model on CPU needs the upper end, and a
-#: value below :data:`MIN_LLM_TIMEOUT` cannot cover one request.
+#: ``REBREW_LLM_TIMEOUT`` per-request HTTP seconds. The default suits a hosted
+#: API; a CPU-local model needs the upper end; below :data:`MIN_LLM_TIMEOUT`
+#: cannot cover one request.
 DEFAULT_LLM_TIMEOUT = 90
 MIN_LLM_TIMEOUT = 5
 MAX_LLM_TIMEOUT = 1_800
@@ -354,11 +329,9 @@ ARCH_PRESETS: dict[str, ArchPreset] = {
         "pointer_size": 4,
         "padding_bytes": [0x00],
     },
-    # PE-only arches the installed Capstone cannot disassemble (see capstone_config_for):
-    # the preset carries layout only, so a detected Alpha/IA64 image sizes
-    # pointers and padding like every sibling instead of x86 defaults.
-    # IMAGE_FILE_MACHINE_ALPHA images are PE32 (NT on Alpha AXP used 32-bit
-    # pointers); ALPHA64 is the PE32+ machine.
+    # PE-only arches Capstone cannot disassemble (see capstone_config_for):
+    # layout only, so Alpha/IA64 images avoid x86 pointer/padding defaults.
+    # IMAGE_FILE_MACHINE_ALPHA is PE32 (32-bit pointers); ALPHA64 is PE32+.
     "alpha": {
         "capstone_arch": "CS_ARCH_ALPHA",
         "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
@@ -379,21 +352,19 @@ ARCH_PRESETS: dict[str, ArchPreset] = {
     },
 }
 
-#: Arches whose data (not the host) is big-endian by default.  The IDO, Saturn
-#: and PowerPC targets are; x86 and ARM images are little-endian.  This set must
-#: agree with :func:`rebrew.formats.binary_loader.endian_mode_bits`, or one target is
-#: read little-endian for its data while its instructions decode big-endian.
-#: A target that reverses the default (a little-endian MIPS or PPC build)
-#: overrides this with the image header, the way capstone_mode does.
+#: Arches whose data is big-endian by default (IDO, Saturn, PowerPC; x86 and
+#: ARM are little). Must agree with
+#: :func:`rebrew.formats.binary_loader.endian_mode_bits`, or data and
+#: instructions decode with opposite endianness. Little-endian MIPS/PPC builds
+#: override via the image header, as capstone_mode does.
 _ARCH_BIG_ENDIAN = frozenset({"mips32", "mips64", "ppc32", "ppc64", "sh2"})
 
-#: Pointer width assumed for an arch string with no preset.  x86_32 is the
-#: default architecture, so an unknown arch sizes like it rather than failing;
-#: every preset arch carries its real width.
+#: Pointer width for an arch with no preset: like x86_32 (the default arch)
+#: rather than failing.
 _DEFAULT_POINTER_SIZE = 4
 
-#: Fill bytes assumed for an arch string with no preset, matching the x86_32
-#: preset for the same reason as :data:`_DEFAULT_POINTER_SIZE`.
+#: Fill bytes for an arch with no preset, matching x86_32 (see
+#: :data:`_DEFAULT_POINTER_SIZE`).
 _DEFAULT_PADDING_BYTES: list[int] = [0xCC, 0x90]
 
 
@@ -442,9 +413,8 @@ def arch_byte_order(arch: str, endian: str = "") -> str:
     return ">" if arch_is_big_endian(arch) else "<"
 
 
-#: IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE, the one bit ``link.tsaware``
-#: owns.  Every other bit of DllCharacteristics (DYNAMIC_BASE, NX_COMPAT, ...)
-#: belongs to the original binary and must survive the patch.
+#: IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE, the only bit ``link.tsaware``
+#: owns; other DllCharacteristics bits (DYNAMIC_BASE, NX_COMPAT, ...) survive.
 TSAWARE_BIT = 0x8000
 
 
@@ -503,9 +473,8 @@ class LinkConfig:
         Without them the existing word is assumed to be 0.
         """
         fields: dict[str, int] = {}
-        # Linker version members are 1-byte PE fields (255 max); OS and
-        # subsystem members are 2-byte (65535). A member past its field
-        # width would mask-wrap in patch_pe_headers (300 -> 44).
+        # Linker version members are 1-byte (255 max), OS/subsystem 2-byte
+        # (65535); wider values mask-wrap in patch_pe_headers (300 -> 44).
         vp = self._version_pair("linker_version", self.linker_version, maximum=255)
         if vp is not None:
             fields["linker_version_major"], fields["linker_version_minor"] = vp

@@ -616,7 +616,7 @@ def recommend_build_check(
 
 #: Verify-cache statuses that name the next mechanical step (mirrors the
 #: todo lanes that consume the same cache).  Matched/NEAR/pre-verify states
-#: stay out — todo already ranks that work.
+#: stay out: todo already ranks that work.
 _VERIFY_FAILURE_COMMANDS = {
     "COMPILE_ERROR": "rebrew test 0x{va:08x}",
     "EXTRACT_ERROR": "rebrew test 0x{va:08x}",

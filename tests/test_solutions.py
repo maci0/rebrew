@@ -1,4 +1,4 @@
-"""Tests for rebrew.matcher.solutions — cross-function solution transfer database."""
+"""Tests for rebrew.matcher.solutions, cross-function solution transfer database."""
 
 import errno
 import hashlib
@@ -164,7 +164,7 @@ class TestLoadSave:
             project_root,
             [
                 SolutionEntry(symbol="_b", cflags="/O2", size=128, source_file="b.c"),
-                # Same (symbol, target) as an existing entry — newer wins.
+                # Same (symbol, target) as an existing entry: newer wins.
                 SolutionEntry(symbol="_a", cflags="/O1", size=64, source_file="a.c"),
             ],
         )
@@ -479,9 +479,8 @@ class TestFindSimilar:
     def test_sorts_by_size_distance(self, project_root: Path) -> None:
         self._seed_db(project_root)
         results = find_similar(project_root, 100, top_k=10)
-        # Full order, not just head: a sort that only places the exact-size
-        # entry first but scrambles the rest (e.g. by insertion order) would
-        # pass a [0]-only check while seeding GA with the wrong neighbours.
+        # Full order: a sort that only places the exact-size entry first
+        # passes a [0] check while seeding GA with wrong neighbours.
         assert [e.symbol for e in results] == [
             "_game_o1",
             "_medium",
@@ -498,14 +497,11 @@ class TestFindSimilar:
 
     def test_cflags_tiebreak(self, project_root: Path) -> None:
         self._seed_db(project_root)
-        # Both _game_o1 (100B, /O1) and _medium (128B, /O2 /Gd)
-        # When querying with /O2 /Gd and size 114 (equidistant from 100 and 128):
-        # 114-100=14 vs 128-114=14, but /O2 /Gd should break tie in favor of _medium
+        # _game_o1 (100B, /O1) and _medium (128B, /O2 /Gd) are both 14 from
+        # size 114; /O2 /Gd breaks the tie for _medium.
         results = find_similar(project_root, 114, cflags="/O2 /Gd")
-        # Both are distance 14 from size 114, but _medium has matching cflags.
-        # Pin the full following order: _game_o1 (dist 14, wrong cflags)
-        # must still outrank _crt_func (dist 50) — a tiebreak that swapped
-        # them would hide behind a [0]-only check.
+        # Pin the full order: _game_o1 (dist 14, wrong cflags) still outranks
+        # _crt_func (dist 50); a swapping tiebreak would hide behind [0].
         assert [e.symbol for e in results] == [
             "_medium",
             "_game_o1",
@@ -814,7 +810,7 @@ class TestGaRunHistory:
         """The prune's rewrite is fsynced before it replaces the log.
 
         The rewrite republishes the whole log, wins included, and the log is
-        the only copy of a GA outcome — hours of compile-and-compare.  A bare
+        the only copy of a GA outcome, hours of compile-and-compare.  A bare
         ``write_text`` + ``os.replace`` leaves the new inode's blocks in page
         cache only, so a power cut can publish the file and drop its contents.
         The shared atomic replace fsyncs the temp file and the parent
@@ -905,7 +901,7 @@ class TestGaRunHistory:
 
 
 class TestLoadSolutionsFile:
-    """load_solutions_file — explicit-path loading for cross-project seeding."""
+    """load_solutions_file, explicit-path loading for cross-project seeding."""
 
     def test_missing_file_returns_empty(self, tmp_path: Path) -> None:
         assert load_solutions_file(tmp_path / "nope.jsonl") == []
@@ -986,7 +982,7 @@ class TestMutationsProvenance:
         assert loaded[0].mutations == ()
 
     def test_json_list_normalized_to_tuple(self, tmp_path: Path, project_root: Path) -> None:
-        # JSON round-trips the tuple field as a list — the loader normalizes.
+        # JSON round-trips the tuple field as a list; the loader normalizes.
         p = project_root / ".rebrew" / "ga_runs.jsonl"
         p.write_text(
             json.dumps(

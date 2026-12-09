@@ -470,7 +470,7 @@ def _build_one_object(cfg: Any, base_object: Path, *, json_mode: bool = False) -
     idx = rel.find(target_module_name)
     if idx >= 0:
         # Strip the base dir whether the path arrived relative
-        # ("build/objdiff/current/funcs/a.c.o") or absolute — objdiff
+        # ("build/objdiff/current/funcs/a.c.o") or absolute: objdiff
         # passes the configured base_path verbatim, which may be either.
         rel = rel[idx + len(target_module_name) :]
     if not rel.endswith(".o"):

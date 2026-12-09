@@ -41,19 +41,16 @@ class TestVersionTables:
         assert MSVC_LINKER_VERSIONS["10.0"] == (16, 0)
 
     def test_rich_build_profiles_sp_levels(self) -> None:
-        """The VC 6.0 SP builds are distinct compilers in the Rich header.
-        (Empirically dumped from the rebrew images: 8168 RTM, 8447 SP3,
-        8966 SP5, 9782 SP6.)."""
-        # 8168 is the C1 build for VC6 RTM through SP2 (SP3 bumped it to
-        # 8447) — every profile carrying that build can byte-match.
+        """VC 6.0 SP builds are distinct Rich-header compilers (dumped from
+        the rebrew images: 8168 RTM, 8447 SP3, 8966 SP5, 9782 SP6)."""
+        # 8168: C1 build for VC6 RTM through SP2 (SP3: 8447); all its profiles can byte-match.
         assert "msvc-6.0" in RICH_BUILD_PROFILES[8168]
         assert "msvc-6.0-sp3" not in RICH_BUILD_PROFILES[8168]
         assert RICH_BUILD_PROFILES[8447] == ("msvc-6.0-sp3",)
-        # 8966 is shared by VC6 SP4 and SP5 (SP4 shipped the 8966 C1;
-        # SP5 kept it) - both can byte-match.
+        # 8966: C1 shipped in VC6 SP4 and kept in SP5; both can byte-match.
         assert "msvc-6.0-sp5" in RICH_BUILD_PROFILES[8966]
         assert RICH_BUILD_PROFILES[9782] == ("msvc-6.0-sp6",)
-        # msvc-7.0 builds the VC 7.0 RTM compiler, so it carries 9466 too.
+        # msvc-7.0 is the VC 7.0 RTM compiler, so it carries 9466 too.
         assert 9466 in RICH_BUILD_PROFILES and RICH_BUILD_PROFILES[9466] == (
             "msvc-7.0",
             "msvc-7.0-rtm",
@@ -98,9 +95,9 @@ class TestDetectWithPeMeta:
         assert info.suggested_profiles == ["msvc-6.0-sp6"]
 
     def test_rich_mode_picks_compiler_pair_over_newer_linker(self, monkeypatch) -> None:
-        """Rich entries [8168, 8168, 9782] = C1/C2 pair at 8168 plus a
-        newer linker build (9782).  The compiler's build is the MODE,
-        not the max, so this pins msvc-6.0, not msvc-6.0-sp6."""
+        """Rich entries [8168, 8168, 9782]: C1/C2 at 8168 plus a newer linker
+        (9782). The compiler build is the MODE, not the max: msvc-6.0, not
+        msvc-6.0-sp6."""
         monkeypatch.setattr(
             "rebrew.toolchain_detect.lief.parse",
             lambda p: _fake_pe("6.0", [8168, 8168, 9782]),
@@ -144,8 +141,8 @@ class TestDetectWithPeMeta:
         assert info.msvc_version == "7.1"
 
     def test_unknown_rich_build_falls_back_to_linker_era(self, monkeypatch) -> None:
-        """An unrecognized Rich build (e.g. a hotfix like 11.00.9049) still
-        suggests the linker-era family instead of the generic default."""
+        """An unknown Rich build (e.g. hotfix 11.00.9049) still suggests the
+        linker-era family, not the generic default."""
         monkeypatch.setattr(
             "rebrew.toolchain_detect.lief.parse", lambda p: _fake_pe("5.12", [9049])
         )
@@ -196,8 +193,8 @@ class TestSuggestProfileVersionExact:
         assert suggest_profile(info, tmp_path) == "msvc-6.0"
 
     def test_16bit_honors_version_exact(self, tmp_path: Path) -> None:
-        """A 16-bit target with version-exact evidence (e.g. msvc-1.5 from a
-        plugin detector) suggests that profile, not the msvc-1.52 default."""
+        """16-bit version-exact evidence (e.g. msvc-1.5 from a plugin
+        detector) suggests that profile, not the msvc-1.52 default."""
         info = ToolchainInfo(family="msvc", confidence="high", arch="x86_16")
         info.suggested_profiles = ["msvc-1.5", "msvc-1.0"]
         assert suggest_profile(info, None) == "msvc-1.5"
@@ -206,8 +203,7 @@ class TestSuggestProfileVersionExact:
         assert suggest_profile(borland, None) == "borland-2.0"
 
     def test_16bit_ignores_32bit_suggestion(self, tmp_path: Path) -> None:
-        """A 32-bit suggestion on a 16-bit binary can never byte-match — the
-        16-bit default wins instead."""
+        """A 32-bit suggestion cannot byte-match a 16-bit binary; the 16-bit default wins."""
         info = ToolchainInfo(family="msvc", confidence="high", arch="x86_16")
         info.suggested_profiles = ["msvc-6.0"]
         assert suggest_profile(info, None) == "msvc-1.52"
@@ -219,10 +215,9 @@ class TestSuggestProfileVersionExact:
 
     def test_withdrawn_profile_is_never_suggested(self) -> None:
         """A version-exact suggestion naming only a withdrawn profile falls
-        back to the nearest offered era profile, never the withdrawn one:
-        ``init``/``intake`` refuse a withdrawn profile, so suggesting it
-        would fail the run it was meant to start (``msvc-9.0-sp1``, VC 2008
-        SP1 build 30729, is the only withdrawn version-exact 32-bit case).
+        back to the nearest offered era profile: ``init``/``intake`` refuse
+        withdrawn profiles (``msvc-9.0-sp1``, VC 2008 SP1 build 30729, is the
+        only withdrawn version-exact 32-bit case).
         """
         withdrawn = ToolchainInfo(family="msvc", confidence="high", arch="x86_32")
         withdrawn.suggested_profiles = ["msvc-9.0-sp1"]
@@ -277,16 +272,16 @@ class TestIs16bitTarget:
             assert is_16bit_target(info, path) is True
             assert is_16bit_target(info, path) is True
             assert opens == 1
-            # Rewrite with different size -> stat identity changes -> re-read.
-            # (write_bytes itself opens the path, hence snapshots of `opens`.)
+            # A different size changes stat identity -> re-read (write_bytes
+            # also opens the path, hence the `opens` snapshot).
             before = opens
             path.write_bytes(b"not-mz-at-all")
             assert is_16bit_target(info, path) is False
             assert opens == before + 2  # write_bytes open + header re-read
 
     def test_reads_only_the_header(self, tmp_path: Path, monkeypatch) -> None:
-        # The check needs the DOS header and the PE signature, not the image:
-        # a full read copied a whole binary on every profile suggestion.
+        # Only the DOS header and PE signature are needed; a full read copied
+        # the whole binary per suggestion.
         mz = bytearray(b"MZ" + b"\x00" * 0x3A)
         mz += (0x40).to_bytes(4, "little")
         mz += b"\x00" * (0x40 - len(mz))
@@ -304,17 +299,16 @@ class TestIs16bitTarget:
 class TestCodeGeneratorFamily:
     """The VC6 code generator (Processor Pack vs plain), read from game code.
 
-    Every VC6 service pack ships the same cl.exe (12.00.8804) but the
-    Processor Pack replaces c2.dll, which rewrites the x87 compare idiom:
-    pack code emits `fnstsw ax; test ah,0x44; jp` / `test ah,5`, plain code
-    emits `test ah,0x40` / `test ah,0x01`.  A profile check that only compares
-    compiler versions accepts the wrong generator silently.
+    Every VC6 service pack ships cl.exe 12.00.8804, but the Processor Pack's
+    c2.dll rewrites the x87 compare idiom: pack `fnstsw ax; test ah,0x44; jp`
+    / `test ah,5`, plain `test ah,0x40` / `test ah,0x01`. Comparing compiler
+    versions alone silently accepts the wrong generator.
     """
 
     PP = bytes.fromhex("d9 45 08 d8 5d 08 df e0 f6 c4 44 7a 05")
     PLAIN = bytes.fromhex("d9 45 08 d8 5d 08 df e0 f6 c4 40 75 05")
     PLAIN_01 = bytes.fromhex("d9 45 08 d8 5d 08 df e0 f6 c4 01 75 05")
-    # A bare strength-reduced integer test — NOT a compare idiom.
+    # A bare strength-reduced integer test, NOT a compare idiom.
     INTEGER_TEST = bytes.fromhex("a9 00 40 00 00 f6 c4 40 74 05")
 
     def test_family_classification(self) -> None:

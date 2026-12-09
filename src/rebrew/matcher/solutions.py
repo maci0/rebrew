@@ -52,10 +52,9 @@ _GA_RUNS_FILE = "ga_runs.jsonl"
 #: Cap on ``.1``/``.2`` backup generations searched for a free rotation slot.
 _GA_BACKUP_ROTATION_MAX = 1000
 
-#: Serializes in-process appends to ``ga_runs.jsonl``.  Parallel
-#: ``match batch -j N`` stubs all call :func:`record_ga_run`; O_APPEND is
-#: only atomic for writes ≤ PIPE_BUF, and a buffered text write of a large
-#: win record can interleave with a sibling stub's line.
+#: Serializes in-process ``ga_runs.jsonl`` appends: ``match batch -j N`` stubs
+#: all call :func:`record_ga_run`, and O_APPEND is atomic only up to PIPE_BUF,
+#: so a large win record can interleave with a sibling's line.
 _GA_RUNS_APPEND_LOCK = threading.Lock()
 
 
@@ -211,7 +210,7 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
         entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
     except TypeError:
         return None  # missing required field
-    # JSON round-trips the tuple-typed `mutations` field as a list —
+    # JSON round-trips the tuple-typed `mutations` field as a list:
     # normalize it so downstream seeding reads a tuple.
     if not isinstance(entry.mutations, tuple):
         if isinstance(entry.mutations, str):
@@ -220,11 +219,9 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
             entry = dataclasses.replace(entry, mutations=tuple(entry.mutations))
         except TypeError:
             return None
-    # Type-check the fields the readers rely on: a malformed record
-    # (e.g. {"size": "abc"}) constructs fine but would raise TypeError
-    # inside find_similar's abs(e.size - size), which the per-stub
-    # except Exception turns into "Solution lookup failed" for the whole
-    # batch.  Skip bad records instead.
+    # Type-check fields readers rely on and skip bad records: {"size": "abc"}
+    # constructs fine but raises TypeError in find_similar's
+    # abs(e.size - size), failing "Solution lookup" for the whole batch.
     if (
         not isinstance(entry.symbol, str)
         or not entry.symbol
@@ -239,9 +236,8 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
         or not isinstance(entry.source_sha, str)
     ):
         return None
-    # A null score is a win whose GA fitness was not finite; the fingerprint
-    # is still good, so the record seeds later runs with the field default
-    # rather than being dropped.
+    # Null score = win with non-finite fitness; the fingerprint is good, so it
+    # seeds later runs with the field default instead of being dropped.
     if entry.score is None:
         entry = dataclasses.replace(entry, score=0.0)
     elif not isinstance(entry.score, (int, float)) or isinstance(entry.score, bool):
@@ -348,9 +344,8 @@ def load_solutions_file(path: Path) -> list[SolutionEntry]:
 
 
 #: Bounded ``(path, mtime_ns, size, ino, ctime_ns) -> sha256`` memo for
-#: :func:`_source_sha`.  Batch seeding calls :func:`find_similar` once per
-#: stub with the same preloaded entry list, so without this the same handful
-#: of sources would be re-hashed once per stub.
+#: :func:`_source_sha`: batch seeding calls :func:`find_similar` per stub on
+#: one preloaded entry list, which would re-hash the same sources each time.
 _SOURCE_SHA_CACHE_MAX = 128
 
 #: Bounded cache for :func:`_normalize_cflags`; one entry per distinct
@@ -372,10 +367,9 @@ def _source_sha(path: Path) -> str:
         st = path.stat()
     except OSError:
         return ""
-    # Inside the racily-clean window a same-size rewrite can share this key
-    # with the bytes the memo holds (``utils.is_racy_stat``): never trust or
-    # publish a stat-keyed digest there, or an edited source reads as the
-    # bytes a win was recorded against.
+    # In the racily-clean window (``utils.is_racy_stat``) a same-size rewrite
+    # can share this key: never trust or publish a stat-keyed digest there, or
+    # an edited source reads as the bytes a win was recorded against.
     racy = is_racy_stat(st.st_mtime_ns)
     key = (str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     if not racy:
@@ -474,11 +468,9 @@ def save_solutions(project_root: Path, entries: list[SolutionEntry]) -> None:
     batch workers fill the list in completion order, and
     :func:`find_similar` breaks ties by file order.
     """
-    # The key is total over the entry, so two wins recorded for one
-    # (target, symbol) land in the same order whichever thread finished
-    # first.  Sorting on (target, symbol) alone left the duplicate pair in
-    # caller order, and the log keeps the later of the pair — so under -j N
-    # thread timing, not the seed, decided which win was kept.
+    # Total key: two wins for one (target, symbol) sort the same whichever
+    # thread finished first. On (target, symbol) alone caller order survives
+    # and the log keeps the later one, so -j N timing, not the seed, decided.
     for entry in sorted(
         entries,
         key=lambda e: (
@@ -535,9 +527,9 @@ def find_similar(
         e_cflags = _normalize_cflags(e.cflags)
         cflags_match = 0 if e_cflags == cflags_norm else 1
         same_target = 0 if e.target == target else 1
-        # Total tie-break on content: entries equal on similarity must not
-        # keep caller order (local-then-cross-project merges, parallel batch
-        # completion), or the same seed picks a different seeding source.
+        # Total content tie-break: equal-similarity entries must not keep
+        # caller order (local+cross-project merges, parallel completion), or
+        # one seed picks different seeding sources.
         muts = e.mutations if isinstance(e.mutations, tuple) else tuple(e.mutations)
         return (
             same_target,
@@ -588,19 +580,17 @@ def _normalize_cflags(cflags: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# GA run log — one append-only JSONL for every outcome (wins + losses).
+# GA run log: one append-only JSONL for every outcome (wins + losses).
 # ---------------------------------------------------------------------------
 #
 # Wins carry the full solution fingerprint, so `load_solutions` derives the
-# winning entry per (target, symbol) from this same log — no second file.
+# winning entry per (target, symbol) from this log: no second file.
 #
-# Replaying a stub (same seed, same source, same outcome) writes the same
-# record again, so a repeat already in the log is dropped rather than
-# appended: every consumer counts records (`--skip-recent`, `match history`),
-# and a duplicate says "ran twice" where the truth is "ran once, re-entered".
-# The check spans the whole tail window, not just the final line, because a
-# batch (`match batch`) appends one record per stub and a replayed batch only
-# ever matches its own last record, never the first one it repeats.
+# A replayed stub (same seed, source, outcome) repeats its record, which is
+# dropped, not appended: consumers count records (`--skip-recent`,
+# `match history`), and a duplicate falsely says "ran twice". The check spans
+# the whole tail window, not the last line, since `match batch` appends one
+# record per stub and a replayed batch's first repeat is not the last line.
 
 #: Fields that differ between two otherwise identical runs.
 _VOLATILE_RECORD_FIELDS = frozenset({"ts", "solved_at"})
@@ -612,14 +602,12 @@ _TAIL_READ_BYTES = 1024 * 1024
 #: Read older records in chunks to avoid loading the whole log at once.
 _RUN_SCAN_CHUNK_BYTES = 64 * 1024
 
-#: How far before the window the tail read reaches to cover the record the
-#: window opens inside.  A record is a few hundred bytes; this is the slack
-#: that keeps one oversized line from putting the whole tail out of reach.
+#: Tail-read slack before the window, covering the record it opens inside
+#: (records are a few hundred bytes; one oversized line must not hide the tail).
 _TAIL_ALIGN_BYTES = 64 * 1024
 
-#: Non-winning records the log keeps, and the log size that triggers a
-#: prune.  The floor sits well above the repeat-check window, so a prune
-#: never shrinks the log below what that window already read.
+#: Non-winning records kept, and the log size triggering a prune. The floor
+#: sits well above the repeat-check window, so pruning never undercuts it.
 _LOSS_RECORD_RETENTION = 20_000
 _PRUNE_MIN_BYTES = 4 * _TAIL_READ_BYTES
 
@@ -779,10 +767,9 @@ def record_ga_run(
         "matched": bool(matched),
     }
     if score is not None:
-        # A non-finite score is stored as null: json.dumps would write a bare
-        # Infinity, which is not valid JSON and breaks every later reader.
-        # ``isfinite``/``float`` raise OverflowError on a huge int past float
-        # range; that reads as non-finite here, not as a crash after the run.
+        # Non-finite scores store as null (a bare Infinity is invalid JSON
+        # and breaks readers). OverflowError from ``isfinite``/``float`` on a
+        # huge int reads as non-finite, not a post-run crash.
         try:
             finite = (
                 isinstance(score, (int, float))
@@ -800,7 +787,7 @@ def record_ga_run(
     if rng_seed is not None:
         record["rng_seed"] = rng_seed
     if matched:
-        # Solution fingerprint (see SolutionEntry) — only wins seed later runs.
+        # Solution fingerprint (see SolutionEntry): only wins seed later runs.
         record["cflags"] = cflags
         record["size"] = size if isinstance(size, int) and not isinstance(size, bool) else 0
         if source_file:
@@ -810,11 +797,10 @@ def record_ga_run(
         if mutations:
             record["mutations"] = list(mutations)
         record["solved_at"] = _normalise_ts(solved_at or finished)
-    # A symbol or source path carrying surrogateescape code points (a
-    # non-UTF-8 disk name, a legacy-encoded source read) makes
-    # ``msgspec.json.encode`` raise UnicodeEncodeError after the GA run
-    # already finished; replace them with U+FFFD first, as the metadata
-    # writers do, so the record lands degraded instead of being lost.
+    # surrogateescape code points in a symbol or path (non-UTF-8 disk name,
+    # legacy-encoded source) make ``msgspec.json.encode`` raise after the run;
+    # replace with U+FFFD like the metadata writers so the record lands
+    # degraded instead of lost.
     record = {
         key: (
             replace_lone_surrogates(value)
@@ -853,17 +839,15 @@ def _append_durable(path: Path, line: str) -> None:
     created so the file does not vanish with its own directory entry.
     """
     existed = path.exists()
-    # O_NOFOLLOW: a symlink planted at the log path must not redirect the
-    # append outside the project (the atomic writers in rebrew.utils replace
-    # such a link; an append cannot, so it refuses instead).  O_NOFOLLOW is
-    # absent on some platforms (Windows); getattr keeps those hosts working.
+    # O_NOFOLLOW: a planted symlink must not redirect the append outside the
+    # project (rebrew.utils atomic writers replace such links; an append
+    # refuses). getattr covers platforms without it (Windows).
     flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
-        # Terminate a torn tail left by a crash mid-append: without the
-        # separator this record fuses onto the fragment as one undecodable
-        # line, so a retry silently loses the run it just recorded (and
-        # every re-run repeats the loss).  Same guard as collect-pairs.
+        # Terminate a torn tail from a crash mid-append, else this record
+        # fuses onto the fragment as one undecodable line and every retry
+        # silently loses its run. Same guard as collect-pairs.
         prefix = b""
         size = os.fstat(fd).st_size
         if size:
@@ -877,11 +861,10 @@ def _append_durable(path: Path, line: str) -> None:
     finally:
         os.close(fd)
     if not existed:
-        # A file created but not yet linked into a synced directory can be
-        # dropped by a crash although its own bytes were fsynced.  The open
-        # is inside the suppress too: a directory that cannot be opened
-        # O_RDONLY (some container overlay mounts) must not turn a durable win
-        # into an exception from the caller.
+        # A new file in an unsynced directory can vanish in a crash despite
+        # fsynced bytes. The open is inside the suppress too: a directory not
+        # openable O_RDONLY (some container overlays) must not turn a durable
+        # win into a caller exception.
         with contextlib.suppress(OSError):
             dir_fd = os.open(path.parent, os.O_RDONLY)
             try:
@@ -907,11 +890,10 @@ def _prune_loss_records(path: Path) -> None:
             return
     except OSError:
         return
-    # Raw bytes, not a lossy text read: ``errors="replace"`` would turn an
-    # undecodable byte into U+FFFD before the write below, permanently
-    # corrupting a line that was only unreadable to this decode (a foreign
-    # writer, a torn tail).  Unparseable lines are kept either way; the
-    # JSON check below decodes strictly so an unreadable line stays unknown.
+    # Raw bytes: ``errors="replace"`` would write U+FFFD back, permanently
+    # corrupting a line merely unreadable here (foreign writer, torn tail).
+    # Unparseable lines are kept; the JSON check decodes strictly so they
+    # stay unknown.
     try:
         raw_lines = path.read_bytes().splitlines(keepends=True)
     except OSError:
@@ -931,16 +913,12 @@ def _prune_loss_records(path: Path) -> None:
     kept = [raw for raw, keep_now in zip(raw_lines, reversed(keep), strict=True) if keep_now]
     if len(kept) == len(raw_lines):
         return
-    # Publish through the shared atomic replace, not a hand-rolled
-    # ``write_text`` + ``os.replace``: this rewrite republishes the whole log,
-    # wins included, and a bare replace leaves the new inode's blocks in page
-    # cache only.  A power cut can then leave the file published and empty,
-    # dropping every win in it — the one store with no other copy.  The shared
-    # helper fsyncs the temp file and the parent directory before and after the
-    # replace, and removes its temp on failure, so the log survives a crash
-    # mid-prune.  Kept lines are republished as their original bytes, so an
-    # undecodable line survives a prune byte-for-byte instead of being
-    # rewritten with U+FFFD replacements.
+    # Shared atomic replace, not ``write_text`` + ``os.replace``: this
+    # republishes the whole log, wins included (no other copy), and a bare
+    # replace leaves blocks in page cache, so a power cut can publish an empty
+    # file. The helper fsyncs temp file and parent directory around the
+    # replace and removes its temp on failure. Kept lines republish as their
+    # original bytes, so undecodable lines survive byte-for-byte (no U+FFFD).
     try:
         atomic_write_bytes(path, b"".join(kept))
     except OSError:
@@ -969,11 +947,9 @@ def load_ga_runs(
     p = _runs_path(project_root)
     if not p.exists():
         return []
-    # Bounded deque: the log is append-only and chronological, so only the
-    # newest ``limit`` records can be returned.  The bound is applied AFTER
-    # target filtering so "limit" means "up to limit records for this
-    # target" (a filtered target must not lose its older records to other
-    # targets' newer ones).
+    # Bounded deque over the chronological log keeps the newest ``limit``
+    # records, applied AFTER target filtering so other targets' newer records
+    # never crowd out a filtered target's.
     records: deque[dict[str, Any]] = deque(maxlen=limit)
     try:
         for record in iter_ga_runs(project_root, target=target):
@@ -1062,11 +1038,10 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     with _ga_runs_append_lock(source):
         payload = source.read_bytes()
         dest = ga_runs_backup_path(backup_dir)
-        # Hold the destination's transaction across rotate-write-verify:
-        # two processes backing up different logs to one directory
-        # otherwise interleave rotation/write and lose a generation or
-        # fail verification on each other's bytes.  Lock order is
-        # source -> dest everywhere here, so no inversion.
+        # Hold the destination transaction across rotate-write-verify, else
+        # two processes backing up different logs to one directory interleave
+        # and lose a generation or fail verification. Lock order is always
+        # source -> dest.
         from rebrew.metadata.locking import file_transaction
 
         with file_transaction(dest.parent, dest.name):
@@ -1076,9 +1051,8 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
                 # directory must not destroy the previous point-in-time copy.
                 rotated = dest.with_name(dest.name + ".1")
                 if rotated.is_file() and not file_bytes_equal(rotated, previous):
-                    # Bound the rotation search: suffixes are distinct files,
-                    # but an unbounded scan would run until the filesystem
-                    # rejects an overlong name instead of failing cleanly.
+                    # Bounded rotation search: unbounded, it would run until
+                    # the filesystem rejects an overlong name.
                     for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
                         candidate = dest.with_name(f"{dest.name}.{n + 1}")
                         if not candidate.is_file() or file_bytes_equal(candidate, previous):
@@ -1138,10 +1112,9 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
     with _ga_runs_append_lock(dest):
         if dest.is_file():
             current = dest.read_bytes()
-            # Keep every displaced log.  A re-run of the same restore finds the
-            # sidecar already holding these bytes and does nothing; a later
-            # restore of a different log rotates the sidecar aside, because it
-            # is the only copy of what the first restore displaced.
+            # Keep every displaced log. Re-running a restore finds the sidecar
+            # holding these bytes and does nothing; restoring a different log
+            # rotates the sidecar (the only copy of the first displacement).
             if current != raw:
                 from rebrew.metadata.sqlite import preserve_displaced
 

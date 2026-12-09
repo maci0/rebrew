@@ -200,9 +200,8 @@ class TestAddOrigin:
         doc, path = load_toml(root)
         origins = doc["targets"]["server.dll"]["origins"]
         assert "GAME" in origins
-        # Add "GAME" a second time and verify it appears twice in the raw list
-        # (tomlkit arrays allow duplicates), but the count confirms the initial
-        # state had exactly one.
+        # A second "GAME" appears twice in the raw list (tomlkit arrays allow
+        # duplicates); the count confirms the initial state had exactly one.
         initial_count = list(origins).count("GAME")
         origins.append("GAME")
         save_toml(doc, path)
@@ -590,9 +589,8 @@ class TestCLIAddRemoveTarget:
     ) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        # Same name, different binary: must refuse, not silently no-op —
-        # otherwise the new binary looks registered while the stanza still
-        # points at the old one.
+        # Same name, different binary: refuse; a silent no-op makes the new
+        # binary look registered while the stanza names the old one.
         for args, field in (
             (["--binary", "original/other.dll"], "binary"),
             (["--binary", "original/Server/server.dll", "--arch", "x86_64"], "arch"),
@@ -1175,7 +1173,7 @@ class TestCLISetCflags:
             cfg_app, ["module", "set-cflags", "GAME", "/O1 /Gd", "--target", "server.dll"]
         )
         assert result.exit_code == 0
-        # Written under the target's COMPILER sub-table — the location
+        # Written under the target's COMPILER sub-table, the location
         # _merge_cflags_presets reads (the old [targets.X.cflags_presets]
         # location was a silent no-op).
         doc, _ = load_toml(tmp_path)
@@ -1528,9 +1526,9 @@ class TestCLISetCompiler:
         assert compiler_tbl["runner"] == ""
         assert compiler_tbl["includes"] == "toolchain/msvc/6.0-win32/source/VC98/Include"
         assert compiler_tbl["libs"] == "toolchain/msvc/6.0-win32/source/VC98/Lib"
-        # profile is the routing key every tool reads — must be written too
-        # (the old code wrote only command/includes/libs,
-        # so the target stayed on the default profile with wrong flag routing).
+        # profile is the routing key every tool reads, so it must be written too
+        # (the old code wrote only command/includes/libs, leaving the target on
+        # the default profile with wrong flag routing).
         assert compiler_tbl["profile"] == "msvc-6.0"
 
     def test_set_compiler_gcc(self, tmp_path: Path, monkeypatch) -> None:

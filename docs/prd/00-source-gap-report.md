@@ -20,23 +20,22 @@
 > `rebrew sync pull-data` remains a ReVa MCP command
 > (data labels → `rebrew_globals.h`). This report preserves the original audit.
 
-This report captures gaps where the source/CLI surface diverges from the PRDs
-in this directory, OR where the existing user-facing docs / agent skills make a
-claim the code does not back. The PRDs themselves were tuned to reality first;
-the items below record the original code and documentation work. The
-round-trip command shipped in May 2026 and is covered in
-[PRD 05](05-verification-and-progress.md#rebrew-build-round-trip).
+This report records gaps where the source/CLI diverges from the PRDs in this
+directory, or where user-facing docs / agent skills claim what the code does
+not back. The PRDs were tuned to reality first; the items below record the original
+code and documentation work. The round-trip command shipped in May 2026
+([PRD 05](05-verification-and-progress.md#rebrew-build-round-trip)).
 
 Severities:
 
-- **blocker**: actively misleads users or causes wrong behaviour.
-- **enhancement**: feature gap or rough edge; PRD already flags as a goal.
-- **nit**: cosmetic / documentation only; safe to ignore short-term.
+- **blocker**: misleads users or causes wrong behaviour.
+- **enhancement**: feature gap or rough edge the PRD already flags as a goal.
+- **nit**: cosmetic / documentation only; safe to defer.
 
 > The August and September 2026 audits checked each entry against the source
-> and CLI help available at the time. File paths, line numbers and quoted help
-> refer to those revisions. The [summary](#summary) accounts for duplicate
-> reports and later changes in disposition.
+> and CLI help of the time; paths, line numbers and quoted help refer to those
+> revisions. The [summary](#summary) accounts for duplicates and later
+> disposition changes.
 
 ---
 
@@ -45,20 +44,20 @@ Severities:
 ### Gap: PRD claims `cfg add-target` auto-detects format/arch from binary, but the binary may not exist at add time
 
 - **Gap:** `rebrew cfg target add NAME --binary FILE` calls `_detect_format_and_arch`
-  on the binary path. If the binary isn't placed yet (likely on fresh projects), the
-  detector silently falls back to defaults and the stanza is wrong-but-quiet.
+  on the binary path. If the binary is not yet placed (common on fresh projects), the
+  detector silently falls back to defaults, writing a wrong stanza.
 - **Evidence:** `src/rebrew/binary/cfg.py:372` `_detect_format_and_arch`, `src/rebrew/binary/cfg.py:712` `add_target`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `add_target` now refuses a missing binary without `--force` (and warns
   with it); `src/rebrew/binary/cfg.py:872` guard; the silent wrong-but-quiet stanza is gone.
 - **Original proposal (high level):** Warn loudly (or refuse without `--force`) when the
-  binary file doesn't exist at the configured `original/` path, so users don't end up
-  with a silently mis-formatted target stanza.
+  binary is missing at the configured `original/` path, avoiding a silently
+  mis-formatted target stanza.
 
 ### Gap: PRD describes `rebrew toolchain install-wibo`, code accepts the flag but does not document scope clearly
 
-- **Gap:** `rebrew toolchain install-wibo` downloads `tools/wibo` if missing. Help text
-  doesn't make clear whether running it on a working project replaces the binary.
+- **Gap:** `rebrew toolchain install-wibo` downloads `tools/wibo` if missing; help text
+  does not say whether rerunning it replaces the binary.
 - **Evidence:** `uv run rebrew doctor --help` (original help capture), `src/rebrew/wibo.py`.
 - **Severity:** nit (fixed)
 - **Fixed:** `rebrew toolchain install-wibo` downloads `tools/wibo` only when
@@ -70,9 +69,9 @@ Severities:
 
 ### Gap: Multi-target compiler override is undocumented
 
-- **Gap:** PRD 01 notes that multi-target projects share one compiler profile and
-  per-target overrides require manual TOML editing. The CLI has no
-  `cfg set targets.<name>.compiler` short-hand; users must use dotted-key set.
+- **Gap:** PRD 01 notes multi-target projects share one compiler profile and
+  per-target overrides need manual TOML edits; the CLI has no
+  `cfg set targets.<name>.compiler` shorthand beyond dotted-key set.
 - **Evidence:** `src/rebrew/binary/cfg.py:1066` `set_value` handles arbitrary dotted keys
   generically, but the `--help` text only shows scalar examples; no shortcut.
 - **Severity:** enhancement (fixed)
@@ -89,9 +88,8 @@ Severities:
 
 ### Gap: `rebrew binary extract show` lacks a `--size` override, despite skeletons / asm needing one
 
-- **Gap:** `rebrew binary extract show VA` only accepts `--min-size`/`--max-size` as filters
-  (not overrides). `rebrew binary asm show VA --size N` accepts a `--size` override, so the
-  two extraction commands are inconsistent.
+- **Gap:** `rebrew binary extract show VA` accepts `--min-size`/`--max-size` only as filters,
+  while `rebrew binary asm show VA --size N` accepts a `--size` override: inconsistent.
 - **Evidence:** `uv run rebrew binary extract show --help` (no `--size`),
   `src/rebrew/binary/extract.py:371` `show_candidate`.
 - **Severity:** enhancement (fixed)
@@ -114,8 +112,8 @@ Severities:
 
 ### Gap: `rebrew coverage build` schema is not auto-migrated
 
-- **Gap:** PRD acknowledges this. Schema version is stamped in metadata, but on
-  mismatch the tool errors instead of recreating; users may not know to delete the file.
+- **Gap:** (acknowledged in the PRD) The schema version is stamped in metadata; on
+  mismatch the tool errors instead of recreating, and users may not know to delete the file.
 - **Evidence:** `src/rebrew/coverage/build_db.py` writes portable snapshots via `src/rebrew/coverage/db.py` (schema version handling).
 - **Severity:** enhancement (fixed)
 - **Fixed:** `_check_db_version` tells the user to pass `--force`; `--force` deletes
@@ -124,10 +122,9 @@ Severities:
 - **Original proposal:** When the version mismatches, prompt to drop+recreate the DB or
   auto-recreate when `--force` is passed.
 - **Amended (2026-09):** the store this gap is about is gone. `rebrew coverage build`
-  writes one clear-text document per target (`db/coverage-<target>.toml`), so
-  there is no schema version to mismatch, no `--force` unlink to explain and no
-  `_check_db_version` to name. The fix above was real for the SQLite store and is
-  kept as the record of it; the gap itself cannot arise. See
+  writes one clear-text document per target (`db/coverage-<target>.toml`): no
+  schema version, `--force` unlink or `_check_db_version`. The fix above applied
+  to the SQLite store and stays as its record; the gap cannot arise. See
   [COVERAGE_DOCUMENT.md](../COVERAGE_DOCUMENT.md).
 
 ### Gap: `rebrew coverage catalog --csv` output path is implicit
@@ -167,10 +164,9 @@ Severities:
 
 ### Gap: `rebrew diff` exits with code 1 on a structural diff, masking true build failures in CI scripts
 
-- **Gap:** `rebrew diff` exit codes are documented as 0 (no diff), 1 (structural
-  diff), 2 (build failure). Many scripts treat non-zero as "compile broken"; the
-  shared meaning of "1" for structural diff and "1" elsewhere (NEAR_MATCHING in
-  `rebrew test`) can confuse pipelines.
+- **Gap:** `rebrew diff` exit codes are 0 (no diff), 1 (structural diff), 2 (build
+  failure). Scripts often read non-zero as "compile broken", and "1" also means
+  NEAR_MATCHING in `rebrew test`, which can confuse pipelines.
 - **Evidence:** `src/rebrew/compare/diff.py` and `src/rebrew/verify/test.py` epilogs.
 - **Severity:** nit (fixed)
 - **Fixed:** `docs/CLI.md` carries "Exit Code Alignment: `rebrew diff` vs
@@ -206,9 +202,8 @@ Severities:
 
 ### Gap: `rebrew test --no-promote` auto-skip condition is undocumented
 
-- **Gap:** PRD captures the behaviour: promotion auto-skipped for files outside the
-  project. The CLI help also mentions it briefly, but users running on symlinked
-  paths may be confused why STATUS didn't update.
+- **Gap:** PRD and CLI help (briefly) note that promotion is skipped for files outside
+  the project, but users on symlinked paths may not see why STATUS did not update.
 - **Evidence:** `src/rebrew/verify/test.py` (auto-skip logic).
 - **Severity:** nit (fixed)
 - **Fixed:** the `--no-promote` option says "Measure without metadata writes"
@@ -225,8 +220,8 @@ Severities:
 
 ### Gap: `rebrew prove` only verifies EAX equivalence
 
-- **Gap:** PRD acknowledges this. Functions returning a struct/longlong (EDX:EAX) or
-  with relevant memory side effects may be incorrectly promoted to PROVEN.
+- **Gap:** (acknowledged in the PRD) Functions returning a struct/longlong (EDX:EAX)
+  or with relevant memory side effects may be wrongly promoted to PROVEN.
 - **Evidence:** `src/rebrew/matching/prove.py` (EAX goal), and PRD 04 open
   questions section.
 - **Severity:** enhancement (fixed)
@@ -267,8 +262,8 @@ Severities:
 
 ### Gap: `rebrew verify` does not detect shared-header changes
 
-- **Gap:** PRD explicitly lists this limitation. Users must run `rebrew verify --no-cache`
-  after any header edit; otherwise stale cache hits hide regressions.
+- **Gap:** (listed in the PRD) Users must run `rebrew verify --no-cache` after any
+  header edit, or stale cache hits hide regressions.
 - **Evidence:** `src/rebrew/verify/cli.py` cache lookup uses the per-file cache key
   derived from compile flags + source bytes; headers are not in the key.
 - **Severity:** blocker (fixed)
@@ -299,9 +294,8 @@ Severities:
 
 ### Gap: `rebrew source graph` does not surface function-pointer call edges
 
-- **Gap:** PRD captures the limitation. Indirect calls through vtables / dispatch
-  tables don't appear in the graph, undercutting the visualisation's value for
-  C++-heavy code.
+- **Gap:** (noted in the PRD) Indirect calls through vtables / dispatch tables are
+  missing from the graph, limiting its value for C++-heavy code.
 - **Evidence:** `src/rebrew/depgraph.py` (string-match call detection).
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew source graph --include-dispatch` folds dispatch-table edges in as
@@ -342,8 +336,8 @@ Severities:
 
 ### Gap: `rebrew data dispatch` heuristic is not configurable
 
-- **Gap:** The pointer-alignment heuristic is hard-coded; users can't tune the
-  minimum table length or pointer range.
+- **Gap:** The pointer-alignment heuristic is hard-coded; minimum table length and
+  pointer range are not tunable.
 - **Evidence:** `src/rebrew/data/scan.py:1440` `find_dispatch_tables` constants.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew data dispatch` takes `--min-table-len` and
@@ -353,8 +347,8 @@ Severities:
 
 ### Gap: `rebrew data header` overwrites `rebrew_globals.h` without backup
 
-- **Gap:** PRD notes the limitation. There's no `--out PATH` override and no
-  prompt before clobbering hand-edits.
+- **Gap:** (noted in the PRD) No `--out PATH` override and no prompt before
+  clobbering hand-edits.
 - **Evidence:** `src/rebrew/data/annotate.py:440` `gen_globals_header`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew data header` takes `--output PATH` (default
@@ -486,10 +480,10 @@ Severities:
 
 ### Gap: Two copies of `PRINCIPLES.md` with divergent text
 
-- **Gap:** `src/rebrew/PRINCIPLES.md` and `docs/PRINCIPLES.md` exist with subtly
-  different framing of "the system must never make a function worse"; the in-tree
-  copy is more conservative ("never make worse"), the docs copy mentions an
-  unimplemented `rebrew promote` command and an explicit 75% threshold.
+- **Gap:** `src/rebrew/PRINCIPLES.md` and `docs/PRINCIPLES.md` frame "the system must
+  never make a function worse" differently: the in-tree copy is more conservative
+  ("never make worse"); the docs copy cites an unimplemented `rebrew promote`
+  command and an explicit 75% threshold.
 - **Evidence:** `diff src/rebrew/PRINCIPLES.md docs/PRINCIPLES.md` shows divergence
   starting on line 15.
 - **Severity:** blocker (fixed)
@@ -525,9 +519,8 @@ Severities:
 
 ### Gap: `rebrew test` and `rebrew verify` overlap is documented inline but no high-level "which one to use" page
 
-- **Gap:** The top-level `rebrew` epilog lists test-vs-verify-vs-match, but the
-  decision criteria live there only. Users who skip the epilog miss the
-  guidance.
+- **Gap:** The test-vs-verify-vs-match decision criteria live only in the top-level
+  `rebrew` epilog; users who skip it miss the guidance.
 - **Evidence:** `uv run rebrew --help` epilog includes the table; no companion in
   `docs/`.
 - **Severity:** nit (fixed)

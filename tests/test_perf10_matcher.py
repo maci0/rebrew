@@ -41,9 +41,8 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Planted slowdown end to end: baseline tight at 1s, current row
-    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
-    # its verdicts to exit 0 would pass a doubled median unseen.
+    # Planted slowdown: baseline tight at 1s, current row tight at 2s.
+    # ``--compare`` must exit 1, or a doubled median passes unseen.
     import hashlib
     import json as _json
     import platform as _platform
@@ -101,11 +100,9 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
 def test_score_candidate_workload_never_builds_register_mask_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The workload's cache_state used to claim warm-up fills the register-mask
-    # plan memo, but score_candidate's heuristic path never calls it (that
-    # memo belongs to diff_functions): a reader discounted plan builds the
-    # timed samples never paid, and a future change routing this path
-    # through the memo would time warm hits under the old claim unnoticed.
+    # score_candidate's heuristic path never uses the register-mask plan memo
+    # (diff_functions owns it), so cache_state must not claim warm-up fills it;
+    # routing this path through the memo would time warm hits unnoticed.
     calls = {"plan": 0, "insn": 0}
     orig_plan = scoring._register_mask_plan
     orig_insn = scoring._register_mask_insn
@@ -359,10 +356,9 @@ class TestMatcherBenchmarkWindow:
             )
 
     def test_pinned_digests_match_real_workloads(self) -> None:
-        # The pinned digests are the no-op proof for the timed kernels. The
-        # suite otherwise stubs EXPECTED_DIGEST to "", so a semantics change
-        # (or a stale pin) left the runner crashing on assert with no test
-        # noticing: every real invocation failed before timing anything.
+        # Pinned digests prove the timed kernels do work. The suite otherwise
+        # stubs EXPECTED_DIGEST to "", so a semantics change or stale pin would
+        # crash every real run before timing, unnoticed.
         for build in matcher_bench.WORKLOADS:
             wl = build()
             result = wl["run"]()
@@ -372,9 +368,8 @@ class TestMatcherBenchmarkWindow:
             ), wl["name"]
 
     def test_canned_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Canned identical result on every run: repeats compared to the
-        # first run matched, so the shortcut passed. Pinning timed
-        # repeats to EXPECTED_DIGEST refuses a canned shape.
+        # A canned result matches the first run; pinning timed repeats to
+        # EXPECTED_DIGEST refuses it.
         def run() -> Any:
             return {"v": [9, 9, 9]}
 

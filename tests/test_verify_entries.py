@@ -299,9 +299,9 @@ class TestPrepareEntriesCache:
             raise AssertionError("_setup() must run before _cache_entry()")
         root, src_dir = self._root, self._src_dir
         if cflags is None:
-            # Mirror the new writer: the cache stores the RESOLVED effective
-            # flags (config fallback chain applied), not the raw metadata
-            # value — a hit requires the freshly-resolved value to match.
+            # Mirror the writer: the cache stores RESOLVED effective flags
+            # (config fallback chain applied), not the raw metadata value;
+            # a hit requires the freshly-resolved value to match.
             from rebrew.compiler.overrides import resolve_cflags
 
             cflags = resolve_cflags(_cfg(root), None, "")
@@ -324,7 +324,7 @@ class TestPrepareEntriesCache:
             "source_hash": source_hash,
             "filepath": filepath,
             "mtime_ns": mtime,
-            # Flat v2 row: one `size` (annotation SIZE at cache time — the
+            # Flat v2 row: one `size` (annotation SIZE at cache time; the
             # invalidation guard AND the verdict size are both entry.size).
             "size": size,  # 64 matches _ann's default annotation size
             "cflags": cflags,

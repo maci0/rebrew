@@ -1,21 +1,21 @@
-"""decompme — upload rebrew functions to decomp.me as collaborative scratches.
+"""decompme: upload rebrew functions to decomp.me as collaborative scratches.
 
 decomp.me (https://decomp.me) is the decomp-scene collaboration platform: a
 "scratch" holds a function's assembly/object, a C seed, a context file, and a
 compiler+flags, compiled server-side and diffed against the original.  Anyone
-with the claim URL can fork and improve the C — the rebrew equivalent of
+with the claim URL can fork and improve the C, the rebrew equivalent of
 sharing a function for a second pair of eyes or a cloud permuter run.
 
 This command builds the scratch from rebrew's own data:
 
-- ``target_obj`` — the target function's bytes synthesized into a COFF object
+- ``target_obj``: the target function's bytes synthesized into a COFF object
   (the same writer the objdiff bridge uses; decomp.me assembles objects
   directly, which is the objdiff-proven path);
-- ``source_code`` — the function's C from the annotated source file;
-- ``context`` — the universal context file (``rebrew export context``) unless
+- ``source_code``: the function's C from the annotated source file;
+- ``context``: the universal context file (``rebrew export context``) unless
   ``--context``/``--no-context`` says otherwise;
-- ``compiler``/``platform``/``compiler_flags`` — mapped from the project's
-  toolchain and flags (decomp.me ships MSVC 4–8 for ``win32``/``msdos`` —
+- ``compiler``/``platform``/``compiler_flags``: mapped from the project's
+  toolchain and flags (decomp.me ships MSVC 4–8 for ``win32``/``msdos``;
   rebrew's exact compiler family; override with ``--compiler``/``--platform``
   for anything else, e.g. console targets).
 
@@ -161,7 +161,7 @@ _COMPILER_MAP: dict[str, str] = {
 }
 
 #: Binary format → decomp.me platform.  PE x86_32 → win32; DOS (MZ/NE 16-bit)
-#: → msdos.  ELF targets have no x86 platform on decomp.me — require an
+#: → msdos.  ELF targets have no x86 platform on decomp.me; require an
 #: explicit ``--platform``.
 _FORMAT_TO_PLATFORM: dict[str, str] = {
     "pe": "win32",
@@ -323,9 +323,9 @@ class DecompmeError(RebrewError, RuntimeError):
 
     Structured fields allow callers to branch on error conditions:
 
-    - ``kind`` — ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"``
-    - ``status_code`` — HTTP status when ``kind == "http"``, else ``None``
-    - ``retryable`` — ``True`` only when re-sending cannot duplicate the
+    - ``kind``: ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"``
+    - ``status_code``: HTTP status when ``kind == "http"``, else ``None``
+    - ``retryable``: ``True`` only when re-sending cannot duplicate the
       scratch: connect-stage failures (``never_sent``) and HTTP 408/425/429/503
       (``_UNPROCESSED_HTTP``, rejected before commit). Read/connect timeouts
       mid-create and 500/502/504 stay ``False``.
@@ -489,7 +489,7 @@ def upload_scratch(
     Raises :class:`DecompmeError` (inherits :class:`RebrewError` and
     :class:`RuntimeError`) on a malformed *payload* or a negative *retries*
     (``kind="validation"``), transport failure, a non-2xx response
-    (the body is included — decomp.me validation errors explain the reason),
+    (the body is included; decomp.me validation errors explain the reason),
     or a reply whose ``slug`` / ``claim_token`` are not URL-safe tokens.
 
     *client*, when given, must provide a ``.post(...)`` method.
@@ -817,7 +817,7 @@ def verify_compiler(
     Best-effort: on transport failure (e.g. Cloudflare bot protection on the
     registry endpoint) the upload itself will surface a rejection, so the
     check degrades to a warning.  Raises :class:`DecompmeError` only when the
-    registry was reachable and the id is unknown — with the known ids as
+    registry was reachable and the id is unknown, with the known ids as
     suggestions (the friendly check for non-MSVC toolchains that previously
     relied on the documented ``--compiler`` override).
     """
@@ -933,7 +933,7 @@ def _resolve_annotation(
     """Pick the annotation for *source* (by *va* or the first FUNCTION entry).
 
     *size_override* (the CLI ``--size``) supplies the size when the annotation
-    has none — the check must not reject the very case ``--size`` exists for.
+    has none; the check must not reject the very case ``--size`` exists for.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -1054,7 +1054,7 @@ def main(
     )
     if compiler is None:
         # ``resolve_compile_overrides`` returns None when no override names a
-        # compiler — the project profile is the documented fallback.
+        # compiler; the project profile is the documented fallback.
         compiler = map_compiler(toolchain or cfg.compiler_profile)
         if compiler is None:
             error_exit(
@@ -1141,7 +1141,7 @@ def main(
         )
 
     # Friendly registry check: catch a wrong compiler id before the upload
-    # (best-effort — degrades to a warning when the registry is unreachable).
+    # (best-effort; degrades to a warning when the registry is unreachable).
     # A dry run never uploads, so it makes no network call.
     try:
         verify_compiler(compiler, api=api)

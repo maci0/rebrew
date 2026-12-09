@@ -71,48 +71,47 @@ Manual inspection and linkage outside the main reversing loop. Use
 
 ## Compile a library function from project sources
 
-See [library origin and provider](verify-and-progress.md#library-origin-and-the-build-provider)
-for the provider rules and binding command. Preview with `--dry-run`, apply the
-reviewed binding, then verify the function.
+Provider rules and binding command: [library origin and provider](verify-and-progress.md#library-origin-and-the-build-provider).
+Preview with `--dry-run`, apply the reviewed binding, then verify the function.
 
 ## Reproduce a vendored library tree
 
 `rebrew library vendor MANIFEST...` checks pinned pristine files plus ordered
-patches. Use `--apply` only to regenerate the declared output trees after editing
-patches. All manifests stage before any writes. Paths are root-relative, patch
-paths are manifest-relative, and GNU patch is required when patches are listed.
-Keep the manifest, checksum list, pristine sources and reviewed patches as inputs;
-do not edit the generated source tree or patch a stock archive. The archive URL
+patches; `--apply` only to regenerate the declared output trees after editing
+patches. All manifests stage before any write. Paths are root-relative, patch
+paths manifest-relative; listed patches require GNU patch.
+Inputs are the manifest, checksum list, pristine sources and reviewed patches;
+never edit the generated tree or patch a stock archive. Archive URL
 and SHA-256 document provenance; the command verifies the unpacked file pins.
 
 ## Artifact previews and machine output
 
 - For 32-bit x86 function addresses and import calls, preview
   `rebrew source symbolize FILE --kind code --dry-run` or use
-  `--kind imports`. Use `rebrew source inline-strings --raw-addresses --files FILE --json`
-  for raw string pointers and apply with the returned `--expected-digest`.
-  Run `rebrew source check-symbol-rewrites --base HEAD --file FILE --json`
-  after source edits. It compiles the baseline and current file and reports
+  `--kind imports`. For raw string pointers use `rebrew source inline-strings --raw-addresses --files FILE --json`
+  and apply with the returned `--expected-digest`.
+  After source edits run `rebrew source check-symbol-rewrites --base HEAD --file FILE --json`:
+  it compiles baseline and current file and reports
   unvalidated evidence for review. Measure byte verdicts separately.
 - `rebrew source import-related --from TARGET --pair-evidence` gives caller and
-  link-order candidates without importing. A reviewed `--pair-anchors` CSV
-  uses `source_va,destination_va` columns. `rebrew binary preview-extents`
-  reviews stored byte verdicts against the selected inventory. Apply reviewed
-  extent edits separately through `rebrew binary repair-extents`.
+  link-order candidates without importing; a reviewed `--pair-anchors` CSV
+  has `source_va,destination_va` columns. `rebrew binary preview-extents`
+  reviews stored byte verdicts against the selected inventory; apply reviewed
+  extent edits separately with `rebrew binary repair-extents`.
 - `rebrew build compare-objects OLD NEW` compares link-relevant COFF
   contents. `rebrew build link-providers MAP` resolves map providers and
-  counts scaffold objects supplied with `--scaffold-object`.
+  counts scaffold objects given with `--scaffold-object`.
   `rebrew build wine-load DLL Init Exit` resolves exports on a trusted DLL
-  without calling them. Wine runs DLL initialization.
-- `binary functions [BINARY]` uses the configured target when the path is omitted;
-  an explicit binary takes precedence and works outside a project. PDB operations
+  without calling them; Wine runs DLL initialization.
+- `binary functions [BINARY]` defaults to the configured target;
+  an explicit binary wins and works outside a project. PDB operations
   still take the binary beside the PDB.
-- `binary extract show VA --dry-run` plans the size and output path without
-  parsing or extracting bytes. Its explicit address has no batch size filters.
+- `binary extract show VA --dry-run` plans size and output path without
+  parsing or extracting bytes; an explicit address has no batch size filters.
 - `binary asm show VA --dry-run` and `binary asm batch --dry-run` write no source
-  or metadata and do not run NASM verification. A written `--inline-c` artifact
-  also records function metadata. NASM `show --output FILE --json` writes FILE
-  and reports it; batch JSON emits one summary with planned/written file paths.
+  or metadata and skip NASM verification. A written `--inline-c` artifact
+  also records function metadata. NASM `show --output FILE --json` writes and
+  reports FILE; batch JSON emits one summary with planned/written paths.
 - `coverage serve --print-url --json` probes the dashboard URL without starting
-  a server. JSON without `--print-url` is an error.
+  a server; JSON without `--print-url` is an error.
 - `cfg raw --format toml` and `--json` are mutually exclusive.

@@ -1,10 +1,10 @@
 """Tests for rebrew build check.
 
-``build/`` is gitignored in every rebrew project, so a hand-edited ``build.make``
-is invisible to ``git status``, ``rebrew lint`` and ``rebrew verify`` -- while
-silently redefining what every measurement taken from the tree means.  These
-tests pin both directions: the checker must stay quiet on a tree CMake wrote and
-must fire on one a human edited.
+``build/`` is gitignored in every rebrew project, so a hand-edited
+``build.make`` is invisible to ``git status``, ``rebrew lint`` and
+``rebrew verify`` while silently redefining every measurement taken from the
+tree. The checker must stay quiet on a CMake-written tree and fire on a
+hand-edited one.
 """
 
 from __future__ import annotations
@@ -62,12 +62,10 @@ CMakeFiles/server_dll.dir/src/c/three.c.obj: flags.make
 
 
 def test_parse_recorded_reads_multiline_flags_make():
-    """re.M is required -- without it the pattern matches nothing at all.
+    """re.M is required: without it ``$`` anchors to end-of-string.
 
-    Regression guard: an early version compiled the pattern without ``re.M``, so
-    ``$`` anchored to end-of-string and a ``flags.make`` with hundreds of Custom
-    comments yielded zero objects, making the checker report "clean" while
-    comparing nothing.
+    Regression guard: a ``flags.make`` with hundreds of Custom comments yielded
+    zero objects, so the checker reported "clean" while comparing nothing.
     """
     recorded = parse_recorded(FLAGS_MAKE)
     assert len(recorded) == 2

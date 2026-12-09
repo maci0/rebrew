@@ -1,9 +1,9 @@
 """Every shipped sandbox prefix is one the temp-dir sweep can see.
 
-``temp_dirs.sweep_stale_temp_dirs`` only removes entries whose name starts with
-a declared prefix, so a caller that invents one produces sandboxes nothing ever
-reclaims.  This module reads the shipped callers rather than a hand-copied
-list, so the convention is enforced by the suite instead of by review.
+``temp_dirs.sweep_stale_temp_dirs`` removes only entries starting with a
+declared prefix; an invented prefix makes sandboxes nothing reclaims. This
+module reads the shipped callers, not a hand-copied list, so the suite
+enforces the convention.
 """
 
 from __future__ import annotations

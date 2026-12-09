@@ -1,4 +1,4 @@
-"""Tests for rebrew.binary.discover — chained function discovery."""
+"""Tests for rebrew.binary.discover: chained function discovery."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from rebrew.binary.discover import _is_padding, discover_functions
 
 class TestIsPadding:
     def test_int3_padding(self) -> None:
-        # extract_bytes is mocked via the autouse fixture — test the byte logic
+        # extract_bytes is mocked by the autouse fixture; test the byte logic
         assert _is_padding(_mk_info(b"\xcc\xcc\xcc"), 0, 3) is True
 
     def test_nop_padding(self) -> None:
@@ -26,17 +26,17 @@ class TestIsPadding:
         assert _is_padding(_mk_info(b"\x55\x8b\xec"), 0, 3) is False
 
     def test_documented_multibyte_nop_is_padding(self) -> None:
-        # 0F 1F 00 — 3-byte NOP (ModRM mod=00, no disp)
+        # 0F 1F 00: 3-byte NOP (ModRM mod=00, no disp)
         assert _is_padding(_mk_info(b"\x0f\x1f\x00"), 0, 3) is True
-        # 0F 1F 40 00 — 4-byte NOP (ModRM mod=01 disp8)
+        # 0F 1F 40 00: 4-byte NOP (ModRM mod=01 disp8)
         assert _is_padding(_mk_info(b"\xcc\x0f\x1f\x40\x00"), 0, 5) is True
 
     def test_bare_0f_is_not_padding(self) -> None:
-        # 0F 85 xx xx xx xx — jnz rel32: a real opcode, never padding.
+        # 0F 85 xx xx xx xx: jnz rel32, a real opcode, never padding.
         assert _is_padding(_mk_info(b"\x0f\x85\x10\x00\x00\x00"), 0, 6) is False
-        # Truncated 0F 1F with no ModRM byte — not a valid NOP.
+        # Truncated 0F 1F with no ModRM byte: not a valid NOP.
         assert _is_padding(_mk_info(b"\x0f\x1f"), 0, 2) is False
-        # Register-direct 0F 1F C0 — not documented padding.
+        # Register-direct 0F 1F C0: not documented padding.
         assert _is_padding(_mk_info(b"\x0f\x1f\xc0"), 0, 3) is False
 
     def test_66_90_nop_is_padding(self) -> None:
@@ -45,11 +45,11 @@ class TestIsPadding:
 
 class TestMultibyteNopLen:
     def test_sib_disp_forms(self) -> None:
-        # 0F 1F 44 00 00 — ModRM mod=01 rm=100 (SIB) disp8
+        # 0F 1F 44 00 00: ModRM mod=01 rm=100 (SIB) disp8
         assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x44, 0x00, 0x00]), 0) == 5
-        # 0F 1F 84 00 + disp32 — ModRM mod=10 rm=100 (SIB) disp32
+        # 0F 1F 84 00 + disp32: ModRM mod=10 rm=100 (SIB) disp32
         assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x84, 0x00, 0, 0, 0, 0]), 0) == 8
-        # 0F 1F 05 + disp32 — ModRM mod=00 rm=101 (disp32, no base)
+        # 0F 1F 05 + disp32: ModRM mod=00 rm=101 (disp32, no base)
         assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x05, 0, 0, 0, 0]), 0) == 7
 
     def test_truncated_returns_zero(self) -> None:
@@ -143,7 +143,7 @@ class TestDiscoverFunctions:
 
         d = discover_functions(Path("x.exe"))
         # merged candidate VAs: aaa(0x401000,0x401300) + aap(+0x401028,0x401040)
-        # + sweep(0x401034 interior) — all present after merge.
+        # + sweep(0x401034 interior), all present after merge.
         vas = [va for va, _s, _n in d.functions]
         assert 0x401000 in vas
         assert 0x401300 in vas
@@ -437,7 +437,7 @@ class TestDiscovererPlugins:
 
 class TestDiscoverMZ:
     """Plain DOS MZ binaries short-circuit to the 16-bit capstone sweep
-    (rizin cannot analyze MZ) — the DOS-game discovery path."""
+    (rizin cannot analyze MZ): the DOS-game discovery path."""
 
     def test_mz_detection(self) -> None:
         from rebrew.formats.binary_loader import is_mz
@@ -455,7 +455,7 @@ class TestDiscoverMZ:
         assert d.sources == {"mz sweep": 43}
         assert len(d.functions) == 43
         vas = {va for va, _size, _name in d.functions}
-        # The CS:IP entry is always a candidate — the fixture's tiny-model
+        # The CS:IP entry is always a candidate; the fixture's tiny-model
         # header has e_cs=0 (entry at image start), so its entry VA is 0.
         assert 0 in vas
         assert (0, 348, "fcn.0000") in d.functions

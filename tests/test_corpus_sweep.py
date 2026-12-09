@@ -1,4 +1,4 @@
-"""Tests for tools/corpus_sweep.py — the corpus-wide smoke sweep."""
+"""Tests for tools/corpus_sweep.py: the corpus-wide smoke sweep."""
 
 from __future__ import annotations
 

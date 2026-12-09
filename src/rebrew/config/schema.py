@@ -32,8 +32,7 @@ lazy from rebrew.workspace.config import config_path
 
 #: Characters stripped from a target name when deriving its module:
 #: ``server.dll`` yields ``SERVERDLL``, an identifier-shaped module name.
-#: Set ``module`` explicitly when the annotations use another module
-#: (e.g. ``SERVER``).
+#: Set ``module`` when annotations use another (e.g. ``SERVER``).
 MODULE_STRIP_RE = re.compile(r"[^A-Za-z0-9_]")
 
 
@@ -48,10 +47,8 @@ def target_module_value(raw: Any, target: str, field_name: str) -> str:
     fails the load — an empty module drops every function out of
     verify/todo/status.
     """
-    # NFC before the strip: stripping first keeps the ASCII base of an
-    # NFD spelling (``cafe\u0301`` -> ``CAFE``) while deleting the composed
-    # letter of the NFC one (``café`` -> ``CAF``), so one target derived
-    # two modules from its two spellings.
+    # NFC before stripping, else NFD ``cafe\u0301`` -> ``CAFE`` but NFC
+    # ``café`` -> ``CAF``: two modules for one target.
     derived = MODULE_STRIP_RE.sub("", unicodedata.normalize("NFC", target)).upper()
     if raw is None:
         text = derived
@@ -223,10 +220,9 @@ def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
 
 
 #: A ``[targets.<name>].defines`` entry is emitted as ``/D{entry}`` or
-#: ``-D{entry}``. ``NAME`` and ``NAME=value`` (no whitespace) are macros —
-#: ``CLIENT=1`` has been a working ``/DCLIENT=1`` since defines shipped.
-#: A token with spaces is not a macro, so ``#ifdef`` branches compile the
-#: wrong side and the byte diff looks like a source bug.
+#: ``-D{entry}``. ``NAME`` and ``NAME=value`` (no whitespace, e.g.
+#: ``CLIENT=1``) are macros; a token with spaces is not, so ``#ifdef`` branches
+#: would compile the wrong side and the diff would look like a source bug.
 DEFINE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:=[^\s]*)?$")
 
 
@@ -377,10 +373,9 @@ def non_negative_int(
     return _bounded_int(value, default, field_name, minimum=0, kind="non-negative", maximum=maximum)
 
 
-#: Link fields are stored in the PE optional header as unsigned 32-bit
-#: values. ``patch_pe_headers`` masks with ``& 0xFFFFFFFF``, so a bool
-#: (``True`` is an ``int``) or a negative / oversized number would be
-#: written as a different header than the one configured.
+#: Link fields are unsigned 32-bit PE optional-header values;
+#: ``patch_pe_headers`` masks with ``& 0xFFFFFFFF``, so a bool, negative, or
+#: oversized number would write a different header than configured.
 _PE_U32_MAX = 0xFFFFFFFF
 
 
@@ -734,9 +729,7 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """
     command_raw = as_str(compiler.get("command"), "wine CL.EXE", "compiler.command")
     if not command_raw.strip():
-        # Docker-only: an image-backed profile legitimately has no host
-        # command (the image IS the compiler); native profiles still need
-        # one and are rejected below.
+        # Image-backed profiles need no host command; native ones are rejected below.
         profile = str(compiler.get("profile") or "").strip()
         # Outside the try: the except clause below must be able to name it.
         from rebrew.registry import RegistryError
@@ -765,9 +758,8 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
         shlex.split(command_raw)
     except ValueError as exc:
         if "\\" not in command_raw:
-            # An unbalanced quote is a config typo, and the naive split below
-            # cannot tell where the runner ends: the whole string lands in the
-            # command either way, so the compile fails on argv rather than here.
+            # Unbalanced quote: the naive split below puts the whole string in the
+            # command, so the compile fails on argv rather than here.
             config_warn(f"compiler.command is not shell-parseable ({exc}); splitting on whitespace")
 
     from rebrew.config.env import pe_runner_name

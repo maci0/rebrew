@@ -33,7 +33,7 @@ lazy from rebrew.utils import (
 
 logger = logging.getLogger(__name__)
 
-#: How a :class:`McpError` arose — callers branch on this instead of
+#: How a :class:`McpError` arose; callers branch on this instead of
 #: matching message substrings.
 McpErrorKind = Literal["network", "http", "protocol", "validation"]
 
@@ -43,9 +43,9 @@ class McpError(RebrewError, RuntimeError):
 
     Structured fields let callers recover without string-matching ``str(exc)``:
 
-    - ``kind`` — ``"network"`` / ``"http"`` / ``"protocol"`` / ``"validation"``
-    - ``status_code`` — HTTP status when known, else ``None``
-    - ``retryable`` — ``True`` for transport blips and transient HTTP codes
+    - ``kind``: ``"network"`` / ``"http"`` / ``"protocol"`` / ``"validation"``
+    - ``status_code``: HTTP status when known, else ``None``
+    - ``retryable``: ``True`` for transport blips and transient HTTP codes
     """
 
     def __init__(
@@ -189,10 +189,8 @@ MCP_REQUEST_TIMEOUT_S = 30
 #: so a stalled server must not hold up the caller for a full request timeout.
 MCP_SESSION_END_TIMEOUT_S = 5
 
-#: Op failures printed inline before the console stream stops; every failure
-#: past this one is counted and reported once in the run summary instead, so a
-#: bulk failure leaves a record an operator can act on rather than hundreds of
-#: near-identical lines.
+#: Op failures printed inline; later ones are counted and reported once in the
+#: run summary instead of hundreds of near-identical lines.
 MCP_ERROR_PRINT_LIMIT = 30
 #: Retry passes for ``parse-c-structure`` ops, whose ordering is a dependency
 #: graph the server resolves across pushes.
@@ -201,25 +199,20 @@ MCP_STRUCT_RETRY_PASSES = 3
 #: multi-line and would break the one-record-per-line log format.
 MCP_SUMMARY_REASON_CHARS = 200
 
-#: Hard cap on MCP list pages.  ``totalCount`` / ``nextStartIndex`` already
-#: stop a well-behaved server; this bounds a server that keeps advancing
-#: without ever satisfying ``start >= total``.
+#: Hard cap on MCP list pages, for servers that keep advancing without ever
+#: satisfying ``start >= total`` (``totalCount`` / ``nextStartIndex``).
 MAX_MCP_PAGES = 100_000
 
-#: Hard cap on items one paginated MCP list may retain.  A page cap is a
-#: loop counter, not a memory bound: a page whose metadata row omits
-#: ``totalCount`` parses to ``0``, which disables the ``start >= total``
-#: check, so the page cap alone lets the list grow to
-#: ``MAX_MCP_PAGES * batch_size`` entries before it trips.
+#: Hard cap on items one paginated MCP list may retain. The page cap is not a
+#: memory bound: a missing ``totalCount`` parses to ``0``, disabling the
+#: ``start >= total`` check, so a list could reach
+#: ``MAX_MCP_PAGES * batch_size`` entries.
 MAX_MCP_ITEMS = 500_000
 
-#: Hard ceiling on one MCP tool response body rebrew parses, in bytes.  A tool
-#: result is untrusted text that rebrew parses, writes into generated C, and
-#: later feeds to the LLM seeder; a body over the ceiling is refused unparsed,
-#: so it cannot grow the parsed result or a source file without limit.
-#: Streamed replies are stopped at the ceiling as they arrive, so the bound
-#: holds while reading, not only after.  Generous next to real
-#: decompilation and cross-reference payloads, which land far below it.
+#: Hard ceiling, in bytes, on one MCP tool response body. Results are untrusted
+#: text that rebrew parses, writes into generated C and feeds to the LLM seeder;
+#: a larger body is refused unparsed, and streamed replies stop at the ceiling
+#: while reading. Real decompilation and xref payloads land far below it.
 MAX_MCP_RESPONSE_BYTES = 1_000_000
 
 
@@ -353,15 +346,12 @@ def _post_mcp_tool(
     retry handling); otherwise they are logged and returned as ``(None, ...)``.
     """
 
-    # One client span per tools/call: the bulk apply loop and the fetch
-    # paths all funnel here, so without it an ops trace shows the call
-    # failing at the Ghidra boundary with no span naming which tool,
-    # which status, or how long the endpoint took. Like the recompile
-    # client spans, this span joins the caller's trace through context
-    # alone and sends no traceparent (the endpoint is the caller's own
-    # configured service). Raised transport errors fail the span via
-    # telemetry.span itself; a swallowed (None, message) outcome fails
-    # it explicitly below, since the body returns rather than raises.
+    # One client span per tools/call (bulk apply and fetch paths all funnel
+    # here), naming tool, status and endpoint latency. Like the recompile
+    # client spans, it joins the caller's trace via context only and sends
+    # no traceparent (the endpoint is the caller's own service). Raised
+    # transport errors fail the span via telemetry.span; a returned
+    # (None, message) outcome fails it explicitly below.
     with telemetry.span(f"ghidra.mcp.{tool_name}", kind=telemetry.KIND_CLIENT) as opened:
         opened.set("http.request.method", "POST")
         opened.set("http.route", "/mcp")
@@ -379,10 +369,9 @@ def _post_mcp_tool(
             opened=opened,
         )
         if result[0] is None:
-            # The error text echoes the endpoint URL and server-returned
-            # messages; redact personal data (email, URL query/userinfo,
-            # home path) before it leaves in the exported span, as the
-            # retained-log path does.
+            # The error echoes the endpoint URL and server messages: redact
+            # personal data (email, URL query/userinfo, home path) before
+            # export, as the retained-log path does.
             opened.fail(
                 redact_log_personal_data(result[1])[:200] if result[1] else "mcp tool failed"
             )
@@ -611,7 +600,7 @@ def fetch_mcp_tool_raw(
     """Call a ReVa MCP tool and return parsed JSON result (raw, not list-wrapped).
 
     Unlike ``fetch_mcp_tool`` which always returns ``list[Any]``, this returns
-    the parsed value directly — dict, list, str, or None on failure.  Used by
+    the parsed value directly: dict, list, str, or None on failure.  Used by
     the extended pull operations (prototypes, structs, comments).
     """
     text_items = _text_items(client, endpoint, tool_name, arguments, request_id, session_id)
@@ -659,9 +648,8 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
     try:
         resp.raise_for_status()
         session_id = str(resp.headers.get("Mcp-Session-Id", ""))
-        # A hostile/compromised endpoint must not smuggle CR/LF into the
-        # header rebrew echoes on every later request: drop an unprintable
-        # id and continue sessionless rather than raising.
+        # A hostile endpoint must not smuggle CR/LF into the header echoed on
+        # later requests: drop an unprintable id and continue sessionless.
         return session_id if _valid_session_id(session_id) else ""
     except httpx.HTTPStatusError as exc:
         response = exc.response
@@ -697,13 +685,9 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
             timeout=MCP_SESSION_END_TIMEOUT_S,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        # WARNING, not DEBUG: Python drops a DEBUG record without a
-        # DEBUG-configured handler, so at DEBUG this failure left no trace at
-        # all.  It is the one fault on this path with no other symptom — the
-        # caller's result is unaffected by design — while the server keeps the
-        # session's state until told otherwise, so the sessions accumulate
-        # until the server refuses new ones, with nothing in the log to say
-        # why.  The call still must not raise: this runs on the cleanup path.
+        # WARNING, not DEBUG (dropped without a DEBUG handler): this fault has
+        # no other symptom, yet unreleased sessions accumulate server-side
+        # until new ones are refused. Must not raise: this is cleanup.
         logger.warning("MCP session %s termination failed at %s: %s", session_id, endpoint, exc)
         return
     close_response(resp)
@@ -793,21 +777,18 @@ def _paginate_mcp_list(
         pages += 1
 
         if metadata is None or not page:
-            # ``fetch_mcp_tool`` returns an empty list for logged transport,
-            # HTTP, size, or parse failures and for a final page. Metadata
-            # distinguishes success: a short or empty page with metadata
-            # ends the walk, and ``totalCount: 0`` is complete.
-            # No metadata row on the first page means no usable answer arrived
-            # at all, which is the unreachable-endpoint case, so it reports at
-            # WARNING rather than as a clean pull of nothing.
+            # ``fetch_mcp_tool`` returns [] both for logged transport, HTTP,
+            # size or parse failures and for a final page; metadata marks
+            # success (a short or empty page with it ends the walk;
+            # ``totalCount: 0`` is complete). No metadata on the first page
+            # means an unreachable endpoint: WARNING, not a clean empty pull.
             if metadata is None and not items:
                 return finish("ended on the first page with no rows")
             return finish("complete")
         if len(items) >= MAX_MCP_ITEMS:
             return finish(f"stopped at the {MAX_MCP_ITEMS}-item cap")
-        # A metadata row without a usable ``totalCount`` reports no total, so
-        # the count check below cannot stop the walk; the page runs until the
-        # server sends a short or empty page, bounded by MAX_MCP_ITEMS.
+        # Without a usable ``totalCount`` the count check cannot stop the
+        # walk; it ends at a short or empty page, bounded by MAX_MCP_ITEMS.
         total = try_parse_int(metadata.get("totalCount"))
         if total is None:
             total = -1
@@ -896,20 +877,18 @@ def fetch_all_functions(
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 
 _ALREADY_EXISTS_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # ReVa/Ghidra "already exists" failures name the operation and the
-    # address: never substring-match unrelated errors (e.g. a log line that
-    # mentions an existing file).  JSON-RPC numeric codes only describe the
-    # transport (-32700..-32603); the create/modify tools report success this
-    # way only via their text payload, so the payload must pin both.
+    # ReVa/Ghidra "already exists" failures name operation and address; the
+    # payload must pin both, never substring-match unrelated errors (a log
+    # line about an existing file). JSON-RPC codes (-32700..-32603) describe
+    # only the transport; create/modify tools signal this via text payload.
     re.compile(r"\bcreate-(?:function|label)\b.*\b0x[0-9a-fA-F]+\b.*\balready exists\b"),
     re.compile(r"\balready exists\b.*\bcreate-(?:function|label)\b.*\b0x[0-9a-fA-F]+\b"),
 )
 
-#: Ops whose re-application is idempotent (the CLI backend counts their
-#: "already exists" failures as success, same as the MCP path).  Includes
-#: structural retries: a repeated function creation (or a
-#: ``parse-c-structure`` dependency retry after the type already landed)
-#: must not treat Ghidra's duplicate-name reply as a hard failure.
+#: Ops whose re-application is idempotent: both backends count their "already
+#: exists" failures as success. Includes structural retries (repeated function
+#: creation, a ``parse-c-structure`` dependency retry after the type landed),
+#: where Ghidra's duplicate-name reply is not a hard failure.
 _IDEMPOTENT_OPS = frozenset(
     {
         "create-function",
@@ -961,9 +940,8 @@ def _op_nouns(name: str, *, segments: bool = False) -> frozenset[str]:
     return frozenset(nouns)
 
 
-#: Per-tool cross-op rejection sets, precomputed once: the spellings/nouns of
-#: every *other* idempotent op.  Rebuilding them per error cost ~7us and
-#: allocated a dozen sets on a path hit for every already-exists reply.
+#: Per-tool spellings/nouns of every *other* idempotent op, precomputed (per
+#: error they cost ~7us and a dozen sets on every already-exists reply).
 _OTHER_OP_SPELLINGS: dict[str, frozenset[str]] = {}
 _OTHER_OP_NOUNS: dict[str, frozenset[str]] = {}
 for _op in _IDEMPOTENT_OPS:
@@ -980,7 +958,7 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     """True when *error_msg* is an idempotent re-apply of *op*, not a failure.
 
     The error arrived as the result of this op's own ``tools/call`` request,
-    so the request context is known — but the text must still pin THIS op:
+    so the request context is known, but the text must still pin THIS op:
     an "already exists"-style marker plus the op's noun or address, and no
     mention of a different operation or a different address.  Unrelated
     errors that merely contain the substring are failures.  The caller
@@ -1008,11 +986,10 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     if not text_addrs <= op_addrs:
         return False
 
-    # A different create-op named → the error is about something else.  Check
-    # every spelling: a "create function ..." payload must not be accepted for
-    # a create-label op just because only the hyphenated slug was matched.
-    # Precomputed per tool at module load; tools outside _IDEMPOTENT_OPS
-    # share the union over every idempotent op.
+    # Naming a different create-op means another error. Check every spelling,
+    # so "create function ..." is not accepted for create-label via the slug
+    # alone. Precomputed per tool; tools outside _IDEMPOTENT_OPS share the
+    # union over all idempotent ops.
     other_spellings = _OTHER_OP_SPELLINGS.get(tool) or _ALL_OTHER_OP_SPELLINGS
     if any(s in text for s in other_spellings):
         return False
@@ -1027,9 +1004,8 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     named_addr = bool(text_addrs)
     if tool in _IDEMPOTENT_OPS and (named_op or named_addr):
         return True
-    # Ghidra's typed DuplicateNameException pins a name collision without
-    # always echoing the op slug — the tools/call context already names
-    # which op, and this exception is not a generic "file exists" log line.
+    # Ghidra's typed DuplicateNameException pins a name collision (tools/call
+    # names the op, so the slug need not appear) and is no generic log line.
     if tool in _IDEMPOTENT_OPS and "duplicatenameexception" in text:
         return True
     # Generic patterns (op + address in either order) cover server wordings
@@ -1049,7 +1025,7 @@ def apply_commands_via_mcp(
     Returns :class:`McpApplyResult` with ``success`` and ``errors`` counts
     (a 2-tuple, so ``success, errors = ...`` still works).
 
-    *client*, when given, must satisfy :class:`McpHttpClient` — an
+    *client*, when given, must satisfy :class:`McpHttpClient`: an
     ``httpx.Client`` or a stand-in with ``post`` / ``delete``.  The caller owns
     its lifetime; the function does not close it.
     """
@@ -1171,10 +1147,8 @@ def apply_commands_via_mcp(
                     struct_failures.append(cmd)
                 errors += 1
                 if success > 0:
-                    # Earlier ops verifiably landed (and this one may have
-                    # landed server-side before the transport died):
-                    # re-running the full list via a fallback would duplicate
-                    # them.  Report progress and let the caller decide.
+                    # Earlier ops landed (this one may have too): a fallback
+                    # rerun would duplicate them. Report progress instead.
                     elapsed_s = time.perf_counter() - started
                     if not math.isfinite(elapsed_s) or elapsed_s < 0:
                         elapsed_s = 0.0
@@ -1199,7 +1173,7 @@ def apply_commands_via_mcp(
                 pct = (i + 1) * 100 // total
                 console.print(f"  [{pct:3d}%] {i + 1}/{total} operations applied", end="\r")
 
-            # Rate limiting — don't overwhelm the server
+            # Rate limiting: don't overwhelm the server
             if (i + 1) % 100 == 0:
                 time.sleep(0.1)
 
@@ -1235,9 +1209,8 @@ def apply_commands_via_mcp(
                 break
 
     console.print()  # newline after progress
-    # One record per run, on the logging stream the caller can grep and keep:
-    # how long the apply took, how many ops failed, and which op class and
-    # reason the console stream stopped printing.
+    # One greppable log record per run: apply duration, failed op count, and
+    # the op class and reason where console printing stopped.
     elapsed_s = time.perf_counter() - started
     # A backwards/non-finite clock step (fake clocks in tests, exotic
     # platforms) must not log "nans"/"-1.0s" as the run duration.

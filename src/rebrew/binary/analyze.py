@@ -146,10 +146,9 @@ def _collect_imports(binary: Path) -> dict[str, Any]:
     from rebrew.formats.binary_loader import is_ne, load_binary
     from rebrew.formats.import_table import find_import_stubs, read_imports
 
-    # 16-bit NE: the loader parses the module reference + imported names
-    # tables directly (Borland Delphi/Turbo Pascal Windows targets).  The
-    # dossier reports the imported module blocks (each a separate
-    # ordinal-import group) so the DLL set is visible.
+    # 16-bit NE (Borland Delphi/Turbo Pascal Windows): the loader parses the
+    # module reference + imported names tables; the dossier reports each
+    # imported module block (an ordinal-import group) so the DLL set shows.
     if is_ne(binary):
         info = load_binary(binary)
         dlls = Counter[str]()
@@ -177,10 +176,9 @@ def _collect_imports(binary: Path) -> dict[str, Any]:
             {
                 "dll": rec.get("dll", ""),
                 "name": rec.get("name", ""),
-                # .get(..., 0) — a record without iat_va must not KeyError
-                # and abort the whole dossier (the caller treats any raise
-                # as "Analyze failed", violating the module's one-broken-
-                # backend-never-aborts-the-others contract).
+                # .get(..., 0): a record without iat_va must not KeyError;
+                # any raise reads as "Analyze failed", breaking the contract
+                # that one broken backend never aborts the others.
                 "iat_va": f"0x{int(rec.get('iat_va', 0)):08x}",
             }
             for rec in imports
@@ -378,9 +376,9 @@ def _collect_flirt(
     )
 
     info = load_binary(cfg.target_binary)
-    # Filter to the target's architecture family first: python-flirt builds
-    # one matcher for everything loaded, so loading a mixed-arch flirt_sigs/
-    # is the documented out-of-memory case and probes far slower.
+    # Filter to the target's arch family first: python-flirt builds one
+    # matcher for everything loaded, so a mixed-arch flirt_sigs/ is the
+    # documented out-of-memory case and probes far slower.
     arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
     unstated: list[tuple[Path, str]] = []
     sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
@@ -463,7 +461,7 @@ def _collect_vtordisp(info: Any) -> list[dict[str, Any]]:
         if not _is_exec_section(sec):
             continue
         # sec.va is inside its own section, so the file offset is the section's
-        # own file_offset — no containment scan needed.
+        # own file_offset; no containment scan needed.
         code = data[sec.file_offset : sec.file_offset + sec.raw_size]
         found.extend(find_vtordisps(code, sec.va))
     return [
@@ -859,10 +857,9 @@ def main(
     try:
         cfg = load_config(target=target)
     except FileNotFoundError:
-        # Standalone mode: no project — the binary argument is required and
-        # project-scoped dossier sections (FLIRT sigs, library headers,
-        # near-match metadata) are skipped automatically (build_dossier
-        # guards every cfg access).
+        # Standalone (no project): the binary argument is required; build_dossier
+        # guards every cfg access, skipping project sections (FLIRT sigs,
+        # library headers, near-match metadata).
         if binary is None:
             error_exit(
                 "No rebrew-project.toml found and no binary given. "

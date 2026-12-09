@@ -1,8 +1,8 @@
-"""compiler/toolchain.py — standardized toolchain invocation (container-only for Windows/DOS).
+"""compiler/toolchain.py: standardized toolchain invocation (container-only for Windows/DOS).
 
 Modeled on Godbolt / Compiler Explorer's convention: **one container image
 per toolchain-version**, with the compiler behind a wrapper inside the image
-so the host invocation is uniform — ``<runtime> run <image> <compiler> <args>``.
+so the host invocation is uniform: ``<runtime> run <image> <compiler> <args>``.
 The image encapsulates the runtime quirks (MSVC under wine, DCC/TCC under
 DOSBox), so the host-side code never needs per-toolchain runner glue.
 
@@ -97,7 +97,7 @@ _runtime_availability: dict[str, float] = {}
 #: Positive-only memo for the ``PATH`` lookup of each container runtime.
 _runtime_on_path_cache: dict[tuple[str, str], float] = {}
 
-#: How a :class:`ToolchainError` arose — callers branch on this instead of
+#: How a :class:`ToolchainError` arose; callers branch on this instead of
 #: matching message substrings.
 ToolchainErrorKind = Literal[
     "unknown",
@@ -115,10 +115,10 @@ class ToolchainError(RebrewError, RuntimeError):
 
     Structured fields let callers recover without string-matching ``str(exc)``:
 
-    - ``kind`` — ``"unknown"`` / ``"missing"`` / ``"docker"`` /
+    - ``kind``: ``"unknown"`` / ``"missing"`` / ``"docker"`` /
       ``"validation"`` / ``"invocation"``
-    - ``name`` — toolchain profile id when known, else ``""``
-    - ``retryable`` — ``True`` for transient docker/daemon blips
+    - ``name``: toolchain profile id when known, else ``""``
+    - ``retryable``: ``True`` for transient docker/daemon blips
     """
 
     def __init__(
@@ -193,7 +193,7 @@ def require_toolchains_repo() -> Path:
     """The toolchains checkout, at the vendored release, or an actionable error.
 
     Only commands that actually consume the build source (``rebrew
-    toolchain build``/``vendor``/``update``) call this — plain
+    toolchain build``/``vendor``/``update``) call this; plain
     registry/status commands never touch the checkout.
 
     A checkout that is a git repository must sit at ``v<TOOLCHAINS_RELEASE>``:
@@ -255,7 +255,7 @@ def require_toolchains_repo() -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Registry assembly — built-ins + entry points + project-level overlay
+# Registry assembly: built-ins + entry points + project-level overlay
 # ---------------------------------------------------------------------------
 
 #: setuptools entry-point group whose providers yield toolchain specs.  A
@@ -266,8 +266,8 @@ TOOLCHAIN_ENTRY_POINT_GROUP = "rebrew.toolchains"
 def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> ToolchainSpec:
     """Build a :class:`ToolchainSpec` from a declarative TOML table.
 
-    Only known spec fields are accepted — a typo'd key is a declaration
-    error rather than a silent fallback to the field default — and each
+    Only known spec fields are accepted (a typo'd key is a declaration
+    error rather than a silent fallback to the field default), and each
     must have its type: ``bits`` an integer, every other field a string."""
     known = set(ToolchainSpec.__dataclass_fields__) - {"name"}
     unknown = set(table) - known
@@ -415,7 +415,7 @@ TOOLCHAIN_ORIGINS: Mapping[str, str] = {}
 #: Readers (verify -j N / GA / cmake) do not take this lock: they iterate the
 #: registry unlocked (``TOOLCHAINS.items()`` in ``init-profiles``,
 #: ``sorted(TOOLCHAINS)`` on the unknown-toolchain error path).  Mutating the
-#: published dict under them lets a single read span two generations — a
+#: published dict under them lets a single read span two generations: a
 #: retired name still visible while its replacement is not, and a profile
 #: enumerated with no matching origin.  So the writer never mutates a
 #: published map: it builds a fresh one and rebinds both names.  A reader
@@ -485,7 +485,7 @@ def build_toolchain_registry() -> Mapping[str, ToolchainSpec]:
     Merging order: built-ins first, then ``rebrew.toolchains`` entry-point
     providers, then the ``REBREW_TOOLCHAIN_OVERLAY_DIR`` TOML files.  A
     duplicate name between any two sources raises :class:`RegistryError`
-    (single-source discipline — a compiler must never be ambiguous).
+    (single-source discipline: a compiler must never be ambiguous).
 
     Also repopulates :data:`TOOLCHAIN_ORIGINS` with each name's provenance
     (``"packaged"`` / ``"entry-point"`` / ``"data-file <path>"``), so
@@ -540,7 +540,7 @@ def profile_family(profile: str) -> str:
     """Registry family for *profile* (``""`` when unregistered).
 
     The family is derived from the image repository, so callers branch on a
-    compiler family instead of matching profile-name substrings — a plugin
+    compiler family instead of matching profile-name substrings, so a plugin
     toolchain takes the right branch with no host-source edit.
     """
     spec = TOOLCHAINS.get(profile)
@@ -549,7 +549,7 @@ def profile_family(profile: str) -> str:
 
 #: Candidate MSVC toolchain layouts per profile, best first: the full master
 #: (Bin+Include+Lib) then the vendored compile-only mirrors (newer codegen
-#: first — docs/TOOLCHAIN.md notes SP3 codegen differs from SP6).  The mirror
+#: first; docs/TOOLCHAIN.md notes SP3 codegen differs from SP6).  The mirror
 #: dirs carry version suffixes (msvc-6.0-sp3-win32/6.6) while the master keeps the
 #: classic names (msvc-6.0-win32/VC98), so a machine with only the mirrors
 #: must not be handed a broken master path.
@@ -777,14 +777,14 @@ def resolve_msvc_toolchain(root: Path, profile: str) -> tuple[str, str, str] | N
     Project-provisioned layouts win over the rebrew install's own vendored
     tree: a project that linked only ``toolchain/msvc/6.0-sp6-win32`` from a
     master dir (``--link-tools-from``) must be handed the SP6 mirror even
-    when the install happens to vendor the full 6.0 master — the command has
+    when the install happens to vendor the full 6.0 master; the command has
     to reference a layout the project itself provisioned.  The generated
     config then resolves the actual compiler through the same fallback if the
     linked dir is not yet populated.
     """
     layouts = _MSVC_LAYOUTS.get(profile, ())
     candidates = toolchain_link_candidates(profile)
-    # Pass 1: project-provisioned layouts only — a compile-ready CL.EXE path
+    # Pass 1: project-provisioned layouts only: a compile-ready CL.EXE path
     # or a linked toolchain dir (symlink to a master, possibly empty).
     for i, (cl, inc, lib) in enumerate(layouts):
         if (root / cl).exists():
@@ -800,7 +800,7 @@ def resolve_msvc_toolchain(root: Path, profile: str) -> tuple[str, str, str] | N
 
 def toolchain_link_candidates(profile: str) -> list[str]:
     """``toolchain/<family>/<version>-<arch>`` subpaths to try when linking
-    *profile* from a master directory, best first (master then mirrors) —
+    *profile* from a master directory, best first (master then mirrors);
     derived from the same layout table as :func:`resolve_msvc_toolchain` so
     the two cannot drift."""
     return ["/".join(cl.split("/")[1:3]) for cl, _, _ in _MSVC_LAYOUTS.get(profile, ())]
@@ -1099,7 +1099,7 @@ def kill_container(name: str, timeout: int = 30, *, runtime: str | None = None) 
     """Best-effort cleanup of a timed-out run container.
 
     The container was started with ``--rm``, so killing it also removes it.
-    Failures are logged but not raised: this is cleanup on an error path —
+    Failures are logged but not raised: this is cleanup on an error path;
     losing the kill race must not mask the original timeout with a secondary
     failure, but a silent skip leaves an orphan under dockerd.
 
@@ -1234,7 +1234,7 @@ def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = Non
 
 def _image_id(tag: str) -> str | None:
     """Full docker image id for *tag* (``sha256:...``), or ``None`` when the
-    tag does not resolve or docker is unavailable.  Uncached — the swap
+    tag does not resolve or docker is unavailable.  Uncached: the swap
     primitive calls it around image changes where freshness matters."""
     if not docker_available():
         return None
@@ -1312,8 +1312,8 @@ def _restore_image(tag: str, backup: str) -> str:
 def swap_toolchain_image(tag: str, op: Callable[[], None]) -> str:
     """Transactionally replace the docker image under *tag* (backup→swap→rollback).
 
-    Records the current image id under *tag* (the backup), runs *op* — which
-    must build or pull the replacement; docker's tag-on-success is the swap —
+    Records the current image id under *tag* (the backup), runs *op* (which
+    must build or pull the replacement; docker's tag-on-success is the swap),
     then verifies *tag* still resolves.  If *op* raises, or the tag ends up
     unresolvable, the previous image is re-tagged under *tag* (rollback), so a
     failed build/pull never leaves the toolchain half-registered (a pin or
@@ -1382,7 +1382,7 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
 def vendored_binary(spec: ToolchainSpec) -> Path | None:
     """Locate the spec's compiler inside its vendored host tree.
 
-    Case-insensitive on both the ``host_bin`` subdir (``Bin`` vs ``BIN`` —
+    Case-insensitive on both the ``host_bin`` subdir (``Bin`` vs ``BIN``:
     MSVC400's tree is all-caps, MSVC 4.2/5.0's is lowercase) and the binary
     name (``cl`` matches ``CL.EXE``). Returns ``None`` when the spec has
     no ``host_path`` or nothing matches. The native runner requires a match.
@@ -1391,7 +1391,7 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
         return None
     host = Path(spec.host_path)
     # Canonical layout: the actual toolchain lives one level deep under
-    # ``source/`` (<family>/<ver>-<arch>/source/... — vendored into the
+    # ``source/`` (<family>/<ver>-<arch>/source/..., vendored into the
     # recompile-toolchains checkout) so every vendored tree has the same shape.
     if (host / "source").is_dir():
         host /= "source"
@@ -1399,7 +1399,7 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
     if hit is not None:
         return hit
     # The compiler usually lives in a subdir (Bin for MSVC, binl for
-    # Watcom); DOS-era vendored trees are uppercase (BIN, not Bin) —
+    # Watcom); DOS-era vendored trees are uppercase (BIN, not Bin);
     # match the host_bin subdir case-insensitively before giving up
     # (MSVC 1.52's toolchain/msvc/1.52-win16/BIN/CL.EXE would otherwise never
     # resolve).
@@ -1505,11 +1505,11 @@ def _resolve_binary(spec: ToolchainSpec) -> str:
     """The host-side compiler path for a native-runtime spec (no image):
     vendored dir only.  Raises ToolchainError when nothing resolvable
     exists.  Only an image-less spec (a plugin/overlay toolchain)
-    reaches this — every shipped profile is image-backed.
+    reaches this; every shipped profile is image-backed.
 
     Security: PATH lookup is not used.  ``shutil.which`` on a bare
     ``spec.binary`` would execute a same-named executable from any
-    directory on ``PATH`` — including the project cwd — even when a
+    directory on ``PATH`` (including the project cwd) even when a
     vendored compiler is configured.  A hostile project could plant
     ``cl`` there and gain host code execution when a native toolchain
     is invoked.  Vendor lookup is confined to ``host_path`` under the
@@ -2120,11 +2120,11 @@ def run_toolchain(
     an image (docker, podman, or experimental unshare): the image
     encapsulates the runtime (MSVC under wine, DCC/TCC under DOSBox) and the
     host never calls CL.EXE / DCC.EXE / TCC.EXE / bcc32.exe directly.  A
-    missing image is a hard error (run `rebrew toolchain build <name>`) —
+    missing image is a hard error (run `rebrew toolchain build <name>`);
     there is deliberately no wine/wibo/dosbox host fallback.
 
     Image-less specs (a plugin toolchain with no image) and native-runtime
-    specs exec the vendored binary directly on the host — no wine glue is
+    specs exec the vendored binary directly on the host; no wine glue is
     involved.  Those are the only paths that run a host process.
 
     The container runs with ``--network=none`` and ``--pull=never``.
@@ -2243,7 +2243,7 @@ def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
     """Pull a toolchain's docker image (docker backend).
 
     Locally-built images (via ``rebrew toolchain build``) are already
-    present and have no registry to pull from — treat that as a successful
+    present and have no registry to pull from; treat that as a successful
     no-op instead of a confusing "pull access denied" failure.
 
     The pull runs through :func:`swap_toolchain_image` (backup→swap→rollback):
@@ -2258,7 +2258,7 @@ def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
             kind="missing",
             name=name,
         )
-    image = spec.image  # narrowed local — mypy does not narrow into the closure
+    image = spec.image  # narrowed local: mypy does not narrow into the closure
     if not docker_available():
         raise ToolchainError(
             "docker is not available — cannot pull images",

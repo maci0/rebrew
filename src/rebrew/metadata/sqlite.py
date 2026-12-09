@@ -80,17 +80,16 @@ def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
 _SCHEMA_VERSION = 8
-#: Canonical-key CHECK on ``path``: exactly the shape the writer emits
-#: (``Path.relative_to(root).as_posix()``) and the isolated-database reader
-#: already enforces — nonempty, relative, no empty/``.``/``..`` segment.
-#: Without it a hand-inserted ``''`` row passed every schema check and
-#: surfaced through ``documents()`` as the project root itself.  SQLite has
-#: no ``split``; the conjuncts are the equivalent substring tests (``LIKE``
-#: here is ASCII case-insensitive but the literals are case-free).
+#: Canonical-key CHECK on ``path``, the writer's
+#: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
+#: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
+#: Without it a hand-inserted ``''`` row surfaced through ``documents()`` as
+#: the project root. SQLite has no ``split``, so the conjuncts are substring
+#: tests (``LIKE`` is ASCII case-insensitive; the literals are case-free).
 #: ``_V4_PATH_CHECK`` is the v4 form; v5 adds the trailing-segment tests
-#: (``substr(path, -2)``/``(-3)``), which the v4 ``%/``-anchored conjuncts
-#: missed: ``a/.`` and ``a/..`` passed v4 yet ``documents()`` rejects those
-#: segments, so a hand-inserted row poisoned every listing of its parent.
+#: (``substr(path, -2)``/``(-3)``): ``a/.`` and ``a/..`` passed v4, and
+#: since ``documents()`` rejects them, one such row poisoned its parent's
+#: listings.
 _V4_PATH_CHECK = (
     "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
     "AND instr(path, '//') = 0 AND path NOT LIKE '%/./%' "
@@ -98,31 +97,28 @@ _V4_PATH_CHECK = (
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
 _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -3) <> '/..'"
-#: Type guards for schema v6.  SQLite type affinity alone does not store
-#: what the columns declare: a BLOB binds into ``content``/``path``
-#: unchanged, ``'abc'``/``1.5`` into ``revision``, and ``42`` into
-#: ``content`` coerces to text — so ``_row`` stringified a BLOB body into
-#: ``b'...'`` (a bogus parse error), a TEXT revision escaped as a bare
-#: ``ValueError`` from ``int()``, and a BLOB path crashed ``documents()``
-#: with ``TypeError``.  ``typeof(...) = '...'`` CHECKs reject those rows
-#: at write time (a rebuild's copy INSERT enforces them too: a legacy
-#: row that violates them aborts the upgrade and rolls back, never a
-#: silent drop).  STRICT tables are not used: they would still coerce
-#: ``42`` into a TEXT column.  ``instr(path, char(0))`` rejects embedded
-#: NULs, which ``Path.as_posix()`` can never emit and which truncate in
-#: C-facing consumers.  ``1.0`` still binds as integer ``1`` (affinity
-#: runs before CHECK), and every writer binds ``str``/``int`` already,
-#: so no legitimate row changes meaning.
+#: Type guards for schema v6. Affinity alone admits a BLOB in
+#: ``content``/``path``, ``'abc'``/``1.5`` in ``revision``, and coerces
+#: ``42`` in ``content`` to text, so ``_row`` stringified BLOB bodies to
+#: ``b'...'`` (bogus parse error), TEXT revisions raised bare ``ValueError``
+#: from ``int()``, and BLOB paths crashed ``documents()`` with ``TypeError``.
+#: ``typeof(...) = '...'`` CHECKs reject such rows at write time, including a
+#: rebuild's copy INSERT (a violating legacy row aborts and rolls back the
+#: upgrade, never a silent drop). Not STRICT: it still coerces ``42`` into
+#: TEXT. ``instr(path, char(0))`` rejects embedded NULs, which
+#: ``Path.as_posix()`` never emits and C-facing consumers truncate at. ``1.0``
+#: still binds as ``1`` (affinity precedes CHECK) and writers bind
+#: ``str``/``int``, so no legitimate row changes meaning.
 _PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
 _SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v8).  ``content_sha256`` sits BEFORE
-#: ``content`` so SQLite stores the 64-byte hash inline in the B-tree leaf page
-#: instead of walking overflow pages of multi-megabyte TOML payloads during
-#: ``digest()``, ``_read_named_digests()``, and no-op ``write_text()`` checks.
+#: The one DDL this store creates (schema v8). ``content_sha256`` precedes
+#: ``content`` so the 64-byte hash sits in the B-tree leaf page and
+#: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
+#: skip overflow pages of multi-megabyte TOML.
 _EXPECTED_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
@@ -146,55 +142,50 @@ _SHA256_TRIGGER_DDL = (
     "WHEN NEW.content_sha256 IS OLD.content_sha256 "
     "BEGIN UPDATE metadata_documents SET content_sha256 = NULL WHERE id = NEW.id; END"
 )
-#: DDL of schema v5 (the canonical-key CHECK without the type guards).  A
-#: v5 database whose rows all carry the declared types — every row this
-#: store's writer can have produced — is rebuilt under the v6 DDL in
-#: place (see ``_upgrade_v5_schema``); a mistyped row makes the rebuild's
-#: INSERT fail and the transaction roll back, leaving the v5 database
-#: untouched (reject, never silently drop) like any other drift.
+#: DDL of schema v5 (canonical-key CHECK, no type guards). A v5 database
+#: whose rows all carry the declared types (as any writer-produced row does)
+#: is rebuilt in place under v6 (``_upgrade_v5_schema``); a mistyped row
+#: fails the INSERT and rolls back, leaving v5 untouched (reject, never
+#: silently drop), like other drift.
 _V5_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_CHECK}), "
     "revision INTEGER NOT NULL CHECK (revision > 0), "
     "content TEXT NOT NULL)"
 )
-#: DDL of schema v4 (the canonical-key CHECK without the trailing-segment
-#: tests).  A v4 database whose rows all satisfy the v5 CHECK — every row
-#: this store's writer can have produced — is rebuilt under the v5 DDL in
-#: place (see ``_upgrade_v4_schema``); a row that violates it makes the
-#: rebuild's INSERT fail and the transaction roll back, leaving the v4
-#: database untouched (reject, never silently drop) like any other drift.
+#: DDL of schema v4 (canonical-key CHECK without trailing-segment tests). A v4
+#: database whose rows all satisfy the v5 CHECK (as any writer-produced row
+#: does) is rebuilt in place under v5 (``_upgrade_v4_schema``); a violating
+#: row fails the INSERT and rolls back, leaving v4 untouched (reject, never
+#: silently drop), like other drift.
 _V4_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V4_PATH_CHECK}), "
     "revision INTEGER NOT NULL CHECK (revision > 0), "
     "content TEXT NOT NULL)"
 )
-#: DDL of schema v3/v2 (the same table without the canonical-key CHECK).
-#: A v3 database whose rows all satisfy the current CHECK is rebuilt under
-#: the current DDL in place (see ``_upgrade_v3_schema``); a row that
-#: violates it makes the rebuild's INSERT fail and the transaction roll
-#: back, leaving the v3 database untouched (reject, never silently drop)
-#: like any other drift.
+#: DDL of schema v3/v2 (same table, no canonical-key CHECK). A v3 database
+#: whose rows all satisfy the current CHECK is rebuilt in place under the
+#: current DDL (``_upgrade_v3_schema``); a violating row fails the INSERT and
+#: rolls back, leaving v3 untouched (reject, never silently drop), like other
+#: drift.
 _V3_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     "path TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL CHECK (revision > 0), "
     "content TEXT NOT NULL)"
 )
-#: Expression indexes on the last ``len(name) + 1`` characters of ``path``
-#: for each managed document name (``_TAIL_LENGTHS``).  An equality on that
-#: tail (plus ``path = name`` for the root case) replaces the unindexable
-#: ``path LIKE '%/' || name`` scan in ``_read_named_digests`` and, unlike
-#: ``LIKE``, is case-sensitive, so a decoy ``Rebrew-Libraries.toml`` document
-#: no longer leaks into the digest token.  SQLite matches an expression index
-#: only for the identical expression, so each distinct tail length needs its
-#: own index; the lengths are ``len(name) + 1`` for the four names in
-#: ``rebrew.metadata.files.METADATA_FILENAMES`` (pinned by test, since this
-#: module cannot import that module without a cycle).  Schema v3 adds only
-#: these indexes over v2, so that upgrade is ``CREATE INDEX`` inside the
-#: writer transaction, chaining into the v4 rebuild (see
-#: ``_upgrade_v2_schema``/``_upgrade_v3_schema``); a database without them
-#: is rejected by ``_check_schema`` like any other drift.
+#: Expression indexes on the last ``len(name) + 1`` characters of ``path`` per
+#: managed document name (``_TAIL_LENGTHS``). Tail equality (plus
+#: ``path = name`` at root) replaces the unindexable ``path LIKE '%/' || name``
+#: scan in ``_read_named_digests`` and is case-sensitive, so a decoy
+#: ``Rebrew-Libraries.toml`` cannot leak into the digest token. SQLite matches
+#: an expression index only for the identical expression, so each tail length
+#: (``len(name) + 1`` for the four
+#: ``rebrew.metadata.files.METADATA_FILENAMES``, test-pinned since importing
+#: it would cycle) needs its own index. Schema v3 adds only these over v2, so
+#: that upgrade is ``CREATE INDEX`` in the writer transaction, chaining into
+#: the v4 rebuild (``_upgrade_v2_schema``/``_upgrade_v3_schema``);
+#: ``_check_schema`` rejects a database without them like other drift.
 _TAIL_LENGTHS = (17, 18, 22)
 _INDEX_DDLS = tuple(
     f"CREATE INDEX metadata_documents_path_tail{length} "
@@ -202,14 +193,12 @@ _INDEX_DDLS = tuple(
     for length in _TAIL_LENGTHS
 )
 _INDEX_NAMES = tuple(f"metadata_documents_path_tail{length}" for length in _TAIL_LENGTHS)
-#: Partial index for the root-level listing (``documents()`` with
-#: ``prefix == '.'`` and ``recursive=False``): ``instr(path, '/') = 0``
-#: cannot use the ``path`` UNIQUE index as a range, so the listing scanned
-#: every row through a covering index (2 ms at 50k nested rows).
-#: Schema v7 adds only this index over v6 (table DDL unchanged), so a v6
-#: database upgrades by ``CREATE INDEX`` in the writer transaction, and
-#: the v5-or-earlier rebuild chain stamps v6 then chains into the same
-#: index-only step (see ``_upgrade_v6_schema``).
+#: Partial index for the root listing (``documents()`` with ``prefix == '.'``,
+#: ``recursive=False``): ``instr(path, '/') = 0`` is no range on the ``path``
+#: UNIQUE index, so it scanned every row (2 ms at 50k nested rows). Schema v7
+#: adds only this over v6 (same table DDL): v6 upgrades by ``CREATE INDEX``
+#: in the writer transaction, and the v5-or-earlier chain stamps v6 then runs
+#: the same step (``_upgrade_v6_schema``).
 _ROOT_INDEX_DDL = (
     "CREATE INDEX metadata_documents_path_root "
     "ON metadata_documents(path) WHERE instr(path, '/') = 0"
@@ -229,11 +218,10 @@ _NAMED_DIGESTS_SQL = {
         "WHERE path = ? OR substr(path, -22) = ? ORDER BY path"
     ),
 }
-#: DDL of the 6.24.0 store (``path`` was the primary key, no surrogate ``id``).
-#: Databases with this exact DDL are upgraded in place on first open: the
-#: table is rebuilt under the new DDL, preserving every (path, revision,
-#: content) row, so an upgrade is not a data loss and needs no manual
-#: ``rebrew metadata migrate``.  Any other DDL is still rejected.
+#: DDL of the 6.24.0 store (``path`` primary key, no surrogate ``id``). This
+#: exact DDL is rebuilt in place on first open, keeping every (path, revision,
+#: content) row, with no manual ``rebrew metadata migrate``. Other DDL is
+#: rejected.
 _LEGACY_DDL = (
     "CREATE TABLE metadata_documents(path TEXT NOT NULL PRIMARY KEY, "
     "revision INTEGER NOT NULL CHECK (revision > 0), content TEXT NOT NULL)"
@@ -376,9 +364,8 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
         "INSERT INTO metadata_documents(path, revision, content) "
         "SELECT path, revision, content FROM metadata_documents_legacy ORDER BY path"
     )
-    # The INSERT is the only copy of these rows, and the source table is about
-    # to be dropped.  Compare the logical rows, not just the count: a row
-    # whose path or revision did not survive must roll the rename back.
+    # The INSERT holds the only copy before the source table drops. Compare
+    # logical rows, not counts: a lost path or revision rolls the rename back.
     drifted = connection.execute(
         "SELECT path FROM metadata_documents_legacy AS source "
         "WHERE NOT EXISTS ("
@@ -395,9 +382,8 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     connection.execute(_ROOT_INDEX_DDL)
     connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-    # A legacy database may carry stray indexes from the old UNIQUE/PK; the
-    # rebuild above drops them with the old table, so only the new
-    # autoindex and the path-tail index remain.  Verify no extra survives.
+    # Stray legacy UNIQUE/PK indexes drop with the old table, leaving only the
+    # new autoindex and path-tail index. Verify no extra survives.
     _reject_extra_schema_objects(connection, location, 1)
 
 
@@ -423,11 +409,10 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
-    # Chain on to the current DDL in the same transaction: the v2 table
-    # DDL is the v3 DDL, so only the version stamp distinguishes the stop.
-    # The v3 rebuild re-checks eligibility against the now-present
-    # indexes and rebuilds under the next DDL, whose own rebuild chains
-    # onward the same way to the current v6 DDL.
+    # Chain to the current DDL in the same transaction: v2 and v3 table DDL
+    # match, so only the version stamp differs. The v3 rebuild re-checks
+    # eligibility against the new indexes and each rebuild chains onward to
+    # the current v6 DDL.
     connection.execute("PRAGMA user_version = 3")
     _upgrade_v3_schema(connection, location)
 
@@ -451,10 +436,8 @@ def _rebuild_metadata_schema(
     trusted.  Runs inside the caller's ``BEGIN IMMEDIATE`` transaction:
     a failure rolls back and leaves the source database untouched.
     """
-    # ``backup_table`` is interpolated into SQL below; only the three
-    # known backup names may reach it.  A real check, not ``assert``: an
-    # optimized interpreter strips assertions and the interpolation
-    # would run unchecked.
+    # ``backup_table`` is interpolated into SQL; admit only the three known
+    # names. A real check, not ``assert`` (stripped under -O).
     if backup_table not in _BACKUP_TABLES:
         raise MetadataStorageError(f"{location}: unknown metadata backup table {backup_table!r}")
     if not _table_ddl_matches(connection, from_ddl):
@@ -649,9 +632,8 @@ def _has_upgradable_schema(
                 connection, _expected_indexes(with_root=with_root)
             )
     except sqlite3.Error as exc:
-        # A present-but-unreadable database is not "no upgrade path": the
-        # caller re-raises its schema error, so name the probe failure here
-        # instead of letting it read as a plain schema mismatch.
+        # An unreadable database is not "no upgrade path": name the probe
+        # failure here, or the caller's schema error hides it.
         logger.warning("metadata schema probe failed for %s (v%s): %s", location, version, exc)
         return False
 
@@ -763,9 +745,8 @@ def reading() -> Generator[None]:
     finally:
         _CONNECTIONS.readers = None
         for connection, _identity, _documents in readers.values():
-            # One failed close must not strand the remaining connections:
-            # in a long-lived worker each stranded reader pins its fd and
-            # shm/wal pair for the process lifetime.
+            # One failed close must not strand the rest: in a long-lived
+            # worker each pins its fd and shm/wal pair for the process lifetime.
             with contextlib.suppress(OSError):
                 connection.close()
 
@@ -848,9 +829,9 @@ class SqliteStore:
             try:
                 _apply_reader_pragmas(connection)
             except sqlite3.OperationalError as exc:
-                # A hot journal surfaces on the first cache_size PRAGMA too
-                # (it forces header recovery), before the schema check below
-                # can rescue it; roll back through the write path here too.
+                # A hot journal also surfaces on the first cache_size PRAGMA
+                # (forced header recovery), before the schema check; roll
+                # back through the write path here too.
                 if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
                     raise
                 with self.transaction():
@@ -869,13 +850,11 @@ class SqliteStore:
                     pass
                 self._check_schema(connection)
             except MetadataStorageError:
-                # A 6.24.0 database (user_version 1, legacy DDL), a v2 database
-                # (no path-tail index), a v3 database (no canonical-key CHECK),
-                # a v4 database (CHECK without trailing-segment tests) or a v5
-                # database (no column-type guards) is upgraded in place on
-                # first access, even for a read: the read-only check above
-                # rejects it, so upgrade through the write path and retry the
-                # read on the migrated database.
+                # 6.24.0 (user_version 1, legacy DDL), v2 (no path-tail
+                # index), v3 (no canonical-key CHECK), v4 (no trailing-segment
+                # tests) and v5 (no type guards) databases upgrade in place on
+                # first access, even reads: the read-only check rejects them,
+                # so upgrade via the write path and retry the read.
                 if not (
                     _is_migratable_legacy(self.location)
                     or _is_upgradable_v2(self.location)
@@ -904,10 +883,9 @@ class SqliteStore:
             ).fetchone()
             if row is None:
                 return None
-            # The v6 CHECK guarantees these types; a mistyped row can only
-            # arrive from a hand-edited file whose DDL was also rewritten.
-            # Reject it as a schema error instead of stringifying a BLOB
-            # body or leaking int()'s bare ValueError for a TEXT revision.
+            # The v6 CHECK guarantees these types; only a file with rewritten
+            # DDL can hold a mistyped row. Reject it as a schema error rather
+            # than stringify a BLOB or leak int()'s bare ValueError.
             if not isinstance(row[0], str) or not isinstance(row[1], int):
                 raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
             return row[0], row[1]
@@ -945,9 +923,8 @@ class SqliteStore:
                                 if hit is not None:
                                     _SQLITE_PARSED_DOCS.move_to_end(cache_key)
                             if hit is not None:
-                                # Never hand out the cached parse: a
-                                # concurrent reader mutating its copy must
-                                # not corrupt the entry others validate.
+                                # Never hand out the cached parse: a reader
+                                # mutating it would corrupt others' entry.
                                 doc = cast("dict[str, Any]", clone_plain(hit))
                                 if validate is not None:
                                     validate(doc)
@@ -1019,13 +996,11 @@ class SqliteStore:
     def _provisioned(connection: sqlite3.Connection) -> bool:
         # ``substr(path, 1, 8) != '.rebrew/'`` cannot use the ``path`` UNIQUE
         # index and scans every row when only internal documents exist.
-        # ``path < '.rebrew/'`` catches shorter/less paths (including a path
-        # that is a prefix of the literal); ``path >= '.rebrew0'`` catches
-        # paths diverging above '/' (0x2F) at the prefix position. Together
-        # they are the exact complement of ``substr(path, 1, 8) = '.rebrew/'``
-        # under BINARY collation (the column default), case-sensitively:
-        # ``.REBREW/…`` sorts below ``.rebrew/`` and counts as provisioned,
-        # as before. Both arms are index range searches on the autoindex.
+        # ``path < '.rebrew/'`` (lesser paths, including prefixes of the
+        # literal) and ``path >= '.rebrew0'`` (paths above '/' (0x2F) there)
+        # are its exact case-sensitive complement under the default BINARY
+        # collation: ``.REBREW/…`` sorts below and counts as provisioned, as
+        # before. Both arms are autoindex range searches.
         row = connection.execute(
             "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' OR path >= '.rebrew0' LIMIT 1"
         ).fetchone()
@@ -1062,17 +1037,14 @@ class SqliteStore:
 
     @staticmethod
     def _read_named_digests(connection: sqlite3.Connection, name: str) -> _NamedDocuments:
-        # ``substr(path, -(len(name)+1)) = '/' || name`` is the indexable form
-        # of ``path LIKE '%/' || name``: it matches exactly the documents whose
-        # path ends in ``/name`` (plus the root-level ``path = name``), is
-        # case-sensitive, and searches the path-tail index instead of scanning
-        # the whole table.  A name containing ``%``/``_`` or differing only in
-        # case no longer over-matches.  Only the four managed names (see
-        # ``_TAIL_LENGTHS``) have an index; any other name keeps the old scan
-        # form with bound parameters and no formatted SQL.
-        # Digest-less rows (migrated/corrupt) hash their content. One
-        # batched IN lookup replaces the former per-row query (N+1); the
-        # common all-digested case adds no second query.
+        # ``substr(path, -(len(name)+1)) = '/' || name`` is the indexable,
+        # case-sensitive form of ``path LIKE '%/' || name``: exactly paths
+        # ending ``/name`` (plus root-level ``path = name``) via the path-tail
+        # index, and names with ``%``/``_`` or case variants no longer
+        # over-match. Only the four managed names (``_TAIL_LENGTHS``) have an
+        # index; others keep the scan with bound parameters, no formatted SQL.
+        # Digest-less rows (migrated/corrupt) hash their content in one
+        # batched IN lookup (not N+1); the all-digested case adds no query.
         if len(name) + 1 in _TAIL_LENGTHS:
             rows = connection.execute(
                 _NAMED_DIGESTS_SQL[len(name) + 1], (name, "/" + name)
@@ -1170,12 +1142,10 @@ class SqliteStore:
 
     def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
         """Fingerprint the committed document and its physical database."""
-        # Stat the rollback journal before opening.  A hot journal (a crash
-        # that has not been recovered yet) makes a mode=ro open try to write
-        # the database.  Callers fingerprint to decide whether a cached parse
-        # is stale, so it does not open: the journal stat itself is the
-        # change, and the document revision stays unknown until a new reader
-        # connection rolls the journal back (``_open_reader``).
+        # Stat the rollback journal without opening: a hot (unrecovered)
+        # journal makes a mode=ro open write the database. The journal stat
+        # is the change; the revision stays unknown until a new reader
+        # connection rolls it back (``_open_reader``).
         journal = self.location.with_name(self.location.name + "-journal")
         try:
             journal_stat = journal.stat()
@@ -1194,16 +1164,13 @@ class SqliteStore:
                 ).fetchone()
             if row is None:
                 return ()
-        # journal_mode=DELETE leaves the rollback journal beside the database.
-        # A crash recovers through that file while the database inode is
-        # unchanged, so a fingerprint of the database alone replays a stale
-        # parsed document.  A missing journal is part of the fingerprint too:
-        # its disappearance is the commit.
+        # journal_mode=DELETE keeps the rollback journal beside the database;
+        # crash recovery leaves the database inode unchanged, so fingerprint
+        # the journal too (its disappearance is the commit).
         stat = self.location.stat()
-        # A zero-byte journal is the committed state (SQLite truncates it on
-        # commit and may leave the inode).  Only a journal with bytes is a
-        # pending rollback, so an empty one fingerprints like a missing one
-        # and a commit does not change identity.
+        # SQLite may truncate the journal on commit, leaving the inode: only a
+        # nonempty journal is a pending rollback, so an empty one
+        # fingerprints as missing.
         if journal_stat is None or journal_stat.st_size == 0:
             journal_part = (str(journal), 0, 0, 0, 0)
         else:
@@ -1317,9 +1284,8 @@ class SqliteStore:
                         connection.commit()
                         committed = True
                     except BaseException:
-                        # Rollback failure must not mask the caller's error:
-                        # closing the connection below drops the uncommitted
-                        # transaction anyway.  Chain it so the cause survives.
+                        # A rollback failure must not mask the caller's error
+                        # (closing drops the transaction anyway); chain it.
                         try:
                             connection.rollback()
                         except BaseException as rollback_exc:
@@ -1352,9 +1318,9 @@ class SqliteStore:
             if connection is None:
                 return ()
             prefix = self.path.parent.relative_to(self.root).as_posix()
-            # Paths under ``<prefix>/`` are exactly those in [``<prefix>/``, ``<prefix>0``) by
-            # the column's binary collation ("0" follows "/"): case-sensitive, no wildcards,
-            # and the primary key serves it.  ``LIKE`` folds ASCII case.
+            # Paths under ``<prefix>/`` are exactly [``<prefix>/``, ``<prefix>0``) in binary
+            # collation ("0" follows "/"): case-sensitive, wildcard-free, served by the
+            # primary key. ``LIKE`` would fold ASCII case.
             under = (prefix + "/", prefix + "0")
             query: str
             params: tuple[str, ...]
@@ -1367,9 +1333,8 @@ class SqliteStore:
                 )
                 params = ()
             elif recursive:
-                # ``prefix`` sorts strictly before ``prefix + "/"`` under BINARY
-                # collation, so UNION ALL preserves ORDER BY path without a
-                # MULTI-INDEX OR temp B-tree.
+                # ``prefix`` sorts before ``prefix + "/"`` in BINARY, so UNION
+                # ALL keeps ORDER BY path without a MULTI-INDEX OR temp B-tree.
                 query = (
                     "SELECT path FROM metadata_documents WHERE path = ? "
                     "UNION ALL "
@@ -1388,17 +1353,16 @@ class SqliteStore:
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
-                # Canonical keys are str (v6 CHECK); a mistyped legacy row
-                # reaching here would crash ``root / key`` with TypeError
-                # before the isinstance test below can reject it.
+                # Keys are str (v6 CHECK); a mistyped legacy row would crash
+                # ``root / key`` with TypeError before the isinstance test.
                 if not isinstance(key, str):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 path = self.root / key
                 # Writer keys are canonical ``relative_to(root).as_posix()``:
-                # nonempty, no empty/``.``/``..`` segment.  ``""`` and ``"."``
-                # resolve to the root itself and ``a//b`` aliases ``a/b``, so
-                # the resolve check alone lets a hand-inserted row surface as
-                # a bogus document (mirrors the strict isolated-DB reader).
+                # nonempty, no empty/``.``/``..`` segment. ``""`` and ``"."``
+                # resolve to root and ``a//b`` aliases ``a/b``, which the
+                # resolve check alone would admit (as the strict isolated-DB
+                # reader also rejects).
                 if (
                     not isinstance(key, str)
                     or not key
@@ -1414,9 +1378,9 @@ class SqliteStore:
 METADATA_BACKUP_FILENAME = "rebrew-metadata.backup.sqlite3"
 METADATA_TOML_BACKUP_DIRNAME = "rebrew-metadata.backup.toml"
 
-#: The four managed TOML collections, mirrored from
-#: :data:`rebrew.metadata.files.METADATA_FILENAMES` without importing it
-#: (that module imports the locking helper this module uses).
+#: The four managed TOML collections, mirroring
+#: :data:`rebrew.metadata.files.METADATA_FILENAMES` (not imported: that
+#: module imports the locking helper used here).
 _TOML_STORE_NAMES = (
     "rebrew-functions.toml",
     "rebrew-data.toml",
@@ -1428,34 +1392,28 @@ _TOML_STORE_NAMES = (
 #: trees as they were on disk, so a restore is a copy back, not a merge.
 TOML_BACKUP_DIRNAME = METADATA_TOML_BACKUP_DIRNAME
 
-#: Project config holding every target's paths and metadata backend choice.
-#: Without it a restore has no root to install into and a re-pointed
-#: ``metadata_dir`` would strand the restored stores.
+#: Project config with every target's paths and metadata backend; without it
+#: a restore has no root and a re-pointed ``metadata_dir`` strands the stores.
 _PROJECT_CONFIG_NAME = "rebrew-project.toml"
 
-#: Manifest written into every backup bundle: the source-relative path of
-#: every file backed up with its byte count and sha256, so a later reader
-#: can verify the bundle before restoring it. Restore requires this manifest.
+#: Manifest in every backup bundle: each file's source-relative path, byte
+#: count and sha256, verified before restore. Restore requires it.
 BACKUP_MANIFEST_FILENAME = "rebrew-backup.manifest.json"
 BACKUP_MANIFEST_VERSION = 1
 
-#: In-tree receipt a successful ``rebrew metadata backup`` leaves at
+#: Receipt a successful ``rebrew metadata backup`` leaves at
 #: ``<root>/.rebrew/backup-receipt.json`` so ``rebrew doctor`` can tell a
-#: project that has actually been backed up from one that merely could
-#: be. Without it the Backup readiness check reported ``pass`` forever,
-#: including after the stores changed and no backup was ever taken —
-#: a backup job that stops running fails silently. The receipt records
-#: only the publish instant and file count (no paths, no secrets); it
-#: is derived state, never project input, and never rides in a bundle
-#: (``extra_durable_sources`` does not list it), so a restored tree
-#: inherits no stale receipt. Doctor's freshness test is receipt age
-#: alone, never store mtimes (a checkout touches every mtime).
+#: backed-up project from one that merely could be (else Backup readiness
+#: passed forever and a stopped backup job failed silently). It records only
+#: the publish instant and file count (no paths, no secrets); derived state,
+#: never project input, never in a bundle (``extra_durable_sources`` omits
+#: it), so a restored tree inherits no stale receipt. Doctor's freshness test
+#: is receipt age alone, never store mtimes (a checkout touches every mtime).
 BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 
-#: Age past which the last recorded backup is stale for doctor purposes.
-#: One week: the operator owns the cadence (docs/METADATA.md), so this is
-#: a nudge, not a promised RPO — beyond it ``rebrew doctor`` warns that
-#: the RPO is now bounded by the receipt age, not by intent.
+#: Age past which doctor calls the last backup stale. One week: the operator
+#: owns the cadence (docs/METADATA.md), so this is a nudge, not a promised
+#: RPO; beyond it ``rebrew doctor`` warns the RPO is bounded by receipt age.
 BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
@@ -1485,13 +1443,11 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
         logger.warning("could not record backup receipt at %s", receipt, exc_info=True)
 
 
-#: A receipt stamped this far ahead of the wall clock reads as zero age:
-#: ordinary NTP/manual step-back between the backup and the doctor run
-#: must not make a fresh backup look future-dated.  Beyond it the stamp
-#: is not credible evidence of a recent backup, so the age counts the
-#: overshoot instead of clamping to zero — clamping would report a
-#: receipt dated a month ahead as age 0 forever, and doctor's stale
-#: check (age past ``BACKUP_RECEIPT_STALE_SECONDS``) could never fire.
+#: A receipt up to this far ahead of the wall clock reads as zero age, so an
+#: NTP/manual step-back does not make a fresh backup look future-dated.
+#: Beyond it the stamp is not credible: age counts the overshoot instead of
+#: clamping to zero, which would keep a month-ahead receipt at age 0 and
+#: never fire doctor's stale check (``BACKUP_RECEIPT_STALE_SECONDS``).
 BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S = 24 * 60 * 60
 
 
@@ -1531,9 +1487,8 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     try:
         age = (time.time_ns() - recorded) / 1_000_000_000
     except OverflowError:
-        # A hand-crafted ns stamp past float range is not an instant a
-        # float age can name; read it as no receipt, like the bool stamp
-        # above, instead of crashing doctor.
+        # A ns stamp past float range names no float age; treat it as no
+        # receipt, like the bool stamp above, instead of crashing doctor.
         return None
     if age < 0.0:
         age = max(0.0, -age - BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S)
@@ -1560,35 +1515,32 @@ _GHIDRA_SYNC_STATE_REL = Path(".rebrew") / "ghidra_sync_state.json"
 _VERIFY_JSON_REL = Path(".rebrew") / "verify_cache.json"
 _NAME_COVER_REL = Path(".rebrew") / "name-map-cover.json"
 #: Validated include closures reused across status runs
-#: (:func:`rebrew.compiler.cache.include_closure_cache`). The writer is
-#: ``status``, not data scan, so it is not discovered beside
-#: ``metadata_dir`` like the scan caches; carry it at the project root.
+#: (:func:`rebrew.compiler.cache.include_closure_cache`). Written by
+#: ``status``, not data scan, so carry it at the project root rather than
+#: discover it beside ``metadata_dir`` like the scan caches.
 _INCLUDE_CLOSURES_REL = Path(".rebrew") / "include-closures.json"
 _DATA_SCAN_ROLES_REL = Path(".rebrew") / "data-scan-roles.json"
 _EXTERN_NAMES_REL = Path(".rebrew") / "extern-names.json"
 _NAME_TO_VA_CACHE_REL = Path(".rebrew") / "name_to_va_cache.json"
 _PGSQL_SNAPSHOT_DIR_REL = Path(".rebrew") / "pgsql-before-transfer"
 #: ``sqlite3`` backup-API snapshots of the inactive destination a backend
-#: transfer displaced (``metadata_transfer._snapshot_destination``): the
-#: snapshot beside the live database and its rotated ``.1``, ``.2`` siblings.
-#: Like the PostgreSQL snapshots they ride in every bundle, or a lost tree
-#: loses the only copy of what the transfer replaced.
+#: transfer displaced (``metadata_transfer._snapshot_destination``), beside
+#: the live database, plus rotated ``.1``, ``.2``. Like the PostgreSQL
+#: snapshots they ride in every bundle: the only copy of what was replaced.
 _BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
 #: Pre-prune SQLite snapshots (``orphans prune`` / ``verify --prune-orphans``):
 #: beside the live database like the transfer snapshots, rotated on re-run.
 _BEFORE_PRUNE_GLOB = DATABASE_FILENAME + ".before-prune*"
 #: Restore-displaced database copies (``<db>.before-restore`` plus rotated
-#: ``.1``, ``.2`` siblings): the only copy of what a restore replaced.
-#: They ride in every bundle like the transfer/prune snapshots, or a lost
-#: tree loses the bytes the restore existed to preserve.
+#: ``.1``, ``.2``): the only copy of what a restore replaced, so they ride in
+#: every bundle like the transfer/prune snapshots.
 _BEFORE_RESTORE_GLOB = DATABASE_FILENAME + ".before-restore*"
 #: Non-SQLite pre-prune snapshots (``orphans.snapshot_prune_targets`` /
-#: ``intake._snapshot_functions_store``): a logical-store document has no
-#: database file to snapshot beside, so its pre-delete bytes ride under
+#: ``intake._snapshot_functions_store``): logical-store documents have no
+#: database file, so pre-delete bytes go under
 #: ``.rebrew/prune-snapshots/<store path>.before-prune``, rotated on a
-#: differing re-run.  They ride in every bundle like the transfer/prune
-#: SQLite snapshots, or a lost tree loses the only copy of the rows a
-#: prune deleted on the backends with no git history to fall back on.
+#: differing re-run. They ride in every bundle like the SQLite snapshots:
+#: the only copy of pruned rows on backends without git history.
 _PRUNE_SNAPSHOT_DIR_REL = Path(".rebrew") / "prune-snapshots"
 _PRUNE_SNAPSHOT_SUFFIX = ".before-prune"
 #: Numbered siblings ``rotate_preserved_copy`` may create per preserved copy.
@@ -1601,37 +1553,31 @@ _SNAPSHOTS_DIR_REL = Path("snapshots")
 _GA_RUNS_DIR_REL = Path("ga_runs")
 _SOURCE_BACKUP_DIR_REL = Path(".rebrew") / "source-backups"
 #: FLIRT signature install record (``flirt_sigs/.rebrew-installed.json``):
-#: sha256 per stock copy, so withdrawal handling can tell a stock copy
-#: from a local edit; without the ledger a restored tree cannot tell a
-#: stock copy from a hand edit and would preserve a withdrawn record.
+#: sha256 per stock copy, so withdrawal handling tells stock copies from
+#: local edits; without it a restored tree would preserve a withdrawn record.
 _FLIRT_LEDGER_REL = Path("flirt_sigs") / ".rebrew-installed.json"
 _FLIRT_DIR_REL = Path("flirt_sigs")
 
-#: Mode the uploads ledger must keep in backups and on restore: it holds
-#: decomp.me claim tokens, so no group/other access, matching
-#: ``rebrew.decompme._UPLOADS_FILE_MODE``.
+#: Uploads ledger mode in backups and on restore: it holds decomp.me claim
+#: tokens, so no group/other access (``rebrew.decompme._UPLOADS_FILE_MODE``).
 _UPLOADS_MODE = 0o600
 
-#: Mode for the include-closure sidecar in backups and on restore: its
-#: writer (:func:`rebrew.compiler.cache.include_closure_cache`) writes
-#: it 0600, and a 0444 restore would leave the next status run unable to
-#: refresh it. No secrets ride in it, but the mode matches the writer.
+#: Include-closure sidecar mode in backups and on restore: matches its writer
+#: (:func:`rebrew.compiler.cache.include_closure_cache`, 0600); 0444 would
+#: block the next status refresh. It holds no secrets.
 _INCLUDE_CLOSURES_MODE = 0o600
 
 #: Mode for a BinSync state-dir copy in a bundle: a git repo, so keep it
 #: writable for the next in-place git operation.
 _BINSYNC_MODE = 0o644
 
-#: Mode for an append-only JSONL corpus copy: the writer keeps appending to
-#: the restored file in place, so a 0444 restore would make the next run
-#: fail its appends with PermissionError.
+#: Append-only JSONL corpus copy mode: the writer appends in place, so 0444
+#: would fail the next run's appends with PermissionError.
 _COLLECT_PAIRS_MODE = 0o644
 
-#: Mode for the GA run log copy: its append path
-#: (:func:`rebrew.matcher.solutions._append_durable`) keeps appending in
-#: place, so a 0444 restore makes the next recorded run fail with
-#: PermissionError — the restored tree can read its wins but cannot record
-#: new ones. 0644 matches the standalone GA-log backup/restore writes.
+#: GA run log copy mode: :func:`rebrew.matcher.solutions._append_durable`
+#: appends in place, so 0444 would fail the next recorded run with
+#: PermissionError. 0644 matches the standalone GA-log backup/restore.
 _GA_RUNS_MODE = 0o644
 
 
@@ -1668,27 +1614,24 @@ def _validate_uploads_ledger(source: Path) -> None:
 def _validate_extra(source: Path) -> None:
     """Validate one ``.rebrew/`` extra durable file before it is installed."""
     if source.name.casefold().endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
-        # A ``--collect-pairs`` corpus: its own reader skips unparseable and
-        # torn-tail lines (``matching.ga._scan_pair_keys``), and a crash can
-        # leave one, so the bundle carries the bytes opaque instead of
-        # refusing a backup over the tail the reader already tolerates.
-        # The GA log's reader tolerates the same way (the branch below).
+        # A ``--collect-pairs`` corpus: its reader skips unparseable and
+        # torn-tail lines (``matching.ga._scan_pair_keys``) a crash can leave,
+        # so carry the bytes opaque instead of refusing the backup. The GA
+        # log's reader tolerates the same (branch below).
         try:
             source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         return
     if source == _GA_RUNS_REL or source.name == _GA_RUNS_REL.name:
-        # The GA log is JSONL, append-only under a lock with one fsynced
-        # write per record — so a power loss can tear only the tail, and
-        # the next append seals the fragment as a permanent bad line.
-        # The log's own reader (``matcher.solutions._iter_run_records``)
-        # skips malformed lines with a warning, and pruning keeps them
-        # byte-for-byte, so the bundle carries the bytes the same way
-        # instead of refusing the backup — a refusal here would block
-        # every later backup until hand surgery, leaving the stores the
-        # log rides beside unprotected after exactly the crash that
-        # tore it.  Unreadable still raises; malformed lines warn.
+        # The GA log is locked append-only JSONL, one fsynced write per
+        # record: power loss tears only the tail, which the next append seals
+        # as a permanent bad line. Its reader
+        # (``matcher.solutions._iter_run_records``) warns and skips such
+        # lines and pruning keeps them byte-for-byte, so carry the bytes too.
+        # Refusing would block every later backup until hand surgery, leaving
+        # the stores unprotected after the very crash. Unreadable still
+        # raises; malformed lines warn.
         import json as _json
 
         try:
@@ -1723,14 +1666,12 @@ def _validate_extra(source: Path) -> None:
         or source.name.startswith(DATABASE_FILENAME + ".before-restore")
         or _PRUNE_SNAPSHOT_SUFFIX in source.name
     ):
-        # A kept source pre-image, a FLIRT signature, a GA champion source
-        # and a ``.corrupt`` salvage copy are opaque bytes (any encoding the source used; a
-        # salvage copy is by definition unparseable, so parsing it here
-        # would refuse the very file it exists to save).  A transfer/prune
-        # snapshot is a SQLite database; check its schema and integrity
-        # like a database backup so a corrupt snapshot cannot be installed
-        # as the preserved destination copy.  Nothing else to parse for
-        # the opaque forms; an unreadable copy is still corrupt.
+        # Kept source pre-images, FLIRT signatures, GA champion sources and
+        # ``.corrupt`` salvage copies are opaque bytes (any source encoding;
+        # parsing a salvage copy would refuse the file it exists to save). A
+        # transfer/prune snapshot is a SQLite database: check schema and
+        # integrity like a backup so a corrupt one is never installed as the
+        # preserved copy. An unreadable copy is still corrupt.
         try:
             raw = source.read_bytes()
         except OSError as exc:
@@ -1741,10 +1682,9 @@ def _validate_extra(source: Path) -> None:
             or source.name.casefold().endswith(".best.c")
             or ".corrupt" in source.name
             or (
-                # A TOML/PGSQL prune snapshot is a logical document riding
-                # under ``.rebrew/prune-snapshots/``; a SQLite prune
-                # snapshot is a database file and falls through to the
-                # schema/integrity check below like a transfer snapshot.
+                # TOML/PGSQL prune snapshots are logical documents under
+                # ``.rebrew/prune-snapshots/``; SQLite ones are database files
+                # and get the schema/integrity check below.
                 _PRUNE_SNAPSHOT_SUFFIX in source.name
                 and not source.name.startswith(DATABASE_FILENAME)
             )
@@ -1761,17 +1701,15 @@ def _validate_extra(source: Path) -> None:
             check.close()
         return
     elif source.suffix.casefold() == ".json" or source.name.casefold().endswith(".toml.json"):
-        # All JSON extras must parse as JSON objects. The uploads ledger
-        # reader validates claim-token entries when it reads the ledger.
-        # `.toml.json` (`verify_baseline.toml.json`) is JSON despite the
-        # TOML infix, so it validates here, not as TOML below.
+        # JSON extras must parse as objects; the uploads ledger reader
+        # validates claim-token entries itself. `.toml.json`
+        # (`verify_baseline.toml.json`) is JSON, so it validates here, not as TOML.
         if source.name == "decompme-uploads.json":
             _validate_uploads_ledger(source)
         elif source.name == ".rebrew-installed.json":
-            # The FLIRT install record maps each stock signature key to
-            # its recorded sha256 (:func:`rebrew.library.flirt._installed_copies`
-            # reads it that way); a bundle carrying any other shape would
-            # install a ledger signature init then refuses to read.
+            # The FLIRT install record maps stock signature keys to sha256
+            # (:func:`rebrew.library.flirt._installed_copies`); another shape
+            # would install a ledger signature init refuses to read.
             parsed = _load_json_object(source)
             if any(
                 not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
@@ -1781,10 +1719,9 @@ def _validate_extra(source: Path) -> None:
                     f"{source}: corrupt backup: install record entry is invalid"
                 )
         elif source.name == "include-closures.json":
-            # ``stamp\nchecksum\nbody`` sidecar, not a bare object: the
-            # writer self-verifies and treats any mismatch as a miss, so
-            # a bundle copy is valid iff its body hashes to line two and
-            # parses as a JSON object.
+            # ``stamp\nchecksum\nbody`` sidecar (the writer treats mismatch as
+            # a miss): valid iff the body hashes to line two and parses as a
+            # JSON object.
             try:
                 raw = source.read_bytes()
             except OSError as exc:
@@ -1926,9 +1863,9 @@ def preserve_sqlite_before_prune(location: Path) -> Path:
     dest = location.with_name(location.name + _PRUNE_SNAPSHOT_SUFFIX)
     # Hold the sidecar transaction across read-snapshot-rotate-write, like
     # preserve_displaced/preserve_prune_snapshot: snapshot_metadata_database
-    # writes *dest* itself, so two concurrent prunes otherwise snapshot
-    # onto the same 0444 destination (readonly-database failures) and
-    # rotate/write interleaved, losing or duplicating generations.
+    # writes *dest*, so concurrent prunes would hit the same 0444 destination
+    # (readonly-database failures) and interleave, losing or duplicating
+    # generations.
     with file_transaction(dest.parent, dest.name):
         previous = dest.read_bytes() if dest.is_file() else None
         fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
@@ -2134,16 +2071,14 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             _lt(config)
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
-        # A bundle whose config selects PostgreSQL can never restore
-        # the documents (they live in the database, not in these
-        # files): fail the drill here instead of reporting it green.
+        # A PostgreSQL-config bundle cannot restore the documents (they live
+        # in the database): fail the drill rather than report green.
         _refuse_pgsql_config(root_dir)
-        # The drill promises "restorable", not merely "what is here
-        # parses": a configured project-relative target binary absent
-        # from the manifest (a backup taken while it was missing from
-        # disk, or a hand-assembled bundle) restores to a tree that
-        # cannot verify.  Fail the drill naming it; the operator backs
-        # the binary up separately, exactly as for an absolute path.
+        # The drill promises "restorable", not just "parses": a configured
+        # project-relative target binary missing from the manifest (absent at
+        # backup time, or hand-assembled bundle) restores an unverifiable
+        # tree. Fail naming it; the operator backs it up separately, as for
+        # an absolute path.
         missing = _missing_configured_binaries(root_dir, verified)
         if missing:
             raise MetadataStorageError(
@@ -2154,12 +2089,10 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
         if source.relative_to(root_dir) in verified:
             _validate_extra(source)
     result["checked"] = sorted(str(rel) for rel in verified)
-    # A passed drill writes no receipt.  The receipt records a backup
-    # publish instant for doctor's RPO freshness test; a read-only drill
-    # copies nothing off-tree, so crediting the live tree would forge
-    # backup evidence for a store that may have changed since the
-    # bundle was taken (and doctor would then pass it as fresh).
-    # Restore evidence stays in the drill's exit code and output.
+    # A passed drill writes no receipt: it copies nothing off-tree, so a
+    # receipt would forge backup evidence for a store that may have changed
+    # since the bundle (and doctor would pass it as fresh). Restore evidence
+    # stays in the drill's exit code and output.
     return result
 
 
@@ -2244,10 +2177,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     rebrew_dir_root = root / ".rebrew"
     if rebrew_dir_root.is_dir():
         # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
-        # convention (the operator passes ``--collect-pairs <.rebrew/x.jsonl>``);
-        # ``ga_runs.jsonl`` already rides above, the append lock sidecar
-        # (``<name>.jsonl.lock``) is not state, and ``_kept`` drops the
-        # ``.before-restore`` copies a restore preserved.
+        # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
+        # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
+        # ``_kept`` drops ``.before-restore`` copies.
         sources.extend(
             sorted(
                 p
@@ -2268,9 +2200,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.append(candidate)
     targets_dir = root / _VERIFY_TARGETS_REL
     if targets_dir.is_dir():
-        # One walk collects all four carried names; four rglob passes each
-        # re-walked the whole per-target tree. Bucket order below matches
-        # the former per-pattern extends.
+        # One walk collects all four carried names (not four rglob passes);
+        # bucket order matches the former per-pattern extends.
         carried: dict[str, list[Path]] = {
             "verify_cache.toml": [],
             "verify_baseline.toml": [],
@@ -2281,13 +2212,11 @@ def extra_durable_sources(root: Path) -> list[Path]:
             bucket = carried.get(p.name)
             if bucket is not None and _kept(p):
                 bucket.append(p)
-        # The per-target JSON sidecar of a carried verify cache rides with
-        # it, exactly as the root sidecar does below; leaving it behind
-        # costs a re-parse, never a wrong verdict.  The baseline has no
-        # JSON writer today, but restore clears a baseline sidecar the
-        # same way (below), so a stray beside a carried baseline rides
-        # too — a cleared-but-never-restored sidecar would silently
-        # lose bytes a manual copy kept.
+        # A carried verify cache's per-target JSON sidecar rides with it, as
+        # the root one does below (losing it costs a re-parse, never a wrong
+        # verdict). The baseline has no JSON writer, but restore clears its
+        # sidecar too, so a stray one rides, else restore would silently drop
+        # bytes a manual copy kept.
         for bucket in carried.values():
             sources.extend(sorted(bucket))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
@@ -2297,10 +2226,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
         candidate = root / rel
         if _kept(candidate):
             sources.append(candidate)
-    # Scan/document caches live beside the stores (metadata_dir), which
-    # may nest below root; collect them at root and every dir holding one.
-    # Walk-based (not toml_store_trees) so SQLite bundles, which carry no
-    # TOML trees, discover the same dirs on backup and restore.
+    # Scan/document caches sit beside the stores (metadata_dir, possibly
+    # nested); collect at root and every dir holding one. Walk-based, not
+    # toml_store_trees, so SQLite bundles (no TOML trees) find the same dirs.
     cache_dirs = {root}
     for directory, folders, _files in os.walk(root):
         parent = Path(directory)
@@ -2343,9 +2271,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
         )
     prune_snapshots = root / _PRUNE_SNAPSHOT_DIR_REL
     if prune_snapshots.is_dir():
-        # ``*.before-prune`` is the latest snapshot; ``*.before-prune.<n>``
-        # are the copies a later prune rotated aside. ``_kept`` admits them
-        # (see its docstring): they are the only copy of deleted rows.
+        # ``*.before-prune`` is the latest snapshot, ``*.before-prune.<n>``
+        # rotated ones; ``_kept`` admits them as the only copy of deleted rows.
         sources.extend(
             sorted(
                 p
@@ -2354,11 +2281,11 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
     rebrew_dir = root / ".rebrew"
-    # Database snapshots ride in two places: transfer snapshots under
-    # ``.rebrew/`` and prune/restore copies beside the live database at
-    # the project root (``<db>.before-prune`` / ``<db>.before-restore``).
-    # Collect from both, or the root copies — the only copy of pruned or
-    # restore-displaced rows — are silently dropped.
+    # Database snapshots live under ``.rebrew/`` (transfer) and beside the
+    # live database at root (``<db>.before-prune`` / ``<db>.before-restore``).
+    # Collect both, or the root copies (only copy of pruned or
+    # restore-displaced rows) are silently dropped.
+
     for snapshot_dir in (rebrew_dir, root):
         if snapshot_dir.is_dir():
             sources.extend(
@@ -2444,14 +2371,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
             and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
             and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
         ]
-    # `.rebrew/` is hidden, so the walk above never descends into it, but
-    # it is a legitimate `--output` choice (`coverage export --output
-    # .rebrew`): the exports there carry status history import-history
-    # may not have merged yet.  Sweep its top level explicitly instead
-    # of walking the whole run-state tree (compile cache included).
-    # The `coverage-<target>.toml.lock` write-lock sidecars beside them
-    # are flock files, not snapshots: the `.toml` suffix test keeps them
-    # out (their name ends `.lock`), as `_kept` does for other sidecars.
+    # The walk skips hidden `.rebrew/`, yet it is a valid `--output`
+    # (`coverage export --output .rebrew`) whose exports may hold status
+    # history import-history has not merged. Sweep only its top level, not
+    # the run-state tree (compile cache included). The `.toml` suffix test
+    # excludes `coverage-<target>.toml.lock` flock sidecars, as `_kept` does
+    # for other sidecars.
     rebrew_dir = root / ".rebrew"
     if rebrew_dir.is_dir():
         sources.extend(
@@ -2466,19 +2391,17 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
     # TOML-backend transfer snapshots sit beside each store
-    # (`<store>.toml.before-transfer` plus rotated `.1`, `.2` siblings,
-    # written by metadata_transfer._snapshot_destination): the only copy
-    # of what a backend migrate replaced. The SQLite-backend copy lives
-    # under .rebrew/ and is carried above.
+    # (`<store>.toml.before-transfer` plus rotated `.1`, `.2`, from
+    # metadata_transfer._snapshot_destination): the only copy of what a
+    # backend migrate replaced. The SQLite copy under .rebrew/ is carried above.
     for _directory, tree in toml_store_trees(root):
         for store_file in tree:
             for sibling in sorted(store_file.parent.glob(store_file.name + ".before-transfer*")):
                 if sibling.is_file() and _kept(sibling) and sibling not in sources:
                     sources.append(sibling)
-            # ``preserve_corrupt`` salvage beside a store: ``<store>.corrupt``
-            # plus the timestamped ``<store>.<ns>.corrupt`` siblings a repeat
-            # corruption mints.  A glob over the store name keeps an unrelated
-            # ``<other>.corrupt`` out.
+            # ``preserve_corrupt`` salvage: ``<store>.corrupt`` plus
+            # timestamped ``<store>.<ns>.corrupt`` from repeat corruption. The
+            # store-name glob excludes unrelated ``<other>.corrupt``.
             for sibling in sorted(store_file.parent.glob(store_file.name + ".*.corrupt")):
                 if sibling.is_file() and _kept(sibling) and sibling not in sources:
                     sources.append(sibling)
@@ -2488,9 +2411,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
         sources.append(verify_json)
-    # Root baseline sidecar: no current writer, but restore clears one
-    # beside a restored baseline (below), so it must ride the bundle
-    # to be restorable at all.
+    # Root baseline sidecar: no current writer, but restore clears one beside
+    # a restored baseline (below), so it rides the bundle to stay restorable.
     baseline_json = root / Path(str(_VERIFY_BASELINE_REL) + ".json")
     if _kept(baseline_json):
         sources.append(baseline_json)
@@ -2665,13 +2587,12 @@ def _configured_binary_relpaths(root: Path) -> list[Path]:
     try:
         raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
-        # Present-but-unreadable: the bundle cannot prove it carries the
-        # configured binary. Log it, then raise (same doctrine as
-        # ``_config_relpaths(required=True)``): returning ``[]`` would
-        # read as "no binary configured" to probe callers (doctor, the
-        # drill's missing-binary check) and pass an incomplete bundle.
-        # ``_warn_uncarried_backup_references`` catches for its
-        # never-fail warning path; backup already raised earlier via
+        # Unreadable: the bundle cannot prove it carries the configured
+        # binary. Log and raise (as ``_config_relpaths(required=True)``):
+        # ``[]`` would read as "no binary configured" to probe callers
+        # (doctor, the drill's missing-binary check) and pass an incomplete
+        # bundle. ``_warn_uncarried_backup_references`` catches for its
+        # never-fail warning; backup already raised via
         # ``_refuse_pgsql_config``/``required=True``.
         logger.warning(
             "%s: cannot read configured target binaries (completeness unknown): %s",
@@ -2715,11 +2636,9 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
         try:
             raw = _read_project_config(config)
         except (ValueError, OSError) as exc:
-            # Config present but unreadable: GA dirs unknown, not absent.
-            # Returning ``()`` silently drops checkpoints from the bundle
-            # inventory. Log, then raise so the backup source walk fails
-            # loudly instead of publishing without GA runs; doctor
-            # catches the raise as a WARN.
+            # Unreadable config: GA dirs are unknown, not absent; ``()`` would
+            # silently drop checkpoints. Log and raise so the backup walk
+            # fails instead of publishing without GA runs; doctor reports WARN.
             logger.warning(
                 "%s: cannot read GA output_dir (checkpoints may be missed): %s", config, exc
             )
@@ -2756,19 +2675,18 @@ def uncarried_backup_references(
     try:
         raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
-        # A present-but-unreadable config cannot prove nothing is
-        # uncarried: reporting "none" would tell doctor/backup callers
-        # the bundle is complete when its binaries may be outside it.
-        # Log, then raise; ``_warn_uncarried_backup_references`` catches
-        # it to keep its never-fail warning contract.
+        # An unreadable config cannot prove nothing is uncarried; "none"
+        # would call the bundle complete when binaries may be outside it.
+        # Log and raise; ``_warn_uncarried_backup_references`` catches it
+        # to keep its never-fail contract.
         logger.warning(
             "%s: cannot read backup references (uncarried paths unknown): %s", config, exc
         )
         raise MetadataStorageError(f"{config}: cannot read backup references: {exc}") from exc
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
     # outside the bundle; name it (third tuple) only when a ga_runs tree
-    # actually exists there (under *root*, as GA writes it, not the CWD).
-    # Default ``output`` is carried.
+    # exists there (relative to *root*, as GA writes, not the CWD). Default
+    # ``output`` is carried.
     ga_skipped: list[Path] = []
     project_table = raw.get("project")
     output_entry = project_table.get("output_dir") if isinstance(project_table, dict) else None
@@ -2812,9 +2730,8 @@ def _warn_uncarried_backup_references(root: Path) -> None:
     try:
         binaries, sync_dirs, ga_dirs = uncarried_backup_references(root)
     except MetadataStorageError as exc:
-        # Never fail (see docstring): the warning above already logged
-        # the unreadable config; backup's required paths raise before
-        # publishing, so this catch only keeps the warning path alive.
+        # Never fail (see docstring): the unreadable config is logged above
+        # and backup's required paths raise before publishing.
         logger.warning("%s: uncarried backup references unknown", exc)
         return
     for path in binaries:
@@ -2885,13 +2802,11 @@ def _bundle_matches(staged: Path, existing: Path) -> bool:
 
     if _entries(staged) != _entries(existing):
         return False
-    # Manifests list payloads; the bundle must not differ by extra files
-    # either (a lock or stray file in the existing generation would make
-    # a "reuse" quietly bless a tree no fresh backup would publish).
-    # For the nested (SQLite) destination the existing generation *is*
-    # the destination directory, which also holds prior ``.rebrew-backup-*``
-    # generations beside the current bundle files — prune those known
-    # siblings from the existing side, or a second run can never match.
+    # Manifests list payloads; extra files must not differ either (a lock or
+    # stray file would let "reuse" bless a tree no fresh backup publishes).
+    # For the nested (SQLite) destination the existing generation is the
+    # destination directory, which also holds prior ``.rebrew-backup-*``
+    # generations; prune those from the existing side or reruns never match.
 
     def _tree(bundle: Path, *, is_existing: bool = False) -> set[Path]:
         result: set[Path] = set()
@@ -3064,16 +2979,12 @@ class _StagedBackup:
                 assert stage is not None and published is not None
                 verify_backup_manifest(stage)
 
-                # Fsync the bundle directories before publishing: the manifest
-                # is written inside the caller body, and a rename that lands
-                # before the directory entries are durable exits the
-                # TemporaryDirectory cleanup with an empty/manifest-lacking
-                # generation visible at *published* after a crash. The parent
-                # fsync after the rename (below) only makes the rename itself
-                # durable; it cannot retroactively persist the entries.
-                # Deepest first: a subdirectory's entry in its parent is
-                # durable only once the parent is fsynced, so syncing the
-                # root alone leaves nested names (``.rebrew/…``) crash-lost.
+                # Fsync bundle directories before publishing, else a crash
+                # after the rename can expose an empty/manifest-lacking
+                # generation at *published*; the parent fsync below makes
+                # only the rename durable. Deepest first: a subdirectory
+                # entry is durable only once its parent is fsynced, so the
+                # root alone would lose nested names (``.rebrew/…``).
                 _dirs = [stage, *(p for p in stage.rglob("*") if p.is_dir())]
                 for _dir in sorted(_dirs, key=lambda p: len(p.parts), reverse=True):
                     with contextlib.suppress(OSError):
@@ -3082,9 +2993,9 @@ class _StagedBackup:
                             os.fsync(fd)
                         finally:
                             os.close(fd)
-                # Identical rerun: converge on the generation already
-                # published (the canonical bundle, or an earlier uuid
-                # sibling); the staged duplicate dies with the staging tree.
+                # Identical rerun: converge on the published generation
+                # (canonical bundle or earlier uuid sibling); the staged
+                # duplicate dies with the staging tree.
                 reused = (
                     _existing_matches(self._destination, stage, nested=self._nested)
                     if published != self._destination
@@ -3105,12 +3016,10 @@ class _StagedBackup:
 
     def _cleanup(self, *, suppress_error: bool = False) -> None:
         # A failed temp-tree removal (busy mount, read-only file) must not
-        # strand the file-transaction guard: the lock stays held for the
-        # rest of the process and every later backup/restore waits on it.
-        # Release the guard first in effect — record the cleanup failure,
-        # always exit the guard, then surface the failure. When another
-        # exception is already propagating (*suppress_error*), log the
-        # cleanup failure instead of masking that original error.
+        # strand the file-transaction guard, or every later backup/restore
+        # waits on it. Record the failure, always exit the guard, then raise
+        # it; if another exception propagates (*suppress_error*), log it
+        # instead of masking that error.
         cleanup_error: OSError | None = None
         if self._temp is not None:
             try:
@@ -3216,9 +3125,8 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
             sources.append(config)
         for rel in _configured_binary_relpaths(root):
             if not (root / rel).is_file():
-                # Publishing anyway: the stores are still worth backing
-                # up, but the bundle/receipt must not claim completeness
-                # silently — the drill (verify_backup_bundle) refuses
+                # Publish anyway (the stores still need backing up), but not
+                # silently complete: the drill (verify_backup_bundle) refuses
                 # this bundle until the binary is backed up separately.
                 logger.warning(
                     "%s: configured target binary missing; backup bundle will not carry it — "
@@ -3285,10 +3193,10 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
     if has_config:
-        # Name a configured binary the bundle lacks instead of silently
-        # installing a tree that cannot verify; the stores still restore
-        # (the binary may be backed up separately), and the drill
-        # (verify_backup_bundle) is the strict gate that refuses this.
+        # Name a configured binary the bundle lacks rather than silently
+        # install an unverifiable tree; the stores still restore (the binary
+        # may be backed up separately). The drill (verify_backup_bundle) is
+        # the strict gate.
         for rel in _missing_configured_binaries(bundle, verified):
             logger.warning(
                 "%s: configured target binary not in backup bundle; "
@@ -3347,9 +3255,8 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     changed.append(dest)
                     dest.unlink()
         except BaseException as original_error:
-            # Restore every changed member even if one restore fails: a failed
-            # restore must not mask the original error or leave later members
-            # half-written.  Collect restore failures and chain them.
+            # Restore every changed member even if one restore fails; chain
+            # restore failures so none masks the original error.
             restore_errors: list[BaseException] = []
             for dest in reversed(changed):
                 original = before[dest]
@@ -3365,19 +3272,16 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     "metadata restore failed during rollback", [original_error, *restore_errors]
                 ) from original_error
             raise
-        # A restored TOML cache invalidates only a sidecar from the previous
-        # live tree, exactly as on SQLite restore: the JSON parse cache
-        # beside a ``verify_cache.toml`` that the bundle did not carry
-        # describes the displaced document.  Removing it is best-effort
-        # housekeeping after a successful install (the SQLite twin does
-        # the same), never a reason to fail the restore.
+        # As on SQLite restore, drop the previous tree's JSON parse cache
+        # beside a ``verify_cache.toml`` the bundle did not carry (it
+        # describes the displaced document). Best-effort after a successful
+        # install, never a reason to fail the restore.
         installed_set = set(installed)
         for path in installed:
             # `with_suffix` on `verify_baseline.toml` yields
             # `verify_baseline.json`, not the carried
-            # `verify_baseline.toml.json`: clear both spellings so a
-            # stale sidecar in either form cannot survive a restore
-            # whose bundle carried neither.
+            # `verify_baseline.toml.json`: clear both so neither stale form
+            # survives a restore carrying neither.
             sidecars = (
                 (path.with_suffix(".json"), Path(str(path) + ".json"))
                 if path.name == "verify_baseline.toml"
@@ -3401,12 +3305,11 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
     if dest.resolve() == location.resolve():
         raise ValueError("database snapshot must not replace its source")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # A previous backup left this destination read-only (0444, below); the
-    # backup API opens its target for writing, so a re-run would fail with
-    # "attempt to write a readonly database" unless the mode is relaxed
-    # first (the copy is re-sealed 0444 after verification). A chmod that
-    # does not land must fail here: the backup API's later error names the
-    # database, not the permission that blocked the replacement.
+    # A previous backup sealed this destination 0444 (below); the backup API
+    # writes its target, so relax the mode first or a rerun fails with
+    # "attempt to write a readonly database" (resealed 0444 after
+    # verification). A failed chmod must fail here: the backup API's later
+    # error would name the database, not the permission.
     if dest.exists():
         try:
             dest.chmod(0o644)
@@ -3421,19 +3324,17 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
                 db_source.backup(target)
         finally:
             db_source.close()
-    # fsync the closed copy before verifying it: callers publish these
-    # bytes as durable state (backup bundles, transfer snapshots, ops
-    # captures), and an acked-but-not-durable snapshot loses exactly the
-    # generation it claims to preserve on power loss.
+    # fsync the closed copy before verifying: callers publish it as durable
+    # state (backup bundles, transfer snapshots, ops captures), and a
+    # non-durable snapshot loses its generation on power loss.
     fd = os.open(dest, os.O_RDWR)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
-    # A newly created *dest* also needs its directory entry fsynced, or
-    # power loss drops the file although its bytes were durable.  Best
-    # effort, as in _StagedBackup: mounts that refuse directory fsync
-    # must not fail a verified snapshot.
+    # A new *dest* also needs its directory entry fsynced, or power loss
+    # drops the file. Best effort, as in _StagedBackup: mounts refusing
+    # directory fsync must not fail a verified snapshot.
     with contextlib.suppress(OSError):
         dir_fd = os.open(dest.parent, os.O_RDONLY)
         try:
@@ -3657,9 +3558,8 @@ def prune_backup_generations(
             logger.warning("could not prune backup generation %s: %s", stale, exc)
             continue
         removed.append(stale)
-    # The kept fallback generation(s) are the only restore points left
-    # if the newest bundle turns out corrupt; name any that cannot be
-    # verified instead of letting the prune report success over them.
+    # Kept fallback generations are the only restore points if the newest
+    # bundle is corrupt; name unverifiable ones instead of reporting success.
     for kept_gen in generations[:keep]:
         try:
             # SQLite generations are directories holding the DB file;
@@ -3697,18 +3597,16 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     if integrity != "ok":
         raise MetadataStorageError(f"{backup}: integrity check failed: {integrity}")
     _siblings: list[tuple[Path, Path]] = []
-    # Restore exactly what the backup carries: extra_durable_sources
-    # walks the backup root the same way it walks a live project, so
-    # the GA log, upload ledger, journal, replication sidecar, verify
-    # cache/baseline (root and per-target), Ghidra sync state and
-    # BinSync baselines all come back.  A hand-rolled sibling list
-    # here once drifted from the backup list and silently dropped the
-    # verify cache and Ghidra state on SQLite restore.
+    # Restore exactly what the backup carries: extra_durable_sources walks
+    # the backup root like a live project, returning the GA log, upload
+    # ledger, journal, replication sidecar, verify cache/baseline (root and
+    # per-target), Ghidra sync state and BinSync baselines. A hand-rolled
+    # list once drifted and silently dropped the verify cache and Ghidra
+    # state on SQLite restore.
     config = _backup_root / _PROJECT_CONFIG_NAME if Path(_PROJECT_CONFIG_NAME) in verified else None
     if config is not None:
-        # Validate the bundle config before interpreting it (as the
-        # TOML restore and the drill do): a corrupt config must fail
-        # as ``corrupt backup``, not as a missing-binary warning/raise.
+        # Validate the bundle config first (as TOML restore and the drill
+        # do): corruption fails as ``corrupt backup``, not missing-binary.
         _validate_extra(config)
         # Same naming as the TOML restore: warn, do not silently install
         # a tree missing its configured binary (the drill refuses it).
@@ -3743,16 +3641,14 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         if location.is_file():
             preserved = location.with_name(location.name + ".before-restore")
 
-            # Re-running a restore must not overwrite the preserved copy
-            # with the live database's current (already-restored) bytes:
-            # the sidecar is the only copy of what the first restore
-            # displaced.  Compare logical snapshots so a re-run is a no-op
-            # for the sidecar even if the physical file was rewritten.
+            # A rerun must not overwrite the preserved copy (the only copy of
+            # what the first restore displaced) with already-restored bytes.
+            # Compare logical snapshots so a rerun leaves the sidecar alone
+            # even if the physical file was rewritten.
             def _snapshot(db: Path, connection: sqlite3.Connection) -> tuple[str, ...] | None:
-                # Hash each row while streaming it: comparing three full
-                # ``fetchall()`` snapshots held every document's text in
-                # memory at once; the digest tuple is the same equality
-                # test with O(rows) small strings instead of O(bytes).
+                # Hash rows while streaming: three full ``fetchall()``
+                # snapshots held every document in memory; digest tuples give
+                # the same equality in O(rows) small strings, not O(bytes).
                 try:
                     return tuple(
                         hashlib.sha256(f"{path}\0{content}".encode()).hexdigest()
@@ -3775,10 +3671,9 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)
                     return None
 
-            # A writer killed mid-transaction leaves a hot journal that only a
-            # read-write connection rolls back, and the journal is deleted
-            # below, so read the live rows through one.  What cannot be read
-            # cannot be preserved: refuse rather than replace it.
+            # A killed writer's hot journal rolls back only on a read-write
+            # connection, and it is deleted below, so read live rows through
+            # one. Unreadable rows cannot be preserved: refuse to replace.
             location.chmod(0o644)
             try:
                 with contextlib.closing(sqlite3.connect(location, timeout=30)) as live:
@@ -3802,26 +3697,22 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 os.chmod(location, 0o444)
             preserved_content = _snapshot_file(preserved) if preserved.is_file() else None
             backup_content = _snapshot_file(backup)
-            # A re-run of the same restore finds the live database already
-            # carrying the backup's content; preserving again would replace
-            # the sidecar with the restored bytes.  A later restore of a
-            # different backup rotates the sidecar aside first, so the copy
-            # of what the first restore displaced survives.
+            # A rerun finds the backup's content already live; preserving
+            # again would replace the sidecar with restored bytes. A
+            # different backup's restore rotates the sidecar aside first, so
+            # the first displaced copy survives.
             if current_content not in (backup_content, preserved_content):
-                # Stage the new sidecar before touching the old one.  A crash
-                # mid-copy then leaves the previous displaced database intact,
-                # and the next restore rotates it aside instead of finding a
-                # half-written sidecar.
+                # Stage the new sidecar before touching the old, so a mid-copy
+                # crash leaves the previous one intact for the next restore
+                # to rotate, never half-written.
                 staged = preserved.with_name(f"{preserved.name}.staging")
                 # A killed restore leaves this behind; the backup API cannot
                 # open an existing database as a fresh target.
                 staged.unlink(missing_ok=True)
-                # As in backup_metadata_database: a previous restore left the
-                # preserved copy read-only (0444).  Rotating it aside writes a
-                # sibling through atomic_write_bytes, which chmods the existing
-                # file writable first.  Fail here when the mode cannot be
-                # relaxed, so the operator sees this file and not a later
-                # "readonly database" from that chmod.
+                # As in backup_metadata_database: a previous restore sealed the
+                # copy 0444, and rotation via atomic_write_bytes chmods it
+                # writable first. Fail here if that cannot happen, so the
+                # operator sees this file, not a later "readonly database".
                 if preserved.exists():
                     try:
                         preserved.chmod(0o644)
@@ -3846,9 +3737,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         from rebrew.utils import file_bytes_equal as _fbe
         from rebrew.utils import make_writable_for_replace, unlink_readonly
 
-        # Snapshot the extras' current bytes first, so a failure while
-        # staging the database rolls the extras back instead of leaving a
-        # half-restored tree (database from before, extras from the backup).
+        # Snapshot the extras first, so a database staging failure rolls them
+        # back instead of leaving a half-restored tree.
         _before: dict[Path, tuple[bytes | None, int]] = {}
         for _src, _dest in _siblings:
             _before[_dest] = (
@@ -3936,12 +3826,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             finally:
                 os.close(fd)
             os.chmod(tmp, 0o444)
-            # A stale rollback journal (or WAL sidecar) from a killed
-            # writer belongs to the pre-restore database; left beside the
-            # restored file SQLite would replay/rollback against the new
-            # page image.  Clear them before publishing, and refuse to
-            # publish when one is still there: a swallowed unlink would
-            # install the new pages under the old journal.
+            # A killed writer's stale rollback journal (or WAL sidecar)
+            # belongs to the pre-restore database; SQLite would replay it
+            # against the new pages. Clear them before publishing and refuse
+            # if one remains (a swallowed unlink would keep the old journal).
             for _suffix in ("-journal", "-wal", "-shm"):
                 sidecar = location.with_name(location.name + _suffix)
                 try:
@@ -3962,11 +3850,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     location.chmod(0o444)
                     raise
             published = True
-            # Directory fsync is best-effort: Windows cannot open a
-            # directory O_RDONLY, and the replace above already published.
-            # An unguarded open here would fail a good restore and roll
-            # back siblings for a durability nicety. Same discipline as
-            # utils.fsync_path.
+            # Directory fsync is best-effort (as utils.fsync_path): Windows
+            # cannot open a directory O_RDONLY, and the replace already
+            # published, so failing here would roll back a good restore.
+
             with contextlib.suppress(OSError):
                 dir_fd = os.open(location.parent, os.O_RDONLY)
                 try:

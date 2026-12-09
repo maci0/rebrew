@@ -1,30 +1,28 @@
 # Architecture Decision Records (ADR)
 
-Each ADR records a significant architectural decision, the context that required
-it, its consequences, and accepted trade-offs.
+Each ADR records a significant architectural decision, its context,
+consequences and accepted trade-offs.
 
 ## Convention
 
-- Records live in `docs/adr/` as `NNN-short-title.md`, numbered in the
-  order they were written.
-- Every ADR opens with `# ADR-NNN: Title`, then `- **Status**:` and
-  `- **Date**:` (`YYYY-MM` or `YYYY-MM-DD`) lines, then three sections: **Context**,
-  **Decision**, **Consequences**.
+- Records live in `docs/adr/` as `NNN-short-title.md`, numbered in writing
+  order.
+- Each opens with `# ADR-NNN: Title`, then `- **Status**:` and `- **Date**:`
+  (`YYYY-MM` or `YYYY-MM-DD`) lines, then **Context**, **Decision**,
+  **Consequences**.
 - Status values: `Accepted` (in force), `Amended by NNN` (partially
-  superseded; read the citing ADR for the current shape), `Superseded by
-  NNN`. A record whose decision is only partly implemented says so in its
-  status line and names the open half. A decision still being made is an
-  RFC, not a proposed ADR.
-- Write a new ADR when a change is architectural: a new format/profile/
-  backend, a behavioral contract change, or a deliberate trade-off that
-  future readers must not silently undo.  Small fixes and polish do not
-  need an ADR: the CHANGELOG covers those.
+  superseded; the citing ADR has the current shape), `Superseded by NNN`. A
+  partly implemented decision says so in its status line and names the open
+  half. A decision still being made is an RFC, not a proposed ADR.
+- Write an ADR for architectural changes: a new format/profile/backend, a
+  behavioral contract change, or a deliberate trade-off future readers must
+  not silently undo. Small fixes and polish go in the CHANGELOG.
 
 ## Records
 
-Records keep the command names, flags and module paths current when they were
-written. ADR-028 renamed most commands; [CLI_MIGRATION.md](../CLI_MIGRATION.md)
-maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
+Records keep the command names, flags and module paths current when written.
+ADR-028 renamed most commands; [CLI_MIGRATION.md](../CLI_MIGRATION.md) maps
+old routes to new, and [CLI.md](../CLI.md) has current flags.
 
 | ADR | Title |
 | --- | --- |

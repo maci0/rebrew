@@ -388,9 +388,8 @@ def rename_source_provenance(
             for file in edits
             if (resolved := resolved_path(file)).is_relative_to(directory)
         }
-        # Resolve the move pair once: it is re-read for the early-exit check,
-        # the files remap, each edit's destination test, and the pure-move
-        # definitions remap below.
+        # Resolve the move pair once for the early exit, files remap, each
+        # edit's destination test, and the pure-move definitions remap.
         resolved_move = (resolved_path(move[0]), resolved_path(move[1])) if move else None
         move_path = resolved_move[0].relative_to(directory).as_posix() if resolved_move else None
         if resolved_move:
@@ -454,9 +453,8 @@ def rename_source_provenance(
                 definitions[new_relative] = records
                 changed = True
         if move and not edits and resolved_move is not None:
-            # A pure move keeps the definitions and their hashes; only the
-            # path key changes.  Without this the documented evidence stays
-            # filed under a path nobody reads any more.
+            # A pure move keeps definitions and hashes and rekeys the path,
+            # else evidence stays filed under a path nobody reads.
             old_relative = resolved_move[0].relative_to(directory).as_posix()
             new_relative = resolved_move[1].relative_to(directory).as_posix()
             if old_relative != new_relative and old_relative in definitions:
@@ -725,8 +723,8 @@ def consolidate_source_metadata(
         source_raw = legacy.snapshot()
         digest = hashlib.sha256()
         for name, raw in ((function_path.name, function_raw), (source_path.name, source_raw)):
-            # ``surrogateescape``: a non-UTF-8 filename must hash its raw
-            # bytes, not raise; valid UTF-8 names hash identically.
+            # ``surrogateescape``: non-UTF-8 filenames hash raw bytes instead
+            # of raising; valid UTF-8 hashes identically.
             digest.update(name.encode("utf-8", errors="surrogateescape"))
             digest.update(b"\0missing\0" if raw is None else b"\0present\0" + raw)
         input_digest = digest.hexdigest()
@@ -806,9 +804,8 @@ def consolidate_source_metadata(
                     legacy.remove()
                 except OSError as original_error:
                     # The function store already holds the imported source.
-                    # A rollback that itself fails must not replace the
-                    # removal error: both stores would then be wrong and
-                    # the log would name only the second failure.
+                    # A failing rollback must not replace the removal error,
+                    # or the log would name only the second failure.
                     try:
                         if function_raw is None:
                             selected.remove()

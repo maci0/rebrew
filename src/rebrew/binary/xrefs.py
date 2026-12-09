@@ -155,9 +155,7 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
     try:
         imports = parse_import_table(binary)  # {iat_va: api_name}
     except Exception:  # the import table is optional for this inventory
-        # Log it: a malformed import table otherwise makes every
-        # register call in the inventory unresolvable, which reads as
-        # "this function makes no indirect calls" instead of a failure.
+        # Log it, or unresolvable register calls read as "no indirect calls".
         logging.getLogger(__name__).debug(
             "import table parse failed for %s; indirect calls unresolved",
             binary,

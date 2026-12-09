@@ -255,17 +255,14 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
         _verify = _ssl.create_default_context(capath=_capath)
     refusal: OpsError | None = None
     try:
-        # One client span per download: the op span otherwise ends at
-        # the worker boundary and a slow, denied, or truncated fetch
-        # of the presigned URL leaves no span naming which half
-        # failed. Like the recompile client spans, this span joins
-        # the caller's trace through context alone; the URL is never
-        # an attribute (its query is a credential). An OpsError
-        # refusal is captured and re-raised after the span closes so
-        # span() does not paint a caller-refusal (expired presigned
-        # URL, caller gone) red; only an upstream 5xx fails it.
-        # Transport failures still propagate through the span, which
-        # fails itself, and land in the except below.
+        # One client span per download, so a slow, denied, or truncated
+        # presigned-URL fetch is attributable (the op span ends at the worker
+        # boundary). Like the recompile client spans, it joins the caller's
+        # trace through context alone; the URL is never an attribute (its
+        # query is a credential). An OpsError refusal is re-raised after the span
+        # closes so a caller refusal (expired URL, caller gone) does not fail
+        # it; only an upstream 5xx does. Transport failures fail the span and
+        # land in the except below.
         with telemetry.span("ops.url_download", kind=telemetry.KIND_CLIENT) as opened:
             opened.set("http.request.method", "GET")
             opened.set("http.route", "/download")

@@ -1,4 +1,4 @@
-"""Layout-package header facts (layout_meta.read_layout_header) — LIEF-free.
+"""Layout-package header facts (layout_meta.read_layout_header), LIEF-free.
 
 The committed ``layout/<target>/rebrew-layout.toml`` provides the image base
 and text range to status, lint, and config without importing LIEF. A binary
@@ -127,7 +127,7 @@ class TestLayoutFirstCallers:
 
         monkeypatch.setattr(binary_loader, "load_binary", _boom)
         # Membership must be unchanged: this call alone never imports lief.
-        # (Never pop sys.modules here — a mid-suite pop desyncs
+        # (Never pop sys.modules here: a mid-suite pop desyncs
         # binary_loader.lief's cached attr from sys.modules and poisons
         # later tests that patch one against the other.)
         before = "lief" in sys.modules

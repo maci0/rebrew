@@ -205,9 +205,7 @@ class TestContracts:
             size=8,
         )
         report = audit_contracts(cfg, name="queue")
-        # Exact GAME sites: a bare ``all(not foreign)`` also passes when
-        # no site participates at all, which would hide the foreign
-        # provider and every real one together.
+        # Exact GAME sites: ``all(not foreign)`` passes vacuously with no sites.
         assert [site["file"] for site in report["sites"]] == [
             str(cfg.reversed_dir / "owner.c"),
             str(cfg.reversed_dir / "user.c"),

@@ -202,7 +202,7 @@ def test_unresolved_and_macro_includes_stay_unknown(tmp_path: Path, runtime, dir
     with ImageHeaders() as images:
         _contexts, unknown = contract_contexts(cfg, image_headers=images)
     # Truthiness alone passes for any refusal (e.g. unknown profile): pin the
-    # exact incomplete-closure entry per case — a literal miss names its
+    # exact incomplete-closure entry per case; a literal miss names its
     # header, a macro include leaves the closure inconsistent with no name.
     assert unknown == [
         {

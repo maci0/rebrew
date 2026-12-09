@@ -1,6 +1,6 @@
 """Tests for shared multi-version sources (src/shared + per-target defines).
 
-The isledecomp-style model: one source file serves multiple targets —
+The isledecomp-style model: one source file serves multiple targets:
 it carries one ``/* ADDRESS: <target> <va> */`` anchor per target (the same
 function at a different VA in each version) and ``#ifdef`` deltas driven by
 the per-target ``defines``.  rebrew maps this onto its per-target machinery:
@@ -102,7 +102,7 @@ class TestConfig:
         assert cfg.defines == []
 
     def test_defines_reject_non_string(self, tmp_path: Path) -> None:
-        """Non-string define entries are dropped with a warning — str(None)
+        """Non-string define entries are dropped with a warning, str(None)
         would otherwise become a garbage -DNone flag."""
         from rebrew.config import parse_defines
 
@@ -115,7 +115,7 @@ class TestConfig:
 
     def test_base_cflags_default_per_profile(self, tmp_path: Path) -> None:
         """A posix profile (mingw-16.2.0) must NOT default to the MSVC glue
-        base_cflags (/nologo /c /MT) — that breaks every gcc compile for
+        base_cflags (/nologo /c /MT); that breaks every gcc compile for
         hand-written tomls that omit base_cflags."""
         for profile, command, expected in (
             ("mingw-16.2.0", "i686-w64-mingw32-gcc", ""),
@@ -151,7 +151,7 @@ class TestIterSources:
 
     def test_shared_sources_use_the_configured_extensions(self, tmp_path: Path) -> None:
         """The shared half of the scan used to be globbed through a `cfg=None`
-        recursive call, which fell back to `[".c"]` — with `source_ext = ".cpp"`
+        recursive call, which fell back to `[".c"]`; with `source_ext = ".cpp"`
         every shared `.cpp` was invisible to coverage/matching."""
         from rebrew.source.discovery import iter_sources
 
@@ -185,7 +185,7 @@ class TestIterSources:
         assert iter_sources(cfg.reversed_dir, cfg) == [cfg.reversed_dir / "local.c"]
 
     def test_unrelated_dir_scan_excludes_shared(self, tmp_path: Path) -> None:
-        """Shared sources belong to the target's reversed_dir scan ONLY — a
+        """Shared sources belong to the target's reversed_dir scan ONLY, a
         scan of any other directory with cfg must not pull them in."""
         cfg = _cfg(tmp_path)
         (cfg.shared_dir / "s.c").write_text("x", encoding="utf-8")
@@ -200,7 +200,7 @@ class TestIterSources:
 
 
 class TestMultiMarkerScan:
-    """One shared file, one marker per target — each target sees only its own."""
+    """One shared file, one marker per target, each target sees only its own."""
 
     def test_shared_file_scans_per_target(self, tmp_path: Path) -> None:
         cfg_v1 = _cfg(tmp_path, "V1")
@@ -271,7 +271,7 @@ class TestMultiMarkerScan:
 
     def test_stacked_markers_share_the_function_name(self, tmp_path: Path) -> None:
         """With one marker per target above a single implementation, only the
-        last block sees the C definition — the parser must give every block
+        last block sees the C definition, the parser must give every block
         the file's one function name (and a resolvable symbol) so each
         target's verify can extract the object symbol."""
         cfg_v1 = _cfg(tmp_path, "V1")
@@ -294,7 +294,7 @@ class TestMultiMarkerScan:
         assert e2.name == "common" and e2.symbol == "_common"
 
     def test_multi_function_file_unaffected(self, tmp_path: Path) -> None:
-        """A file with genuinely different functions keeps per-block names —
+        """A file with genuinely different functions keeps per-block names:
         the one-name fallback does not fire."""
         cfg = _cfg(tmp_path)
         write_source(
@@ -429,7 +429,7 @@ class TestDefinesCompile:
 
     def test_empty_inc_dir_raw_path_compiles(self, tmp_path: Path, monkeypatch) -> None:
         """The raw subprocess path (an image-less plugin toolchain) must not
-        emit a bare -I when the include dir is empty — compiler/compile.py already
+        emit a bare -I when the include dir is empty, compiler/compile.py already
         guards this; the matcher path must too."""
         import rebrew.compiler.toolchain as toolchain_mod
         import rebrew.matcher.compiler as compiler_mod
@@ -470,11 +470,11 @@ class TestDefinesCompile:
         assert not any(f.startswith(("-I", "/I")) for f in captured["cmd"]), captured["cmd"]
 
     def test_flag_sweep_refused_for_posix(self) -> None:
-        """The flag sweep needs a registered flag database for the profile —
+        """The flag sweep needs a registered flag database for the profile:
         a posix-style plugin toolchain without one would get the MSVC combo
         fallback (every combo invalid for that compiler); it must refuse
         loudly instead of silently wasting compiles.  (gcc/clang/mingw-16.2.0 now
-        sweep normally — they ship posix flag axes.)."""
+        sweep normally; they ship posix flag axes.)."""
         import pytest
 
         from rebrew.matcher.compiler import flag_sweep
@@ -494,7 +494,7 @@ class TestDefinesCompile:
 
 
 class TestGANativeEndToEnd:
-    """The full GA with the mingw-16.2.0 toolchain (MinGW GCC, PE/COFF) — real
+    """The full GA with the mingw-16.2.0 toolchain (MinGW GCC, PE/COFF), real
     compiles through its docker image."""
 
     @pytest.mark.skipif(
@@ -507,7 +507,7 @@ class TestGANativeEndToEnd:
         from rebrew.formats.binary_loader import extract_raw_bytes
         from rebrew.matching.ga import BinaryMatchingGA
 
-        # mov eax,1; ret — the seed below compiles to exactly this.
+        # mov eax,1; ret, the seed below compiles to exactly this.
         target = bytes.fromhex("b8 01 00 00 00 c3")
         binary = docker_project / "game.exe"
         binary.write_bytes(make_pe(target + CC * 16))

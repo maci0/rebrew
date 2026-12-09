@@ -17,9 +17,8 @@ Run:
     python tools/bench_perf10_metadata.py            # table
     python tools/bench_perf10_metadata.py --json     # one JSON document
 
-CPU time (``process_time_ns``) is the primary clock; ``perf_counter_ns`` wall
-samples are kept beside it. Imports and fixture generation are outside the
-timed region.
+CPU time (``process_time_ns``) is primary, ``perf_counter_ns`` wall samples
+beside it. Imports and fixture generation are untimed.
 """
 
 from __future__ import annotations

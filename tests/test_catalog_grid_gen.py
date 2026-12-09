@@ -383,7 +383,7 @@ class TestGenerateDataJsonGrid:
         fn = data["functions"]
 
         # Status counters: EXACT/RELOC/NEAR_MATCHING each 1, STUB = 4
-        # (fn_c, fn_o, fn_e, fn_out — the dropped zero-size fn_z is tallied
+        # (fn_c, fn_o, fn_e, fn_out; the dropped zero-size fn_z is tallied
         # nowhere).
         s = data["summary"]
         # totalFunctions reconciles with the emitted functions dict: fn_z
@@ -764,7 +764,7 @@ class TestUnannotatedBoundaries:
             entries, [], text_size=size, bin_path=bin_path, registry=registry
         )
         fn = data["functions"]
-        # fn_a must stay 0x40 — the 0x40-0x60 unannotated function is a boundary.
+        # fn_a must stay 0x40: the 0x40-0x60 unannotated function is a boundary.
         assert fn["0x00001000"]["size"] == 0x40
         assert fn["0x00001060"]["size"] == 0x20
 

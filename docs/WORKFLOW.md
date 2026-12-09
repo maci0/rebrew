@@ -1,7 +1,7 @@
 # Decompilation Workflow Guide
 
-Use after [setting up your first project](GETTING_STARTED.md). For MSVC 6
-instruction patterns and SEH helpers, see
+Use after [setting up your first project](GETTING_STARTED.md). MSVC 6
+instruction patterns and SEH helpers:
 [MSVC 6 matching patterns](CODEGEN_PATTERNS.md).
 
 ## Iteration Loop
@@ -31,30 +31,30 @@ rebrew todo --category start-function    # uncovered functions, ranked by affect
 rebrew todo --stats              # coverage summary
 ```
 
-`rebrew todo` ranks work for the selected target, setup first; within a tier,
+`rebrew todo` ranks the selected target's work setup first, then within a tier
 by affected bytes, then score. Each item includes a `command`. See
 [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
 Review [library attribution](GETTING_STARTED.md#5-check-library-attribution)
-before editing a library candidate. Open the source listed by `todo`; if
-absent, generate a skeleton by VA (e.g. `0x00401000`).
+before editing a library candidate. Open the source `todo` lists, or
+generate a skeleton by VA (e.g. `0x00401000`).
 
 ```bash
 rebrew skeleton 0x00401000
 ```
 
-Use `--decomp --decompiler ghidra` for configured Ghidra output, `--xrefs` for
-cross-references, or `--append existing_file.c` to append the definition.
+`--decomp --decompiler ghidra` adds configured Ghidra output, `--xrefs`
+cross-references, `--append existing_file.c` appends the definition.
 Rebrew records the binding and prints the source path and test command. See
 [skeleton options](CLI.md#rebrew-skeleton).
 
 ### 3. Get the decompilation
 
-With Ghidra + ReVa MCP, rebrew calls the `get-decompilation` tool with
-`programPath` set to the target's `ghidra_program_path` (or
-`/<binary name>` when unset) and `functionNameOrAddress="0x00401000"` (the
+With Ghidra + ReVa MCP, rebrew calls `get-decompilation` with
+`programPath` = the target's `ghidra_program_path` (default
+`/<binary name>`) and `functionNameOrAddress="0x00401000"` (the
 same fetch as `rebrew skeleton --decomp --decompiler ghidra`). Without
 Ghidra, use the built-in disassembler.
 
@@ -73,14 +73,13 @@ rebrew test src/target_name/my_func.c
 ```
 
 `test` records comparisons in function metadata. Move on after `EXACT` or
-`RELOC`, inspect the diff on mismatch, and check compiler output or the source
-binding on compile or extraction failure. See [match types](MATCH_TYPES.md)
-for verdict rules.
+`RELOC`; on mismatch inspect the diff; on compile or extraction failure check
+compiler output or the source binding. Verdict rules: [match types](MATCH_TYPES.md).
 
 For one function, `--dry-run` compiles and previews metadata changes without
-writing them. It can still populate the compile cache. Add `--force-status`
+writing them (it can still populate the compile cache); add `--force-status`
 to preview replacing a protected status. `test --all --dry-run` lists candidates
-without compiling. Use `rebrew test --no-promote <file>` to measure without
+without compiling. `rebrew test --no-promote <file>` measures without
 updating verdicts.
 
 ### 6. Inspect byte mismatches
@@ -127,8 +126,8 @@ rebrew match batch --near-miss --threshold 5
 
 ### 8. Update metadata
 
-Preview new bindings with `rebrew source register FILE --dry-run`, then apply.
-Omit `FILE` to scan configured sources and headers. After moving a registered
+Preview new bindings with `rebrew source register FILE --dry-run`, then apply;
+omit `FILE` to scan configured sources and headers. After moving a registered
 definition, update its stored file with [`source rehome`](CLI.md#rebrew-source-rehome). See
 [source bindings and metadata](#source-addresses-and-metadata).
 
@@ -139,8 +138,8 @@ rebrew diff --fix-blocker src/target_name/my_func.c
 rebrew diagnose near --fix-blocker src/target_name/my_func.c
 ```
 
-Use a blocker to record what an unfinished function needs, such as a
-structure layout or a reference library:
+A blocker records what an unfinished function needs, such as a structure
+layout or a reference library:
 
 ```bash
 rebrew blocker set src/target_name/my_func.c "needs RE structs; see rebrew types recover"
@@ -148,13 +147,13 @@ rebrew blocker set 0x401000 "needs table layout for local dispatch"
 rebrew blocker clear src/target_name/my_func.c          # remove it again
 ```
 
-The CLI writes blockers in the function store. Use the CLI or metadata API for
-changes. See [metadata ownership](METADATA.md).
+The CLI writes blockers to the function store; change them via the CLI
+or metadata API. See [metadata ownership](METADATA.md).
 
 ### 9. If still NEAR_MATCHING: prove semantic equivalence
 
 When the remaining diff is purely structural (register allocation, instruction
-reordering), use symbolic execution to verify equivalence:
+reordering), verify equivalence with symbolic execution:
 
 ```bash
 rebrew prove src/target_name/my_func.c                # prove and update STATUS → PROVEN
@@ -168,8 +167,8 @@ A completed equivalence proof can promote STATUS to `PROVEN`. See the
 
 > [!NOTE]
 > Install the [`prove` extra](../README.md#optional-features) in the
-> environment running Rebrew. Contributor environments set up with
-> `make setup` already include it.
+> environment running Rebrew; `make setup` contributor environments
+> include it.
 
 > [!CAUTION]
 > The next byte verdict replaces `PROVEN`. An `EXACT` or `RELOC` result
@@ -193,24 +192,24 @@ rebrew lint              # check for source bindings, metadata, and project conv
 rebrew coverage catalog --summary # view overall RE progress and stats
 ```
 
-Each global allocation has one `MODULE.0xVA` row in `rebrew-data.toml`.
-Its source binding uses `file`, `kind`, and `name`. In one module, **E013**
-flags a duplicate VA when both data bindings define storage. **W021** flags
+Each global allocation has one `MODULE.0xVA` row in `rebrew-data.toml`,
+with source binding `file`, `kind`, and `name`. Within one module, **E013**
+flags a duplicate VA when both data bindings define storage; **W021** flags
 the same global name across files at different addresses or with two initialized
-definitions. Keep the row in the owning file, such as `globals.c`, and use plain
+definitions. Keep the row in the owning file (e.g. `globals.c`) and use plain
 `extern` declarations elsewhere.
 
 ## Check what postlink supplied
 
 Run `rebrew build residue build/raw/game.exe --target game --json` on the linker
-output. If only the postlink image matches, inspect `fixers` to see which
-operations supplied the differing bytes. Use the raw image for verification.
+output. If only the postlink image matches, `fixers` shows which
+operations supplied the differing bytes. Verify against the raw image.
 See the [residue fields and baselines](CLI.md#rebrew-build-residue).
 
 ## JSON Output for Scripting and CI
 
-Use `--json` on commands that declare it. See [output and exit codes](CLI.md#exit-codes)
-for stdout and stderr behavior.
+Use `--json` on commands that declare it. Stdout and stderr behavior:
+[output and exit codes](CLI.md#exit-codes).
 
 ```bash
 # Keep a failed comparison from being masked by jq.
@@ -255,74 +254,72 @@ rebrew todo --target game_alt
 ### Sharing code between targets
 
 Keep one C definition under the shared source directory and bind each target
-to it at its own VA. Targets can use different preprocessor defines and
+to it at its own VA; targets can use different preprocessor defines and
 compiler flags. See the [shared-source example](CONFIG.md#shared-source-across-targets).
 
 Before importing candidate twins, review
-`rebrew source import-related --from TARGET --pair-evidence`. Optionally pass
-a reviewed CSV to `--pair-anchors` with the header `source_va,destination_va`.
+`rebrew source import-related --from TARGET --pair-evidence`; optionally pass
+a reviewed CSV with header `source_va,destination_va` to `--pair-anchors`.
 
 ## Review source rewrites and build artifacts
 
 ### Source rewrites
 
-For 32-bit x86 code addresses and import calls, preview with
-`rebrew source symbolize FILE --kind code --dry-run` or select
-`--kind imports`. The selected target needs a raw link and map. The
-command uses missing relocations and compiler-visible declarations.
-For raw string casts, preview with
-`rebrew source inline-strings --raw-addresses --files FILE --json` and
+32-bit x86 code addresses and import calls: preview with
+`rebrew source symbolize FILE --kind code --dry-run` (or `--kind imports`).
+The selected target needs a raw link and map; the command uses missing
+relocations and compiler-visible declarations.
+Raw string casts: preview with
+`rebrew source inline-strings --raw-addresses --files FILE --json`, then
 apply with `--expected-digest` set to the returned `input_digest`. Audit the
 edited translation unit with `rebrew source check-symbol-rewrites --base HEAD --file FILE`,
 then remeasure each affected target.
 
 ### Inventory extents
 
-Use `rebrew binary preview-extents` for differences backed by stored byte
+`rebrew binary preview-extents` shows differences backed by stored byte
 verdicts. Preview reviewed boundaries with
-`rebrew binary repair-extents 0xVA=SIZE --reason TEXT --dry-run --json`.
-Apply the same repair with the preview's `--expected-digest`.
+`rebrew binary repair-extents 0xVA=SIZE --reason TEXT --dry-run --json`,
+then apply the same repair with the preview's `--expected-digest`.
 
 ### Build artifacts
 
 Compare COFF objects with `rebrew build compare-objects OLD NEW`, inspect
 MSVC map providers with `rebrew build link-providers MAP`, and use
-`rebrew build wine-load DLL Init Exit` to check exports on a trusted DLL.
-Wine runs DLL initialization.
+`rebrew build wine-load DLL Init Exit` to check exports on a trusted DLL
+(Wine runs DLL initialization).
 
 ### Progress graphics
 
 For a portable progress graphic, feed
 `rebrew status --all-targets --json` into
-`rebrew coverage progress-svg --mode summary`. Select `map` for the
-function map or `data` for data verification. Map mode reads live project
-inventory along with the status snapshot.
+`rebrew coverage progress-svg --mode summary`; `map` selects the
+function map, `data` data verification. Map mode also reads live project
+inventory beside the status snapshot.
 
 ## File Naming Conventions
 
-After `intake`, generated stubs use `fcn_<VA>.c`. For `skeleton`, use the
-reported path. You can keep several functions in one file or organize files
-by subsystem.
+`intake` stubs use `fcn_<VA>.c`; `skeleton` reports its path. Files may
+hold several functions or be organized by subsystem.
 
 ## Source Addresses and Metadata
 
-Function and data metadata use `MODULE.0xVA` keys. Source can carry an
-`ADDRESS: MODULE 0xVA` comment immediately above the relevant definition or
-variable declaration, with one anchor per target for shared code. Keep
-verdicts, sizes, flags, and blockers in the metadata store. Run
-`rebrew source register FILE --support "reason"` for addressless helpers.
+Function and data metadata use `MODULE.0xVA` keys. Source may carry an
+`ADDRESS: MODULE 0xVA` comment directly above the definition or variable
+declaration, one anchor per target for shared code. Verdicts, sizes, flags,
+and blockers stay in the metadata store. Register addressless helpers with
+`rebrew source register FILE --support "reason"`.
 See [annotation syntax and lint diagnostics](ANNOTATIONS.md).
 
-A multi-function file has several stored rows naming that file. `rebrew source
-split` slices the selected C definition, preserves file-scope storage, and
-retargets every row bound to that definition. It rewrites the input in place.
-If no functions or file-scope storage remain, it creates a sibling `.bak`
-copy if one does not already exist, then removes the input.
+A multi-function file has several stored rows naming it. `rebrew source
+split` slices the selected C definition, preserves file-scope storage,
+retargets every row bound to that definition, and rewrites the input in
+place; if no functions or file-scope storage remain, it creates a sibling
+`.bak` copy (unless one exists), then removes the input.
 
 `rebrew source merge` copies selected definitions and file-scope objects into
-the output and retargets input rows. It removes input files only with
-`--delete`. Preview either operation with `--dry-run` and verify affected
-functions.
+the output and retargets input rows, removing input files only with
+`--delete`. Preview either with `--dry-run` and verify affected functions.
 
 ---
 

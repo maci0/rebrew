@@ -1,267 +1,258 @@
 # MinGW GCC: codegen patterns
 
-MinGW GCC targeting PE/x86_32 (`i686-w64-mingw32-gcc`).  Byte-exact
-matching requires the author's *exact* GCC version: modern GCC (16.x)
-and old GCC (4.x–7.x) differ in argument passing, stack probing and
-scheduling, so old MinGW-built binaries usually match only
-structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
+MinGW GCC for PE/x86_32 (`i686-w64-mingw32-gcc`). Byte-exact matching needs
+the author's *exact* GCC version: modern (16.x) and old (4.x–7.x) GCC differ
+in argument passing, stack probing and scheduling, so old MinGW binaries
+usually match only structurally. Recorded with native **GCC 16.1** at
+`/O1`/`/O2`.
 
-**Profiles:** `mingw-16.2.0`, used for structural matching of this family
-(its bytes are not the 16.1 rows').
+**Profiles:** `mingw-16.2.0`, for structural matching of this family (its
+bytes are not the 16.1 rows').
 
 ## Prologue & frame pointer
 
-- /O1: frame-based for complex functions; /O2: `push ebp; mov ebp,esp`
-  omitted for leaves.  Not a reliable discriminator (unlike Borland's
-  always-on frame).
+- /O1: frames for complex functions; /O2: leaves omit `push ebp; mov ebp,esp`.
+  Not a reliable discriminator (unlike Borland's always-on frame).
 
 ## Argument passing: the era fingerprint
 
-- The measured GCC 16.1 stages arguments with `mov dword ptr
-  [esp+N],imm` and reloads from `[esp+N]` (accumulate-outgoing-args).
-  Rebrew passes counts of `c7 04 24`/`89 04 24` stores and `6a` pushes
-  to `gcc_era_hint`. It reports an argument-staging style. See the
+- GCC 16.1 stages arguments with `mov dword ptr [esp+N],imm` and reloads from
+  `[esp+N]` (accumulate-outgoing-args). Rebrew passes counts of
+  `c7 04 24`/`89 04 24` stores and `6a` pushes to `gcc_era_hint`, which
+  reports an argument-staging style. See the
   [evidence limits](#compiler-family-markers) for the pre-8 comparison.
 
 ## Register conventions
 
-- Callee-saved `ebx/esi/edi/ebp` (x86-32 standard); `eax/ecx/edx`
-  scratch.  No PIC register games on PE.
+- Callee-saved `ebx/esi/edi/ebp` (x86-32 standard); `eax/ecx/edx` scratch.
+  No PIC register games on PE.
 
 ## Integer division
 
 - **Magic constants, same values as MSVC 5.0+**: `x/3u` →
-  `mov eax,0xAAAAAAAB; mul …; shr edx,1`; the constants are
-  mathematically forced and shared with MSVC; only the surrounding
-  schedule differs (GCC's `mul edi`/`imul` operand order and shift
-  placement).  Magic presence is *not* a family discriminator.
+  `mov eax,0xAAAAAAAB; mul …; shr edx,1`. The constants are mathematically
+  forced and shared with MSVC; only the schedule differs (GCC's `mul edi`/`imul` operand order and
+  shift placement). Magic presence is *not* a family discriminator.
 
 ## 64-bit arithmetic: inlined (the GCC marker)
 
-- **64-bit multiply is INLINED**: `i64mul`: `imul`/`imul` + `mul` +
-  `add` (`0f af … 0f af … f7 e2 … 01 d9`); no helper call.  MSVC
-  (`__allmul`), Borland (`__llmul`) and Watcom (`__I8M`) all call a
-  helper.
-- **64-bit shifts use `shld`**: `i64shl`: `shld edx,eax,cl` (`0f a5
-  c2`) + `shl eax,cl` + `test cl,0x20` (`f6 c1 20`) in the
-  variable-count probe. The constant-count Probe14 shifts also inline
-  in bcc32, Zig and MSVC 7.0+.
-- **64-bit division calls `__divdi3`/`__udivdi3`** (libgcc): the
-  `___divdi3` symbol in the object; distinct from `__alldiv` (MSVC),
-  `__lldiv` (Borland), `__I8D` (Watcom).
+- **64-bit multiply is INLINED**: `i64mul` = `imul`/`imul` + `mul` + `add`
+  (`0f af … 0f af … f7 e2 … 01 d9`), no helper. MSVC (`__allmul`), Borland
+  (`__llmul`) and Watcom (`__I8M`) call helpers.
+- **64-bit shifts use `shld`**: `i64shl` = `shld edx,eax,cl` (`0f a5 c2`) +
+  `shl eax,cl` + `test cl,0x20` (`f6 c1 20`) in the variable-count probe.
+  Constant-count Probe14 shifts also inline in bcc32, Zig and MSVC 7.0+.
+- **64-bit division calls `__divdi3`/`__udivdi3`** (libgcc; `___divdi3` in the
+  object), vs `__alldiv` (MSVC), `__lldiv` (Borland), `__I8D` (Watcom).
 
 ## FPU
 
-- x87 by default on x86-32 (`fld`/`fadd`, `.rdata` constants); SSE2
-  (`addsd` etc.) with `-msse2`/`-march=…` (cpubench, a `-O2
-  -march=pentium4` MinGW build, shows 348 SSE2 FP ops).
-- **`long double` is 80-bit**: `ldadd`: `fld tbyte ptr [esp+4]`
-  (`db 6c 24 04`) + `faddp st1,st0` (`de c1`); shared with Borland
-  (bcc32/TC), distinct from MSVC/Watcom (long double == double,
-  `fld qword`).
-- **cmov at default flags**: the i686 default target lets GCC emit
-  `cmovs`/`cmovl`/`cmovg` (`0f 48/4c/4f`) for `mabs`/`mmin`/`mmax`
-  with no `-march` flag: MSVC only emits cmov from VC 11.0.
-- **`fnstcw; or ah,0xc; fldcw` FP-truncation dance**: `(int)a` /
-  `(unsigned)a` compile to the control-word round-trip
-  (`fnstcw [esp]; or ah,0xc; fldcw [esp]` then `fistp`, CW restored
-  after): GCC does the truncation dance inline where every other
-  toolchain calls `__ftol` (MSVC/Borland), `__CHP` (Watcom) or uses
-  `cvttsd2si` (VC 11.0).  Verified in probe4 (`d2i`/`d2u`).
-- **`fdivr` for `a/5.0`**: `a/5.0` compiles to `fld [const];
-  fdivr [a]` (the reverse divide) where MSVC 8.0+ uses `fdiv` and
-  MSVC 2.0–7.1/Watcom/bcc32 use reciprocal-`fmul`.  Verified in
-  probe5 (`fdiv5`).
+- x87 by default on x86-32 (`fld`/`fadd`, `.rdata` constants); SSE2 (`addsd`
+  etc.) with `-msse2`/`-march=…` (cpubench, a `-O2 -march=pentium4` MinGW
+  build, has 348 SSE2 FP ops).
+- **`long double` is 80-bit**: `ldadd` = `fld tbyte ptr [esp+4]`
+  (`db 6c 24 04`) + `faddp st1,st0` (`de c1`), as Borland (bcc32/TC); MSVC/
+  Watcom use `fld qword` (long double == double).
+- **cmov at default flags**: the i686 default target emits
+  `cmovs`/`cmovl`/`cmovg` (`0f 48/4c/4f`) for `mabs`/`mmin`/`mmax` without
+  `-march`; MSVC only from VC 11.0.
+- **`fnstcw; or ah,0xc; fldcw` FP-truncation dance**: `(int)a`/`(unsigned)a`
+  inline the control-word round-trip (`fnstcw [esp]; or ah,0xc; fldcw [esp]`,
+  `fistp`, CW restored) where other toolchains call `__ftol` (MSVC/Borland),
+  `__CHP` (Watcom) or use `cvttsd2si` (VC 11.0). Verified in probe4
+  (`d2i`/`d2u`).
+- **`fdivr` for `a/5.0`**: `fld [const]; fdivr [a]`; MSVC 8.0+ uses `fdiv`,
+  MSVC 2.0–7.1/Watcom/bcc32 reciprocal-`fmul`. Verified in probe5 (`fdiv5`).
 - **8-byte stack alignment in FP functions**: `and esp,0xfffffff8`
-  (`83 e4 f8`) appears in GCC's FP-heavy functions (verified `d2i`);
-  **caveat: VC 11.0 aligns too** (SSE2 requires it; probe5 `sq`),
-  so the marker is "GCC + VC 11.0, never VC 2.0–10.0", not
-  GCC-only.
+  (`83 e4 f8`) in FP-heavy functions (verified `d2i`). **Caveat: VC 11.0
+  aligns too** (SSE2; probe5 `sq`), so the marker is "GCC + VC 11.0, never
+  VC 2.0–10.0", not GCC-only.
 
 ## Padding & nops: the unique markers
 
-- **GNU multi-byte nops `0f 1f 00` / `0f 1f 40 00`**: unique to
-  GCC/Zig among this set; the primary MinGW detector (plus the
-  `.buildid` section from GNU ld).
-- **`rep ret` (`f3 c3`)**: GCC's return-after-branch idiom.
-  Verified present in real MinGW binaries (cpubench, test_sse2: 1
-  each), absent in MSVC binaries (win2k-*, rt63, tcmd: 0).  A weak
-  MinGW signal when `.buildid` is missing.
-- **`8d 74 26 00` (`lea esi,[esi]`) four-byte nop**: GCC and MSVC 6.0 use the same encoding.
-- **CS-prefixed 8-byte nop `2e 8d b4 26 00 00 00 00`**: GCC 16 pads
-  with the `2e`-prefixed form at /O2//O3 (MSVC's 8-byte nop is the
-  unprefixed `8d b4 26 00 00 00 00`).  Verified in the probe3 O2/O3
-  objects.
+- **GNU multi-byte nops `0f 1f 00` / `0f 1f 40 00`**: unique to GCC/Zig in
+  this set; the primary MinGW detector (with GNU ld's `.buildid` section).
+- **`rep ret` (`f3 c3`)**, GCC's return-after-branch idiom: present in real
+  MinGW binaries (cpubench, test_sse2: 1 each), absent in MSVC binaries
+  (win2k-*, rt63, tcmd: 0). A weak MinGW signal when `.buildid` is missing.
+- **`8d 74 26 00` (`lea esi,[esi]`) four-byte nop**: same encoding in GCC and
+  MSVC 6.0.
+- **CS-prefixed 8-byte nop `2e 8d b4 26 00 00 00 00`**: GCC 16 pads with it
+  at /O2//O3 (MSVC's 8-byte nop is unprefixed `8d b4 26 00 00 00 00`).
+  Verified in the probe3 O2/O3 objects.
 
 ## String ops
 
-- Does **not** `rep stosd` the memset-shaped loop in the probe (GCC
-  16.1 calls memset or emits plain stores) where every MSVC version
-  inlines `f3 ab`.  GCC *can* emit `rep movs` for memcpy under some
-  `-mstringop` settings: presence is weak evidence either way.
-- Fixed-size memcpy: GCC unrolls 128-byte copies as a loop of mov
-  pairs (`8b 41 78 89 42 78 …` with `83 f8 78`); MSVC uses
-  `rep movsd` for the same size.
+- **No** `rep stosd` for the probe's memset-shaped loop (GCC 16.1 calls memset
+  or emits plain stores); every MSVC version inlines `f3 ab`. GCC *can* emit
+  `rep movs` for memcpy under some `-mstringop` settings, so presence is weak
+  evidence either way.
+- Fixed-size memcpy: GCC unrolls 128-byte copies as a mov-pair loop
+  (`8b 41 78 89 42 78 …` with `83 f8 78`); MSVC uses `rep movsd`.
 
 ## Stack probes
 
-- **`___chkstk_ms`** (call-based, size in EAX) for big frames: the
-  symbol distinguishes it from MSVC's `__chkstk` in objects and
-  unstripped binaries.
+- **`___chkstk_ms`** (call-based, size in EAX) for big frames; the symbol
+  separates it from MSVC's `__chkstk` in objects and unstripped binaries.
 
 ## Loops / Switch
 
-- `dec/jnz` loops with `0f 1f` alignment; jump tables via `.rodata`:
-  no distinctive single-version marker verified.
+- `dec/jnz` loops with `0f 1f` alignment; jump tables via `.rodata`; no
+  distinctive single-version marker verified.
 
 ## Compiler-family markers
 
-- **`0f 1f` GNU nops** and **`rep ret` (`f3 c3`)**: verified absent
-  in every MSVC/Borland/Watcom object and binary tested.
-- MinGW GCC inlines Probe3's `i64mul` and variable-count `i64shl`.
-  It emits `shld` for the shift and calls libgcc's `___divdi3` for signed
-  division. Probe14's constant-count shift also inlines in bcc32, Zig,
-  and the tested VC 7.0 and later compilers.
-- **`cmov` at default flags** (no `-march`): verified `mabs`/`mmax`/
-  `mmin` at /O2; MSVC only from VC 11.0.
-- **80-bit `long double`** (`fld tbyte`, `db`): shared with Borland;
-  the MSVC/Watcom `fld qword` side is the discriminator.
+- **`0f 1f` GNU nops** and **`rep ret` (`f3 c3`)**: absent in every
+  MSVC/Borland/Watcom object and binary tested.
+- MinGW GCC inlines Probe3's `i64mul` and variable-count `i64shl` (`shld`) and
+  calls libgcc's `___divdi3` for signed division. Probe14's constant-count
+  shift also inlines in bcc32, Zig, and the tested VC 7.0+ compilers.
+- **`cmov` at default flags** (no `-march`): verified `mabs`/`mmax`/`mmin` at
+  /O2; MSVC only from VC 11.0.
+- **80-bit `long double`** (`fld tbyte`, `db`): shared with Borland; the
+  MSVC/Watcom `fld qword` side discriminates.
 - **CS-prefixed 8-byte nop** (`2e 8d b4 26 …`) at /O2//O3.
-- The pre-8 comparison uses the documented right-to-left push
-  convention. Only GCC 16.1 was available for a controlled compile
-  (older i686-w64-mingw32 packages were unavailable offline). Report
-  this as an era hint, with the measured native GCC distinct from the
-  `mingw-16.2.0` comparison profile. See [TOOLCHAIN.md](../../TOOLCHAIN.md).
+- The pre-8 comparison uses the documented right-to-left push convention.
+  Only GCC 16.1 was available for a controlled compile (older
+  i686-w64-mingw32 packages unavailable offline). Report this as an era hint,
+  with the measured native GCC distinct from the `mingw-16.2.0` comparison
+  profile. See [TOOLCHAIN.md](../../TOOLCHAIN.md).
 
 ## Version deltas (era scale)
 
-- The documented era differences include argument staging, stack-probe
-  convention and scheduling. For older MinGW binaries, record the
-  structural match and the byte delta separately.
+- Documented era differences: argument staging, stack-probe convention,
+  scheduling. For older MinGW binaries, record the structural match and byte
+  delta separately.
 
 ## Probe12: static-helper inlining: verified negative (not a discriminator)
 
-MinGW GCC 16.1 inlines the static helpers in `f1`, `f2`, and `fl` at
-`-O1` and `-O2` in Probe12. At both levels, `f1` emits
-`mov edx,[esp+4]; lea eax,[edx*8]; sub eax,edx; add eax,2; ret`.
-The tested VC 7.0 and later compilers also inline these helpers.
-The GCC rerun used `i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
+GCC 16.1 inlines the static helpers in `f1`, `f2`, and `fl` at `-O1` and
+`-O2`; at both, `f1` emits `mov edx,[esp+4]; lea eax,[edx*8]; sub eax,edx;
+add eax,2; ret`. The tested VC 7.0+ compilers also inline them. Rerun via
+`i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
 
 ## Probe13: string intrinsics: verified negatives
 
-- **strlen/memcmp/strcmp are NOT inlined**: all four probe13
-  functions emit a tail-call or stack-arg call to the libc entry
-  (the PE/COFF tail jump uses `e9 rel32` with an object relocation) at -O1/-O2; the MSVC `repne scasb` /
-  `repe cmpsb` intrinsic forms have no GCC counterpart here.
-- **signed `char`**: `c_cmp` (`a < 0`) shifts the sign bit
+- **strlen/memcmp/strcmp are NOT inlined**: all four probe13 functions
+  tail-call or stack-arg call the libc entry (PE/COFF tail jump: `e9 rel32`
+  with an object relocation) at -O1/-O2; no counterpart to MSVC's
+  `repne scasb`/`repe cmpsb`.
+- **Signed `char`**: `c_cmp` (`a < 0`) shifts the sign bit
   (`0f b6 44 24 04 c0 e8 07`), unlike Watcom's unsigned fold.
-- **`unsigned char` sums use `movzx`** (shared with MSVC 7.0+ and
-  Watcom); **8-byte structs return in EAX:EDX** (shared with MSVC
-  5.0+); **`g_val+1` uses `83 c0 01`** (shares VC 8.0's
-  add-over-inc encoding).  Zig `cc` output (probe13 re-run, zig
-  0.16) shares every one of these family shapes: no new
-  zig-vs-gcc byte marker.
+- **`unsigned char` sums use `movzx`** (as MSVC 7.0+ and Watcom); **8-byte
+  structs return in EAX:EDX** (as MSVC 5.0+); **`g_val+1` uses `83 c0 01`**
+  (VC 8.0's add-over-inc encoding). Zig `cc` output (probe13 re-run, zig
+  0.16) shares all these shapes: no zig-vs-gcc byte marker.
 
 ## Probe14: statement idioms: verified negatives
 
-- **64-byte memcpy is a register-block copy** (`8b 0a 89 08 …`;
-  8-dword mov/store pairs), NOT `rep movsd`: the MSVC rep-movs form
-  has no GCC counterpart; Zig (LLVM) inlines the same copy as
-  8-byte `movsd` SSE loads/stores.
-- **64-bit shifts inline `shld`/`shrd`** (`0f a4 c2 04 c1 e0 04`):
-  the shift instruction sequence is shared with MSVC 7.0+, bcc32 and Zig.
-  The full function bodies differ. Watcom uses its `__I8LS` helper.
-- **`g_counter++` round-trips EAX with `83 c0 01`**: shares VC 8.0's
-  add-over-inc encoding (and the memory-inc form is bcc32-exclusive).
-- **zero-compare**: `a == 0` = load + `test` + `setz` (like MSVC
-  5.0–7.1); the ternary `a ? 7 : 13` uses the sbb trick
-  (`83 7c 24 04 01 19 c0 83 e0 06 83 c0 07`): compare-against-1
-  shared with MSVC 2.0/4.x's style, but `sbb eax,eax` (`19 c0`) vs
-  MSVC's `1b c0`.
+- **64-byte memcpy is a register-block copy** (`8b 0a 89 08 …`; 8 dword
+  mov/store pairs), NOT `rep movsd`; Zig (LLVM) uses 8-byte `movsd` SSE
+  loads/stores.
+- **64-bit shifts inline `shld`/`shrd`** (`0f a4 c2 04 c1 e0 04`): the
+  sequence is shared with MSVC 7.0+, bcc32 and Zig, but full bodies differ.
+  Watcom uses its `__I8LS` helper.
+- **`g_counter++` round-trips EAX with `83 c0 01`** (VC 8.0's add-over-inc;
+  the memory-inc form is bcc32-exclusive).
+- **Zero-compare**: `a == 0` = load + `test` + `setz` (like MSVC 5.0–7.1);
+  ternary `a ? 7 : 13` uses the sbb trick
+  (`83 7c 24 04 01 19 c0 83 e0 06 83 c0 07`): compare-against-1 like MSVC
+  2.0/4.x, but `sbb eax,eax` is `19 c0` vs MSVC's `1b c0`.
 
 ## Probe15: function boundaries: verified negatives
 
-- **NO stack cookies**: the buffer-copy function opens
-  `push ebx; xor eax,eax; sub esp,0x40` with no cookie load/xor; the
-  MSVC 8.0+ `/GS` cookie-mix (`33 c4`) has no GCC counterpart.
-- **wide-literal sums ARE folded**: `L"AB"[0] + L"AB"[1]` compiles
-  to `mov eax,0x83` like MSVC 7.0+ (and Zig/LLVM); only
-  2.0–6.0/bcc32/Watcom load from memory.
+- **NO stack cookies**: the buffer-copy function opens `push ebx;
+  xor eax,eax; sub esp,0x40` with no cookie load/xor (no counterpart to MSVC
+  8.0+ `/GS` `33 c4`).
+- **Wide-literal sums ARE folded**: `L"AB"[0] + L"AB"[1]` → `mov eax,0x83`,
+  like MSVC 7.0+ and Zig/LLVM; only 2.0–6.0/bcc32/Watcom load from memory.
 - **setcc compares the second operand in memory**: `a < b` =
-  `cmp eax,[esp+4]` after loading b (`39 44 24 04`), sharing the
-  8.0+ memory-compare form (MSVC: `cmp ecx,[esp+8]`).
-- **stdcall args load in REVERSE order** (`mov eax,[esp+8]; add
-  eax,[esp+4]`) shared with MSVC 5.0–9.0 and Zig.
+  `cmp eax,[esp+4]` after loading b (`39 44 24 04`), the 8.0+ memory-compare
+  form (MSVC: `cmp ecx,[esp+8]`).
+- **stdcall args load in REVERSE order** (`mov eax,[esp+8];
+  add eax,[esp+4]`), as MSVC 5.0–9.0 and Zig.
 
 ## Probe16: 64-bit division + C++: verified negatives
 
-- **64-bit division stages the operands on a stack frame for
-  `__divdi3`** (`push ebp; mov ebp,esp; sub esp,0x10; mov eax,
-  [ebp+0x10]; mov edx,[ebp+0x14]; mov [esp+8],…`) NOT the MSVC
-  `__alldiv` register-load + 4-push form; the frame-staged libcall
-  has no MSVC counterpart here.
-- **C++ `delete` tail-jumps** (`jmp` to the deallocator): shared
-  with MSVC 7.0+; vtable dispatch includes a null-vtable check
-  (`cmp eax,0; je`) absent from MSVC's bare `mov eax,[ecx]; call
-  [eax]`.
+- **64-bit division stages operands on a stack frame for `__divdi3`**
+  (`push ebp; mov ebp,esp; sub esp,0x10; mov eax,[ebp+0x10];
+  mov edx,[ebp+0x14]; mov [esp+8],…`), NOT MSVC's `__alldiv` register-load +
+  4-push form; no MSVC counterpart here.
+- **C++ `delete` tail-jumps** (`jmp` to the deallocator), as MSVC 7.0+;
+  vtable dispatch adds a null-vtable check (`cmp eax,0; je`) absent from
+  MSVC's bare `mov eax,[ecx]; call [eax]`.
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 verified-negative**: the probe17 convention/allocator markers are MSVC-internal (register forms, zero-register anchoring); GCC's behavior follows the shared conventions; no new GCC marker; corpus pointer.
+- **Verified negative**: the probe17 convention/allocator markers are
+  MSVC-internal (register forms, zero-register anchoring); GCC follows the
+  shared conventions; no new GCC marker; corpus pointer.
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (MinGW GCC)**: GCC emits the AH-slot ops for `*player` flags (`or ah,0x30` = `80 cc 30`; family trait, not MSVC-exclusive); C24 negation uses `cmovne` (`0f 45 c2`); the 36B memset is not inline (libcall staging).  See RULES.md F15/C24.
+- **Probe22 (MinGW GCC)**: AH-slot ops for `*player` flags (`or ah,0x30` =
+  `80 cc 30`; family trait, not MSVC-exclusive); C24 negation uses `cmovne`
+  (`0f 45 c2`); the 36B memset is not inline (libcall staging). See RULES.md
+  F15/C24.
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (MinGW GCC)**: idx via `lea`-family with GCC's register order; `/60` and `/24` use inline reciprocal multiplication at `-O2` (`0x88888889` and `0x2aaaaaab` for signed division); the SIB/if-conversion forms differ from MSVC.  See RULES.md C27/F19.
+- **Probe23 (MinGW GCC)**: idx via `lea`-family with GCC's register order;
+  `/60` and `/24` use inline reciprocal multiplication at `-O2` (`0x88888889`
+  and `0x2aaaaaab` for signed division); SIB/if-conversion forms differ from
+  MSVC. See RULES.md C27/F19.
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (MinGW GCC)**: word zero-extend via `movzx`-family; size-dispatch as compare chain; in-place and via memory operand; LLVM/GCC traits recorded in the corpus.  See RULES.md C29/F24.
+- **Probe24 (MinGW GCC)**: word zero-extend via `movzx`-family; size-dispatch
+  as compare chain; in-place and via memory operand; LLVM/GCC traits recorded
+  in the corpus. See RULES.md C29/F24.
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (MinGW GCC)**: clamp via cmov-family; GCC 16.1 uses `imul eax,dword ptr [esp+4],0x24d` for ×589 (`69 44 24 04 4d 02 00 00`).  See RULES.md C30/C31.
+- **Probe25 (MinGW GCC)**: clamp via cmov-family; ×589 is
+  `imul eax,dword ptr [esp+4],0x24d` (`69 44 24 04 4d 02 00 00`). See
+  RULES.md C30/C31.
 
 ## Probe26: Finding 45 early-return placement (round 23)
 
-- **Probe26 (MinGW GCC)**: early returns inline; recorded in the corpus.  See RULES.md F25.
+- **Probe26 (MinGW GCC)**: early returns inline; recorded in the corpus. See
+  RULES.md F25.
 
 ## Probe27: Findings 46-50 primitives (round 24)
 
-- **Probe27 (MinGW GCC)**: fail paths merge; memory-operand `or`, recorded in the corpus.  See RULES.md F25/C32.
+- **Probe27 (MinGW GCC)**: fail paths merge; memory-operand `or`; recorded in
+  the corpus. See RULES.md F25/C32.
 
 ## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
 
-- **Probe28 (MinGW GCC)**: FP const via x87 fadd; compares via setcc; recorded in the corpus.  See RULES.md D10/C33.
+- **Probe28 (MinGW GCC)**: FP const via x87 fadd; compares via setcc;
+  recorded in the corpus. See RULES.md D10/C33.
 
 ## Probe29: round-29 markers (MinGW GCC 16.1)
 
-- **The GCC 16.1 probe emits `cmov` for min/max at /O2** (`39 d0 0f 4c c2` /
-  `0f 4f`; shared with 11.0, unlike every other MSVC version), branchless `abs_i` via `mov eax,edx; neg eax; cmovs eax,edx`
-  (`89 d0 f7 d8 0f 48 c2`). The separate `sgn_i` uses
-  `85 d2 0f 9f c0 c1 ea 1f 29 d0`. The probe also records magic division with its
-  own tails (`b8 93 24 49 92 f7 e9 8d 04 0a c1 f9 1f`), `lea`-based
-  arg folding for fastcall (`8d 04 11 03 44 24 04 … c2 08 00`;
-  matching the 8.0+ MSVC form), `0f 1f` nop padding everywhere.  The
-  `0f 4c`/`0f 4f` cmov + GNU-nop padding pair is the gcc fingerprint.
-  See RULES.md C39/A11.
+- **`cmov` for min/max at /O2** (`39 d0 0f 4c c2` / `0f 4f`; shared with
+  11.0, unlike every other MSVC version); branchless `abs_i` via
+  `mov eax,edx; neg eax; cmovs eax,edx` (`89 d0 f7 d8 0f 48 c2`); `sgn_i` uses
+  `85 d2 0f 9f c0 c1 ea 1f 29 d0`. Also: magic division with its own tails
+  (`b8 93 24 49 92 f7 e9 8d 04 0a c1 f9 1f`), `lea` arg folding for fastcall
+  (`8d 04 11 03 44 24 04 … c2 08 00`, matching the 8.0+ MSVC form), `0f 1f`
+  padding everywhere. The `0f 4c`/`0f 4f` cmov + GNU-nop pair is the gcc
+  fingerprint. See RULES.md C39/A11.
 
 ## Probe30: round-30 markers (MinGW GCC 16.1)
 
-- **GCC 16.1 probe**: `jmp strlen` tail-call (`e9 rel32`; no inline loop,
-  E26), lea-pair muls (`8d 14 80 8d 04 50` ×11), magic /3 with its
-  own tail (`b8 56 55 55 55 f7 e9 c1 f9 1f`), `a1 [g] 8d 50 01 89 15`
-  global RMW, `0f 1f` nops.  See RULES.md E26.
+- `jmp strlen` tail-call (`e9 rel32`; no inline loop, E26), lea-pair muls
+  (`8d 14 80 8d 04 50` ×11), magic /3 with its own tail
+  (`b8 56 55 55 55 f7 e9 c1 f9 1f`), `a1 [g] 8d 50 01 89 15` global RMW,
+  `0f 1f` nops. See RULES.md E26.
 
 ## Verification
 
 Probe `/O1`/`/O2`/`/O3` via native `i686-w64-mingw32-gcc` 16.1
-(`gccpe_{O1,O2,O3}.o`; O2 ≡ O3, O1 differs only in scheduling);
-probe3 (`out3/gccpe_O2.o`) for the i64/`shld`/`__divdi3`/`fld tbyte`/
-cmov/`2e`-nop findings; corpus: cpubench, test_sse2 (MinGW 16;
-`0f 1f`=278/308, `f3 c3`=1, SSE2 FP, magic division present).
+(`gccpe_{O1,O2,O3}.o`; O2 ≡ O3, O1 differs only in scheduling); probe3
+(`out3/gccpe_O2.o`) for the i64/`shld`/`__divdi3`/`fld tbyte`/cmov/`2e`-nop
+findings; corpus: cpubench, test_sse2 (MinGW 16; `0f 1f`=278/308,
+`f3 c3`=1, SSE2 FP, magic division present).
 
 See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

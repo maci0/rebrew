@@ -7,13 +7,12 @@
    location) over synthetic unoptimized (0xA0/0x90) and optimized (0xC2/0x96)
    16-bit MSVC objects.
 
-Inputs come from a fixed seed. Fixture setup and imports sit outside the
-timed region; every run's result is sunk raw inside the window and checked
-exact after timing, so a no-op or harness compare cannot pass or be timed.
-CPU time (``process_time_ns``) is primary, wall time is reported beside
-it. Cache state: the archive/object files are read once before timing (OS page
-cache warm), capstone is imported and primed. The OMF decode memo is cleared
-before every run, so every timed run parses from bytes.
+Fixed-seed inputs; fixture setup and imports are untimed. Each run's raw
+result is sunk inside the window and checked exact after timing, so a no-op
+cannot pass and the harness compare is not timed. CPU time
+(``process_time_ns``) is primary, wall time beside it. Cache state: files read
+once before timing (OS page cache warm), capstone imported and primed; the OMF
+decode memo is cleared before every run, so each parses from bytes.
 
     python tools/bench_perf10_formats.py --json
 """

@@ -566,9 +566,8 @@ class TestGADeadline:
         monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
         ticks = iter([100.0, 100.25, 100.75])
         ga.run(deadline=200.0, clock=lambda: next(ticks))
-        # best_score starts as inf; the previous `or best_score == inf` branch
-        # passed even when no generation ran. Require the generation's own
-        # elapsed time, measured on the injected clock.
+        # best_score starts as inf, so require the generation's elapsed time
+        # on the injected clock (proves a generation ran).
         assert ga.elapsed_sec == 0.5
 
     def test_deadline_reads_the_injected_clock(self, tmp_path: Path) -> None:
@@ -656,10 +655,9 @@ class TestGADeadline:
             pop_size=4,
             num_jobs=1,
         )
-        # Simulate an NTP step backwards mid-generation: the wall clock reads
-        # one hour earlier after the generation started. elapsed_sec must come
-        # from the injected clock, not from time.time, so the run reports the
-        # generation's real cost instead of a negative hour.
+        # NTP steps the wall clock back an hour mid-generation: elapsed_sec
+        # must come from the injected clock, not time.time, or it reads a
+        # negative hour.
         real_time = time.time()
         calls = {"n": 0}
 
@@ -1065,9 +1063,8 @@ class TestRunAllParallel:
         assert pairs.read_text(encoding="utf-8").count("\n") == 1
 
     def test_write_pair_nonfinite_score_writes_null_keep_pair(self, tmp_path: Path) -> None:
-        # A NaN/inf fitness persisted via msgspec as null if round() alone;
-        # pinning it to None keeps the pair row parseable with no score
-        # instead of a fabricated finite number.
+        # A NaN/inf fitness persists as None: the pair row stays parseable
+        # with no score, not a fabricated finite number.
         from rebrew.matching.ga import BinaryMatchingGA
 
         pairs = tmp_path / "pairs.jsonl"
@@ -1229,9 +1226,7 @@ class TestRunAllParallel:
         )
         ga.population = [f"int f(void){{return {i};}}" for i in range(4)]
         # Completion order is forced, not timed: member i blocks until its
-        # successor has finished, so the last member returns first and the
-        # first last, on any machine.  A sleep-based gap only proves the
-        # order when the scheduler keeps the promised margin.
+        # successor finishes, so members return in reverse on any machine.
         finished = [threading.Event() for _ in ga.population]
         scored: list[str] = []
 
@@ -1307,9 +1302,9 @@ class TestRunAllParallel:
             def _compile(src: str) -> BuildResult:
                 with lock:
                     worker_threads.add(threading.get_ident())
-                # Delay inversely by population index so threaded completion
-                # runs off submission order; the sleep only perturbs
-                # scheduling, the assertion below is on equality.
+                # Delay inversely by index so threaded completion leaves
+                # submission order; the sleep only perturbs scheduling, the
+                # assertion is on equality.
                 time.sleep(max(0, 4 - ga.population.index(src)) * 0.003)
                 return BuildResult(
                     ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
@@ -1350,14 +1345,12 @@ class TestRunAllParallel:
 
         serial_state, serial_extra = _run(1)
         threaded_state, threaded_extra = _run(3)
-        # The threaded run really used worker threads, so the equality
-        # below compares two paths, not the serial path with itself.
+        # Worker threads ran, so the equality compares two paths.
         assert len(threaded_extra[0]) > 1, threaded_extra[0]
         assert threaded_state == serial_state
         assert threaded_extra[1] == serial_extra[1]
-        # Golden trajectory for seed 7 (serial run): catches a fault the
-        # serial and threaded runs share, e.g. breeding from the wrong
-        # scored value, which equality between the two runs cannot.
+        # Golden trajectory for seed 7 (serial): catches faults both runs
+        # share (e.g. breeding from the wrong scored value).
         assert serial_state[8] == (
             "3c9b7c1793ef8a392a5fc8a812340246b3828ed8e8699491eaa1733dd1f1ffb9"
         )
@@ -1879,8 +1872,8 @@ class TestFlagSweepIncludeDirs:
         )
         run_single_flag_sweep(p, "quick", 1, False)
 
-        # ``seen.get(...) is None`` alone passes on an empty dict when
-        # flag_sweep is never called; require the call happened first.
+        # ``seen.get(...) is None`` passes on an empty dict; require the
+        # flag_sweep call first.
         assert "deadline" in seen and "clock" in seen, seen
         assert seen["deadline"] is None
         assert seen["clock"] is None
@@ -1942,8 +1935,8 @@ class TestSweepThenGa:
             clock: Any = None,
         ) -> Any:
             seen["sweep_deadline"] = deadline
-            # A replayed batch drives the sweep from the injected clock too,
-            # so it must reach the sweep and not fall back to the wall clock.
+            # A replayed batch must reach the sweep on the injected clock,
+            # not the wall clock.
             seen["sweep_clock"] = clock
             clock_ref["now"] += sweep_seconds
             if isinstance(sweep_outcome, Exception):
@@ -1990,9 +1983,8 @@ class TestSweepThenGa:
             flag_sweep_then_ga=True,
             clock=fake_clock,
         )
-        # Both keys must be present: the sweep-failure param expects
-        # override=None, which ``seen.get`` also yields when neither the
-        # sweep nor the GA ran at all.
+        # Require both keys: the sweep-failure param expects override=None,
+        # which ``seen.get`` also yields when neither sweep nor GA ran.
         assert "override" in seen and "sweep_clock" in seen, seen
         assert seen["override"] == expected_override
         assert seen["sweep_clock"] is fake_clock
@@ -2079,9 +2071,8 @@ class TestSkipRecent:
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.run import _filter_recently_run
 
-        # The window ends at SOURCE_DATE_EPOCH when set (the test harness
-        # pins it to the committer time); these stamps are wall-relative,
-        # so clear it and let the window end at the wall clock.
+        # The window ends at SOURCE_DATE_EPOCH when set (the harness pins it
+        # to committer time); these stamps are wall-relative, so clear it.
         monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
 
         cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
@@ -2135,10 +2126,9 @@ class TestSkipRecent:
         ]
         runs = tmp_path / ".rebrew"
         runs.mkdir(parents=True)
-        # Zone-less timestamps are treated as UTC (writers always emit aware
-        # ISO, but hand-edited / older lines may lack an offset).  A recent
-        # naive stamp must skip the stub; a far-past one must keep it —
-        # never TypeError on naive-vs-aware compare.
+        # Zone-less timestamps (hand-edited or older lines) read as UTC: a
+        # recent one skips the stub, a far-past one keeps it, and the
+        # naive-vs-aware compare never raises TypeError.
         recent_naive = datetime.now(UTC).replace(tzinfo=None).isoformat(timespec="seconds")
         (runs / "ga_runs.jsonl").write_text(
             f'{{"ts": "{recent_naive}", "target": "SERVER", '
@@ -2536,9 +2526,9 @@ class TestGaHistory:
     def test_history_summary_huge_finite_scores_stay_finite(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Two finite 1e308 scores overflow a sum-then-divide average to
-        # inf, which then breaks json_print (allow_nan=False); the
-        # running mean must stay finite and exact at scale.
+        # Two 1e308 scores overflow a sum-then-divide average to inf,
+        # breaking json_print (allow_nan=False); the running mean must stay
+        # finite and exact.
         import json
 
         from typer.testing import CliRunner
@@ -2578,10 +2568,9 @@ class TestGaHistory:
     def test_history_summary_opposite_extreme_scores_stay_finite(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Opposite-sign extremes overflow an incremental mean's
-        # (value - mean) delta (1e308 then -1e308 -> -inf), which then
-        # breaks json_print (allow_nan=False); the scaled fsum must
-        # stay finite and exact at scale.
+        # Opposite-sign extremes overflow an incremental mean's delta
+        # (1e308 then -1e308 -> -inf), breaking json_print (allow_nan=False);
+        # the scaled fsum must stay finite and exact.
         import json
 
         from typer.testing import CliRunner
@@ -3154,15 +3143,15 @@ class TestGABuildCacheKey:
         assert _ga_cache_key(src, "/O2", "cl", "inc", ["b", "a"]) == _ga_cache_key(
             src, "/O2", "cl", "inc", ["a", "b"]
         )
-        # Different symbols share one cache DB — the same source compiled for
+        # Different symbols share one cache DB: the same source compiled for
         # another stub's symbol must not hit this stub's entry.
         sym_f_key = _ga_cache_key(src, "/O2", "cl", "inc", symbol="_f")
         assert sym_f_key != _ga_cache_key(src, "/O2", "cl", "inc", symbol="_g")
         assert sym_f_key == _ga_cache_key(src, "/O2", "cl", "inc", symbol="_f")
         assert sym_f_key != base_key
-        # A different toolchain profile must not reuse the object: image-backed
-        # profiles compile through docker with an empty cl_cmd and the same
-        # default inc_dir, so the profile is the only discriminator left.
+        # Another toolchain profile must not reuse the object: image-backed
+        # profiles share an empty cl_cmd and default inc_dir, leaving the
+        # profile as the only discriminator.
         assert _ga_cache_key(src, "/O2", "", "inc", profile="msvc-6.0") != _ga_cache_key(
             src, "/O2", "", "inc", profile="borland-5.5"
         )
@@ -3199,9 +3188,8 @@ class TestGABuildCacheKey:
         weird = "inc/\udc80"
         key = _ga_cache_key("int f(void){return 0;}", "/O2", "cl", weird, [weird])
         assert isinstance(key, str) and len(key) == 16
-        # Length alone lets a lossy encode pass: replacing the surrogate
-        # with "?" collides inc/<DC80>, inc/<DC81>, and plain inc/ into one
-        # cache key, serving the wrong object.
+        # Length alone passes a lossy encode: "?" for the surrogate collides
+        # inc/<DC80>, inc/<DC81>, and inc/ into one key (wrong object).
         assert key == _ga_cache_key("int f(void){return 0;}", "/O2", "cl", weird, [weird])
         other = "inc/\udc81"
         assert key != _ga_cache_key("int f(void){return 0;}", "/O2", "cl", other, [other])
@@ -3462,9 +3450,8 @@ class TestGABuildCacheKey:
         )
         ga.run()
         ga.close()
-        # Exactly one pool, and the run actually submitted through it: a
-        # pool created for an unrelated task (or never used) also gives 1.
-        # pop_size=2 x 3 generations must submit (memo may skip repeats).
+        # One pool, and the run submitted through it (an unused pool also
+        # counts 1). pop_size=2 x 3 generations submit; memo may skip repeats.
         assert len(created) == 1
         assert len(submitted) >= 2, submitted
 
@@ -3623,7 +3610,7 @@ class TestRunOneStubGaPersistsFlags:
         monkeypatch.setattr(M, "extract_raw_bytes", lambda *a, **k: b"\xc3" * 16)
         monkeypatch.setattr(M, "resolve_compiler_env", lambda cfg: ("cl", "", {}, None))
         # Confirmation must succeed for the splice to run (an unconfirmed
-        # champion is never promoted — see test_unconfirmed_champion_is_not_spliced).
+        # champion is never promoted; see test_unconfirmed_champion_is_not_spliced).
         import rebrew.compare.coff_reloc as core
 
         monkeypatch.setattr(core, "build_name_to_va", lambda cfg: {"_s": 0x10001000})
@@ -3707,9 +3694,8 @@ class TestRunOneStubGaPersistsFlags:
 
         M._run_one_stub_ga(stub, self._cfg(tmp_path), 1, 4, 1, 5)
         assert seen[1] is not None
-        # time.monotonic() now, plus exactly 5 min of budget: the same flag
-        # grants 5 min on the flag-sweep path, so a flat slack minute here made
-        # --timeout-min 1 run twice its wall time on the GA path only.
+        # time.monotonic() plus exactly 5 min, matching the flag-sweep path;
+        # an extra slack minute doubled --timeout-min 1 on the GA path.
         assert seen[1] > time.monotonic() + 240
 
     def test_splice_failure_does_not_claim_match(self, tmp_path: Path, monkeypatch: Any) -> None:
@@ -3720,9 +3706,8 @@ class TestRunOneStubGaPersistsFlags:
         monkeypatch.setattr(M, "BinaryMatchingGA", _fake_ga(champion))
         monkeypatch.setattr(M, "extract_raw_bytes", lambda *a, **k: b"\xc3" * 16)
         monkeypatch.setattr(M, "resolve_compiler_env", lambda cfg: ("cl", "", {}, None))
-        # The splice fails (typedef return, no match) — the batch must NOT
-        # report a match or save a solution.  Confirmation succeeds so the
-        # splice is actually attempted.
+        # Confirmation succeeds so the splice runs, then fails (typedef
+        # return, no match); the batch must NOT report a match or save.
         import rebrew.compare.coff_reloc as core
 
         monkeypatch.setattr(core, "build_name_to_va", lambda cfg: {"_s": 0x10001000})
@@ -3821,9 +3806,8 @@ class TestCrossProjectSeeding:
         from rebrew.matcher.solutions import SolutionEntry
         from rebrew.matching.cli import run_all
 
-        # Local solutions: default to a solved entry whose source file does
-        # NOT exist under this project root (cross-project scenario) — and,
-        # by default, no local solutions at all.
+        # Default: no local solutions (cross-project solved entry's source
+        # does NOT exist under this root).
         if local_solutions is None:
             local_solutions = []
         extra = [
@@ -3993,14 +3977,13 @@ class TestToolchainRoutedBuildCandidate:
             return str(obj), ""
 
         monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _fake_compile_to_obj)
-        # Deterministic parse result in every environment: routing is what this
-        # test asserts — without the mock, a missing vendored objconv (CI)
-        # raises FileNotFoundError instead of the graceful "not found" path.
+        # Mock the parse so only routing is asserted; a missing vendored
+        # objconv (CI) would raise FileNotFoundError, not "not found".
         monkeypatch.setattr(
             "rebrew.matcher.compiler.parse_obj_symbol_and_relocs", lambda *a, **k: (None, None, [])
         )
         # OMF-ish magic so parse_obj_symbol_bytes tries omf16 and fails
-        # gracefully on the fake payload — we only assert routing happened.
+        # gracefully on the fake payload; only routing is asserted here.
         res = build_candidate_obj_only(
             "int f(void){return 0;}",
             "toolchain/msvc/1.52-win16/BIN/CL.EXE",
@@ -4144,8 +4127,8 @@ class TestPairKeysMemo:
         self._corpus(path, "f")
         match_ga._PAIR_KEYS_MEMO.clear()
         first = self._engine(path)._load_pair_keys()
-        # Exactly the seeded fingerprint (see `_pair_fingerprint`), not any
-        # non-empty set: a scanner returning a wrong key still passes truthy.
+        # Exactly the seeded fingerprint (see `_pair_fingerprint`); a wrong
+        # key is still truthy.
         assert first == {match_ga._pair_fingerprint("int f(void){return 0;}", b"\x90", "/O2", "f")}
         assert len(match_ga._PAIR_KEYS_MEMO) == 1
 
@@ -4165,10 +4148,8 @@ class TestPairKeysMemo:
             paths.append(path)
             self._corpus(path, f"f{i}")
             self._engine(path)._load_pair_keys()
-        # Bounded *and* FIFO: the three oldest paths are evicted, the
-        # newest `_PAIR_KEYS_MEMO_MAX` survive. A bound-only check passes
-        # for an evict-newest (or clear-all) memo that forgets the freshest
-        # corpus and re-parses it on the next stub.
+        # Bounded *and* FIFO: the three oldest evict, the newest
+        # `_PAIR_KEYS_MEMO_MAX` survive (bound-only passes evict-newest or clear-all).
         assert len(match_ga._PAIR_KEYS_MEMO) == match_ga._PAIR_KEYS_MEMO_MAX
         assert set(match_ga._PAIR_KEYS_MEMO) == {
             str(p) for p in paths[-match_ga._PAIR_KEYS_MEMO_MAX :]

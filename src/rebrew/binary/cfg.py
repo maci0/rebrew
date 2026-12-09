@@ -110,10 +110,9 @@ def _url_config_label(key: str, parts: list[str]) -> str | None:
     return None
 
 
-#: ``[llm]`` integer fields, mapped to the parser the loader runs on them.
-#: ``cfg set`` takes every value as a string, and a mistyped ceiling the
-#: loader would refuse then only surfaces at the next config load, naming a
-#: value the user wrote minutes earlier.
+#: ``[llm]`` integer fields -> the loader's parser for them. ``cfg set``
+#: takes strings, so without this a mistyped ceiling surfaces only at the
+#: next config load.
 def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
     """The LLM budget parser for *leaf* under an ``[llm]`` path, or None."""
     from rebrew import config as config_mod
@@ -129,12 +128,10 @@ def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
 
 #: Config keys the loader reads as booleans: ``rebrew.config.schema.as_bool``
 #: for ``compiler.recompile_emit_assembly`` and ``check_known_bindings``, the
-#: tri-state parser ``link.tsaware`` shares with.  ``cfg set`` takes every
-#: value as a string, so a boolean field written as ``yes`` or ``1`` lands in
-#: the TOML as a string; the loader then rejects it with ``ConfigError``
-#: instead of running with the flag off.  Keep in step with the boolean
-#: fields in ``rebrew.config``; ``TestBoolConfigKeysStayInStepWithTheLoader``
-#: fails when one is added there and missed here.
+#: tri-state parser ``link.tsaware`` shares. ``cfg set`` takes strings, so
+#: ``yes`` or ``1`` would land as a TOML string the loader rejects with
+#: ``ConfigError``. Keep in step with ``rebrew.config`` boolean fields;
+#: ``TestBoolConfigKeysStayInStepWithTheLoader`` fails on a miss.
 _BOOL_CONFIG_KEYS = frozenset({"recompile_emit_assembly", "tsaware", "check_known_bindings"})
 
 
@@ -166,10 +163,9 @@ def _redact_secrets_value(key: str, value: Any) -> Any:
 #: default target automatically (an explicit ``targets.<name>.<key>`` wins).
 _TARGET_SCOPED_KEYS: frozenset[str] = frozenset(KNOWN_TARGET_KEYS - {"compiler"})
 
-#: Keys that live under ``[project]``.  Kept in sync with
-#: ``config.KNOWN_PROJECT_KEYS``; bare ``cfg set <key>`` routes these to the
-#: ``[project]`` table (writing them at the document top level produced keys
-#: the config reader rejects with an "unrecognized top-level keys" warning).
+#: Keys under ``[project]``, in sync with ``config.KNOWN_PROJECT_KEYS``;
+#: bare ``cfg set <key>`` routes these to ``[project]`` (at top level the
+#: reader warns "unrecognized top-level keys").
 _PROJECT_SCOPED_KEYS: frozenset[str] = frozenset(KNOWN_PROJECT_KEYS)
 
 
@@ -678,7 +674,7 @@ def raw(
     if fmt == "toml":
         print(tomlkit.dumps(raw_doc))
     else:
-        # Default: JSON — plain dict for serialization; secrets already redacted.
+        # Default: JSON, a plain dict for serialization; secrets already redacted.
         print(json.dumps(raw_doc, indent=2, default=str))
 
 
@@ -866,7 +862,7 @@ def _add_target_locked(
             )
 
     # Auto-detect format and arch from binary headers.  The LIEF-based
-    # detector covers PE/ELF/Mach-O only — probe NE/MZ natively so a
+    # detector covers PE/ELF/Mach-O only; probe NE/MZ natively so a
     # 16-bit target is recorded as ne/mz + x86_16 instead of the pe/x86_32
     # default that would mis-disassemble it.
     if resolved.exists():
@@ -928,7 +924,7 @@ def _add_target_locked(
         bin_dir.mkdir(parents=True, exist_ok=True)
     # A second target means one codebase in several binaries: scaffold the
     # shared root (ADR-010) so the workflow is discoverable.  Existing
-    # projects with shared_dir disabled keep it disabled — only create the
+    # projects with shared_dir disabled keep it disabled; only create the
     # directory, never write config.
     other_targets = [k for k in targets if k != name]
     shared_hint = ""
@@ -1321,7 +1317,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
             )
         return
     origins.append(module_upper)
-    # tomlkit copies plain lists on assignment — re-assign so the mutation
+    # tomlkit copies plain lists on assignment; re-assign so the mutation
     # is visible to the document that save_toml serializes.
     tgt["origins"] = origins
     save_toml(doc, toml_path, json_mode=json_mode)

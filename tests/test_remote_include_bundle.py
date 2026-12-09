@@ -1,12 +1,11 @@
 """Remote compiles ship the project headers a source reads (relumea ADR 0010, decision 4).
 
-The local and remote backends compile the same source, flags and headers to the
-same object bytes.  The remote side here is a stand-in for the recompile
-service. It follows the include-bundle contract in the sibling recompile
-checkout's API doc: headers keep their paths, the source goes at
-``source_dir/filename``, and the compiler runs in ``source_dir``. That checkout's
-``tests/test_include_bundles.py`` exercises the service itself. Both sides of
-this test run the host C compiler.
+Local and remote backends compile the same source, flags and headers to the same
+object bytes.  The remote side stands in for the recompile service, following
+the include-bundle contract in the sibling recompile checkout's API doc: headers
+keep their paths, the source goes at ``source_dir/filename``, and the compiler
+runs in ``source_dir``. That checkout's ``tests/test_include_bundles.py`` tests
+the service itself. Both sides run the host C compiler.
 """
 
 from __future__ import annotations
@@ -210,10 +209,10 @@ class TestLocalAndRemoteAgree:
     ) -> None:
         """A BOM on a nested header is framing, not a missed ``#include``.
 
-        ``scan_include_closure`` decodes headers with surrogateescape, which
-        keeps the BOM as U+FEFF; without stripping it the nested include is
-        invisible to the closure scanner and the shipped header text carries
-        a leading U+FEFF the service would compile as-is.
+        ``scan_include_closure`` decodes with surrogateescape, keeping the BOM
+        as U+FEFF; unstripped, it hides the nested include from the scanner
+        and the shipped header carries a leading U+FEFF the service compiles
+        as-is.
         """
         root = tmp_path / "project"
         source = _project(root)
@@ -493,9 +492,9 @@ class TestOneSearchOrder:
     ) -> None:
         """Source directory, then the flags' include directories, then ``[compiler] includes``.
 
-        That is MSVC's order with ``[compiler] includes`` as ``INCLUDE``
-        (searched after every ``/I``); ``shared.h`` in the includes directory
-        is searched last, so ``include/shared.h`` wins everywhere.
+        MSVC's order with ``[compiler] includes`` as ``INCLUDE`` (after every
+        ``/I``); the includes directory's ``shared.h`` comes last, so
+        ``include/shared.h`` wins everywhere.
         """
         from rebrew.compiler.compile import precompile_batch
 

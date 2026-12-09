@@ -32,11 +32,10 @@ def _files(tmp_path: Path, sizes: list[int]) -> list[Path]:
 
 
 def test_discovery_mirrors_pytest_collection(tmp_path: Path) -> None:
-    # pytest collects test_*.py and *_test.py recursively from tests/.
-    # A nested file the coverage gate missed would still run under
-    # `make test` (xdist) while the coverage job stayed green having
-    # never measured it, so discovery must cover the nested file too,
-    # and must not wander into build trees pytest skips.
+    # pytest collects test_*.py and *_test.py recursively from tests/. A
+    # nested file the gate missed would run under `make test` (xdist) yet
+    # stay unmeasured by a green coverage job, so discovery covers nested
+    # files and skips build trees pytest skips.
     tests = tmp_path / "tests"
     (tests / "sub").mkdir(parents=True)
     (tests / "build").mkdir()
@@ -61,17 +60,11 @@ def test_discovery_mirrors_pytest_collection(tmp_path: Path) -> None:
 
 
 def test_discovery_mirrors_pytest_norecursedirs(tmp_path: Path) -> None:
-    # ``discover_test_files`` claims to mirror pytest's collection, but
-    # its hand-kept skip set named ``build``/``dist``/``.tox``/``.venv``
-    # and missed pytest's defaults ``venv``, ``*.egg``, ``_darcs``,
-    # ``CVS`` and ``{arch}`` (and treated ``__pycache__`` as a
-    # norecursedirs pattern rather than the unconditional ignore).
-    # A test file under ``venv/`` or ``x.egg/`` thus landed in a
-    # coverage shard pytest never collects: the shard's junit record
-    # would show no testcase for it and ``junit_problems`` would fail
-    # a green suite, or worse, a reader would count the file as run.
-    # Pin the mirror against a real ``--collect-only`` run so a
-    # pytest-defaults change fails here instead of drifting silently.
+    # ``discover_test_files`` must mirror pytest's norecursedirs defaults
+    # (``venv``, ``*.egg``, ``_darcs``, ``CVS``, ``{arch}``; ``__pycache__``
+    # always ignored), else a ``venv/`` file lands in a shard pytest never
+    # collects: ``junit_problems`` fails a green suite, or a reader counts it
+    # as run. Pinned against real ``--collect-only`` to catch default changes.
     tests = tmp_path / "tests"
     tests.mkdir(parents=True)
     body = "def test_x():\n    pass\n"
@@ -139,9 +132,9 @@ def _is_test_def(node: ast.AST) -> bool:
 def _dunder_test_value(node: ast.stmt) -> ast.expr | None:
     """Value node of an ``__test__`` binding, or None when it binds nothing.
 
-    Covers ``Assign`` and annotated ``AnnAssign`` with a value: pytest
-    honours both (``__test__: bool = False`` collects nothing), while a
-    bare annotation (``__test__: bool``) binds no value and collects.
+    Covers ``Assign`` and valued ``AnnAssign``, both honoured by pytest
+    (``__test__: bool = False`` collects nothing); a bare annotation
+    (``__test__: bool``) binds nothing and collects.
     """
     if isinstance(node, ast.Assign) and any(
         isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets
@@ -164,18 +157,15 @@ def _is_falsy_literal(value: ast.expr | None) -> bool:
 def _uncollectable_declared_tests(path: Path) -> list[str]:
     """``test_*`` definitions pytest collection from ``tests/`` cannot reach.
 
-    Discovery proves only that a file is handed to pytest.  A test method in
-    a class whose name does not start with ``Test``, a ``Test*`` class with
-    an ``__init__``, a nested ``test_*``, a duplicate name (the second
-    definition shadows the first), a ``test_*`` inside a helper function
-    (pytest collects module and ``Test*`` class members only), or a
-    falsy ``__test__`` assignment is declared in source yet collected
-    nowhere, and no run goes red.  This walks the same discovered files
-    coverage shards hand to pytest, so a new file enters the check
-    without a hand-kept list.  Module-level ``importorskip`` files are
-    not violations: collection skips them whole only when the declared
-    extra is absent, and a landed gate name is pinned separately in
-    ``test_package_metadata``.
+    Discovery proves only that pytest receives a file. These are declared
+    yet collected nowhere, silently: a test method in a non-``Test`` class,
+    a ``Test*`` class with ``__init__``, a nested ``test_*``, a duplicate
+    name (later shadows earlier), a ``test_*`` in a helper function (pytest
+    collects only module and ``Test*`` class members), a falsy ``__test__``.
+    Walks the files coverage shards hand to pytest, so new files need no
+    hand-kept list. Module-level ``importorskip`` files are not violations:
+    skipped whole only when the extra is absent; landed gate names are
+    pinned in ``test_package_metadata``.
     """
     violations: list[str] = []
 
@@ -218,9 +208,8 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
                     )
                 walk_nested_defs(node.body, node.name)
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                # A helper's body is a function scope: a ``test_*`` def
-                # there is collected nowhere.  Walking it names that def
-                # (and any ``Test*`` class it holds) once.
+                # A ``test_*`` def in a helper body is collected nowhere;
+                # walking names it (and any ``Test*`` class inside) once.
                 walk(node.body, "function", f"{qual}{node.name}.")
             elif isinstance(node, ast.ClassDef):
                 methods = [n for n in node.body if _is_test_def(n)]
@@ -275,11 +264,9 @@ def _parsed_ast(path: Path) -> ast.Module:
 
 
 def test_every_declared_test_is_collectable() -> None:
-    # Every ``test_*`` the discovered files declare must be in the set
-    # pytest collection reaches.  File discovery alone cannot see a test
+    # Every declared ``test_*`` must be collected. File discovery misses a
     # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
-    # or a shadowed duplicate: each reads as a collected file while its
-    # tests run nowhere.
+    # and shadowed duplicates: the file is collected, the test runs nowhere.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
     assert files, "no test files discovered"
@@ -290,12 +277,10 @@ def test_every_declared_test_is_collectable() -> None:
 
 
 def test_uncollectable_checker_covers_annassign_and_function_scopes(tmp_path: Path) -> None:
-    # ``__test__: bool = False`` disables collection exactly as an
-    # ``Assign`` does, and a ``test_*`` inside a helper function is
-    # collected nowhere: both read as declared tests while running
-    # nowhere, so the checker must name them.  A bare ``__test__``
-    # annotation (no value) and ``__test__ = True`` collect, so they
-    # must stay clean.
+    # ``__test__: bool = False`` disables collection like ``Assign``, and a
+    # ``test_*`` in a helper function is collected nowhere: the checker
+    # names both. Bare ``__test__`` annotation and ``__test__ = True``
+    # collect and stay clean.
     cases = {
         "annassign_class": (
             "class TestA:\n __test__: bool = False\n def test_a(self): pass\n",
@@ -340,8 +325,8 @@ def test_more_shards_than_files_leaves_none_empty(tmp_path: Path) -> None:
 
 
 def test_recorded_times_balance_rather_than_size(tmp_path: Path) -> None:
-    # Byte size says test_0/test_1 dominate; recorded times say the two
-    # tiny files are the slow ones, so they must not share a shard.
+    # By size test_0/test_1 dominate; by recorded time the tiny files are
+    # slow, so they must not share a shard.
     files = _files(tmp_path, [100, 90, 10, 10])
     weights = {files[0]: 1.0, files[1]: 1.0, files[2]: 50.0, files[3]: 50.0}
     shards = partition(files, 2, weights)
@@ -354,9 +339,8 @@ def test_recorded_times_balance_rather_than_size(tmp_path: Path) -> None:
 def test_unmeasured_file_takes_the_median_not_zero(tmp_path: Path) -> None:
     files = _files(tmp_path, [10, 10, 10, 10])
     weights = {files[0]: 100.0, files[1]: 10.0, files[2]: 10.0}
-    # files[3] is unmeasured: at the median (10) the loads stay balanced
-    # (110/20); at zero it would also land balanced, so check the exact
-    # split the median produces against a heavier unmeasured file.
+    # files[3] is unmeasured: median (10) gives 110/20, but zero also
+    # balances, so check the median's exact split with a heavier file.
     shards = partition(files, 2, weights)
     shard_of = {path: index for index, shard in enumerate(shards) for path in shard}
     assert shard_of[files[3]] == shard_of[files[1]]
@@ -382,9 +366,8 @@ def test_recorded_weights_sum_junit_times_per_file(tmp_path: Path) -> None:
 
 
 def test_recorded_weights_resolve_nested_and_class_classnames(tmp_path: Path) -> None:
-    # junit classnames carry the class suffix and nested packages:
-    # tests.sub.test_nested.TestNested must land on the nested file,
-    # never on a guessed tests/sub.py.
+    # Classnames carry class suffix and nested packages:
+    # tests.sub.test_nested.TestNested maps to the nested file, never tests/sub.py.
     (tmp_path / "tests" / "sub").mkdir(parents=True)
     (tmp_path / "tests" / "test_top.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "tests" / "sub" / "test_nested.py").write_text("x = 1\n", encoding="utf-8")
@@ -407,10 +390,9 @@ def test_recorded_weights_resolve_nested_and_class_classnames(tmp_path: Path) ->
 def test_recorded_weights_name_dropped_cases(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A case whose classname resolves to no file (stale record for a
-    # deleted file) or whose time does not parse contributes nothing,
-    # but the drop is named: silently demoting those files to the
-    # median load would unbalance the next run without a trace.
+    # A case resolving to no file (deleted file) or with an unparseable
+    # time contributes nothing, but the drop is named; silent median
+    # demotion would unbalance the next run untraceably.
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
@@ -430,10 +412,9 @@ def test_recorded_weights_name_dropped_cases(
 def test_recorded_weights_drop_missing_or_empty_time(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A case with no ``time`` attribute (or an empty one) is not a
-    # measured zero load: crediting it as 0.0 silently piles its file
-    # onto the least loaded shard next run.  It drops like an
-    # unparseable time and is named once per record.
+    # A missing or empty ``time`` is not a measured zero (0.0 would pile
+    # its file onto the lightest shard); it drops like an unparseable time,
+    # named once per record.
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "tests" / "test_beta.py").write_text("x = 1\n", encoding="utf-8")
@@ -452,10 +433,9 @@ def test_recorded_weights_drop_missing_or_empty_time(
 
 
 def test_partition_survives_nonfinite_and_negative_weights(tmp_path: Path) -> None:
-    # A hand-edited junit record can carry nan/inf/negative times: NaN
-    # poisons the median and every shard load (min() then piles all files
-    # on one shard), so direct weights are sanitized the same way
-    # recorded_weights drops bad cases.
+    # Hand-edited records may hold nan/inf/negative times; NaN poisons the
+    # median and every load (min() piles all files on one shard), so direct
+    # weights are sanitized like recorded_weights drops bad cases.
     files = _files(tmp_path, [10, 10, 10, 10])
     weights = {files[0]: float("nan"), files[1]: 1.0, files[2]: float("inf"), files[3]: -5.0}
     shards = partition(files, 2, weights)
@@ -486,11 +466,9 @@ def test_recorded_weights_drop_nonfinite_and_negative_times(
 def test_recorded_weights_ignore_stale_record(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A balancing record older than TIMING_MAX_AGE_S measured a suite
-    # that has since changed: it must read as no reuse (named on
-    # stderr, size fallback), never as a fresh balance. CI uploads
-    # expire at 14 days; a local build/coverage record does not, so
-    # the bound lives here.
+    # A record older than TIMING_MAX_AGE_S measured a changed suite: no
+    # reuse (named on stderr, size fallback). CI uploads expire at 14 days;
+    # local build/coverage records do not, hence this bound.
     import os
     import time
 
@@ -522,9 +500,8 @@ def test_recorded_weights_ignore_stale_record(
 def test_recorded_weights_ignore_stale_content_timestamp(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A CI restore resets mtime to restore time, so a record whose
-    # content timestamp is stale must still read as stale (named,
-    # no reuse) even though its mtime is fresh.
+    # A CI restore refreshes mtime; a stale content timestamp still reads
+    # stale (named, no reuse).
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
@@ -576,10 +553,9 @@ def test_junit_problems_name_duplicate_across_shards(tmp_path: Path) -> None:
 
 
 def test_junit_problems_name_duplicate_within_one_record(tmp_path: Path) -> None:
-    # A testcase repeated inside a single record is the same double-run
-    # as one repeated across records: the old first-wins branch only
-    # named cross-record repeats, so a file handed to one shard twice
-    # (or a filter naming it twice) passed with each test counted twice.
+    # A testcase repeated within one record is a double-run like one
+    # repeated across records; first-wins named only the latter, so a file
+    # given to a shard (or filter) twice passed with tests counted twice.
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
@@ -602,9 +578,8 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
 
 
 def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:
-    # A stale shard record naming a file this run never handed out is
-    # not this run's proof: it must fail by name, not cover the file it
-    # names or ride along beside the honest records.
+    # A stale record naming a file this run never handed out fails by
+    # name; it neither covers the file nor rides along.
     (tmp_path / "tests").mkdir()
     for name in ("test_alpha.py", "test_beta.py"):
         (tmp_path / "tests" / name).write_text("x = 1\n", encoding="utf-8")
@@ -623,9 +598,8 @@ def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:
 
 
 def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
-    # `make test-one` writes junit-test-one.xml into build/coverage/:
-    # it must neither prove a coverage file ran nor weight its shard,
-    # or a single-file run stands in for the full gate.
+    # `make test-one`'s build/coverage/junit-test-one.xml neither proves a
+    # file ran nor weights its shard; a single-file run is not the gate.
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="9"/>'
@@ -639,14 +613,12 @@ def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
 
 
 def test_make_test_record_balances_but_never_proves(tmp_path: Path) -> None:
-    # ``make test`` writes the whole-suite junit-test.xml beside the shard
-    # records: a local ``make coverage`` after the pre-push hook must
-    # balance by those whole-suite durations (the hook's only timing
-    # record; the digit-only filter discarded them, so that run balanced
-    # by byte size alone despite the record sitting beside it), but the
-    # record must never prove a file ran -- only this gate's shard
-    # records do that, or a stale full-suite record would certify a
-    # coverage run that never executed the file.
+    # ``make test`` writes whole-suite junit-test.xml beside the shard
+    # records. A local ``make coverage`` after the pre-push hook balances by
+    # it (the hook's only timing record; the digit-only filter once dropped
+    # it, forcing byte-size balance), but it never proves a file ran: only
+    # this gate's shard records do, or a stale full-suite record would
+    # certify an unexecuted file.
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="4"/>'
@@ -662,11 +634,10 @@ def test_make_test_record_balances_but_never_proves(tmp_path: Path) -> None:
 def test_main_balances_from_separate_timings_dir_without_clearing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # CI restores the previous run's records into a scratch dir and
-    # passes it as --timings-dir: they must balance this run and survive
-    # untouched (the next run still reads them), while build/coverage
-    # gets this run's records. Without the flag the old behaviour holds:
-    # read the previous run in --out-dir, then clear it.
+    # CI restores the previous records into a scratch dir passed as
+    # --timings-dir: they balance this run and stay untouched for the next;
+    # build/coverage gets this run's records. Without the flag: read the
+    # previous run in --out-dir, then clear it.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -718,8 +689,7 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
         def wait(self) -> int:
             return 0
 
-    # junit_problems re-reads build/coverage after the shards: a fake
-    # shard writes its record there, as a real pytest would.
+    # junit_problems re-reads build/coverage; the fake shard writes there like pytest.
     def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
         junit = next(arg for arg in command if arg.startswith("--junitxml="))
         Path(junit.split("=", 1)[1]).write_text(
@@ -743,11 +713,10 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
 def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # --timings-dir leaves the restored records untouched, but this
-    # run's previous shard records in --out-dir must still be cleared:
-    # a stale junit-0.xml beside them read as this run's proof (the
-    # fake shard below writes none, so only the stale file could
-    # cover test_alpha) and passed a file no shard ran.
+    # --timings-dir leaves restored records alone, but previous shard
+    # records in --out-dir are still cleared: a stale junit-0.xml passed
+    # as proof for a file no shard ran (the fake shard writes none, so only
+    # the stale file could cover test_alpha).
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -799,10 +768,9 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
 def test_main_refuses_missing_explicit_timings_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # An explicit --timings-dir (CI restored records) that does not exist
-    # must refuse, not silently balance by byte size: a broken restore
-    # would hide behind a green size-balanced run forever. No flag at
-    # all keeps the local first-run size fallback.
+    # A missing explicit --timings-dir (CI restore) refuses rather than
+    # silently size-balancing, which would hide a broken restore. No flag
+    # keeps the local first-run size fallback.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -832,10 +800,9 @@ def test_main_refuses_missing_explicit_timings_dir(
 
 
 def test_shard_bound_stays_below_the_ci_job_timeout() -> None:
-    # The CI test job allows 30 minutes; a shard bound at or above it
-    # (the old 30-minute bound) meant the job kill landed unnamed
-    # before this gate could name the hung shard, and stacking the
-    # bound per shard let four hung shards consume 2 hours.
+    # The CI job allows 30 minutes; a shard bound >= that (the old 30) let
+    # the job kill land before the hung shard was named, and per-shard
+    # stacking let four hung shards take 2 hours.
     assert SHARD_TIMEOUT_S < 30 * 60
     assert MERGE_TIMEOUT_S < 30 * 60
 
@@ -888,9 +855,8 @@ def _collectable_declared_tests(path: Path) -> set[str]:
 def _whole_module_importorskip_modules(path: Path) -> set[str]:
     """Modules a whole-module ``pytest.importorskip`` gates *path* on.
 
-    Only a top-level (module-body) call collects zero when its extra is
-    absent; an ``importorskip`` inside a test body still collects that
-    test and skips at run time.
+    Only a module-body call collects zero when its extra is absent; one in
+    a test body collects the test and skips at run time.
     """
     tree = _parsed_ast(path)
     found: set[str] = set()
@@ -917,14 +883,12 @@ def _whole_module_importorskip_modules(path: Path) -> set[str]:
 
 
 def test_pytest_collection_contains_every_declared_test() -> None:
-    # AST proves a def could be collected; --collect-only proves this
-    # pytest + config actually lists it. A framework upgrade renaming
-    # the collection rule would drop tests while the AST check stays
-    # green. Whole-module importorskip files collect zero when their
-    # extra is absent: exempt (named gated skip, not a loss). Any other
-    # file collecting zero -- a renamed ``python_files`` rule, a
-    # ``collect_ignore`` entry, a broken import -- fails named here,
-    # instead of exempting itself by vanishing.
+    # AST proves a def could be collected; --collect-only proves this pytest
+    # + config lists it (a renamed collection rule would pass the AST check).
+    # Whole-module importorskip files with an absent extra collect zero and
+    # are exempt (named gated skip). Any other zero-collect file (renamed
+    # ``python_files`` rule, ``collect_ignore`` entry, broken import) fails
+    # by name rather than exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
     # Overlap pytest --collect-only subprocess with the AST scan on another core.
@@ -972,10 +936,9 @@ def test_pytest_collection_contains_every_declared_test() -> None:
     missing = sorted(declared - collected)
     missing_files = {nodeid.split("::", 1)[0] for nodeid in missing}
     collected_files = {nodeid.split("::", 1)[0] for nodeid in collected}
-    # Exempt only a file that collected nothing *because* a whole-module
-    # importorskip named a module this venv lacks. A file that vanished
-    # for any other reason -- or a partially collected file -- names
-    # every missing test.
+    # Exempt only files collecting nothing *because* a whole-module
+    # importorskip names a module this venv lacks; any other vanished or
+    # partially collected file names every missing test.
     import importlib.util
 
     exempt: set[str] = set()
@@ -1019,10 +982,9 @@ def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> No
 def test_shards_and_merge_pin_standard_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The parent refuses -O itself but an ambient PYTHONOPTIMIZE=1 export
-    # reaches the bare ``sys.executable`` shard/merge subprocesses, where
-    # it strips asserts in the shipped code the floor gate reads. Both
-    # spawns pin PYTHONOPTIMIZE=0 in their env.
+    # The parent refuses -O, but ambient PYTHONOPTIMIZE=1 reaches the bare
+    # ``sys.executable`` shard/merge subprocesses and strips shipped asserts
+    # the floor gate reads; both spawns pin PYTHONOPTIMIZE=0.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -1072,9 +1034,8 @@ def test_shards_and_merge_pin_standard_mode(
 def test_main_prints_shards_in_completion_order_with_own_elapsed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Shards run in parallel: a slow shard 0 must not stamp its duration
-    # on shard 1 or withhold shard 1's log.  Each shard prints as it
-    # ends, in completion order, with its own elapsed time.
+    # Parallel shards: slow shard 0 must not stamp its duration on, or
+    # delay the log of, shard 1. Each prints at completion with its own time.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -1161,11 +1122,10 @@ def test_main_prints_shards_in_completion_order_with_own_elapsed(
 def test_main_names_missing_balancing_times(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Balancing by byte size alone (99-159 s shards in this tool's own
-    # history) is a degraded gate, not a full run: name the skip and its
-    # reason on stderr so a CI log grepping SKIPPED- finds it, instead of
-    # a plain status line that reads as the normal path. A partial record
-    # names the unmeasured files the same way.
+    # Byte-size-only balancing (99-159 s shards historically) is a degraded
+    # gate: name the skip and reason on stderr for CI greps of SKIPPED-,
+    # not a normal-looking status line. A partial record names unmeasured
+    # files the same way.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -1233,8 +1193,7 @@ def test_main_names_missing_balancing_times(
     assert "SKIPPED-coverage-balancing:" in captured.err
     assert "missing for 1 file(s)" in captured.err
     assert "balancing by recorded times for 1/2 files" in captured.out
-    # The one measured file (3.0s of a 3.0s total over 2 shards) is the
-    # whole wall-time floor: name it, or the shard reads mysteriously slow.
+    # The one measured file (3.0s of 3.0s over 2 shards) is the wall-time floor: name it.
     assert "coverage_shards.py: shard floor test_alpha.py 3.0s exceeds mean shard load 1.5s" in (
         captured.err
     )
@@ -1243,11 +1202,9 @@ def test_main_names_missing_balancing_times(
 def test_main_names_shard_floor_from_recorded_times(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # One file heavier than the mean shard load is the wall-time floor:
-    # no split beats it and more shards buy nothing. Name it from the
-    # recorded times so the floor is visible in the gate log instead of
-    # reading as a mysteriously slow shard. Byte-size balancing (no
-    # recorded times) never names a floor: size is not a time.
+    # A file heavier than the mean shard load is the wall-time floor (no
+    # split or extra shard beats it); name it from recorded times in the
+    # gate log. Byte-size balancing never names a floor: size is not time.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path

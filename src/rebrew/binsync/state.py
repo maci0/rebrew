@@ -103,9 +103,8 @@ def load_binsync_state(
     funcs: dict[int, dict[str, Any]] = {}
     funcs_dir = state_dir / serial.FUNCTIONS_DIR
     if not funcs_dir.is_dir():
-        # An empty map is also the "nothing to import" signal.  A partial or
-        # unreadable state dir must not look like that: global_vars.toml and
-        # comments.toml beside it carry entries that would never be applied.
+        # An empty map means "nothing to import"; a partial state dir must not
+        # look like that, or its global_vars.toml/comments.toml never apply.
         log.warning(
             "no %s directory under %s — BinSync import sees no functions",
             serial.FUNCTIONS_DIR,
@@ -244,8 +243,7 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
         lines: list[str] = []
         for offset in sorted(members):
             member = members[offset]
-            # A member name is spliced into the synthesized declaration, so a
-            # collaborator's struct cannot close the body and add its own code.
+            # Spliced into the declaration: a bad name could close the body and add code.
             if not is_safe_c_ident(member.name):
                 log.warning("skipping struct %s member at offset %s: bad name", name, offset)
                 continue
@@ -279,11 +277,9 @@ def load_binsync_enums(state_dir: Path) -> dict[str, dict[str, object]]:
         if not isinstance(name, str) or not name.strip():
             continue
         raw_members = {str(k): int(v) for k, v in (enum.members or {}).items()}
-        # As with struct members, a name that is not an identifier would carry
-        # more than a member into the synthesized enumerator list.
+        # A non-identifier would inject more than a member into the enumerator list.
         members = {k: v for k, v in raw_members.items() if is_safe_c_ident(k)}
-        # Sorted: the difference is a set, so its order follows str hashing and
-        # the same state dir would warn in a different order on every process.
+        # Sorted: set order follows per-process str hashing.
         for skipped in sorted(raw_members.keys() - members.keys()):
             log.warning("skipping enum %s member %r: not an identifier", name, skipped)
         if not members:
@@ -317,19 +313,17 @@ def index_local_and_catalog(
 ) -> tuple[dict[int, object], dict[int, int]]:
     """Index local annotations by VA, and catalog-only VAs by their size.
 
-    The catalog (discovery inventory) is the project file:
-    its VAs represent the ground truth binary layout even when no .c file
-    exists yet.  Catalog-only VAs land in the second map so callers can
-    surface them (stub-able / new-in-BinSync) without overwriting real
-    annotations.  Membership is the catalog signal and the size is the only
-    property a caller reads, so the map carries the size and nothing else.
+    The catalog (discovery inventory, the project file) is the ground-truth
+    layout even without a .c file. Catalog-only VAs go in the second map so
+    callers can surface them (stub-able / new-in-BinSync) without overwriting
+    annotations; it carries only the size, the one property callers read.
     """
     local_entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg)
     local_by_va: dict[int, object] = {}
     for e in local_entries:
         va = getattr(e, "va", None)
         if va is not None and (va not in local_by_va or getattr(e, "kind", "") == "FUNCTION"):
-            # Keep FUNCTION entries preferentially; DATA/GLOBAL overwrite only if no function
+            # FUNCTION wins; DATA/GLOBAL only fill an empty VA
             local_by_va[va] = e
 
     catalog_sizes: dict[int, int] = {}
@@ -349,9 +343,8 @@ def index_local_and_catalog(
                 continue
             catalog_sizes[va] = size
     except Exception:
-        # An empty catalog is also the "nothing to import" signal.  A scan
-        # failure must not look like that: create-missing would skip every
-        # catalog-only function and a re-run would not retry them.
+        # An empty catalog means "nothing to import"; a failed scan must not
+        # look like that, or create-missing skips catalog-only functions for good.
         log.warning(
             "catalog scan failed — BinSync import will not see catalog-only functions",
             exc_info=True,
@@ -696,9 +689,8 @@ def local_sync_records(
     decl_cache: dict[Path, Any] = {}
     names = resolve_global_names(cfg, globals_, cache=decl_cache)
     types = resolve_global_types(cfg, globals_, cache=decl_cache)
-    # One locked-table read each: a per-entry get_entry/get_data_entry call
-    # stats every store file again, so a project-sized sync paid one fingerprint
-    # per function and global.  Entries stay isolated through the per-entry copy.
+    # One locked-table read each, not a per-entry get_entry/get_data_entry
+    # (one fingerprint per row). The per-entry copy keeps entries isolated.
     data_rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     function_rows = load_metadata(cfg.metadata_dir, deepcopy=False)
     default_module = target_module(cfg)
@@ -727,8 +719,7 @@ def local_sync_records(
             fields["name"] = fields.get("name") or names.get(va) or f"g_{va:08x}"
             fields["type"] = fields.get("type") or types.get(va) or "char"
         else:
-            # The linker symbol's C name: undecorated for Ghidra (``_x@4`` is
-            # ``x``), the decorated spelling stays local.
+            # Undecorated C name for Ghidra (``_x@4`` -> ``x``); decoration stays local.
             fields["name"] = (
                 c_name_from_symbol(str(fields.get("name") or ""))
                 or str(getattr(entry, "name", "") or "")
@@ -738,8 +729,7 @@ def local_sync_records(
                 # A catalog label (``fcn.<va>``) or a prose row name cannot be
                 # a symbol in Ghidra; export reports the prose case.
                 fields["name"] = f"func_{va:08x}"
-            # A Ghidra name that is the function's own name, decorated or not,
-            # is not an alternate name.
+            # A Ghidra name equal to the own name (decorated or not) is no alternate.
             if normalize_sync_value("name", fields.get("ghidra")) == normalize_sync_value(
                 "name", fields["name"]
             ):
@@ -1323,9 +1313,8 @@ def record_sync_origins(
                 accepted[field] = {**origin, "value_hash": sync_value_hash(field, value, kind=kind)}
         if not accepted:
             continue
-        # One read-only snapshot per store for the whole reconciliation. A
-        # granular getter here resolved and fingerprinted the same document and
-        # copied the selected row for every changed identity.
+        # One read-only snapshot per store for the whole reconciliation, not a
+        # per-identity getter (re-fingerprint plus row copy each).
         entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
         origins = dict(entry.get("origins") or {})
         if all(origins.get(field) == value for field, value in accepted.items()):
@@ -1813,9 +1802,7 @@ def _enum_members(definition: str) -> dict[str, int]:
             try:
                 value = parse_int_literal(raw_value)
             except ValueError:
-                # The whole projection is invalidated (see docstring), but
-                # name the offending member/value so a sync that silently
-                # drops the enum is debuggable from the log alone.
+                # The projection is dropped (see docstring); log the culprit.
                 log.warning(
                     "enum member %s has unparseable value %r; enum projection dropped",
                     ident,
@@ -2016,9 +2003,8 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         members = {}
         next_offset = 0
         for field in fields:
-            # try_parse_int: field size/offset come from the shared layout
-            # parser (ints today); a non-integral value must not truncate
-            # into a wrong member offset/size or OverflowError on inf.
+            # try_parse_int: a non-integral layout value must not truncate
+            # into a wrong offset/size or raise OverflowError on inf.
             size = (
                 try_parse_int(field.get("size") or 0)
                 or try_parse_int(type_size(str(field["type"])) or 0)

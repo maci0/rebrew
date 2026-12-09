@@ -558,9 +558,8 @@ def _rename_annotations(
 ) -> list[SourceBinding]:
     """Read the managed identities bound to each source across all targets."""
     metadata_dir = getattr(cfg, "metadata_dir", path.parent)
-    # No target filter: one parse already returns the rows of every module
-    # bound to the file. Re-reading once per module made a rename pay one
-    # full annotation parse per module for every source it scanned.
+    # No target filter: one parse returns the rows of every module bound to
+    # the file.
     parsed = read_source_bindings(
         path,
         metadata_dir=metadata_dir,
@@ -720,9 +719,8 @@ def _linker_reference_changes(
             except (OSError, UnicodeDecodeError) as exc:
                 raise RenameError("cannot read linker response file", files=[path]) from exc
             edits: list[SourceEdit] = []
-            # ``re.sub`` feeds matches in order. Advance on every match,
-            # unchanged options included, so a later edit is not counted from
-            # a cursor past its offset.
+            # ``re.sub`` feeds matches in order; advance on every match,
+            # unchanged ones included, so the cursor never passes a later edit.
             line_state = [0, 1]
 
             def replace(
@@ -1090,8 +1088,7 @@ def plan_symbol_rename(
             {definition_file} if definition_file is not None and definition_file in hits else set()
         )
         owner_files: dict[Path, Path] = {}
-        # Hoisted out of the per-reference loops: the set builds and the
-        # resolved-owner scan were redone for every reference.
+        # Built once, outside the per-reference loops.
         hit_set = set(hits)
         definition_files = external | statics
         preserved_owner_refs = {resolved_path(p) for p in reference_owners or {}}
@@ -1221,10 +1218,10 @@ def plan_symbol_rename(
             collision_modules = frozenset(visible)
     collisions = _ordinary_collisions(project, new_name, collision_modules)
     if collisions and not plan.files and store == KIND_FUNCTION:
-        # A retry of a landed rename: the new name already sits at the
-        # definition file of the identity the caller selected, and no old
-        # token remains.  Without that identity nothing ties an existing
-        # ``new_name`` to ``old_name`` (a typo looks the same), so refuse.
+        # Retry of a landed rename: the new name sits in the selected
+        # identity's definition file and no old token remains. Without that
+        # identity nothing ties ``new_name`` to ``old_name`` (a typo looks the
+        # same), so refuse.
         new_defs = {
             p for p in project.containing(new_name) if definitions(project.parsed(p), new_name)
         }
@@ -1237,12 +1234,10 @@ def plan_symbol_rename(
                 landed.files.append(FileChange(path, text, text, enc, []))
             return landed
     if collisions and allow_counterpart_name:
-        # One source tree carries each target's counterpart body in the same
-        # file behind that target's define, and shared headers declare the name
-        # for every caller. --shared-definition is the caller's reviewed
-        # acknowledgement of exactly that, so only a row of the selected
-        # definition's own module can still make the name a duplicate symbol;
-        # _row_name_collisions below enforces that.
+        # One file carries each target's body behind its define, and shared
+        # headers declare the name for every caller; --shared-definition
+        # acknowledges that. Only a row of the selected definition's module can
+        # still duplicate the symbol (_row_name_collisions enforces it).
         collisions = []
     if collisions:
         raise RenameError(
@@ -2055,11 +2050,9 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
         else set()
     )
     root = _root(cfg)
-    # One snapshot; validators re-scan so a concurrent create/delete is seen.
-    # The win is avoiding three identical full walks for the unchanged case:
-    # validate() and validate_after() compare against the snapshot, and only
-    # re-walk when the snapshot would be stale — the snapshot itself is one
-    # rglob, not three.
+    # One rglob snapshot instead of three walks; validate() and
+    # validate_after() compare against it and re-scan only when it would be
+    # stale, so a concurrent create/delete is still seen.
     response_files = (
         {resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
         if plan.input_hashes and root is not None

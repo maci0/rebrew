@@ -63,8 +63,8 @@ lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
 # Named constants
 # ---------------------------------------------------------------------------
 
-# IMAGE_DLLCHARACTERISTICS bits (winnt.h).  Resolved from the raw dword so
-# the output does not depend on a LIEF enum name surviving a version bump.
+# IMAGE_DLLCHARACTERISTICS bits (winnt.h), read from the raw dword so output
+# survives LIEF enum renames.
 _DLL_HIGH_ENTROPY_VA = 0x0020
 _DLL_DYNAMIC_BASE = 0x0040
 _DLL_FORCE_INTEGRITY = 0x0080
@@ -80,10 +80,9 @@ _DLL_TERMINAL_SERVER_AWARE = 0x8000
 _FILE_EXECUTABLE_IMAGE = 0x0002
 _FILE_DLL = 0x2000
 
-# IMAGE_SCN_* section characteristics (winnt.h), low bit first.  The ALIGN
-# nibble is a value, not a flag, and is resolved positionally: winnt.h writes
-# ALIGN_nBYTES as (log2(n) + 1) << 20, so the nibble indexes _SECTION_ALIGN_NAMES
-# one below its own value.
+# IMAGE_SCN_* section characteristics (winnt.h), low bit first. The ALIGN
+# nibble is a value: ALIGN_nBYTES = (log2(n) + 1) << 20, so nibble - 1
+# indexes _SECTION_ALIGN_NAMES.
 _SECTION_ALIGN_MASK = 0x00F00000
 _SECTION_ALIGN_FIRST = 0x00100000
 _SECTION_ALIGN_NAMES: tuple[str, ...] = (
@@ -102,9 +101,8 @@ _SECTION_ALIGN_NAMES: tuple[str, ...] = (
     "IMAGE_SCN_ALIGN_4096BYTES",
     "IMAGE_SCN_ALIGN_8192BYTES",
 )
-#: ``(bit, name)`` in ascending bit order; ``name`` is None for the ALIGN
-#: nibble, whose name depends on the field's value.  0x00020000 is
-#: IMAGE_SCN_MEM_PURGEABLE and IMAGE_SCN_MEM_16BIT (reserved alias) here.
+#: ``(bit, name)``, ascending; ``name`` is None for the value-named ALIGN
+#: nibble. 0x00020000 is both IMAGE_SCN_MEM_PURGEABLE and IMAGE_SCN_MEM_16BIT.
 _SECTION_CHARACTERISTIC_NAMES: tuple[tuple[int, str | None], ...] = (
     (0x00000008, "IMAGE_SCN_TYPE_NO_PAD"),
     (0x00000020, "IMAGE_SCN_CNT_CODE"),
@@ -129,16 +127,14 @@ _SECTION_CHARACTERISTIC_NAMES: tuple[tuple[int, str | None], ...] = (
     (0x80000000, "IMAGE_SCN_MEM_WRITE"),
 )
 
-# The read/write/execute protection booleans; same bits as the three
-# IMAGE_SCN_MEM_* names above, read directly for the compact protection column.
+# IMAGE_SCN_MEM_* R/W/X bits again, read directly for the protection column.
 _SECTION_MEM_EXECUTE = 0x20000000
 _SECTION_MEM_READ = 0x40000000
 _SECTION_MEM_WRITE = 0x80000000
 
 #: Portal mitigation checklist in display order: key, DllCharacteristics bit,
-#: winnt.h flag name, and whether the bit DISABLES the mitigation (so the
-#: item is enabled when the bit is clear).  ``bound_image`` is not a
-#: DllCharacteristics bit and is resolved from the bound-import directory.
+#: winnt.h name, and whether the bit DISABLES the mitigation (enabled when
+#: clear). ``bound_image`` comes from the bound-import directory instead.
 _SECURITY_ITEMS: tuple[tuple[str, int, str, bool], ...] = (
     ("aslr", _DLL_DYNAMIC_BASE, "DYNAMIC_BASE", False),
     ("dep", _DLL_NX_COMPAT, "NX_COMPAT", False),
@@ -155,9 +151,8 @@ _SECURITY_ITEMS: tuple[tuple[str, int, str, bool], ...] = (
 #: The bound-import directory type name the checklist reads.
 _BOUND_IMPORT_DIRECTORY = "BOUND_IMPORT"
 
-#: Security flag key → human label, in the order ``flags_summary`` reports
-#: them.  Only these keys reach the summary; ``certificate_table`` is a
-#: presence fact, not a mitigation.
+#: Security flag key → label, in ``flags_summary`` order; only these reach it
+#: (``certificate_table`` is a presence fact, not a mitigation).
 _SECURITY_FLAG_LABELS: tuple[tuple[str, str], ...] = (
     ("aslr", "ASLR"),
     ("nx", "DEP"),
@@ -203,13 +198,11 @@ _STRUCTURED_KEYS = frozenset(
     }
 )
 
-#: Rows rendered per directory table.  A ``/guard:cf`` table reaches thousands
-#: of entries in a system binary; the terminal rendering truncates (with a
-#: count of what it left out) while ``--json`` carries every one.
+#: Rows rendered per directory table (a ``/guard:cf`` table can hold
+#: thousands). The terminal truncates with an omitted count; ``--json`` keeps all.
 _MAX_TABLE_ROWS = 64
 
-#: Non-PE note.  The same wording for every format, parameterized by name
-#: and by what the format still lacks (an ELF carries its sections).
+#: Non-PE note, parameterized by format name and what it lacks (ELF has sections).
 _PE_ONLY_NOTE = (
     "PE-only metadata ({missing}security flags, Authenticode, debug, "
     "Rich header) is unavailable for {fmt} binaries"
@@ -227,11 +220,9 @@ _SHF_NAMES = (
 #: ``SHT_NOBITS``: a section (``.bss``) that occupies memory but no file bytes.
 _SHT_NOBITS = 8
 
-#: Bytes of the entry point ``entry_bytes`` carries, as hex.  A packer or
-#: protector stub is recognizable in its first few bytes (a ``pushad``, a
-#: call/pop pair, a bare jump), which the entry-point address alone cannot
-#: show.  The portal's file-type detection compares a 16-character prefix, so
-#: 16 bytes leaves headroom without carrying a whole function.
+#: Entry-point bytes ``entry_bytes`` carries, as hex: enough to recognize a
+#: packer stub (``pushad``, call/pop, bare jump) with headroom over the
+#: portal's 16-character file-type prefix, without a whole function.
 _ENTRY_BYTES_LENGTH = 16
 
 
@@ -308,8 +299,8 @@ def pe_info(path: str | Path) -> dict[str, object]:
     fmt, arch = detect_format_and_arch(target)
     size = target.stat().st_size
 
-    # A file whose magic names a format it then does not hold is the file's
-    # fault, not the engine's: every failure below is UnsupportedBinaryFormat.
+    # Magic naming a format the file does not hold is the file's fault:
+    # every failure below is UnsupportedBinaryFormat.
     if fmt == "ne":
         try:
             return _ne_payload(target, size, arch or "")
@@ -858,10 +849,8 @@ def _section_entropy(section: Any) -> float | None:
         return None
     if not math.isfinite(entropy):
         return None
-    # Shannon entropy over bytes lies in [0, 8] (log2 of 256 symbols); a
-    # value outside is not a measurement. Floor to 4dp like every gated
-    # percent in rebrew: round-half-even of 7.99997 reads 8.0, and of
-    # 8.00004 reads 8.0 too, hiding an impossible excursion either way.
+    # Byte entropy lies in [0, 8]; outside is no measurement. Floor to 4dp like
+    # every gated percent: rounding 7.99997 or 8.00004 both read 8.0.
     if entropy < 0.0 or entropy > 8.0:
         return None
     return floor_places(entropy, 4)

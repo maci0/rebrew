@@ -60,7 +60,7 @@ SCAN_FAILED = "scan-failed"
 MISSING = "missing"
 
 #: MSVC x86 function-opening byte shapes, shared by discovery, inventory-merge
-#: detection, and cross-import prologue tests so the three copies cannot drift.
+#: detection, and cross-import prologue tests so they cannot drift.
 FUNCTION_OPENERS: tuple[bytes, ...] = (
     b"\x55\x8b\xec",  # push ebp; mov ebp, esp
     b"\x81\xec",  # sub esp, imm32
@@ -83,10 +83,9 @@ def is_function_opener(body: bytes) -> bool:
     """
     if body.startswith(FUNCTION_OPENERS):
         return True
-    # `mov eax, imm32` followed by `ret`: a function that is nothing but
-    # `return <constant>`.  Narrower than `b8` alone: the immediate must be
-    # followed by a `ret`, which a mid-function `mov eax, <something>` almost
-    # never is.
+    # `mov eax, imm32; ret`: a bare `return <constant>`. Requiring the `ret`
+    # is narrower than `b8` alone; mid-function `mov eax, ...` almost never
+    # precedes one.
     if len(body) >= 6 and body[0] == 0xB8 and body[5] == 0xC3:
         return True
     # `push <reg>` then the SAME register loaded from `[esp+disp8]`; the
@@ -103,9 +102,8 @@ def is_function_opener(body: bytes) -> bool:
 
 
 # x86 register names collapsed to ``R`` when comparing operands: GPRs,
-# r8–r15, vector regs, MMX, and the x87 stack. ``st(i)`` ends on ``)``, so
-# the bounds are "not a word char" rather than ``\b`` (there is no word
-# boundary between ``)`` and a following comma).
+# r8–r15, vector regs, MMX, x87 stack. ``st(i)`` ends on ``)``, which has no
+# ``\b`` before a comma, so the bounds are "not a word char".
 _REGISTER_RE = re.compile(
     r"(?<!\w)(?:"
     r"r(?:ax|bx|cx|dx|si|di|bp|sp)|"
@@ -207,14 +205,12 @@ class StringEntry:
     section: str
 
 
-# Capstone ``Cs`` objects wrap a libcapstone handle mutated on every
-# ``disasm`` call, so one instance cannot be shared across threads.
-# ``iter_instructions`` runs per function over whole code sections; a
-# per-thread cache elides repeated constructor calls without handle races.
-# Each table is bounded: an ops thread pool mints one table per worker, and
-# a cache keyed on caller-chosen arch/mode combos must not grow with the
-# number of distinct combos ever requested.  Eviction is oldest-first; the
-# victim is simply reconstructed on its next request.
+# Capstone ``Cs`` objects wrap a handle mutated by every ``disasm``, so no
+# cross-thread sharing. ``iter_instructions`` runs per function over whole
+# code sections; a per-thread cache skips repeated construction without
+# races. Each table (one per ops-pool worker) is bounded so caller-chosen
+# arch/mode combos cannot grow it; eviction is oldest-first and the victim
+# is rebuilt on next request.
 _capstone_tls = threading.local()
 _CAPSTONE_TLS_MAX = 16
 
@@ -375,9 +371,8 @@ DIRECT_CALL_MNEMONICS = frozenset(
     {"call", "jal", "jalrc", "bl", "blx", "bsr", "jsr", "bcl", "bctrl"}
 )
 
-#: Unconditional branches with an immediate address.  Conditional branches
-#: (``je``, ``beq``) stay out: an x86 ``jmp`` is the only jump the reference
-#: scan already recorded, and a conditional is not that edge.
+#: Unconditional branches with an immediate address. Conditionals (``je``,
+#: ``beq``) stay out: the reference scan records only x86 ``jmp``.
 DIRECT_JUMP_MNEMONICS = frozenset({"jmp", "b", "j", "bra"})
 
 
@@ -617,8 +612,8 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
     ``insn.address + insn.size + disp``, so *insn* is required for that form.
     """
     if mem is None or not hasattr(mem, "base"):
-        # SH (and any non-x86 mem operand) has no ``base``/``index``.  Reading
-        # them raised AttributeError and aborted the whole reference scan.
+        # SH (any non-x86 mem operand) lacks ``base``/``index``; reading them
+        # raised AttributeError and aborted the reference scan.
         return None
     if mem.base != 0 or mem.index != 0:
         if insn is not None and mem.index == 0:
@@ -673,13 +668,12 @@ def scan_references(
         va, size = rng
         raw = extract_bytes(info, va, size)
         # NE code segments carry a 2-byte Borland index marker before the
-        # instruction stream — skipping it keeps the disasm aligned.
+        # instruction stream; skipping it keeps the disasm aligned.
         start = 2 if info.format == "ne" else 0
         held = _RegisterImportCalls(md, raw, va, slots, starts, ends) if slots else None
         if md_lite is not None:
-            # Two-phase sweep: disasm_lite filters out ~85% of instructions
-            # without detail=True CsInsn allocation; only candidates decode
-            # full operand details.
+            # Two-phase: disasm_lite drops ~85% of instructions without
+            # detail CsInsn allocation; only candidates decode full details.
             raw_view = memoryview(raw)
             if target_hex:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
@@ -920,7 +914,7 @@ def _classify_insn(
             return ()
         if mnemonic in ("push", "mov"):
             # `push 0x0D000` / `mov reg, 0x0D000` push/load a 16-bit absolute
-            # (usually a string/global address in the autodata segment) —
+            # (usually a string/global address in the autodata segment);
             # mirror the 32-bit path so NE string/global references are
             # found, not just [imm16] memory operands.
             op = ops[0] if mnemonic == "push" else (ops[1] if len(ops) >= 2 else None)

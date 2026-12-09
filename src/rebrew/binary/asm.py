@@ -82,11 +82,10 @@ logger = logging.getLogger(__name__)
 _NASM_LABEL_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 #: Version of the listing text the ``rebrew.disassemble`` and
-#: ``rebrew.disassemble_bytes`` ops answer (``nasm``, ``asm``, ``hex``).  The
-#: backend keeps a cached listing while the renderer the op reports
-#: (:func:`listing_renderer`) is unchanged, so any change to that text changes
-#: this.  ``tests/test_ops.py`` ``TestListingRenderer`` hashes the text of its
-#: fixtures beside it.
+#: ``rebrew.disassemble_bytes`` ops answer (``nasm``, ``asm``, ``hex``). The
+#: backend reuses cached listings while the reported renderer
+#: (:func:`listing_renderer`) is unchanged, so any text change bumps this.
+#: ``tests/test_ops.py`` ``TestListingRenderer`` hashes its fixtures' text.
 LISTING_RENDERER = "1"
 
 #: Compiler families that spell the naked-function attribute
@@ -97,20 +96,19 @@ _GCC_NAKED_FAMILIES = frozenset({"gcc", "clang", "mingw"})
 _ESP_HINT_OPS = frozenset({"lea", "cmp", "add", "sub", "mov", "push", "and", "or", "xor", "test"})
 _ESP_REF_RE = re.compile(r"\[esp")
 _IAT_ABS_RE = re.compile(r"dword ptr \[0x[0-9a-fA-F]+\]")
-# `mov reg, [esp+X]` — the load half of the IAT-forwarder push pair.
+# `mov reg, [esp+X]`: the load half of the IAT-forwarder push pair.
 _ESP_LOAD_RE = re.compile(r"^[a-z0-9]+, dword ptr \[esp")
-# `push dword ptr [esp+X]` — the compact forwarding form: the argument is
+# `push dword ptr [esp+X]`, the compact forwarding form: the argument is
 # pushed straight from the incoming stack slot, no register load needed.
 _ESP_PUSH_RE = re.compile(r"^dword ptr \[esp")
-# `push [esp+X]` without an explicit size — capstone renders the bare form
+# `push [esp+X]` without an explicit size: capstone renders the bare form
 # for some encodings of the same stack-slot push.
 _BARE_ESP_PUSH_RE = re.compile(r"^\[esp")
 
 #: Backward window (instructions) scanned for an IAT call's stack-slot
-#: pushes. One bound for both callers so the per-instruction hint and the
-#: function-level pattern tag cannot drift: an 8-arg ``mov``+``push`` pair
-#: sequence needs 16 slots, so a narrower window silently drops the
-#: outermost arguments and can turn a forwarder into a plain call.
+#: pushes, shared so the per-instruction hint and function-level tag agree.
+#: 8 ``mov``+``push`` arg pairs need 16; narrower drops the outermost args
+#: and can turn a forwarder into a plain call.
 _IAT_FORWARDER_LOOKBACK = 16
 
 
@@ -274,7 +272,7 @@ def _build_string_map(bin_path: Path) -> dict[int, str]:
         strings = iter_strings(info, min_len=4)
         if not strings:
             # Binaries without data sections (synthetic test PEs) keep
-            # strings inside .text — scan it as a fallback.
+            # strings inside .text; scan it as a fallback.
             strings = iter_strings(info, min_len=4, section_names=[".text"])
         return {s.va: s.text for s in strings}
     except Exception:
@@ -292,7 +290,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     m = insn.mnemonic
     ops = insn.op_str
 
-    # EH-ctor prolog: `mov eax, imm32; call <helper>` — the compiler-
+    # EH-ctor prolog: `mov eax, imm32; call <helper>`; the compiler-
     # generated __eh_ctor registration pattern (58 functions in the mspaint
     # corpus).  Not C-reproducible: skip or document, don't decompile.
     if m == "call" and i >= 1:
@@ -308,7 +306,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
 
     # `lea reg, [esp+X]` / `cmp [esp+X], imm` in naked asm: MASM folds these
     # into short/disp8 encodings that do NOT match MSVC's `8d 44 24 XX`
-    # disp8 forms — force the bytes with _emit (a recurring naked-asm
+    # disp8 forms; force the bytes with _emit (a recurring naked-asm
     # mismatch in the mspaint corpus).
     if m in _ESP_HINT_OPS and _ESP_REF_RE.search(ops):
         return (
@@ -343,18 +341,17 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     if m == "movsx":
         return "char promoted to int — callee param is int, not char"
 
-    # Direct memory word increment — requires a declared global symbol in C
+    # Direct memory word increment; requires a declared global symbol in C
     if m == "inc" and "word ptr" in ops:
         return "word-global inc — C needs a declared global symbol (cast-deref won't match)"
 
-    # IAT forwarding stub: an indirect call through an IAT slot preceded by
-    # several `mov reg,[esp+X]; push reg` pairs is an N-arg forwarder to an
-    # imported (usually stdcall) function.  The forwarder's own convention
-    # is cdecl (plain ret) while the callee cleans — declare a __stdcall
-    # function pointer for the call or MSVC emits a spurious `add esp,N`.
+    # IAT forwarding stub: several `mov reg,[esp+X]; push reg` pairs before
+    # an indirect IAT call form an N-arg forwarder to an import (usually
+    # stdcall). The forwarder is cdecl (plain ret), the callee cleans; declare
+    # a __stdcall function pointer or MSVC emits a spurious `add esp,N`.
     if m == "call" and _IAT_ABS_RE.search(ops):
         # An IAT forwarder pushes ARGUMENTS RELOADED FROM THE STACK
-        # (`mov reg,[esp+X]; push reg` or `push [esp+X]` — including final
+        # (`mov reg,[esp+X]; push reg` or `push [esp+X]`, including final
         # bare pushes of registers loaded earlier).  A plain `push imm` /
         # `push reg` argument call is not a forwarder and must not be labeled.
         push_count = _forwarded_pushes_before(insns, i)
@@ -369,12 +366,10 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     # [base + index*8], or 16-bit jmp word ptr [reg + 0x...] (no SIB byte;
     # a bare [reg] is not a table). Capstone prints the base first.
     if m == "jmp" and _JMP_TABLE_RE.search(ops):
-        # Two-level (byte-compressed) form: the index is fetched from a
-        # byte table first (mov dl, byte ptr [reg + 0x...]) — MSVC uses
-        # this for sparse switches with shared handlers, and a plain C
-        # switch often does NOT reproduce it (the compiler may pick a
-        # direct table instead).  Warn so the user doesn't chase the
-        # lowering difference after writing the obvious switch.
+        # Two-level (byte-compressed) form: index read from a byte table first
+        # (mov dl, byte ptr [reg + 0x...]). MSVC uses it for sparse switches
+        # with shared handlers; a plain C switch often gets a direct table
+        # instead. Warn so the user does not chase that lowering difference.
         for j in range(max(0, i - 5), i):
             prev = insns[j]
             if prev.mnemonic == "mov" and _BYTE_TABLE_FETCH_RE.search(prev.op_str):
@@ -384,10 +379,10 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
                 )
         return "switch dispatch (jump table) — decode the case table with `rebrew binary switches <va>`"
 
-    # `cmp reg,1; sbb reg,reg` (+ optional inc) — MSVC's equality-boolean
+    # `cmp reg,1; sbb reg,reg` (+ optional inc); MSVC's equality-boolean
     # lowering (x == 0 → -1/0, or with inc → 0/1 for `!x`).  Plain C
     # compiles these to a different epilogue under MSVC5 (neg/sbb/neg/dec
-    # or setcc) — a naked-asm function needs the exact bytes.
+    # or setcc); a naked-asm function needs the exact bytes.
     if m == "sbb" and i >= 1:
         prev = insns[i - 1]
         if prev.mnemonic == "cmp" and prev.op_str.split(",")[-1].strip() in ("1", "0x1"):
@@ -442,7 +437,7 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
         # IAT forwarder: stack-slot pushes + call [IAT] (+ ret after).  A
         # plain `push imm`/`push reg` argument call is not a forwarder and
         # must not be labeled.  Walk once from the end so the call index is
-        # free — ``list.index`` after ``next`` rescanned the same window.
+        # free; ``list.index`` after ``next`` rescanned the same window.
         ci = next((i for i in range(len(insns) - 1, -1, -1) if insns[i].mnemonic == "call"), None)
         if ci is not None and _IAT_ABS_RE.search(insns[ci].op_str):
             pushes = _forwarded_pushes_before(insns, ci)
@@ -523,7 +518,7 @@ def calling_convention(
     # precede it); if there is no ret at all it is a tail-jmp thunk (which
     # has no internal branches).  Use the LAST jmp too: the extent-padded
     # window can bleed into the next function, and a jmp-table dispatcher
-    # followed by the next function's code yields several jmps with no ret —
+    # followed by the next function's code yields several jmps with no ret;
     # the terminal one is the function's true end (matching the rets[-1]
     # logic above).
     rets = [insn for insn in insns if insn.mnemonic.startswith("ret")]
@@ -543,7 +538,7 @@ def calling_convention(
             if "0x" in first.op_str:
                 return "thiscall (ctor thunk)"
         # A jmp that ends a REAL body (>2 instructions) is a tail call from
-        # a forwarding function, not a pure thunk — the jmp IS the body only
+        # a forwarding function, not a pure thunk; the jmp IS the body only
         # for 1-2 instruction thunks (e.g. `jmp [IAT]`, `push; jmp`).
         if len(insns) > 2:
             return "tail call"
@@ -2026,7 +2021,7 @@ def batch_extract_nasm(
             symbol,
             functools.partial(extract_raw_bytes, cfg.target_binary),
         )
-        # Multi-function sources share a file stem — include the VA or the
+        # Multi-function sources share a file stem; include the VA or the
         # second function's output would silently overwrite the first's.
         if inline_c:
             out_src = generate_inline_c(code, cfg, va, symbol)
@@ -2152,7 +2147,7 @@ def disassemble(
     # --format or --size names the flag instead of whatever the config
     # happens to be missing.
     if fmt not in ("hex", "nasm", "cfg"):
-        # Bad argument value — usage error (2), not "needs code work" (1).
+        # Bad argument value; usage error (2), not "needs code work" (1).
         error_exit(
             "--format must be 'hex', 'nasm' or 'cfg'", json_mode=json_output, code=EXIT_ERROR
         )
@@ -2203,7 +2198,7 @@ def disassemble(
         return
 
     # Default to the known canonical size (function list) when no --size is
-    # given — 32 is only a fallback for functions the list does not know.
+    # given; 32 is only a fallback for functions the list does not know.
     effective_size = size or (_list_size_for(cfg, va_int) if va_int is not None else None) or 32
 
     # A stale function-list size truncates the dump mid-instruction and
@@ -2211,7 +2206,7 @@ def disassemble(
     # window → "unknown" → wrong skeleton signature).  When the
     # disassembly extent runs past the declared size, extend the dump to it
     # with a warning.  An explicit `--size` is user intent: warn, but honor
-    # the request.  x86-32 only — the extent walker is an x86 disassembler.
+    # the request.  x86-32 only; the extent walker is an x86 disassembler.
     stale_size = False
     declared_size = effective_size
     if va_int is not None and getattr(cfg, "arch", "") == "x86_32" and cfg.target_binary.exists():

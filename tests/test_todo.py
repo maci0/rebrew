@@ -180,14 +180,14 @@ class TestScoring:
         assert score == 70.0
 
     def test_out_of_range_match_pct_clamps_to_the_boundaries(self) -> None:
-        """A corrupt cache row above 100 would drive the base score below
-        zero and rank the function as easier than a fresh 0% one."""
+        """A corrupt row above 100 would push the base score below zero,
+        ranking it easier than a fresh 0% function."""
         assert calculate_roi(200, 150.0, None) == calculate_roi(200, 100.0, None)
         assert calculate_roi(200, -20.0, None) == calculate_roi(200, 0.0, None)
 
     def test_negative_delta_reads_as_unmeasured(self) -> None:
-        # A corrupt cache row can carry total - match_count < 0 (match_count
-        # past total on a truncated compare); -9999 is not a 0-byte quick win.
+        # A corrupt row can carry total - match_count < 0 (truncated compare);
+        # -9999 is not a 0-byte quick win.
         assert calculate_roi(200, 80.0, -9999) == calculate_roi(200, 80.0, None)
 
 
@@ -197,8 +197,8 @@ class TestScoring:
 
 
 class TestCallerCounts:
-    """`caller_counts` backs the +ROI caller boost and the "unblocks N
-    caller(s)" note, so it must count only UNRESOLVED callers."""
+    """`caller_counts` (the +ROI caller boost and "unblocks N caller(s)" note)
+    counts only UNRESOLVED callers."""
 
     def test_matched_caller_does_not_count(self, tmp_path: Path) -> None:
         from rebrew.todo import caller_counts
@@ -212,7 +212,7 @@ class TestCallerCounts:
             "extern int helper(void);\nint other(void) { return helper(); }\n", encoding="utf-8"
         )
         assert caller_counts(cfg) == {"helper": 2}
-        # a.c's own function is byte-matched, so it no longer needs helper.
+        # a.c's function is byte-matched; it no longer needs helper.
         assert caller_counts(cfg, {"a.c"}) == {"helper": 1}
 
     def test_extern_names_are_reused_across_processes(
@@ -220,8 +220,8 @@ class TestCallerCounts:
     ) -> None:
         """A new process reuses stored extern names and still applies the match filter.
 
-        The parser count is the gate. A source without the word ``extern``
-        is not parsed. Editing one file parses that file again.
+        Gate: the parser count. A source without ``extern`` is not parsed;
+        editing one file reparses only it.
         """
         import rebrew.c_syntax.parser as c_parser
         import rebrew.todo as todo
@@ -237,8 +237,8 @@ class TestCallerCounts:
             encoding="utf-8",
         )
         (cfg.reversed_dir / "c.c").write_text("int local(void) { return 1; }\n", encoding="utf-8")
-        # Age past the racily-clean window: fresh files are never served
-        # from the stat-keyed cache (a same-stat rewrite would hide).
+        # Age past the racily-clean window: the stat-keyed cache never serves
+        # fresh files (a same-stat rewrite would hide).
         for _name in ("a.c", "b.c", "c.c"):
             _p = cfg.reversed_dir / _name
             _st = _p.stat()
@@ -272,9 +272,9 @@ class TestCallerCounts:
     def test_fresh_source_is_never_served_or_stored(self, tmp_path: Path) -> None:
         """A racily fresh source bypasses the stat-keyed extern cache.
 
-        A same-size rewrite inside the racily-clean window can share the
-        stamp, so serving (or storing under) it would resurrect stale names
-        until the file ages out of :func:`rebrew.utils.is_racy_stat`.
+        A same-size rewrite in the racily-clean window can share the stamp;
+        serving or storing under it resurrects stale names until the file ages
+        out of :func:`rebrew.utils.is_racy_stat`.
         """
         import rebrew.todo as todo
 
@@ -294,9 +294,9 @@ class TestCallerCounts:
     ) -> None:
         """A warm scan keys and displays absolute walked paths without a resolve walk.
 
-        ``cfg.reversed_dir`` is absolute in a loaded project, so the cache key
-        is the spelling and the display path is a prefix slice. Resolving every
-        source per scan made the caller-count loop walk the filesystem per file.
+        ``cfg.reversed_dir`` is absolute in a loaded project: the key is the
+        spelling, the display path a prefix slice. Resolving every source made
+        the caller-count loop walk the filesystem per file.
         """
         import rebrew.todo as todo
         from rebrew.source.discovery import scan_files
@@ -395,9 +395,8 @@ class TestCallerCounts:
     ) -> None:
         """Two lookups that miss together must share one record.
 
-        Each caller built its own record after reading the same cache file, and
-        the later publish replaced the earlier one, so two scans filled and
-        flushed separate partial maps.
+        Each caller built its own record from the same cache file and the later
+        publish replaced the earlier, so two scans flushed separate partial maps.
         """
         import threading
 
@@ -418,8 +417,7 @@ class TestCallerCounts:
         real_loads = todo.json.loads
 
         def _loads(text: str) -> object:
-            # Stand in for the peer that publishes while this caller is between
-            # the lookup and the publish.
+            # The peer publishes between this caller's lookup and publish.
             with todo.EXTERN_CACHE_LOCK:
                 todo.EXTERN_CACHE.setdefault(todo.extern_path_key(tmp_path), published)
             return real_loads(text)
@@ -525,10 +523,9 @@ class TestCollectors:
         assert items[0].roi_score == 200.0
 
     def test_active_functions_extract_error_not_fix_delta(self, tmp_path: Path) -> None:
-        """An EXTRACT_ERROR entry (symbol not found in .obj) has delta=0 but
-        must NOT be classified as a '0B diff' fix-delta quick-win — a flag
-        sweep cannot fix a missing symbol.  Regression: guild-rebrew's
-        EXTRACT_ERROR stubs showed up as fix-delta with ROI 85."""
+        """EXTRACT_ERROR (symbol not in .obj) has delta=0 but is NOT a '0B
+        diff' fix-delta quick-win: a flag sweep cannot fix a missing symbol.
+        Regression: guild-rebrew's EXTRACT_ERROR stubs showed as fix-delta, ROI 85."""
         _cfg = _make_cfg(tmp_path)
         from rebrew.verify.cache import VerifyCacheEntry
 
@@ -560,9 +557,8 @@ class TestCollectors:
         assert items[0].name == "FUN_00001000"
 
     def test_fun_named_near_matching_not_missing_annotation(self) -> None:
-        """A measured NEAR_MATCHING result still carrying the default FUN_
-        label is matched work — it must use the verify-driven lanes, not
-        the skeleton lane."""
+        """A measured NEAR_MATCHING with the default FUN_ label is matched work:
+        verify-driven lanes, not the skeleton lane."""
         from rebrew.verify.cache import VerifyCacheEntry
 
         entries = {
@@ -589,8 +585,8 @@ class TestCollectors:
     def test_ga_ceiling_without_angr_is_improve_match(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A GA-ceiling blocker without angr installed cannot route to the
-        prover lane — classify as improve-match with a near-diag command."""
+        """A GA-ceiling blocker without angr is improve-match with a near-diag
+        command, not the prover lane."""
         from rebrew.metadata.functions import GA_CEILING_PREFIX
 
         monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: False)
@@ -625,10 +621,9 @@ class TestCollectors:
         assert "prove" in items[0].command
 
     def test_active_functions_naked_matched_stays_actionable(self) -> None:
-        """A matched function whose metadata ``source`` is ``"naked"`` is
-        byte-exact via a generated skeleton, reproduced rather than decompiled
-        (ct-recomp's NAKED vs PURE_C_EXACT distinction): it must stay on the
-        list as naked-reconstruction work instead of vanishing as finished."""
+        """A matched function with ``source`` ``"naked"`` is byte-exact via a
+        generated skeleton, not decompiled (ct-recomp's NAKED vs PURE_C_EXACT):
+        it stays listed as naked-reconstruction work, not finished."""
         existing = {
             0x1000: {"status": "EXACT", "source": "naked", "symbol": "func_a", "filename": "a.c"},
             0x2000: {"status": "EXACT", "source": "", "symbol": "func_b", "filename": "b.c"},
@@ -642,10 +637,9 @@ class TestCollectors:
         assert "implement the real C" in item.description
 
     def test_active_functions_missing_size_not_fix_delta(self) -> None:
-        """A MISSING_SIZE verify result has a vacuous 0-byte delta (nothing
-        extracted) — it must NOT appear as a '0B diff' fix-delta quick-win.
-        Regression: smygb's intake-documented stubs showed as 0B-diff while
-        rebrew test refused them with 'Invalid SIZE: 0'."""
+        """MISSING_SIZE has a vacuous 0-byte delta (nothing extracted), NOT a
+        '0B diff' fix-delta quick-win. Regression: smygb's intake-documented
+        stubs showed as 0B-diff while rebrew test refused them with 'Invalid SIZE: 0'."""
         from rebrew.verify.cache import VerifyCacheEntry
 
         entries = {
@@ -733,11 +727,10 @@ class TestCollectors:
         assert item.match_percent is None
 
     def test_active_functions_structural_blocker_demoted(self) -> None:
-        """A near-diag STRUCTURAL verdict means the diff is control-flow
-        layout, not a flag/padding quick-win — such items must NOT stay in
-        fix-delta (regression: smygb's 0x00404a90 stayed a '20B diff — try
-        flag sweep' item after the sweep already ran and near-diag said
-        STRUCTURAL)."""
+        """A near-diag STRUCTURAL verdict means control-flow layout, not a
+        flag/padding quick-win: NOT fix-delta (regression: smygb's 0x00404a90
+        stayed a '20B diff — try flag sweep' item after the sweep ran and
+        near-diag said STRUCTURAL)."""
         from rebrew.verify.cache import VerifyCacheEntry
 
         entries = {
@@ -768,8 +761,7 @@ class TestCollectors:
         assert items[0].command == "rebrew diff 0x00001000"
 
     def test_active_functions_register_blocker_stays_fix_delta(self) -> None:
-        """A register-class blocker is still a flag-sweep quick-win — only
-        STRUCTURAL verdicts demote."""
+        """A register-class blocker stays a flag-sweep quick-win; only STRUCTURAL demotes."""
         from rebrew.verify.cache import VerifyCacheEntry
 
         entries = {
@@ -799,10 +791,10 @@ class TestCollectors:
         assert "Blocked: REGISTER" in items[0].description
 
     def test_active_functions_iat_thunk_is_documented_not_fix_delta(self) -> None:
-        """Regression: smygb's 6-byte IAT import thunk at 0x40dce0 was listed
-        as a '5B diff — try flag sweep, GA' fix-delta quick-win even though its
-        blocker already documents it as not a decomp target.  Such functions
-        belong in the audit-only documented category, never in fix-delta."""
+        """Regression: smygb's 6-byte IAT thunk at 0x40dce0, documented by its
+        blocker as not a decomp target, was listed as a '5B diff — try flag
+        sweep, GA' fix-delta quick-win. Such functions are audit-only
+        documented, never fix-delta."""
         existing = {
             0x40DCE0: {
                 "status": "STUB",
@@ -819,8 +811,7 @@ class TestCollectors:
         assert items[0].command == ""  # no suggested action
 
     def test_active_functions_delphi_blocker_is_documented(self) -> None:
-        """Delphi application code is documented as non-reproducible — same
-        audit-only treatment as IAT thunks."""
+        """Delphi application code is documented non-reproducible: audit-only, like IAT thunks."""
         existing = {
             0x2000: {
                 "status": "STUB",
@@ -837,8 +828,8 @@ class TestCollectors:
         assert items[0].category == CAT_DOCUMENTED
 
     def test_active_functions_generic_blocker_still_actionable(self) -> None:
-        """'Application code — pending per-function decompilation' is a real
-        pending target, not a documented non-target — it stays actionable."""
+        """'Application code — pending per-function decompilation' is a pending
+        target, not a documented non-target: it stays actionable."""
         existing = {
             0x3000: {
                 "status": "STUB",
@@ -933,9 +924,8 @@ class TestCollectors:
             0x2000: {"status": "RELOC", "symbol": "b"},
         }
         items = _collect_active_functions(existing, {}, {}, {})
-        # EXACT is done: the toolchain emits those bytes as-is.  RELOC is not —
-        # it matches only after relocation masking — so it stays listed as the
-        # work left to reach an identical build.
+        # EXACT is done (bytes emitted as-is). RELOC matches only after
+        # relocation masking, so it stays listed as work toward an identical build.
         assert [i.category for i in items] == [CAT_EXACT_ONLY]
         assert items[0].command == "rebrew test 0x00002000 --linked"
 
@@ -986,7 +976,7 @@ class TestCollectors:
         assert items[0].command == "rebrew diff 0x00003000"
 
     def test_active_functions_skips_parked(self) -> None:
-        """status=SKIP is user parking — never actionable until force-unparked."""
+        """status=SKIP is user parking: never actionable until force-unparked."""
         existing = {
             0x1000: {"status": "SKIP", "symbol": "parked"},
             0x1500: {"status": "skip", "symbol": "also_parked"},
@@ -1020,9 +1010,8 @@ class TestCollectors:
     ) -> None:
         """Two independent links order functions differently.
 
-        Comparing absolute VAs across images whose .text spans differ samples
-        unrelated functions and reports rewrites that never happened; the lane
-        must stay silent instead.
+        Absolute VAs across images with differing .text spans sample unrelated
+        functions and report phantom rewrites; the lane stays silent.
         """
         build = tmp_path / "build"
         build.mkdir()
@@ -1045,8 +1034,7 @@ class TestCollectors:
     def test_postlink_lane_silent_without_raw_link(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """No pre-postlink image to compare against: claim nothing rather than
-        invent a rewrite."""
+        """No pre-postlink image: claim nothing rather than invent a rewrite."""
         build = tmp_path / "build"
         build.mkdir()
         (build / "test.dll").write_bytes(b"\x90" * 16)
@@ -1058,10 +1046,9 @@ class TestCollectors:
         assert _collect_postlink_rewritten(cfg, {0x1000: {"status": "RELOC"}}, {}) == []
 
     def test_library_candidates(self) -> None:
-        """`FunctionEntry` has no `module` attribute, so the lane must infer the
-        module from the name — the old `hasattr(func, "module")` was always
-        False and the category never emitted (the previous test pinned a fake
-        attribute no production object has)."""
+        """`FunctionEntry` has no `module`, so the lane infers it from the name
+        (`hasattr(func, "module")` was always False and the category never
+        emitted; the old test pinned a fake attribute)."""
         crt_func = FunctionEntry(va=0x1000, size=100, name="_malloc")
         other_func = FunctionEntry(va=0x2000, size=200, name="game_func")
         existing: dict[int, dict[str, str]] = {}
@@ -1072,10 +1059,9 @@ class TestCollectors:
         assert not any(i.va == 0x2000 for i in lib_items)
 
     def test_library_candidates_skip_non_targets(self) -> None:
-        """The lane must skip the same non-targets its start-function sibling
-        does: an IAT thunk, an ignored symbol, and a sub-10B row are not
-        library functions to identify, even when the name infers a CRT module
-        (the lane used to check only `va in existing`)."""
+        """The lane skips its start-function sibling's non-targets (IAT thunk,
+        ignored symbol, sub-10B row) even when the name infers a CRT module
+        (it checked only `va in existing`)."""
         existing: dict[int, dict[str, str]] = {}
         thunk = FunctionEntry(va=0x1000, size=100, name="_malloc")
         ig = FunctionEntry(va=0x2000, size=100, name="_memcpy")
@@ -1125,8 +1111,8 @@ class TestCollectors:
     def test_unattributed_library_code_is_an_identify_action(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ambiguous: bool
     ) -> None:
-        """Linked library code no header attributes yet is not skipped silently
-        (status counts it as unstarted): it becomes an identify-library action."""
+        """Linked library code no header attributes yet (status counts it
+        unstarted) becomes an identify-library action, not a silent skip."""
         cached = tmp_path / "libcmt.lib"
         cached.write_bytes(b"!<arch>\n")
         monkeypatch.setattr(
@@ -1376,9 +1362,8 @@ class TestJsonOutput:
         assert d["status"] == "NEAR_MATCHING"
 
     def test_to_dict_nonfinite_reads_unmeasured(self) -> None:
-        # A hand-edited verify cache (match_percent=nan) reaches this row
-        # past VerifyCacheEntry.from_dict's type check; json_print rejects
-        # NaN/Infinity, so a corrupt row must serialize as 0.0.
+        # A hand-edited cache (match_percent=nan) passes from_dict's type
+        # check; json_print rejects NaN/Infinity, so it serializes as 0.0.
         item = TodoItem(
             category=CAT_FIX_DELTA,
             roi_score=float("inf"),
@@ -1607,9 +1592,9 @@ class TestLoadVerifyEntries:
         assert load_verify_entries(self._cfg(tmp_path)) == {}
 
     def test_other_target_rejected(self, tmp_path: Path) -> None:
-        """Another target's verify results must never drive todo's categories
-        (regression: shared .rebrew/verify_cache.toml leaked cross-target
-        entries — a SERVER run produced phantom fix-delta items for CLIENT)."""
+        """Another target's verify results never drive todo (regression: the
+        shared .rebrew/verify_cache.toml gave CLIENT phantom fix-delta items
+        from a SERVER run)."""
 
         from rebrew.todo import load_verify_entries
         from rebrew.verify.cache import VerifyCacheEntry
@@ -1646,9 +1631,9 @@ class TestLoadVerifyEntries:
         assert len(load_verify_entries(cfg_server)) == 1
 
     def test_targetless_cache_rejected_for_a_named_target(self, tmp_path: Path) -> None:
-        """A legacy cache with no `target` must not drive todo when the config
-        names one: `status` rejects it, so the two tools disagreed about the
-        same file (the old guard accepted any empty `target`)."""
+        """A target-less legacy cache must not drive todo when the config names
+        a target: `status` rejects it (the old guard accepted any empty
+        `target`, so the tools disagreed)."""
 
         from rebrew.todo import load_verify_entries
         from rebrew.verify.cache import VerifyCacheEntry
@@ -1846,9 +1831,8 @@ class TestProverCandidatesWithAngr:
     def test_prover_gate_exact_at_diff_cap_with_counts(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # 2/3*100 as a float estimates 8.000000000000002 diff bytes on a
-        # 24B function, skipping it at exactly the 8-byte cap; the cached
-        # counts gate in integers instead.
+        # Float 2/3*100 estimates 8.000000000000002 diff bytes on 24B,
+        # skipping it at the 8-byte cap; cached counts gate in integers.
         import sys
         from types import SimpleNamespace as SN
 
@@ -1866,9 +1850,8 @@ class TestProverCandidatesWithAngr:
     def test_prover_gate_exact_at_diff_cap_without_counts(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Percent-only legacy row: the stored float percent estimates
-        # 8.000000000000002 diff bytes on a 24B function, which skipped it
-        # at exactly the 8-byte cap even though the share is at-cap.
+        # Percent-only legacy row: the float estimate 8.000000000000002 diff
+        # bytes on 24B skipped an at-cap share.
         import sys
         from types import SimpleNamespace as SN
 
@@ -1900,9 +1883,8 @@ class TestProverCandidatesWithAngr:
     def test_prover_candidates_float_size_is_not_truncated(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # int(40.9) would invent a 40-byte function the metadata never
-        # carried (and int(inf) raised OverflowError past the fallback);
-        # a non-integral size must read as absent instead.
+        # int(40.9) invents a 40-byte size and int(inf) raised OverflowError;
+        # a non-integral size reads as absent.
         import sys
         from types import SimpleNamespace as SN
 
@@ -1943,9 +1925,8 @@ class TestLoadVerifyEntriesValid:
         )
         cfg = SimpleNamespace(root=tmp_path)
         entries = load_verify_entries(cfg)  # type: ignore[arg-type]
-        # Keys are canonicalized: consumers look entries up with
-        # `f"0x{va:08x}"`, so a short-spelled cache key was seen by the coverage
-        # union (which normalizes) but missed by the category/delta selection
+        # Keys are canonicalized to `f"0x{va:08x}"`: a short-spelled key reached
+        # the (normalizing) coverage union but missed category/delta selection
         # and the prove queue.
         assert set(entries) == {"0x00001000"}
 
@@ -1970,8 +1951,7 @@ class TestCollectNewFunctionsExtended:
         )
         ghidra_funcs = [FunctionEntry(va=0x1000, size=50, name="func_small")]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        # The item for this VA/name/size, not any single item: a collector
-        # that invented a row for a different function would pass len==1.
+        # Pin VA/name/size: an invented row for another function passes len==1.
         assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "func_small", 50)]
 
     def test_unmatchable_reason_skipped(
@@ -2015,11 +1995,9 @@ class TestCollectNewFunctionsExtended:
             FunctionEntry(va=0x1000 + i * 0x20, size=50, name=f"f{i}") for i in range(60)
         ]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        # Exact cap, not just an upper bound: a collector returning 0..49
-        # items (or dropping the cap) must fail here.
+        # Exact cap: 0..49 items or no cap must fail.
         assert len(items) == 50
-        # All sizes tie, so the tie-break is address order: the first 50
-        # candidates by VA survive, the last 10 are cut.
+        # Sizes tie, so address order breaks it: the first 50 by VA survive.
         assert {item.va for item in items} == {0x1000 + i * 0x20 for i in range(50)}
 
     def test_library_existing_skipped(self, tmp_path: Path) -> None:
@@ -2202,9 +2180,9 @@ class TestTodoCli:
     def test_library_rows_do_not_crowd_out_new_functions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Attributed library functions are neither candidates nor count toward
-        the start-function cap, so a real unstarted function above 50 of them is
-        still offered, and the denominator matches `rebrew status`."""
+        """Attributed library functions are not candidates and skip the
+        start-function cap, so an unstarted function past 50 of them is still
+        offered; the denominator matches `rebrew status`."""
 
         lib = {
             0x1000 + 0x40 * i: {"filename": "library_x.h", "size": "64", "kind": "LIBRARY"}
@@ -2302,9 +2280,8 @@ class TestTodoCli:
     ) -> None:
         """Library attributions count for nothing (same rule as `rebrew status`).
 
-        An identified library function is not pending work: it leaves both
-        the status counts and the denominator, or coverage reads artificially
-        low (28% here where `rebrew status` said 42% for the same tree).
+        An identified library function leaves both status counts and the
+        denominator, else coverage reads low (28% here vs `rebrew status` 42%).
         """
 
         result = self._invoke(
@@ -2369,10 +2346,9 @@ class TestTodoCli:
     def test_pct_matched_uses_the_status_denominator(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`pct_matched` must use the same denominator as `rebrew status`
-        (`ghidra ∪ covered`): dividing by `covered` alone reported 100% where
-        status reported 50% for the same project, because the uncovered ghidra
-        function is unmatched by definition."""
+        """`pct_matched` uses `rebrew status`'s denominator (`ghidra ∪
+        covered`): `covered` alone gave 100% where status gave 50%, since the
+        uncovered ghidra function is unmatched."""
 
         result = self._invoke(
             tmp_path,
@@ -2409,8 +2385,8 @@ class TestTodoCli:
     ) -> None:
         """The denominator includes function rows missing from discovery.
 
-        Using only the discovery list would count two matches against one
-        function. The union here contains three functions.
+        Discovery alone would count two matches against one function; the
+        union holds three.
         """
 
         # Covered population (3) is larger than ghidra_funcs (1).
@@ -2442,9 +2418,8 @@ class TestTodoCli:
     ) -> None:
         """DOCUMENTED is a subset of STUB. The status map still sums to covered.
 
-        A STUB the verify cache has since demoted to NEAR_MATCHING is only
-        NEAR_MATCHING. A documented STUB stays in the STUB count, and
-        ``documented`` names that subset without adding a seventh bucket.
+        A STUB the verify cache demoted is only NEAR_MATCHING. A documented
+        STUB stays in STUB; ``documented`` names that subset, not a seventh bucket.
         """
 
         import rebrew.status
@@ -2467,8 +2442,7 @@ class TestTodoCli:
                     "size": "100",
                     "blocker": "IAT import thunk - not a decomp target",
                 },
-                # Documented in the annotation, but verify measured it, so it
-                # lands in NEAR_MATCHING and must not also land in DOCUMENTED.
+                # Documented but measured: NEAR_MATCHING only, not DOCUMENTED.
                 0x2000: {
                     "status": "STUB",
                     "symbol": "mixed",
@@ -2539,8 +2513,8 @@ class TestTodoCli:
         assert data["items"][0]["category"] == "fix-delta"
 
     def test_unknown_category_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """`-c blocked` (removed, ADR-025) and any other unknown category fail
-        loudly instead of filtering to an empty list."""
+        """`-c blocked` (removed, ADR-025) or any unknown category fails loudly,
+        not as an empty list."""
         result = self._invoke(tmp_path, monkeypatch, args=["-c", "blocked"])
         assert result.exit_code != 0
         assert "Unknown category 'blocked'" in result.output
@@ -2631,8 +2605,8 @@ class TestTodoCli:
 
 
 class TestProverCandidateFiltering:
-    """run-prover must not suggest functions whose bytes are far apart — the
-    prover would just exhaust its timeout."""
+    """run-prover skips functions whose bytes are far apart (the prover would
+    only exhaust its timeout)."""
 
     def _existing(self, size: str) -> dict[int, dict[str, str]]:
         return {0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": size}}
@@ -2649,9 +2623,8 @@ class TestProverCandidateFiltering:
     def test_out_of_range_match_percent_clamps_to_zero(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A cached percent above 100 makes the estimated difference
-        negative, so without the clamp the size gate never fires and a badly
-        mismatched function is queued for the prover."""
+        """A cached percent above 100 makes the estimated difference negative;
+        unclamped, the size gate never fires and a bad mismatch is queued."""
         from types import SimpleNamespace as SN
 
         monkeypatch.setitem(sys.modules, "angr", SN())  # fake: treat as available
@@ -2667,9 +2640,8 @@ class TestProverCandidateFiltering:
     ) -> None:
         """A corrupt NaN percent must not read as a perfect match.
 
-        ``max(0.0, min(100.0, nan))`` is 100.0 on Python 3.13+, so without an
-        explicit finite check the estimated diff is 0 and a row of unknown
-        quality is queued for the prover as though it were an exact match.
+        ``max(0.0, min(100.0, nan))`` is 100.0 on Python 3.13+, so without a
+        finite check the estimated diff is 0 and an unknown row is queued as exact.
         The verify-cache writer maps non-finite to 0.0; this gate must too.
         """
         from types import SimpleNamespace as SN
@@ -2720,8 +2692,8 @@ class TestProverCandidateFiltering:
         assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "a", 50)]
 
     def test_bonus_uses_exact_counts_below_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Float percent rounds a just-below-3/5 ratio up to 60.0; the prover
-        bonus must follow the exact counts, as classification does."""
+        """Float percent rounds a just-below-3/5 ratio to 60.0; the prover bonus
+        follows exact counts, as classification does."""
         from types import SimpleNamespace as SN
 
         monkeypatch.setitem(sys.modules, "angr", SN())  # fake: treat as available
@@ -2866,7 +2838,7 @@ class TestDataDrift:
         assert _collect_data_drift(cfg) == []
 
     def test_import_slots_are_not_start_data(self, tmp_path: Path) -> None:
-        """A __imp__ slot is never undone work -- the linker supplies it."""
+        """A __imp__ slot is never undone work: the linker supplies it."""
         from rebrew.metadata.data import set_data_field
         from rebrew.todo.collectors import collect_start_data
 
@@ -2931,7 +2903,7 @@ class TestDataDrift:
         assert collect_start_data(cfg) == []
 
     def test_symbol_past_raw_size_is_skipped(self, tmp_path: Path) -> None:
-        """Declared .data but sitting in the zero-fill tail -- same thing."""
+        """Declared .data in the zero-fill tail: also skipped."""
         from rebrew.todo.collectors import zero_fill_tail_checker
 
         cfg = _make_cfg(tmp_path)
@@ -3019,12 +2991,12 @@ class TestCallerBoost:
 
 
 class TestPlaceholderLaneVerifyState:
-    """A placeholder (FUN_/empty) name must not change how a measured verify
-    state is routed: the dedicated lanes below already handle it."""
+    """A placeholder (FUN_/empty) name does not change routing of a measured
+    verify state; the dedicated lanes below handle it."""
 
     def test_structural_placeholder_is_not_a_fix_delta_quick_win(self) -> None:
-        """The placeholder lane used to set CAT_FIX_DELTA + `match flags`
-        even for a STRUCTURAL blocker, which that branch exists to prevent."""
+        """The placeholder lane set CAT_FIX_DELTA + `match flags` even for a
+        STRUCTURAL blocker, which that branch exists to prevent."""
         from types import SimpleNamespace
 
         existing = {
@@ -3100,8 +3072,8 @@ class TestLibraryAndCrossTargetScoping:
         vas = [i.va for i in items]
         assert 0x1000 in vas
         assert 0x1A140 not in vas
-        # Without the exclusion the library row is offered as work (the lane's
-        # own filter only knows about module-level externals).
+        # Unexcluded, the library row is offered (the lane filter knows only
+        # module-level externals).
         leaked = collect_all(_make_cfg(tmp_path), self._funcs(), existing, {})
         assert 0x1A140 in [i.va for i in leaked]
 
@@ -3241,9 +3213,8 @@ class TestMissingManagedBindings:
     ) -> None:
         """Many managed rows in one file parse that file's signatures once.
 
-        A second collect parses again. The set is local to the call, so a
-        later edit is visible, and the kept rows stay the missing definition
-        and the missing file.
+        The set is call-local: a second collect reparses, so a later edit is
+        visible; kept rows stay the missing definition and missing file.
         """
         import rebrew.c_syntax.parser as c_parser
         from rebrew.metadata.functions import record_function_identity

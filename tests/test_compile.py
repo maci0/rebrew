@@ -1,4 +1,4 @@
-"""Tests for rebrew.compiler.compile — resolve_cl_command and compile_and_compare helpers."""
+"""Tests for rebrew.compiler.compile: resolve_cl_command and compile_and_compare helpers."""
 
 import subprocess
 from pathlib import Path
@@ -86,7 +86,7 @@ class TestResolveClCommand:
 
     def test_empty_command_returns_empty(self, tmp_path: Path) -> None:
         """Docker-only configs have an empty compiler_command (the image is
-        the compiler) — nothing to resolve, no phantom CL.EXE path."""
+        the compiler): nothing to resolve, no phantom CL.EXE path."""
         cfg = ProjectConfig(
             root=tmp_path,
             compiler_command="",
@@ -126,7 +126,7 @@ class TestResolveClCommand:
 
 
 # ---------------------------------------------------------------------------
-# compile_and_compare — unit-level logic tests (no real compiler)
+# compile_and_compare: unit-level logic tests (no real compiler)
 # ---------------------------------------------------------------------------
 
 
@@ -975,7 +975,7 @@ class TestCompileToObjToolchainProfiles:
 
     def test_watcom_2_0_win16_uses_toolchain_runner(self, tmp_path: Path, monkeypatch) -> None:
         """watcom-2.0-win16 (wcc 16-bit) routes through rebrew.compiler.toolchain's runner with
-        the same posix flag shape as wcc386 — but without -c (wcc16 rejects
+        the same posix flag shape as wcc386 but without -c (wcc16 rejects
         it: E1073)."""
         from rebrew.compiler.compile import compile_to_obj
         from rebrew.compiler.toolchain import RunResult
@@ -1067,7 +1067,7 @@ class TestCompileToObjMsvc152Image:
         assert captured["args"] == ["t.c"]
 
     def test_image_path_forwards_cflags(self, tmp_path: Path, monkeypatch) -> None:
-        """The GA flag sweep relies on per-function cflags reaching CL — the
+        """The GA flag sweep relies on per-function cflags reaching CL; the
         cl16 wrapper must receive them after the source."""
         from rebrew.compiler.compile import compile_to_obj
         from rebrew.compiler.toolchain import RunResult
@@ -1095,7 +1095,7 @@ class TestCompileToObjMsvc152Image:
         assert captured["args"] == ["t.c", "/O1", "/Gs"]
 
     def test_no_image_raises_clear_error(self, tmp_path: Path, monkeypatch) -> None:
-        """Docker-only: a missing image is a hard error — there is no host
+        """Docker-only: a missing image is a hard error; no host
         DOSBox fallback anymore."""
         from rebrew.compiler.compile import compile_to_obj
 
@@ -1114,7 +1114,7 @@ class TestCompileToObjMsvc152Image:
 
 
 class TestMaybeHeadlessWine:
-    """Tests for maybe_headless_wine() — wine runs headless via a persistent Xvfb."""
+    """Tests for maybe_headless_wine(): wine runs headless via a persistent Xvfb."""
 
     def test_wine_gets_display_env(self, monkeypatch) -> None:
         """wine → command unchanged, env gains DISPLAY pointing at an Xvfb."""
@@ -1135,7 +1135,7 @@ class TestMaybeHeadlessWine:
 
         An unauthenticated X server lets any local client read the windows
         wine draws, so the child's XAUTHORITY must be the one that
-        authenticates to *this* display — never an unrelated value already in
+        authenticates to *this* display, never an unrelated value already in
         the environment.
         """
         monkeypatch.setattr(
@@ -1193,7 +1193,7 @@ class TestMaybeHeadlessWine:
         assert env["XAUTHORITY"] == "/run/caller-cookie"
 
     def test_wibo_not_touched(self, monkeypatch) -> None:
-        """wibo is already headless — left untouched."""
+        """wibo is already headless; left untouched."""
         monkeypatch.setattr("rebrew.compiler.compile.ensure_xvfb_session", lambda: (":99", ""))
         cmd, env = maybe_headless_wine(["wibo", "/opt/CL.EXE"], None)
         assert cmd == ["wibo", "/opt/CL.EXE"]
@@ -1336,7 +1336,7 @@ class TestRelativeRunnerResolution:
 
 class TestCompileToObjBorlandc55:
     """borland-5.5 routes through the toolchain runner with bcc32 flags
-    (`-c` compile-only; the object follows the source stem — `-o obj` would
+    (`-c` compile-only; the object follows the source stem, as `-o obj` would
     misparse obj as an input file in Borland's flag dialect)."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:
@@ -1810,7 +1810,7 @@ class TestLinkedSpec:
         assert "host-native" in err
 
     def test_mingw_profile_rejected(self) -> None:
-        """mingw-16.2.0 is image-backed but has no LINK.EXE — the linked compare
+        """mingw-16.2.0 is image-backed but has no LINK.EXE; the linked compare
         drives MSVC's linkers only."""
         from rebrew.compiler.compile import _linked_spec
 

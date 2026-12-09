@@ -83,7 +83,7 @@ _MERMAID_INIT = (
 _DOT_FONT = TOKENS["mono"].split(",", 1)[0].strip().strip('"')
 
 # Standard library / compiler intrinsics filtered out of the call graph to
-# reduce visual noise — they show up in nearly every reversed function and
+# reduce visual noise: they show up in nearly every reversed function and
 # rarely teach you anything about the program's own structure.
 _NOISE_CALLEES: frozenset[str] = frozenset(
     {
@@ -286,7 +286,7 @@ def build_graph(
             re-reading ``rebrew-functions.toml``.
 
     Returns a ``(nodes, edges, dispatch_edges)`` tuple: *nodes* maps
-    node keys to ``NodeInfo`` (``status``, ``va`` — ``None`` when unknown —
+    node keys to ``NodeInfo`` (``status``, ``va`` (``None`` when unknown),
     ``size``, ``file``, ``symbol``), *edges* lists
     ``(caller_key, callee_key)`` direct extern-call edges, and
     *dispatch_edges* lists ``(dispatch_node_key, callee_key)`` indirect
@@ -537,7 +537,7 @@ def _focus_graph(
         return {}, [], []
 
     # Build undirected adjacency once so BFS is O(visited * avg_degree)
-    # instead of O(depth * |edges|) — matters for large graphs / depth > 1.
+    # instead of O(depth * |edges|); matters for large graphs / depth > 1.
     adj: dict[str, set[str]] = {}
     for a, b in all_edges:
         adj.setdefault(a, set()).add(b)
@@ -693,7 +693,7 @@ def render_dot(
             seen.add(key)
             lines.append(f"    {key[0]} -> {key[1]};")
 
-    # Dispatch edges — dashed to distinguish indirect calls
+    # Dispatch edges, dashed to distinguish indirect calls
     for caller, callee in dispatch_edges or []:
         key = (_sanitize_id(caller), _sanitize_id(callee))
         if key not in seen:
@@ -943,7 +943,7 @@ def main(
                 for name, n in nodes.items():
                     va = n["va"]
                     if va is not None:
-                        # Size the range from the annotated function size —
+                        # Size the range from the annotated function size:
                         # a 1-byte span would never contain the call sites
                         # inside the body, so every edge resolved to None.
                         # try_parse_int: entry.size is metadata-backed, so a

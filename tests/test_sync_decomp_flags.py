@@ -39,7 +39,7 @@ class TestFormatFlagsList:
     def test_language_flagset_converted(self) -> None:
         lfs = LanguageFlagSet(id="lang", flags={"C": "/TC", "C++": "/TP"})
         out = sdf.format_flags_list("X", [lfs])
-        # FlagSet.flags is typed tuple[str, ...] — lists are normalized to tuples.
+        # FlagSet.flags is typed tuple[str, ...]; lists become tuples.
         assert "FlagSet(id='lang', flags=('C', 'C++'))," in out
 
 
@@ -141,10 +141,9 @@ class TestDriftedLines:
 class TestCheckedInStamp:
     def test_flag_data_stamp_matches_make_extraction(self) -> None:
         # `make gen-flags` defaults FLAGS_REF to the `Commit:` stamp in
-        # src/rebrew/flag_data.py. The checked-in file carries only a
-        # `Synced:` date, so the bare target fails loud; this gate keeps
-        # the Makefile extraction, the generated header, and the docs in
-        # agreement about whether a stamp exists.
+        # src/rebrew/flag_data.py; the checked-in file has only a `Synced:` date, so
+        # the bare target fails loud. Keeps Makefile extraction, generated
+        # header, and docs agreed on whether a stamp exists.
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1]
@@ -175,9 +174,8 @@ class TestCloneRef:
     def test_tag_or_branch_ref_is_refused_before_clone(
         self, monkeypatch: Any, tmp_path: Any
     ) -> None:
-        # A tag/branch name can be retargeted upstream, so the same ref
-        # would regenerate different flag_data.py bytes on different
-        # days; only a full commit SHA names one tree.
+        # Tags/branches can move upstream, so the same ref can regenerate different
+        # flag_data.py bytes; only a full commit SHA names one tree.
         def fake_run(command: list[str], **kwargs: Any) -> Any:
             raise AssertionError("clone must not run for a mutable ref")
 

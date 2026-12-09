@@ -1,8 +1,8 @@
-"""Tests for rebrew.buildsys.cmake_tc — the docker CMake toolchain bridge.
+"""Tests for rebrew.buildsys.cmake_tc, the docker CMake toolchain bridge.
 
 Covers the argv translation (ported from the project's wine wrapper), the
 project-root discovery, the toolchain-file generator, and the docker
-command construction (mocked runner — no docker is executed here).
+command construction (mocked runner; no docker runs).
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ class TestRewriteArgsCl:
         assert out == ["/O2", "/Gd", "/DREBREW_ALLOW_NAKED", "/c"]
 
     def test_absolute_path_outside_legacy_prefixes(self) -> None:
-        """Any absolute host path converts — not just /home, /tmp, /gamatcher."""
+        """Any absolute host path converts, not just /home, /tmp, /gamatcher."""
         out = _rewrite_args("cl", ["/nologo", "/c", "/srv/decomp/src.c"])
         assert out == ["/nologo", "/c", r"Z:\srv\decomp\src.c"]
 
@@ -156,7 +156,7 @@ def test_find_project_root(tmp_path: Path) -> None:
 
 
 def test_find_project_root_rejects_directory_marker(tmp_path: Path) -> None:
-    """A directory named like the marker file must not satisfy the search —
+    """A directory named like the marker file must not satisfy the search;
     the marker has to be a regular file."""
     (tmp_path / "rebrew-project.toml").mkdir()
     assert walk_up_to_root(tmp_path) is None
@@ -697,9 +697,8 @@ def test_resolve_spec_rejects_dosbox_image() -> None:
     with pytest.raises(typer.Exit):
         _resolve_spec("borland-3.1")
 
-    # mingw-16.2.0 is a wine-driven image too (its driver is a PE32 binary), but it
-    # is one gcc with no separate link/lib tools — refused, like any other
-    # wine image without a tool_root.
+    # mingw-16.2.0 is wine-driven (PE32 driver) but one gcc with no separate
+    # link/lib tools: refused, like any wine image without a tool_root.
     with pytest.raises(typer.Exit):
         _resolve_spec("mingw-16.2.0")
 

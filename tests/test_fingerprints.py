@@ -210,12 +210,10 @@ class TestRichHeader:
             entries,
         )
 
-    # Pure random bytes almost never contain a valid DanS..Rich frame, so a
-    # random-blob fuzz here exercised the accepted path ~never (0/500 in
-    # sampling) and its uint32-range asserts were tautologies on the rare
-    # hit.  Draw a decoy Rich marker, a real frame, and trailing garbage
-    # instead, and pin the exact decode: a misaligned body walk returns
-    # shifted entries, which exact equality catches and range checks do not.
+    # Random bytes almost never hold a valid DanS..Rich frame (0/500 sampled),
+    # so draw a decoy Rich marker, a real frame, and trailing garbage, and pin
+    # the exact decode: exact equality catches a misaligned body walk's
+    # shifted entries; range checks do not.
     @settings(max_examples=300, deadline=None)
     @given(
         st.binary(max_size=32),
@@ -245,26 +243,22 @@ class TestRichHeader:
 
     @settings(max_examples=300, deadline=None)
     @given(st.integers(min_value=0, max_value=len(CL_EXE_RICH) - 1), st.binary(min_size=1))
-    # Offset past the key (88) with filler that cannot hit the marker:
-    # pins the unchanged-decode branch so it fires on every run, not
-    # only when a random draw lands there.
+    # Offset past the key (88) with filler that cannot hit the marker pins
+    # the unchanged-decode branch on every run.
     @example(90, b"\x00")
     def test_real_stub_mutation_fuzz(self, offset: int, noise: bytes) -> None:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)
-        # Mutations landing only in the padding, the trailing bytes after
-        # the key, or replacing bytes with themselves leave the decode
-        # unchanged (offset >= 80 is the Rich marker onward, where only a
-        # noise hit on the marker/key itself may legitimately reject).
-        # This assert must stay outside the `parts is not None` guard below:
-        # nested, an always-None (or reject-every-mutation) decoder passes
-        # this test without ever decoding a mutated-but-valid stub.
+        # Mutations only in padding, after the key, or replacing bytes with
+        # themselves leave the decode unchanged (offset >= 80 is the Rich
+        # marker onward, where only a hit on the marker/key may reject).
+        # Keep this assert outside the `parts is not None` guard, or an
+        # always-None decoder passes.
         if offset >= 80 and blob[80:84] == b"Rich" and blob[:88] == CL_EXE_RICH[:88]:
             assert parts == (CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES)
         if parts is not None:
-            # A non-None result must carry the real key space and a non-empty
-            # entry list whose dwords are all in uint32 range. `parts[1]`
-            # truthiness alone would let entries like [(2**40, -1)] through.
+            # Non-None needs the real key space and non-empty uint32 entries;
+            # `parts[1]` truthiness alone passes [(2**40, -1)].
             key, entries = parts
             assert 0 <= key <= 0xFFFFFFFF
             assert entries
@@ -382,9 +376,9 @@ class TestShannonEntropy:
 
     def test_chunked_numpy_branch_matches_canonical_bits(self) -> None:
         # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes. The tail
-        # past the last full chunk carries a distinct alphabet, so dropping
-        # or double-counting the partial chunk moves the entropy far past
-        # any rounding; the bit comparison also pins the reduction.
+        # has a distinct alphabet, so dropping or double-counting the partial
+        # chunk shifts entropy past rounding; the bit comparison pins the
+        # reduction.
         import random
 
         import rebrew.binary.fingerprints as fingerprints
@@ -428,9 +422,9 @@ class TestSectionEntropies:
         assert _one(7.99997) == 7.9999
 
     def test_entropy_from_counts_out_of_domain_reads_zero_or_renormalised(self) -> None:
-        # Zero/negative total, negative counts, and a total that does not
-        # match the counts must not raise ZeroDivisionError/ValueError or
-        # silently read as constant data: ([2, 2], 2) is one bit, not 0.0.
+        # Zero/negative totals, negative counts, and mismatched totals must
+        # not raise ZeroDivisionError/ValueError or read as constant data:
+        # ([2, 2], 2) is one bit, not 0.0.
         from rebrew.binary.fingerprints import _entropy_from_counts
 
         assert _entropy_from_counts([1, 1], 0) == 0.0
@@ -501,9 +495,9 @@ class TestFingerprintBundle:
             "rich_header_hash",
             "section_entropies",
         } <= set(bundle)
-        # Fuzzy-hash keys appear only when their optional backend is
-        # importable, and then hold a string (hash() may degrade to None on
-        # too-short input, but mini_pe.exe is above the TLSH minimum).
+        # Fuzzy-hash keys appear only with their optional backend, holding a
+        # string (hash() returns None below the TLSH minimum; mini_pe.exe is
+        # above it).
         import importlib.util
 
         for key, module in (("tlsh", "tlsh"), ("ssdeep", "ppdeep")):

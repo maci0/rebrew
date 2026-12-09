@@ -1,4 +1,4 @@
-"""Tests for rebrew build link-order — enforce VA order into CMakeLists.txt SOURCES."""
+"""Tests for rebrew build link-order: enforce VA order into CMakeLists.txt SOURCES."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def _invoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
 
 
 def _stdout(result: Any) -> str:
-    """Stdout only — the human summary goes to stderr.
+    """Stdout only; the human summary goes to stderr.
 
     Callers pin the exact exit code before reading stdout (0 for a preview,
     1 for ``--check`` drift), so this helper must not re-accept either.
@@ -85,7 +85,7 @@ def _stdout(result: Any) -> str:
 
 
 def _stderr(result: Any) -> str:
-    """Stderr only — the status line and the drift report live here."""
+    """Stderr only; the status line and the drift report live here."""
     out = result.stderr
     return out if isinstance(out, str) else ""
 

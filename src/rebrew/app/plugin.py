@@ -720,9 +720,8 @@ class CoeffectScope:
         for key in entry.provides:
             storage._reservations[key] = entry
         self._entries.append(entry)
-        # A bulk registration runs one classify pass instead of one per
-        # component: activation cascades are already resolved by the loop
-        # inside _classify, so per-add passes are quadratic for nothing.
+        # Bulk registration classifies once: _classify's loop already resolves
+        # activation cascades, so per-add passes are needlessly quadratic.
         if not self._bulk and not self._settling:
             self._classify()
 
@@ -892,9 +891,9 @@ class CoeffectScope:
         """
         if self._closed or self._settling or self._cleanup_failure is not None:
             return
-        # Table changes made by an inverse settle after that teardown finishes.
-        # Reentering another scope now could unload its provider underneath the
-        # current consumer, whose effects have already left its entry.
+        # Table changes from an inverse settle after that teardown. Reentering
+        # another scope now could unload its provider under the current
+        # consumer, whose effects already left its entry.
         if any(
             isinstance(ctx, _ComponentContext) and ctx._unloading and not ctx.disposed
             for ctx in self._ctx._scope_chain()
@@ -984,9 +983,8 @@ class CoeffectScope:
                             f"component did not provide declared services: {sorted(missing)}"
                         )
             except BaseException as exc:
-                # A mid-apply failure must not leave orphaned residue: effects
-                # already installed belong to no live entry (entry.effects stays
-                # None), so no later deactivation would revert them. Revert here.
+                # Mid-apply failure: installed effects belong to no live entry
+                # (entry.effects stays None), so nothing later reverts them.
                 view._unloading = True
                 _rollback(cleanup, exc)
                 raise
@@ -1143,9 +1141,9 @@ class CliComponent(Component):
     is_group: bool = False
     attr: str = ""
     origin: str = "builtin"
-    # Every apply() resolves CLI_SERVICE + CONSOLE_SERVICE, so every
-    # component declares them: withdrawing either service deactivates its
-    # dependents instead of leaving them mounted on a stale app.
+    # Every apply() resolves CLI_SERVICE + CONSOLE_SERVICE; declaring them
+    # means withdrawing either deactivates dependents instead of leaving them
+    # mounted on a stale app.
     needs: tuple[str, ...] = (CLI_SERVICE, CONSOLE_SERVICE)
     provides: tuple[str, ...] = ()
     epilog: str | None = None

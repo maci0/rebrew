@@ -326,7 +326,7 @@ class TestPeDirectories:
         assert first == second
         # Exact values, not ``> 0``: a reader returning one duplicated
         # handler (or the CFG table as SEH) is deterministic and nonempty
-        # yet wrong — pin the fixture's declared handler/CFG/cookie VAs.
+        # yet wrong; pin the fixture's declared handler/CFG/cookie VAs.
         assert list(first.safe_seh_handlers) == handlers
         assert list(first.cfg_targets) == targets
         assert first.security_cookie == cookie

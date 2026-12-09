@@ -66,9 +66,8 @@ class TrustedCoverage:
         if any(counts[va] != 1 for va in records):
             raise ValueError("ambiguous trusted verification binding")
         for record in self.records:
-            # Canonicalize first: a worker verdict may arrive as a persisted
-            # spelling (lower-case / the NEAR_MATCH alias) that every other
-            # read folds, so it must not be rejected here for its spelling.
+            # Canonicalize first: a worker verdict may use a persisted spelling
+            # (lower-case, NEAR_MATCH alias) that every other read folds.
             status = canonical_status(record.status) if type(record.status) is str else ""
             if (
                 (status not in PARTIAL_COMPARISON_STATUSES and status not in MATCHED_STATUSES)
@@ -79,10 +78,10 @@ class TrustedCoverage:
                 or inventory.get(record.va) != record.size
                 or not 0 <= record.match_count <= record.size
                 or (status in MATCHED_STATUSES and record.match_count != record.size)
-                # A partial verdict with no differing byte is a byte match
-                # mislabelled, as in comparison_verdict_valid and
-                # canonical_verification_records (both also bound obj_size,
-                # which this record does not carry).
+                # A partial verdict with no differing byte is a mislabelled byte
+                # match, as in comparison_verdict_valid and
+                # canonical_verification_records (which also bound obj_size,
+                # absent from this record).
                 or (status == "STUB" and record.match_count == record.size)
                 or (status == "NEAR_MATCHING" and record.match_count == record.size)
             ):
@@ -123,9 +122,8 @@ class TrustedCoverage:
         return result
 
 
-#: Legacy / hand-edited spellings normalized by :func:`canonical_status`.
-#: Single owner for the alias so the writer, the status overlay and the
-#: catalog grid cannot drift apart on which spellings they accept.
+#: Legacy/hand-edited spellings normalized by :func:`canonical_status`; single
+#: owner so the writer, status overlay and catalog grid accept the same spellings.
 STATUS_ALIASES: dict[str, str] = {
     "NEAR_MATCH": "NEAR_MATCHING",
 }
@@ -154,12 +152,11 @@ KNOWN_STATUSES: frozenset[str] = frozenset(
         "PROVEN",
         "NEAR_MATCHING",
         "SKIP",
-        # Machine outcomes persisted by `rebrew test` / `rebrew verify`
-        # (they pass CompareResult.status straight to update_source_status,
-        # so the validation gate must accept the same vocabulary).
-        # INVALID_VA is a persisted annotation-problem verdict (verify_entry
-        # emits it below the arch-aware VA floor); INTERNAL_ERROR is
-        # deliberately absent — verify never persists tooling crashes.
+        # Machine outcomes persisted by `rebrew test`/`rebrew verify` (they pass
+        # CompareResult.status straight to update_source_status, so validation
+        # accepts the same vocabulary). INVALID_VA is a persisted annotation
+        # verdict (verify_entry emits it below the arch-aware VA floor);
+        # INTERNAL_ERROR is absent: verify never persists tooling crashes.
         "SIZE_MISMATCH",
         "COMPILE_ERROR",
         "EXTRACT_ERROR",
@@ -169,24 +166,21 @@ KNOWN_STATUSES: frozenset[str] = frozenset(
     }
 )
 
-#: Statuses a stored function row may hold: ``KNOWN_STATUSES`` plus ``UNKNOWN``,
-#: what a catalog row with no STATUS gets.  The writer's insert-time sanitizer
-#: and the dashboard status filter read this, so a value the document can hold
-#: can never be rejected as unknown by a reader of that same document.
-#: The name keeps its database-era spelling because three modules import it by
-#: name; a rename is a public-surface change and not worth one.
+#: Statuses a stored function row may hold: ``KNOWN_STATUSES`` plus ``UNKNOWN``
+#: (catalog rows with no STATUS). The writer's insert-time sanitizer and the
+#: dashboard status filter share it, so no storable value reads as unknown.
+#: Database-era name kept: three modules import it.
 COVERAGE_DB_STATUSES: frozenset[str] = frozenset({*KNOWN_STATUSES, "UNKNOWN"})
 
 # Statuses whose compiled bytes equal the target (RELOC after relocation
-# masking), in canonical display order.  PROVEN is semantic equivalence
-# with differing bytes and is deliberately absent.
+# masking), in display order. PROVEN (semantic equivalence, differing bytes)
+# is absent.
 MATCHED_STATUSES: tuple[str, ...] = ("EXACT", "RELOC")
 
-# Statuses that record work a reverser would lose: a byte match, or a PROVEN
-# result (no byte match, but only a new prove run restores it).  Callers that
-# protect earned work — orphan pruning, size-fix partitions, lint E017, the
-# proof queue — read this instead of re-spelling ``("EXACT", "RELOC",
-# "PROVEN")`` at each site.
+# Statuses recording work a reverser would lose: a byte match, or PROVEN (only
+# a new prove run restores it). Earned-work guards (orphan pruning, size-fix
+# partitions, lint E017, proof queue) read this instead of re-spelling
+# ``("EXACT", "RELOC", "PROVEN")``.
 EARNED_STATUSES: tuple[str, ...] = (*MATCHED_STATUSES, "PROVEN")
 
 # Transient tool failures (compile/extract error, missing source, unaddressable VA) establish no
@@ -206,12 +200,10 @@ INFRASTRUCTURE_STATUSES: tuple[str, ...] = (
     "NOT_RUN",
 )
 
-# Machine verdicts that only mean "this stub has no real body yet": a
-# documented STUB keeps its classification instead of being demoted to one of
-# these.  Both the writer's promotion policy
+# Machine verdicts meaning only "this stub has no real body yet"; a documented
+# STUB is not demoted to one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
-# (``status.effective_status``) read this, so the two cannot disagree about
-# which verdicts count as a placeholder.
+# (``status.effective_status``) so they agree on placeholders.
 STUB_PLACEHOLDER_STATUSES: tuple[str, ...] = ("SIZE_MISMATCH", "MISSING_SIZE")
 
 # Statuses of a function that has a real body whose bytes do not match yet.

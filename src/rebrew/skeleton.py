@@ -127,7 +127,7 @@ def _render_skeleton(
         lines.extend(_decomp_comment_lines(decomp_code, decomp_backend))
     signature: str | None = None  # the fenced naked stub emits its own bodies
     if convention_stub is not None and convention_stub.startswith("#ifdef REBREW_ALLOW_NAKED"):
-        # Fenced naked/fallback stub: each branch needs its own body —
+        # Fenced naked/fallback stub: each branch needs its own body:
         # a naked function cannot contain C statements.
         _parts = convention_stub.splitlines()
         _naked_sig, _fallback_sig = _parts[1], _parts[3]
@@ -220,7 +220,7 @@ def generate_skeleton(
 
     # Calling-convention-aware stub: the skeleton signature should match the
     # target's convention (rebrew binary asm show's inference), not always `int __cdecl
-    # f(void)` — for MFC-heavy binaries most functions are thiscall, and a
+    # f(void)`: for MFC-heavy binaries most functions are thiscall, and a
     # wrong starting signature costs a rewrite per function.
     signature, conv_note = _convention_stub(cfg, va, func_name, func_lookup)
 
@@ -311,7 +311,7 @@ def _convention_stub(
         n = _ret_arg_count(insns)
         args = ", ".join(f"int a{i}" for i in range(1, n + 1))
         retn = n * 4
-        # MSVC 5.0 has no __thiscall — the ONLY way to express thiscall is
+        # MSVC 5.0 has no __thiscall: the ONLY way to express thiscall is
         # __declspec(naked) + inline asm (this in ecx).  Fence it: the naked
         # branch is used by round-trip verification builds (REBREW_ALLOW_NAKED),
         # the fallback keeps the comparison build compiling.
@@ -329,7 +329,7 @@ def _convention_stub(
         # Forwarding function: the terminating jmp reuses the caller's
         # frame, so the callee's decorated name (@N = bytes of args) gives
         # THIS function's stack-arg count (the stdcall/fastcall forwarding
-        # pattern).  Best-effort — falls back to a plain signature + note.
+        # pattern).  Best-effort: falls back to a plain signature + note.
         # A resolved ``name@0`` (zero-arg stdcall callee) is a real answer, so
         # the sentinel is the empty callee name, not ``forwarded == 0``.
         forwarded, callee = _tail_call_arg_count(insns, cfg, func_lookup)
@@ -615,7 +615,7 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
 
     # Merged-region check: an entry spanning several functions (a bad
     # inventory boundary) has multiple ret-terminated epilogues within
-    # its declared size — the user should split it, not treat it as one.
+    # its declared size: the user should split it, not treat it as one.
     try:
         from rebrew.formats.binary_loader import extract_raw_bytes
 
@@ -848,7 +848,7 @@ def list_uncovered(
     ignored_syms = set(
         cfg.ignored_symbols or []
     )  # Ghidra cache first (preferred sizes), then function-list-only functions
-    # (r2/radare2) — the cache often misses recently added / CRT functions,
+    # (r2/radare2): the cache often misses recently added / CRT functions,
     # and batch mode must still be able to skeletonize them.
     funcs_by_va: dict[int, tuple[int, str]] = {}
     for func in ghidra_funcs:
@@ -1469,7 +1469,7 @@ def _run_single_va_mode(
     )
 
     # Batch mode already refuses an existing path without --force; single-VA
-    # must match — otherwise a re-run (or a name collision with an uncovered
+    # must match: otherwise a re-run (or a name collision with an uncovered
     # VA) silently overwrites a hand-edited skeleton.  A byte-equal file is
     # the same operation already applied (crash after the write, retried
     # job): converge like append mode's already_present instead of exit 2,
@@ -1665,7 +1665,7 @@ def main(
     # pass the user gets a silent no-op stub.  Fail loudly instead of
     # pretending the option applied.
     if decomp_body and not decomp:
-        # Flag-combination usage error — exit 2, not "needs code work" (1).
+        # Flag-combination usage error: exit 2, not "needs code work" (1).
         error_exit(
             "--decomp-body requires --decomp (it selects how the decompiled "
             "C is written into the skeleton)",
@@ -1684,7 +1684,7 @@ def main(
     try:
         ghidra_funcs = load_function_structure(ghidra_json)
     except ValueError as exc:
-        # Corrupt cache — exit with a clear error rather than a raw traceback.
+        # Corrupt cache: exit with a clear error rather than a raw traceback.
         # (An empty/missing cache is handled by load_function_structure and
         # falls through to the function-list path below.)
         error_exit(f"Corrupt {FUNCTION_STRUCTURE_JSON}: {exc}", json_mode=json_output)
@@ -1711,7 +1711,7 @@ def main(
         )
         return
 
-    # Single VA or append — both require a VA argument
+    # Single VA or append: both require a VA argument
     if not va_str:
         error_exit(
             "Specify a function VA (for example, rebrew skeleton 0x10003da0) or use --batch N.",
@@ -1728,7 +1728,7 @@ def main(
         size = ghidra_entry.size
         ghidra_name = ghidra_entry.name if ghidra_entry.name else f"FUN_{va_int:08x}"
     else:
-        # Fall back to the discovery inventory — many real functions
+        # Fall back to the discovery inventory: many real functions
         # (e.g. recently added CRT ones) exist only there, not in the Ghidra
         # cache.  Use the registry's canonical size when available.
         from rebrew.catalog import build_function_registry, cached_function_list
@@ -1750,7 +1750,7 @@ def main(
                 json_mode=json_output,
             )
 
-    # Already covered by an existing source — refuse unless --force/--append
+    # Already covered by an existing source: refuse unless --force/--append
     if va_int in existing_vas and not force and not append:
         covered_by = existing_vas[va_int]
         if json_output:

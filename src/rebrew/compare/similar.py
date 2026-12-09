@@ -163,16 +163,13 @@ def _ratio(a: int, b: int) -> float:
             ratio = a / b if a < b else b / a
         except OverflowError:
             return 0.0
-        # Unequal counts can still divide to 1.0 past 2**53
-        # ((2**54 - 1) / 2**54 rounds to 1.0): 1.0 is the equal-counts
-        # reading, so cap at the largest float below it.
+        # Past 2**53 unequal counts can divide to 1.0 ((2**54 - 1) / 2**54);
+        # 1.0 means equal, so cap just below it.
         return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
     def _clean(v: float) -> float:
-        # Mirror ``clean_count`` (the vectorised lane's reading): a
-        # non-numeric count (a string/None from a corrupt signature)
-        # reads as zero instead of raising TypeError out of ``max``,
-        # and a numeric string counts the way ``clean_count`` counts it.
+        # Mirror ``clean_count`` (vectorised lane): non-numeric counts (string/None)
+        # read as zero instead of raising TypeError from ``max``; numeric strings count.
         return clean_count(v)
 
     a_f, b_f = _clean(a), _clean(b)
@@ -240,13 +237,9 @@ def _weighted_score(
     size_a: int | None = None,
     size_b: int | None = None,
 ) -> float:
-    # A negative size is not a byte count; treating it as unknown keeps the
-    # size term off, where a negative would score outside 0-100 (min/max of
-    # two opposite-signed operands is negative).
-    # Byte counts are integral: a fractional size (99.9) must read as unknown
-    # rather than truncate to 99, inventing agreement/disagreement the
-    # signature never carried. ``float.is_integer`` below also rejects inf/nan
-    # via _positive_finite_size; bool is already excluded there.
+    # Negative or fractional sizes read as unknown (size term off): a negative
+    # would score outside 0-100, and truncating 99.9 to 99 invents agreement.
+    # _positive_finite_size rejects inf/nan and bool.
     def _size_or_zero(value: Any) -> int:
         if not _positive_finite_size(value):
             return 0
@@ -256,9 +249,8 @@ def _weighted_score(
 
     size_a = _size_or_zero(sig_a.get("size") if size_a is None else size_a)
     size_b = _size_or_zero(sig_b.get("size") if size_b is None else size_b)
-    # ``cosine`` arrives from _unscale_cosine (0-1, finite) on every caller
-    # path today; clamp here too so a direct caller cannot poison the score
-    # with NaN (breaks the --min-score gate and JSON) or push it past 100.
+    # Callers pass _unscale_cosine output (0-1, finite); clamp anyway so a
+    # direct caller cannot inject NaN (breaks --min-score and JSON) or exceed 100.
     hist = (min(1.0, max(0.0, cosine)) if math.isfinite(cosine) else 0.0) * 100.0
     calls = _ratio(sig_a["calls"], sig_b["calls"]) * 100.0
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0

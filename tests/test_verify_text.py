@@ -1,10 +1,9 @@
-"""Tests for ``rebrew verify --text`` — the .text placement gate.
+"""Tests for ``rebrew verify --text``, the .text placement gate.
 
-The heavy lifting (``audit_text`` classification) lives in
-``rebrew.text_audit`` and is covered there; these tests cover the verify
-integration: the flag defaults off, an aligned build passes, a misplaced
-function fails the gate in both human and ``--json`` output, and the JSON
-payload carries the text verdict block.
+``audit_text`` classification is covered in ``rebrew.text_audit``'s tests.
+These cover verify integration: the flag defaults off, an aligned build
+passes, a misplaced function fails in human and ``--json`` output, and the
+JSON payload carries the text verdict block.
 """
 
 from types import SimpleNamespace

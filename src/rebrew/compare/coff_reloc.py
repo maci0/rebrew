@@ -128,12 +128,10 @@ _RELOC_TABLES: dict[str, dict[int, str]] = {
 }
 _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 
-# Byte order of the addend slot each table's targets are stored in.  COFF/i386
-# is little-endian; the MIPS and PowerPC ELF objects these tables decode are
-# big-endian, and the IDO/N64 targets that produce them default to big-endian in
-# binary_loader.endian_mode_bits.  Selecting a table picks the semantics, so it
-# picks the byte order too — reading an R_MIPS_32 addend as little-endian turns
-# the patched value byte-reversed and silently mislinks.
+# Addend-slot byte order per table. COFF/i386 is little-endian; the MIPS and
+# PowerPC ELF objects are big-endian (IDO/N64 default, see
+# binary_loader.endian_mode_bits). The table fixes the byte order: an R_MIPS_32
+# addend read little-endian patches byte-reversed and silently mislinks.
 _RELOC_BYTE_ORDER: dict[str, str] = {
     "coff-i386": "little",
     "elf-i386": "little",
@@ -268,11 +266,10 @@ def _record_slot(rec: CoffRelocRecord) -> int:
 RelocInput = list[int] | dict[int, str] | Sequence[CoffRelocRecord] | None
 
 
-# Sentinel returned by build_name_to_va when the global/function scan fails.
-# Fail-closed marker: callers (test/verify) must not mask typed/dict relocs
-# when the VA map is unavailable — an unvalidated mask would report RELOC on
-# wrong-callee calls.  A degraded map with SOME entries still validates what
-# it knows; only a total scan failure raises.
+# Fail-closed sentinel from build_name_to_va when the global/function scan
+# fails: test/verify must not mask typed/dict relocs without a VA map, or
+# wrong-callee calls report RELOC. A partial map still validates what it
+# knows; only a total scan failure raises.
 class CatalogScanError(RebrewError, Exception):
     """Raised when the global/function scan fails to build the VA map."""
 
@@ -362,9 +359,8 @@ def build_symbol_resolver(
     not copy-merge it into *data_by_name* once per function.
     """
     by_name = {name: va for va, name in funcs_by_va.items()}
-    # Also index by stripped form for tolerant lookup across leading underscore
-    # mangling variants (MSVC adds `_` to __cdecl names; C source-level `__ftol`
-    # appears in the COFF symbol table as `___ftol`).  Skip empty keys that
+    # Also index the leading-underscore-stripped form (MSVC prefixes __cdecl
+    # names with `_`; `__ftol` is `___ftol` in COFF). Skip empty keys, which
     # would collide with bare-underscore symbols.
     return _resolver_from_indexes(
         by_name,
@@ -403,10 +399,9 @@ def build_symbol_resolver_with_extras(
     return factory
 
 
-# Mask set per (binary identity, configured thunks).  The batch paths ask
-# for it once per function and the answer is a whole-run constant; keying on
-# the binary's stat fingerprint keeps a rebuilt binary from reading a stale
-# entry.  ``lru_cache`` bounds the process at 16 entries and is thread-safe.
+# Mask set per (binary identity, configured thunks), a whole-run constant the
+# batch paths request per function. The stat-fingerprint key keeps a rebuilt
+# binary off stale entries; ``lru_cache`` is thread-safe and holds 16 entries.
 _IAT_REGION_CACHE_MAX = 16
 
 
@@ -538,9 +533,8 @@ def build_name_to_va(
         for name, glob in scan.globals.items():
             if glob.has_address:
                 name_to_va[name] = glob.va
-        # scan_globals only reads the .c sources; the annotated globals in
-        # rebrew-data.toml carry the authoritative name↔VA pairs.  Without
-        # them, DIR32 absolute-address validation silently no-ops.
+        # scan_globals reads only .c sources; rebrew-data.toml holds the
+        # authoritative name↔VA pairs, without which DIR32 validation no-ops.
         from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, load_metadata
 
@@ -556,9 +550,8 @@ def build_name_to_va(
                 if isinstance(name, str) and name and isinstance(va, int):
                     name_to_va[name] = va
 
-        # Function catalog: exported symbols + annotated function names.  The
-        # REL32 callee validation needs them — a data-only map misses every
-        # call target, masking wrong-function calls as valid RELOC.
+        # Exported symbols + annotated function names, needed by REL32 callee
+        # validation; without them wrong-function calls mask as RELOC.
         name_to_va.update(
             {
                 name: va
@@ -679,10 +672,9 @@ def build_name_to_va(
                 break
             pending = remaining
     except (ImportError, OSError, ValueError, KeyError, AttributeError) as exc:
-        # Fail closed: a scan failure is indistinguishable from "nothing to
-        # validate" to every caller — verify/test would then silently skip
-        # reloc validation, masking wrong-callee calls as valid RELOC.  Raise
-        # so the run errors instead of shipping a false RELOC.
+        # Fail closed: callers cannot tell a scan failure from "nothing to
+        # validate", so verify/test would skip reloc validation and report
+        # wrong-callee calls as RELOC. Raise instead.
         detail = str(exc)
         if root := getattr(cfg, "root", None):
             detail = detail.replace(str(root) + os.sep, "")
@@ -840,9 +832,8 @@ def _validate_dir32(
         actual = struct.unpack_from(fmt, target_bytes, offset)[0]
     except struct.error:
         return False
-    # A value inside the import-address table is a linker-filled pointer,
-    # not a data address — catalog name↔VA mismatch there (e.g. swapped
-    # ordinal import names) must not demote a RELOC match.  Mask by position.
+    # IAT values are linker-filled pointers: a catalog name↔VA mismatch there
+    # (e.g. swapped ordinal import names) must not demote RELOC. Mask by position.
     if iat_region and actual in iat_region:
         return True
     if target_va == AMBIGUOUS_VA:
@@ -854,10 +845,8 @@ def _validate_dir32(
         return True
     if strict or check_known_bindings:
         return False
-    # Wrong absolute symbol with the same addend?  The membership test is
-    # algebraic: actual == (other + addend) & mask  ⟺  other == (actual -
-    # addend) & mask.  O(1) instead of scanning the catalog per failing
-    # DIR32.
+    # Wrong symbol, same addend? actual == (other + addend) & mask ⟺
+    # other == (actual - addend) & mask: an O(1) lookup, not a catalog scan.
     other = (actual - addend) & 0xFFFFFFFF
     return other not in catalog_vas or other == target_va
 
@@ -910,9 +899,8 @@ def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     global catalog_va_set_memo
     if not name_to_va:
         return frozenset()
-    # Build under the lock: concurrent compares share one ``name_to_va``
-    # across workers, so an unlocked ``set(values())`` could iterate a map
-    # another thread is publishing, and two builders could race the slot.
+    # Build under the lock: workers share ``name_to_va``, so an unlocked
+    # ``set(values())`` could iterate a map being published or race the slot.
     with _CATALOG_VA_SET_LOCK:
         memo = catalog_va_set_memo
         if memo is not None and memo[0] is name_to_va:
@@ -1262,21 +1250,17 @@ def smart_reloc_compare(
     invalid_relocs: list[int] = []
     mips_jump_conflict = False
 
-    # Fast set lookup for absolute-address validation.  One ``name_to_va`` map is
-    # threaded through a whole compare run (it is built once per config, not per
-    # function), so the derived set is memoised against that exact object instead
-    # of being rebuilt for every function compared.
+    # Set for absolute-address validation, memoised per ``name_to_va`` object
+    # (built once per config and shared by the whole compare run).
     catalog_vas: frozenset[int] = catalog_va_set(name_to_va)
 
     if coff_relocs is not None:
-        # Prefer typed CoffRelocRecord sequence when present.  Fail closed on
-        # a missing VA map: without validation a typed/dict mask is an
-        # unverified claim, so every typed/dict reloc is unresolved and the
-        # compare mismatches at those slots instead of masking blindly.
-        # ``{}`` means "scan failed or catalog genuinely empty" — callers
-        # must surface a hard error (CatalogScanError) instead of passing it.
-        # Plain-offset and zero-span modes carry no symbol claims and mask as
-        # before (their byte windows still have to agree outside the mask).
+        # Prefer typed CoffRelocRecord sequences. Fail closed without a VA
+        # map: every typed/dict reloc is unresolved and mismatches instead of
+        # masking blindly. ``{}`` means "scan failed or catalog empty"; callers
+        # must raise CatalogScanError instead of passing it. Plain-offset and
+        # zero-span modes carry no symbol claims and still mask (bytes outside
+        # the mask must agree).
         map_unusable = not name_to_va
         if (
             isinstance(coff_relocs, (list, tuple))
@@ -1421,11 +1405,9 @@ def smart_reloc_compare(
                 for r in coff_relocs
                 if isinstance(r, int) and (strict or _slot_in_prefix(r, min_len))
             )
-    # Zero-reloc objects: candidate slots are 4-byte-ALIGNED zero dwords
-    # in the object that differ from the target.  Skip the byte-by-byte
-    # scan entirely when no zero dword exists — common for leaf functions.
-    # Unaligned zero dwords are coincidental data, not linker-filled reloc
-    # slots — only offsets divisible by _RELOC_ALIGNMENT are masked.
+    # Zero-reloc objects: candidate slots are zero dwords at offsets divisible
+    # by _RELOC_ALIGNMENT that differ from the target (unaligned zeros are
+    # data). Skip the scan when no zero dword exists, common in leaf functions.
     elif (
         not strict
         and min_len >= _RELOC_ALIGNMENT

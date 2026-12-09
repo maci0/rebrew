@@ -79,7 +79,7 @@ def declib_available() -> bool:
     import sys
 
     if "declib" in sys.modules:
-        # Already loaded (or a test-poisoned None) — answer from the cache,
+        # Already loaded (or a test-poisoned None); answer from the cache,
         # never triggering the import ourselves (same rule as angr in prove.py).
         return sys.modules["declib"] is not None
     try:
@@ -222,17 +222,13 @@ def write_state_text(path: Path, text: str) -> None:
     from rebrew.utils import atomic_write_text
 
     try:
-        # newline="": a CRLF state file must read as drift from the LF
-        # canonical text, so the export rewrites it rather than preserving
-        # a drifted copy as identical (and its mtime).
+        # newline="": a CRLF file differs from the LF canonical text, so it is rewritten.
         if not path.is_symlink() and path.read_text(encoding="utf-8-sig", newline="") == text:
             if not path.stat().st_mode & stat.S_IWUSR:
                 os.chmod(path, STATE_FILE_MODE)
             return
     except FileNotFoundError, UnicodeDecodeError:
-        # Missing file or undecodable bytes: fall through to the write.
-        # A corrupt existing artifact must be overwritten, not abort the
-        # export with a raw UnicodeDecodeError.
+        # Missing or corrupt: overwrite rather than abort the export.
         pass
     atomic_write_text(path, text, encoding="utf-8", mode=STATE_FILE_MODE)
 
@@ -245,9 +241,8 @@ def dump_artifact(path: Path, artifact: Any) -> None:
 def load_artifact(path: Path, kind: str) -> Any | None:
     """Load one artifact of *kind*, or ``None`` when absent.
 
-    Missing file returns ``None``.  Unreadable/unparseable input raises
-    :class:`ValueError` naming the file and kind — never conflated with a
-    missing artifact, which made a corrupt export look like an empty one.
+    Unreadable/unparseable input raises :class:`ValueError` naming the file
+    and kind, so a corrupt export never looks empty.
     """
     if not path.exists():
         return None
@@ -273,8 +268,8 @@ def dump_many(path: Path, kind: str, artifacts: list[Any], *, key: str = "addr")
 def load_many(path: Path, kind: str) -> list[Any]:
     """Load every artifact of *kind*; ``[]`` when absent.
 
-    As :func:`load_artifact`, unreadable/unparseable input raises
-    :class:`ValueError` — never an empty list.
+    Unreadable/unparseable input raises :class:`ValueError`, as in
+    :func:`load_artifact`.
     """
     if not path.exists():
         return []
@@ -289,10 +284,9 @@ def load_many(path: Path, kind: str) -> list[Any]:
     return _encodable(artifacts, path, kind, text=text)
 
 
-# declib's toml 0.10.2 encoder fails (IndexError) only when a string value
-# contains control characters whose repr() emits \xNN (0x00-0x08, 0x0b, 0x0c,
-# 0x0e-0x1f, 0x7f-0x9f), which in TOML can appear either literally or via
-# \x / \u / \U escapes.  Clean ASCII/UTF-8 files without those skip dumps().
+# declib's toml 0.10.2 encoder raises IndexError only on string control chars
+# whose repr() is \xNN (0x00-0x08, 0x0b, 0x0c, 0x0e-0x1f, 0x7f-0x9f), literal
+# or as \x / \u / \U escapes. Files without them skip dumps().
 _RAW_CTRL_OR_ESC_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\\(?:x|u|U)")
 
 

@@ -1,12 +1,10 @@
 """Shared helper: bounded joins for the thread-based concurrency tests.
 
-A bare ``Thread.join()`` on a non-daemon thread turns a production deadlock
-into a wedged suite: CI hangs until the job timeout and reports nothing about
-which test caused it.  :func:`join_all` joins under a deadline and fails the
-test naming the thread that outlived it.
+A bare ``Thread.join()`` on a non-daemon thread turns a deadlock
+into a CI hang until job timeout, naming no test. :func:`join_all` joins under
+a deadline and fails naming the surviving thread.
 
-Imports from a tests/ file work because pytest inserts the test directory into
-``sys.path``.
+Importable from tests/ because pytest puts the test directory on ``sys.path``.
 """
 
 from __future__ import annotations

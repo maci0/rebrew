@@ -64,18 +64,14 @@ TOKENS: dict[str, str] = {
     "mark": "#7ee0a3",
     # type
     # Body prose in a real sans stack; addresses, symbols and the ``0x``
-    # mark in mono. The old ``sans`` value named only mono families, so
-    # every surface rendered body text in mono whatever the token said.
+    # mark in mono.
     "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-    # Display rides the mono stack: the title band's ``0x`` mark and heading
-    # already read in mono at the heading step, so leading the band with the
-    # same face makes the band one voice instead of a sans heading wearing a
-    # mono badge. Body stays sans; tables stay mono where they already were.
+    # Display uses the mono stack so the title band's heading matches its
+    # ``0x`` mark. Body stays sans; tables stay mono.
     "display": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
     "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
     # One scale, ratio 1.5625 above the 16px body step, for display
-    # (25/18.75) and text (15/14/13): the "0x mug" mark in the title band
-    # reads as the tool's own voice instead of a framework default.
+    # (25/18.75) and text (15/14/13).
     "size-title": "1.5625rem",
     "size-value": "0.9375rem",
     "size-heading": "1.171875rem",
@@ -83,10 +79,8 @@ TOKENS: dict[str, str] = {
     "size-cell": "0.875rem",
     "size-caption": "0.8125rem",
     "size-code": "0.8125rem",
-    # Tracking and leading are decisions, not defaults: a
-    # small negative track on display sizes, a positive one on the
-    # 13px caption/label step, and a 1.5 body leading for address-dense
-    # tables read at arm's length.
+    # Negative track on display sizes, positive on the 13px caption/label
+    # step, 1.5 body leading for address-dense tables.
     "track-display": "-0.02em",
     "track-label": "0.04em",
     "leading-body": "1.5",

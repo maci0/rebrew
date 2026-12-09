@@ -159,10 +159,9 @@ class TestAlignAndClassify:
         assert counts["register"] == counts["structural"] == counts["equivalent"] == 0
 
     def test_reorder_hunks_produce_a_verdict(self) -> None:
-        # Same instructions, different order: the byte-identical anchors
-        # cross and must not abort the diagnosis (was: ValueError
-        # "Pins are not monotonous").  The crossing mov is the reorder
-        # hunk; the other mov and the ret stay pinned and match.
+        # Reordered instructions: crossing byte-identical anchors must not
+        # abort (was ValueError "Pins are not monotonous"). The crossing mov
+        # is the reorder hunk; the other mov and the ret stay pinned.
         counts = self._run(MOV_EAX_EBX + MOV_EAX_1 + RET, MOV_EAX_1 + MOV_EAX_EBX + RET)
         assert counts["match"] == len(MOV_EAX_1) + len(RET)
         assert counts["structural"] == 2 * len(MOV_EAX_EBX)
@@ -217,16 +216,15 @@ class TestAlignAndClassify:
         counts = self._run(call + RET, MOV_EAX_1 + call + RET, relocs={6})
         assert counts["reloc"] == len(call)
         assert counts["structural"] == len(MOV_EAX_1)
-        # The target mov covers compiled offset 6; the compiled mov it pairs
-        # with does not, so it is an ordinary match.
+        # The target mov covers compiled offset 6, its paired compiled mov
+        # does not: an ordinary match.
         counts = self._run(XOR_EAX_EAX + MOV_EAX_1 + RET, MOV_EAX_1 + call + RET, relocs={6})
         assert counts["reloc"] == 0
         assert counts["match"] == len(MOV_EAX_1) + len(RET)
 
     def test_first_mismatch_register_pair(self) -> None:
-        # The decisive diagnosis points at the FIRST differing instruction
-        # (dtk dol diff-style): the mov at 0x1000, classified register, with
-        # both sides' text.
+        # The diagnosis names the FIRST differing instruction (dtk dol
+        # diff-style): the mov at 0x1000, register, with both sides' text.
         first = self._run_first(MOV_EAX_EBX + RET, MOV_EAX_ECX + RET)
         assert first is not None
         assert first["offset"] == 0x1000
@@ -238,8 +236,8 @@ class TestAlignAndClassify:
         assert self._run_first(MOV_EAX_EBX + RET, MOV_EAX_EBX + RET) is None
 
     def test_same_bytes_but_different_register_alias_is_reported(self) -> None:
-        # In 32-bit mode, EAX and AX use the same encoding for this memory
-        # load, despite disassembling to different operands.
+        # In 32-bit mode EAX and AX share this load's encoding despite
+        # different disassembled operands.
         raw = b"\xa1\x00\x10\x00\x00"
         target = nd.Insn(va=0x1000, size=5, mnemonic="mov", op_str="eax, [0x1000]", raw=raw)
         compiled = nd.Insn(va=0x1000, size=5, mnemonic="mov", op_str="ax, [0x1000]", raw=raw)
@@ -252,8 +250,8 @@ class TestAlignAndClassify:
         assert "ax" in first["compiled"]
 
     def test_first_mismatch_extra_instruction(self) -> None:
-        # Insertion: the extra compiled instruction is the first mismatch and
-        # carries no target-side counterpart.
+        # Insertion: the extra compiled instruction is the first mismatch,
+        # with no target counterpart.
         first = self._run_first(MOV_EAX_1 + RET, MOV_EAX_1 + XOR_EAX_EAX + RET)
         assert first is not None
         assert first["category"] == "structural"
@@ -397,15 +395,14 @@ class TestAnalyzeDegenerate:
 
     def test_both_empty(self) -> None:
         result = nd.analyze(b"", b"", None, 0x1000)
-        # Nothing disassembles, so no bytes were classified.  The percent
-        # denominator is floored at 1 for the division, but the reported
-        # byte count is the real one — 0, not the guard.
+        # Nothing disassembles: the percent denominator is floored at 1, but
+        # the reported byte count is the real 0.
         assert result["bytes"] == 0
         assert result["verdict"] == "MATCH"
         assert all(c["bytes"] == 0 for c in result["categories"].values())
 
     def test_undecodable_bytes(self) -> None:
-        # 0xFF 0xFF 0xFF... may not disassemble cleanly; must not crash.
+        # 0xFF... may not disassemble; must not crash.
         result = nd.analyze(b"\xff\xff\xff\xff", b"\xc3", None, 0x1000)
         assert result["target_insns"] == 0
         assert result["compiled_insns"] == 1
@@ -549,8 +546,8 @@ class TestMutationSuggestions:
 
         for category in ("register", "equivalent", "structural"):
             assert MUTATION_SUGGESTIONS[category], f"{category} has no suggestions"
-        # reloc is RELOC-level and encoding is a compiler-version artifact —
-        # deliberately no mutation suggestions.
+        # reloc is RELOC-level, encoding a compiler-version artifact: no
+        # mutation suggestions by design.
         assert MUTATION_SUGGESTIONS["reloc"] == []
         assert MUTATION_SUGGESTIONS["encoding"] == []
 
@@ -560,8 +557,8 @@ class TestMutationSuggestions:
         from rebrew.matcher.mutator import ALL_MUTATIONS
 
         defined = {fn.__name__ for fn in ALL_MUTATIONS}
-        # Non-vacuity: an emptied MUTATION_SUGGESTIONS (or all-empty ops)
-        # made both loops pass without checking a single operator.
+        # Non-vacuity: an empty MUTATION_SUGGESTIONS (or all-empty ops)
+        # passed both loops unchecked.
         assert defined, "ALL_MUTATIONS is empty"
         suggested = [op for ops in MUTATION_SUGGESTIONS.values() for op in ops]
         assert suggested, "MUTATION_SUGGESTIONS names no operators"
@@ -575,11 +572,10 @@ class TestMutationSuggestions:
         target = bytes.fromhex("55 8b ec 8b 45 08 5d c3")  # mov eax, [ebp+8]
         compiled = bytes.fromhex("55 8b ec 8b 45 0c 5d c3")  # mov eax, [ebp+0xc]
         result = analyze(target, compiled, {}, 0x401000)
-        # A pair with a real delta must come back with operators to try, not
-        # an empty list whatever category it is filed under. Pin the verdict
-        # and the exact operator set: a bare truthiness assert also passes
-        # when every category dumps its list (register ops for a structural
-        # delta send the user chasing the wrong fix).
+        # A real delta must return operators in any category. Pin the
+        # verdict and exact operator set: truthiness also passes when every
+        # category dumps its list (register ops for a structural delta
+        # mislead the user).
         assert result["verdict"] == "STRUCTURAL (100% of delta)"
         assert result["categories"]["structural"]["bytes"] == 3
         assert result["mutations"] == MUTATION_SUGGESTIONS["structural"]
@@ -733,8 +729,8 @@ class TestFixBlocker:
     def testblocker_text_mutations_outrank_suggestion_tail(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
 
-        # A huge mutation list + long suggestion must keep the mutations and
-        # the suggestion's first sentence (or drop the tail), never exceed 200.
+        # Huge mutation list + long suggestion: keep the mutations and the
+        # suggestion's first sentence (or drop the tail); never exceed 200.
         text = blocker_text(
             {
                 "verdict": "STRUCTURAL (99% of delta)",
@@ -814,8 +810,8 @@ class TestAllBatch:
                 "categories": {"register": {"bytes": 7, "percent": 90.0}},
             },
         )
-        # The batch path collects every BLOCKER + STATUS pair and flushes them
-        # in one store write; record each flush, not each row.
+        # The batch path flushes every BLOCKER + STATUS pair in one store
+        # write; record flushes, not rows.
         calls: list[list[dict[str, object]]] = []
 
         def fake_batch(*a, **k):
@@ -1006,8 +1002,8 @@ class TestAllBatch:
                 status="NEAR_MATCHING",
             ),
         ]
-        # The FIRST function fails to compile; the batch must continue and
-        # still diagnose the second one.
+        # The FIRST function fails to compile; the batch still diagnoses the
+        # second.
         failures = {"fail": True}
 
         def fake_compile(*a, **k):

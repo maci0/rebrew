@@ -119,9 +119,7 @@ def _contiguity_score(gap_classes: list[str]) -> tuple[float, list[str]]:
     n_small = 0
     n_unknown = 0
 
-    # Integer hundredths: repeated ``-= 0.05`` accumulates binary error over
-    # long gap lists (thousands of functions), so the floored score could
-    # read a hair under its exact hundredth and round the wrong way.
+    # Integer hundredths: repeated float ``-= 0.05`` drifts over thousands of gaps.
     hundredths = 100
 
     for gc in gap_classes:
@@ -263,10 +261,8 @@ def _gap_class(
     if gap_len == 0:
         return "padding"
     gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
-    # ``b""`` means the section's file-backed bytes are exhausted (a
-    # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
-    # NOT padding.  Classifying it as padding kept two functions in one
-    # TU on a positive signal that is absent.
+    # ``b""``: file-backed bytes exhausted (VirtualSize > SizeOfRawData), so
+    # unavailable, NOT padding (which would falsely join one TU).
     if not gap_data:
         return "unknown"
     return classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
@@ -282,10 +278,9 @@ def cluster_functions(
     Pass 1: contiguity clustering based on gap analysis.
     Pass 2: call-graph refinement (if capstone available).
 
-    Overlapping registry ranges are a registry error (``ValueError``), not
-    padding: merging them would inflate same-TU confidence from corrupt
-    input.  Gaps whose bytes are unavailable classify as ``"unknown"`` (no
-    boundary, no signal) rather than ``large_nonpadding``.
+    Overlapping registry ranges raise ``ValueError`` (merging would inflate
+    same-TU confidence). Gaps with unavailable bytes are ``"unknown"`` (no
+    boundary, no signal), not ``large_nonpadding``.
 
     Args:
         registry: Function VA → registry entry.
@@ -328,9 +323,8 @@ def cluster_functions(
         gap_len = curr_va - gap_start
 
         if gap_len < 0:
-            # Overlapping functions mean the registry contradicts itself —
-            # merging them would inflate same-TU confidence from corrupt
-            # input, so fail instead of labeling padding.
+            # Overlap means a self-contradicting registry; fail rather than
+            # inflate same-TU confidence.
             prev_end = prev_va + prev_size
             raise ValueError(
                 f"overlapping functions 0x{prev_va:08x} (ends 0x{prev_end:08x}) "
@@ -355,18 +349,12 @@ def cluster_functions(
 
         if call_map:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
-            # Floor to hundredths, not round-half-even: ``round`` on the
-            # float product banker's-rounds a half-hundredth up (0.995 ->
-            # 1.0) or down by operand parity/dust (0.985 -> 0.98), so a
-            # just-below-1.0 share reads as perfect confidence. Floor in
-            # decimal via ``floor_places``: a bare ``int(score * 100)``
-            # drops an exact hundredth whose binary product lands a hair
-            # low (0.57 * 100 == 56.999..., 0.29 * 100 == 28.999...),
-            # understating confidence by a full point. Non-finite parts
-            # read as 0.0 through ``floor_places`` instead of raising.
-            # Exact integer hundredths from the floored decimal, never
-            # ``round(floored * 100)`` on the float product: past ~1e306
-            # that product is inf and ``round`` raises OverflowError.
+            # Floor to hundredths in decimal via ``floor_places``: ``round``
+            # banker's-rounds (0.995 -> 1.0, 0.985 -> 0.98), and
+            # ``int(score * 100)`` loses a point on float dust (0.57 * 100 ==
+            # 56.999...). Non-finite parts read as 0.0. Integer hundredths come
+            # from the decimal, not ``round(floored * 100)``, which raises
+            # OverflowError past ~1e306.
             from decimal import Decimal
             from fractions import Fraction
 
@@ -444,9 +432,8 @@ def cluster_to_dict(
 def cluster_target(cfg: ProjectConfig) -> tuple[list[TUCluster], dict[int, RegistryEntry]]:
     """Cluster *cfg*'s target binary functions into inferred translation units.
 
-    Uses inter-function gap analysis and call-graph signals to identify
-    which functions were likely compiled from the same .c/.cpp source file.
-    Returns the clusters and the registry they were built from.
+    Uses gap analysis and call-graph signals to find functions likely compiled
+    from one .c/.cpp file. Returns the clusters and their registry.
     """
     bin_path = cfg.target_binary
     info = load_binary(bin_path)

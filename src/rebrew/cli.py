@@ -335,11 +335,9 @@ def source_targets_run(
     if path is None or not path.is_file():
         error_exit("--source-targets requires an existing source file", json_mode=json_mode)
     try:
-        # A stat fingerprint, not the bytes: the old guard re-read the whole
-        # source before every target run (one full read per target).  Stat
-        # is one syscall; a same-size same-mtime rewrite is the accepted
-        # residual, as with the include-closure fingerprint in
-        # compiler.cache.
+        # Stat fingerprint instead of re-reading the source per target. A
+        # same-size same-mtime rewrite is the accepted residual, as with the
+        # include-closure fingerprint in compiler.cache.
         _st = path.stat()
         source_stamp = (_st.st_mtime_ns, _st.st_size, _st.st_ino, _st.st_ctime_ns)
     except OSError as exc:
@@ -553,10 +551,8 @@ def json_mode_active(ctx: TyperContext | None = None) -> bool:
     with _invocation_lock:
         captured_root_choice = _invocation_root_choice
         captured_root_ctx = _invocation_root_ctx if _invocation_root_seen else None
-    # Stale captures from a finished in-process invocation must not answer
-    # for a different one: only the captured root context (or a descendant
-    # of it) may use the capture. A later direct invoke carries a fresh
-    # root context, so it falls through to the argv scan.
+    # Only the captured root context or a descendant may use the capture, so
+    # a later direct invoke (fresh root context) falls through to the argv scan.
     use_captured = False
     if captured_root_ctx is not None:
         walk: TyperContext | None = scan_ctx
@@ -654,12 +650,11 @@ _invocation_args_json = False
 #: spelling stays in the root context; this record covers the leaf spelling.
 _invocation_no_input = False
 
-#: Guards the invocation globals above. A command running worker
-#: threads can reach :func:`error_exit`/:func:`_write_error` from more than
-#: one thread (the ops server embeds commands in-process), and an
-#: unserialized ``sys.stderr.write`` tears the one-line JSON envelope.
-#: The rich color/config globals below share it: ``_configure_rich_utils``
-#: runs from help/error hooks on whichever thread formats first.
+#: Guards the invocation globals above: worker threads (and the in-process
+#: ops server) can reach :func:`error_exit`/:func:`_write_error` concurrently,
+#: and unserialized ``sys.stderr.write`` tears the JSON envelope. Also guards
+#: the rich globals below (``_configure_rich_utils`` runs on whichever
+#: thread formats help/errors first).
 _invocation_lock = threading.Lock()
 
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
@@ -695,11 +690,9 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
     root_choice = _argv_format_choice(list(args), ctx=ctx) if is_root else None
     args_json = _json_requested(list(args), ctx=ctx)
     if not is_root and not args_json:
-        # The root scan over the full argv cannot know this leaf's value
-        # options, so ``--cflags --json`` read as a JSON request there.
-        # This leaf's own scan (value-consumed tokens excluded) is
-        # authoritative for ``--json``; only a pre-command ``-o``/``--output``
-        # on the root context may still select JSON.
+        # The root scan cannot see this leaf's value options (``--cflags
+        # --json`` looks like JSON there). This leaf's scan decides ``--json``;
+        # only a pre-command root ``-o``/``--output`` may still select JSON.
         root_ctx = ctx
         while root_ctx.parent is not None:
             root_ctx = root_ctx.parent
@@ -1131,11 +1124,9 @@ def _print_version(ctx: TyperContext, _param: TyperParameter, value: bool) -> No
     ctx.exit(EXIT_OK)
 
 
-#: Verbosity flags recorded so far, keyed by flag.  The umbrella's own
-#: ``--verbose``/``--quiet`` and the injected per-command copies both land
-#: here before the level is computed, so the two spellings of one invocation
-#: (``rebrew -vv diff``, ``rebrew diff -vv``) agree and neither resets the
-#: other to its default.
+#: Verbosity flags recorded so far, keyed by flag. Umbrella and injected
+#: per-command ``--verbose``/``--quiet`` both land here, so ``rebrew -vv diff``
+#: and ``rebrew diff -vv`` agree and neither resets the other.
 _verbosity: dict[str, int] = {"verbose": 0, "quiet": 0}
 _log_level: int = logging.WARNING
 _verbosity_lock = threading.Lock()
@@ -1798,10 +1789,9 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         _invocation_root_ctx, \
         _invocation_root_seen, \
         _invocation_value_options
-    # Typer registers its shell-completion classes only on the
-    # --show-completion path (add_completion=False here skips it), so the
-    # completion entry point would find an empty registry and exit 1 with
-    # "Shell bash not supported". Register them when a shell actually asks.
+    # Typer registers completion classes only on --show-completion (skipped by
+    # add_completion=False); without this the entry point exits 1 with "Shell
+    # bash not supported". Register them when a shell asks.
     if os.environ.get("_REBREW_COMPLETE"):
         from typer._completion_classes import completion_init
 
@@ -1857,15 +1847,12 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             _close_unreported_failure(exc.code)
             raise
         finally:
-            # Flush here, not at interpreter exit, so a closed pipe raises
-            # inside this handler instead of printing "Exception ignored".
-            # A buffered write to a closed pipe can fail with ValueError
-            # ("I/O operation on closed file") instead of BrokenPipeError;
-            # surface both as BrokenPipeError so the outer handler below
-            # exits 141 rather than MASKING the flush error as EXIT_ERROR.
-            # Rich renders text through the shared stderr console, so flush
-            # stderr too: otherwise a closed stderr pipe surfaces only at
-            # interpreter shutdown as exit 120, not the declared 141.
+            # Flush here so a closed pipe raises in this handler, not as
+            # "Exception ignored" at exit. A closed-pipe flush may raise
+            # ValueError ("I/O operation on closed file"); re-raise both as
+            # BrokenPipeError so the outer handler exits 141, not EXIT_ERROR.
+            # Flush stderr too (Rich's shared console), else a closed stderr
+            # pipe surfaces at shutdown as exit 120.
             for stream in (sys.stdout, sys.stderr):
                 try:
                     stream.flush()
@@ -2085,7 +2072,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
         return p
 
     # Defensive access: a config without a source tree (e.g. a minimal mock)
-    # cannot be scanned — return the argument unchanged, as documented.
+    # cannot be scanned: return the argument unchanged, as documented.
     src_dir = getattr(cfg, "reversed_dir", None)
     if src_dir is None:
         return p
@@ -2145,11 +2132,9 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     data_entries=_data_entries,
                 )
             except Exception:  # per-file parse noise in a scan
-                # WARNING, not DEBUG: a skipped file is invisible at the
-                # default level, and the scan then falls through to stem
-                # matching — which can bind the wrong file (the hazard the
-                # stem passes below document) with nothing in the log saying
-                # the VA-matching file was skipped.
+                # WARNING, not DEBUG (hidden by default): the scan then falls
+                # through to stem matching, which can bind the wrong file
+                # (see the stem passes below) with no log of the skip.
                 log.warning(
                     "Skipping %s during source resolution (VA match may be missed)",
                     src,
@@ -2160,7 +2145,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                 if a.va == va_int:
                     return src
 
-    # Symbol name — match against the file stem, tolerating the MSVC leading
+    # Symbol name: match against the file stem, tolerating the MSVC leading
     # underscore on either side (``_foo.c`` for symbol ``foo``, ``foo.c`` for
     # ``_foo``).  The EXACT stem must win over an underscore variant: comparing
     # both sides stripped made `__foo.c`/`_foo.c` (path order 0x5F) beat
@@ -2222,10 +2207,8 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     data_entries=_data_entries,
                 )
             except OSError, ValueError:
-                # WARNING, not DEBUG, matching the VA branch above: a skipped
-                # file can make a name lookup miss its true definition and
-                # fall through to stem matching (wrong-file hazard), and a
-                # DEBUG line is invisible at the default level.
+                # WARNING, as in the VA branch: a skipped file can send the
+                # lookup to stem matching (wrong-file hazard).
                 log.warning(
                     "Skipping %s during source resolution (name match may be missed)",
                     src,

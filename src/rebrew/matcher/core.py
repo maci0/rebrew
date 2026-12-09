@@ -57,27 +57,20 @@ class Score:
                 + self.prologue_bonus
             )
         except OverflowError:
-            # A huge int length_diff (past float range) overflows the
-            # int*float term instead of saturating like an inf total.
+            # A huge int length_diff (past float range) overflows the int*float term.
             return sys.float_info.max
-        # A component at float max overflows its weighted term to inf even
-        # though every component is finite; callers round a finite total and
-        # store None for inf, silently dropping a real (terrible) candidate
-        # from best-score tracking.  Saturate at float max instead.
-        # A NaN component (byte_score=NaN from a corrupt score) likewise
-        # slips past an isinf-only guard: NaN comparisons are always
-        # False, so the candidate would never win best-score tracking
-        # yet JSON-emit as bare NaN.  Treat it as worst-possible.
+        # Saturate inf and NaN at float max.  A finite component at float max
+        # weights to inf, which callers store as None, dropping a real
+        # candidate from best-score tracking.  A NaN component (corrupt
+        # score) never wins a comparison yet JSON-emits as bare NaN.
         if math.isnan(total):
             return sys.float_info.max
         if math.isinf(total):
             return sys.float_info.max
-        # Components are magnitudes (byte counts, diff percentages) plus the
-        # prologue bonus, the only negative term (-100 at most). A negative
-        # length_diff, byte score, or reloc score is corrupt input, not a
-        # better-than-exact candidate: left alone it drives total below
-        # EXACT_SCORE_THRESHOLD and the exact-match gate accepts a mismatch.
-        # Floor at the bonus alone, the lowest total score_candidate emits.
+        # Only the prologue bonus (>= -100) may be negative; a negative
+        # length/byte/reloc score is corrupt and would pass the exact-match
+        # gate (EXACT_SCORE_THRESHOLD).  The bonus alone is the lowest total
+        # score_candidate emits.
         if total < self.prologue_bonus:
             return sys.float_info.max
         return total
@@ -145,12 +138,10 @@ class GACheckpoint:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON (rng_state → list for round-tripping)."""
-        # A fresh GA has best_score=inf (nothing scored yet), and json.dumps
-        # writes that as a bare ``Infinity`` — not valid JSON, which strict
-        # consumers and ``allow_nan=False`` readers reject outright. Saturate
-        # to finite float max exactly as from_dict does on read, so the
-        # checkpoint stays portable JSON and round-trips to the same value
-        # a hand-edited non-finite checkpoint resumes as.
+        # A fresh GA's best_score=inf dumps as bare ``Infinity`` (invalid
+        # JSON for strict / ``allow_nan=False`` readers).  Saturate to float
+        # max as from_dict does on read, so it stays portable and round-trips to
+        # the value a hand-edited non-finite checkpoint resumes as.
         best_score: Any = self.best_score
         if isinstance(best_score, bool) or (
             isinstance(best_score, float) and not math.isfinite(best_score)
@@ -161,9 +152,8 @@ class GACheckpoint:
                 best_score = float(best_score)
             except OverflowError:
                 best_score = sys.float_info.max
-        # A finite negative best_score (hand-edited checkpoint) resumes as a
-        # score no candidate can beat, so best.c never updates; the floor is
-        # the prologue bonus alone, the lowest total a real run emits.
+        # Below the prologue-bonus floor (lowest real total), a hand-edited
+        # best_score is unbeatable and best.c never updates.
         if isinstance(best_score, float) and best_score < -100.0:
             best_score = sys.float_info.max
         return {
@@ -194,11 +184,10 @@ class GACheckpoint:
             return v
 
         def _counter(value: Any, *, field: str) -> int:
-            # Bare int() truncates a hand-edited 12.9 to 12 and reads True
-            # as 1, resuming at a generation the run never reached;
-            # int(inf) raises OverflowError out of the reader. Raise so
-            # read_ga_checkpoint restarts from scratch, as for any corrupt
-            # checkpoint, instead of resuming on invented counters.
+            # Bare int() truncates 12.9, reads True as 1, and raises
+            # OverflowError on inf.  Raise ValueError so read_ga_checkpoint
+            # restarts from scratch, as for any corrupt checkpoint, instead of
+            # resuming at a generation the run never reached.
             from rebrew.utils import try_parse_int
 
             parsed = try_parse_int(value)
@@ -210,10 +199,8 @@ class GACheckpoint:
         raw_mutations = d.get("applied_mutations", [])
         seed = d.get("rng_seed")
         raw_population = d.get("population", [])
-        # A NaN/inf or huge-int best_score (hand-edited checkpoint) must
-        # not resume as a score every comparison reads as unbeatable:
-        # NaN < candidate is always False, so best.c would never update.
-        # Saturate non-finite/huge to float max, like Score.total.
+        # Saturate a NaN/inf/huge-int best_score to float max, like
+        # Score.total: NaN never compares less, so best.c would never update.
         raw_best = d["best_score"]
         if (
             isinstance(raw_best, bool)
@@ -226,18 +213,16 @@ class GACheckpoint:
                 best_score = float(raw_best)
             except OverflowError:
                 best_score = sys.float_info.max
-        # Below the prologue-bonus floor no real score lands: a hand-edited
-        # negative (or -inf-shaped) best would read as already exact and
-        # never yield to a scored candidate.
+        # Below the prologue-bonus floor, a hand-edited best reads as exact
+        # and never yields to a scored candidate.
         if best_score < -100.0:
             best_score = sys.float_info.max
         return cls(
             generation=_counter(d["generation"], field="generation"),
             best_score=best_score,
             best_source=d.get("best_source"),
-            # A non-list population (a hand-edited string would split into
-            # characters) and a non-list rng_state (setstate would raise mid
-            # resume) are dropped rather than passed through.
+            # Drop a non-list population (a string splits into characters)
+            # and rng_state (setstate raises mid-resume).
             population=list(raw_population) if isinstance(raw_population, list) else [],
             rng_state=_to_tuple(raw_state) if isinstance(raw_state, list) else None,
             args_hash=str(d.get("args_hash", "")),

@@ -1,10 +1,9 @@
 """Tests for rebrew.verify.placement: .data VA comparison against data metadata.
 
-The link pipeline is faked at the ``rebrew.data.layout`` boundary (link
-objects + per-object symbol offsets) so the test exercises the placement
-arithmetic: per-TU .data contributions accumulate in link order onto the
-built ``.data`` base VA, then each symbol's computed VA is compared with the
-metadata expectation.
+The link pipeline is faked at ``rebrew.data.layout`` (link objects +
+per-object symbol offsets) to exercise placement arithmetic: per-TU .data
+contributions accumulate in link order onto the built ``.data`` base VA, and
+each symbol's computed VA is compared with metadata.
 """
 
 from pathlib import Path

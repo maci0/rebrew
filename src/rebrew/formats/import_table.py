@@ -1,7 +1,7 @@
 """formats/import_table.py — Import-table parsing and import-stub detection.
 
-Parses an import table via LIEF — a PE's DLL name → API name → IAT slot VA, or
-an ELF's DT_NEEDED libraries and undefined dynamic symbols — and detects the
+Parses an import table via LIEF (a PE's DLL name → API name → IAT slot VA, or
+an ELF's DT_NEEDED libraries and undefined dynamic symbols) and detects the
 classic MSVC import stubs in ``.text``: ``jmp [iat]`` sequences (``FF 25``,
 an absolute slot VA on PE32 and a RIP-relative displacement on PE32+).
 Library layer under the ``rebrew binary imports list`` command
@@ -27,9 +27,8 @@ _CALL_SIZE = 5
 #: Bytes that may end the code before a stub: int3 and nop padding, ``ret``.
 _STUB_PRECEDERS = frozenset({0xCC, 0x90, 0xC3})
 
-#: Parsed import tables by file identity.  A run has one target, so a handful
-#: of entries is all this ever holds; the bound only guards a long-lived
-#: process walking many images.
+#: Parsed import tables by file identity. A run has one target; the bound
+#: guards long-lived processes walking many images.
 _IMPORTS_CACHE_MAX = 8
 _imports_cache: dict[str, list[dict[str, Any]]] = {}
 _imports_lock = threading.Lock()
@@ -141,9 +140,8 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                         }
                     )
             else:
-                # Module reference with no per-API detail (many Win16 binaries
-                # carry no classic import table) — still report the module so
-                # the DLL set is visible.
+                # No per-API detail (many Win16 binaries lack a classic import
+                # table): report the module so the DLL set stays visible.
                 ne_out.append(
                     {
                         "dll": mod.module,
@@ -189,11 +187,10 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     try:
         for entry in pe.imports:
             for fn in entry.entries:
-                # An ordinal-only import (MFC's DLLs import by ordinal almost
-                # exclusively) has no name in the hint/name table; naming it
-                # ``ordinal_<N>`` keeps the IAT slot visible instead of dropping
-                # it, and ``ordinal`` lets callers re-derive the linker's
-                # ``__imp_<dll>_ord<N>`` spelling.  0 means a named import.
+                # Ordinal-only imports (nearly all of MFC's) have no hint/name
+                # entry; ``ordinal_<N>`` keeps the IAT slot visible, and
+                # ``ordinal`` lets callers re-derive the linker's
+                # ``__imp_<dll>_ord<N>``. 0 means a named import.
                 ordinal = int(getattr(fn, "ordinal", 0) or 0)
                 out.append(
                     {
@@ -205,10 +202,8 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                     }
                 )
     except Exception as exc:  # LIEF raises on a malformed image
-        # Mid-table: the records collected so far are real, but the IAT is
-        # truncated.  Returning them as a complete table makes the toolchain
-        # detector trust a partial import set, and parse_imports would then
-        # memoize that partial answer as a successful parse.  Fail the whole
+        # Truncated IAT mid-table: returning the partial set would make the
+        # toolchain detector trust it and parse_imports memoize it. Fail the
         # read so callers degrade to "unknown" and a later call retries.
         log.warning(
             "PE import enumeration of %s failed after %d record(s): %s: %s",
@@ -320,10 +315,9 @@ def parse_import_table(binary_path: Path) -> dict[int, str]:
 
 def find_import_stubs(binary_path: Path) -> dict[int, str]:
     """``{stub_va: api_name}`` for the import stubs :func:`find_import_stub_slots` finds."""
-    # One table parse shared with the slot scan: ``find_import_stub_slots``
-    # re-reads the same cached records, but each ``parse_imports`` copies
-    # every record; on a multi-MB image with hundreds of imports that was
-    # paid twice per call (plus once more in ``parse_import_table``).
+    # Share one table parse with the slot scan: each ``parse_imports`` copies
+    # every record, which on a multi-MB image with hundreds of imports was
+    # paid twice per call (plus once in ``parse_import_table``).
     table = parse_import_table(binary_path)
     return {
         va: table[slot]
@@ -380,10 +374,9 @@ def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str])
     pos = 0
     while (i := blob.find(b"\xff\x25", pos, max(0, len(blob) - 4))) != -1:
         pos = i + 1
-        # ``<i`` reads the operand signed (a RIP-relative disp32 is signed).
-        # A PE32 operand is the slot's absolute VA, so an image based at or
-        # above 0x80000000 decodes negative and misses the table; mask it back
-        # to 32 bits rather than look up a negative key.
+        # ``<i`` is signed (RIP-relative disp32), but a PE32 operand is an
+        # absolute VA: mask to 32 bits so images based at >= 0x80000000 do
+        # not look up a negative key.
         operand = struct.unpack_from("<i", blob, i + 2)[0]
         target = (
             (stub_va + i + IMPORT_THUNK_SIZE + operand) & 0xFFFFFFFFFFFFFFFF

@@ -187,7 +187,7 @@ def test_skeleton_marker_style_matches_profile() -> None:
 
 
 def test_x86_16_va_floor(tmp_path: Path) -> None:
-    """16-bit DOS targets address code from segment 0 — VA 0x42e is valid
+    """16-bit DOS targets address code from segment 0: VA 0x42e is valid
     for an MZ binary and must not trip the 0x1000 PE-era suspicious-VA
     check when the arch-aware floor is passed."""
     from types import SimpleNamespace

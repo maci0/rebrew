@@ -306,9 +306,8 @@ def test_self_jump_chain_segments_one_block_per_jump(count: int) -> None:
     densest edge case (one block and one edge per two bytes), and segmenting
     a long extent must stay linear in its length."""
     code = b"\xeb\xfe" * count
-    # A collection triggered by another test's heap would land inside the
-    # measured region and read as segmenter work. Age the heap first, then
-    # keep the collector from running until the reading is taken.
+    # A GC triggered by another test's heap would read as segmenter work:
+    # age the heap first, then hold the collector until the reading.
     gc.collect()
     enabled = gc.isenabled()
     gc.disable()
@@ -329,12 +328,11 @@ def test_self_jump_chain_segments_one_block_per_jump(count: int) -> None:
             gc.enable()
     assert len(graph["blocks"]) == count
     assert graph["edges"] == [(i, i) for i in range(count)]
-    # Process CPU, not wall clock: descheduling does not move it. A flat
-    # band (the old ``cpu < 0.5`` at every count) passes a quadratic
-    # segmenter at count=1 and wastes most of its headroom at 4096, where
-    # the quadratic scan spent whole seconds: bound CPU linearly in count
-    # (base + per-block), so the largest count keeps the old absolute
-    # ceiling while small counts fail a superlinear regression early.
+    # Process CPU, not wall clock (descheduling does not move it). A flat
+    # ``cpu < 0.5`` passes a quadratic segmenter at count=1, while at
+    # 4096 the quadratic scan took seconds. Bounding CPU linearly (base +
+    # per-block) keeps that ceiling at the largest count and fails a
+    # superlinear regression early at small ones.
     cpu_limit = 0.05 + count * 0.5 / 4096
     assert cpu < cpu_limit, (
         f"segmenting {count} self-jumps used {cpu:.3f} CPU-seconds (limit {cpu_limit:.3f})"

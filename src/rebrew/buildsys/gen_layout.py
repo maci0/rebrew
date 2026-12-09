@@ -549,7 +549,7 @@ def main(
     for dll in {i.dll for i in imports_raw}:
         # binary names imports "KERNEL32.dll"; the import libs on disk are
         # "KERNEL32.LIB" (case and extension differ, and Linux is
-        # case-sensitive) — match "<stem>.lib", then the DLL name, ignoring case.
+        # case-sensitive): match "<stem>.lib", then the DLL name, ignoring case.
         stem = Path(dll).stem
         lib: Path | None = None
         if has_libs_dir:
@@ -637,7 +637,7 @@ def main(
         except ValueError as exc:
             # Layout was just generated from this binary, so it loaded above;
             # a fingerprint failure here must not silently omit the file
-            # (freshness would read "unknown" forever) — say so and continue
+            # (freshness would read "unknown" forever); say so and continue
             # with the rest of the package rather than aborting the write.
             log.warning("could not fingerprint %s for layout freshness: %s", cfg.target_binary, exc)
             fingerprint = ""

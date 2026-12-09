@@ -31,7 +31,7 @@ CAT_MISSING_ANNOTATION = "missing-annotation"
 CAT_IDENTIFY_LIBRARY = "identify-library"
 CAT_RUN_PROVER = "run-prover"
 CAT_DOCUMENTED = "documented"
-# Byte-exact via a generated naked skeleton (`source = "naked"`) — reproduced,
+# Byte-exact via a generated naked skeleton (`source = "naked"`): reproduced,
 # NOT decompiled: it stays on the list until the real C body matches.
 CAT_NAKED = "naked-reconstruction"
 # Data symbol whose built bytes differ from the reference (`verify --data`
@@ -39,28 +39,25 @@ CAT_NAKED = "naked-reconstruction"
 CAT_DATA_DRIFT = "data-drift"
 # Data symbol never verified (STATUS UNCHECKED or absent in rebrew-data.toml).
 CAT_START_DATA = "start-data"
-# RELOC match: byte-identical only after relocation masking, so the compiler /
-# linker output is not identical on its own.  Closing it needs EXACT.
+# RELOC match: byte-identical only with relocations masked. Closing it needs EXACT.
 CAT_EXACT_ONLY = "exact-only"
 # Span whose bytes in the shipped image a postlink fixer rewrote, so they are
 # not what the toolchain emitted.  Needs a configured `raw_link` to detect.
 CAT_POSTLINK = "postlink-mangled"
 
-# Proving is only feasible when few bytes actually differ: symbolic execution
-# over hundreds of mismatched bytes just times out.  Cap the estimated byte
-# delta for measured (verify-cached) candidates; unmeasured ones stay eligible.
+# Symbolic execution over hundreds of mismatched bytes times out. Caps the
+# estimated byte delta of measured (verify-cached) candidates; unmeasured ones
+# stay eligible.
 PROVE_MAX_DIFF_BYTES = 8
 
-#: Largest function the angr prover is offered.  Symbolic execution over a
-#: multi-kilobyte body exhausts its timeout regardless of how few bytes
-#: differ, so the queue is capped by extent as well as by delta.  Unrelated to
-#: the ROI size bands in ``calculate_roi``, which rank effort, not feasibility.
+#: Largest function the angr prover is offered: a multi-kilobyte body times out
+#: however few bytes differ. Unrelated to ``calculate_roi``'s size bands, which
+#: rank effort, not feasibility.
 PROVE_MAX_FUNC_BYTES = 500
 
 #: Blocker substrings that mark a STUB as a documented *non-target* (intake /
 #: document-unmatched write these for IAT import thunks and Delphi application
-#: code).  Such functions are explicitly not decomp work — they must never be
-#: suggested as fix-delta quick-wins or flag-sweep targets.
+#: code). Never suggested as fix-delta quick-wins or flag-sweep targets.
 NON_TARGET_MARKERS = ("not a decomp target", "not reproducible")
 
 DATA_CATEGORIES = frozenset({CAT_DATA_DRIFT, CAT_START_DATA})
@@ -93,13 +90,11 @@ class TodoItem:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON output."""
-        # A hand-edited verify cache can carry match_percent=nan/inf past
-        # VerifyCacheEntry.from_dict's type check into this row; emit 0.0
-        # (unmeasured) instead of a NaN that json_print(allow_nan=False)
-        # rejects and ranking treats as a perfect score. roi_score gets
-        # the same guard: round(inf, 1) would emit bare Infinity. A huge
-        # int score overflows isfinite's float conversion; compare first
-        # (sign saturates like the ranking key below), then round.
+        # A hand-edited cache can pass match_percent=nan/inf through
+        # VerifyCacheEntry.from_dict; emit 0.0 (unmeasured), since
+        # json_print(allow_nan=False) rejects NaN and ranking reads it as
+        # perfect. Same for roi_score (round(inf, 1) emits bare Infinity).
+        # Compare before isfinite so a huge int saturates, then round.
         if isinstance(self.roi_score, bool) or (
             isinstance(self.roi_score, float) and not math.isfinite(self.roi_score)
         ):
@@ -220,11 +215,10 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     """
     if match_pct is None or isinstance(match_pct, bool):
         match_pct = 0.0
-    # 0-100 only: a percent above 100 (corrupt cache row) drives the base
-    # score negative and would rank a function as easier than a fresh one.
-    # Non-finite reads as unmeasured (0.0): max/min with NaN is
-    # order-dependent and silently passed the garbage through as a mid score.
-    # Compare before isfinite so a huge int clamps instead of overflowing.
+    # Clamp to 0-100: above 100 (corrupt row) makes the base score negative,
+    # ranking it easier than a fresh function. Non-finite reads as 0.0
+    # (max/min with NaN is order-dependent). Compare before isfinite so a
+    # huge int clamps instead of overflowing.
     if isinstance(match_pct, float) and not math.isfinite(match_pct):
         match_pct = 0.0
     else:
@@ -446,12 +440,11 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
                 parsed = extern_entry(raw)
                 if isinstance(path_key, str) and parsed is not None:
                     files[path_key] = parsed
-    # One lock per record: concurrent batch callers share this object, and its
-    # file map is mutated by a scan while its flush serializes it.  The outer
-    # dict lock only guards the bounded insert and the re-check: a caller that
-    # missed the first lookup left the lock to read the same cache file, and
-    # publishing its own record would replace the map a peer is already
-    # filling, so both scans would flush a different partial map.
+    # One lock per record: batch callers share it while a scan mutates its file
+    # map and a flush serializes it. The outer dict lock guards only the
+    # bounded insert and re-check: a caller that missed the first lookup must
+    # not publish its own record over the map a peer is filling, or both
+    # scans flush different partial maps.
     record: dict[str, Any] = {
         "dir": directory,
         "files": files,
@@ -653,21 +646,18 @@ def load_verify_entries(cfg: ProjectConfig) -> dict[str, VerifyCacheEntry]:
             exc,
         )
         return {}
-    # One shared identity guard: version, target, compiler config, and binary.
-    # Re-deriving it here is how todo came to accept a cache the compile path
-    # rejects — another target's entries surfaced as phantom quick-wins, and a
-    # cache earned under a superseded compiler config kept driving categories
-    # and deltas after `rebrew verify` had stopped serving it.
+    # Shared identity guard (version, target, compiler config, binary). A local
+    # copy once accepted caches the compile path rejects: another target's
+    # entries became phantom quick-wins, and stale-compiler-config caches kept
+    # driving categories after `rebrew verify` stopped serving them.
     from rebrew.verify.cache import cache_identity_matches
 
     if not cache_identity_matches(raw, cfg):
         return {}
-    # Re-key canonically: a cached VA may be spelled "0x1000" instead of
-    # "0x00001000" (the union in
-    # `collect_active_functions` already normalizes with `canonical_va_key`,
-    # and every consumer looks entries up with
-    # `f"0x{va:08x}"` — an unnormalized key was seen by the coverage header but
-    # missed by the category/delta selection and the prove queue).
+    # Re-key canonically: a cached "0x1000" must become "0x00001000". Consumers
+    # look up `f"0x{va:08x}"` (`collect_active_functions` normalizes with
+    # `canonical_va_key`); an unnormalized key reached the coverage header but
+    # missed category/delta selection and the prove queue.
     from rebrew.metadata.document import canonical_va_key
 
     normalized: dict[str, VerifyCacheEntry] = {}

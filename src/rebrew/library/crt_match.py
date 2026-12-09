@@ -98,7 +98,7 @@ class CrtMatch:
 
 
 # MSVC6 CRT functions implemented in hand-written ASM (from VC98/CRT/SRC/PLATFORM/).
-# These CANNOT be matched from C source — they use x86 string/memory instructions.
+# These CANNOT be matched from C source: they use x86 string/memory instructions.
 _MSVC6_ASM_FUNCTIONS: set[str] = {
     # Memory operations
     "memcpy",
@@ -304,7 +304,7 @@ def match_function(
     matches: list[CrtMatch] = []
     # A real function definition (line != 0) that exactly matches is the
     # strongest signal.  Filename-derived entries (line == 0) cap at the
-    # weaker "filename-based" confidence below — the name came from the
+    # weaker "filename-based" confidence below: the name came from the
     # file name, not a parsed function.
     if isinstance(index, CrtIndex):
         raw_hits, norm_hits = index.hits(module_upper, binary_raw, binary_norm)
@@ -475,7 +475,7 @@ def match_all(cfg: ProjectConfig) -> list[CrtMatch]:
 
         # LIBRARY metadata entries often carry the TARGET's module (e.g. a row
         # under SERVER) rather than the library's module, so that module may
-        # not own an index.  Fall back to every configured library index — the
+        # not own an index.  Fall back to every configured library index; the
         # library identity is decided by the name match, not the row's module.
         if module_key in indexes:
             candidates: list[tuple[str, list[CrtSourceEntry]]] = [

@@ -18,10 +18,10 @@ def validate_identity_file(value: str) -> str:
     skipped by ``record_function_rows``. Callers must check filesystem
     containment when resolving an identity for use.
     """
-    # NFC at ingestion: a macOS (NFD) filename and the same name spelled NFC
-    # in config/metadata are one file. Without this they store as two
-    # identities and every ``row["file"] == identity_file(...)`` lookup misses.
-    # Matches stored_file_matches / coverage readset paths, which are NFC-only.
+    # NFC at ingestion: a macOS (NFD) filename and its NFC spelling in
+    # config/metadata are one file, else they store as two identities and
+    # ``row["file"] == identity_file(...)`` lookups miss. Matches the NFC-only
+    # stored_file_matches / coverage readset paths.
     text = unicodedata.normalize("NFC", str(value).strip())
     if not text:
         return ""
@@ -48,11 +48,10 @@ def _is_canonical_identity_file(file: Any) -> bool:
     """
     if not isinstance(file, str) or not file:
         return False
-    # ASCII is already NFC, so the normalize pass is a no-op there; this
-    # runs per definition on every metadata load (#--- same fast path as
-    # ``compiler.cache.fold_name``).
+    # ASCII is already NFC; skip normalize on this per-definition load path
+    # (same fast path as ``compiler.cache.fold_name``).
     if not file.isascii() and unicodedata.normalize("NFC", file) != file:
-        # Stored identities are NFC; an NFD key would never equal the NFC
+        # Stored identities are NFC; an NFD key never equals the
         # identity_file(...) lookup (selection support_modules).
         return False
     if (
@@ -69,8 +68,8 @@ def _is_canonical_identity_file(file: Any) -> bool:
             and PurePosixPath(file).as_posix() == file
             and "\\" not in file
         )
-    # Canonical POSIX spellings carry no empty or ``.`` component and no
-    # trailing slash; ``PurePosixPath`` would rewrite each of those.
+    # Canonical POSIX spellings have no empty or ``.`` component and no
+    # trailing slash (``PurePosixPath`` would rewrite them).
     return not (
         "//" in file or file.startswith("./") or "/./" in file or file.endswith(("/.", "/"))
     )

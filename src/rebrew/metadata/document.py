@@ -47,7 +47,7 @@ def resolved_store_path(directory: Path | str, filename: str) -> Path:
     write bumps the directory mtime.
     """
     # abspath normalizes dot segments without following symlinks; resolve()
-    # would pin the current target, which is what this function avoids.
+    # would pin the current target.
     return Path(os.path.abspath(directory)) / filename  # noqa: PTH100
 
 
@@ -125,9 +125,9 @@ def parse_stamp(value: str, *, field: str) -> datetime:
     raw = value.strip()
     stamp, has_tz = _parse_iso_stamp(raw)
     if stamp is None:
-        # An unparseable stamp is not a zone-less one: naming the timezone
-        # here sent hand-edited metadata repair after an offset the row
-        # already had (or never could parse), hiding the real defect.
+        # An unparseable stamp is not zone-less: blaming the timezone sent
+        # repairs after an offset the row already had (or could never parse),
+        # hiding the real defect.
         raise ValueError(f"{field} is not an ISO 8601 timestamp: {raw!r}")
     if not has_tz:
         raise ValueError(f"{field} requires a timezone")
@@ -147,34 +147,28 @@ def metadata_format(path: Path) -> int:
 
 logger = logging.getLogger(__name__)
 
-#: Serializes in-memory metadata-doc cache mutations (``rebrew-functions.toml``
-#: / ``rebrew-data.toml``).  ``rebrew verify --jobs N`` fills the cache from
-#: workers while ``rebrew test`` / match / GA writers pop after STATUS
-#: promotion — unguarded clear/pop vs fill races the shared dict.
+#: Serializes metadata-doc cache mutations (``rebrew-functions.toml`` /
+#: ``rebrew-data.toml``): ``rebrew verify --jobs N`` workers fill it while
+#: ``rebrew test`` / match / GA writers pop after STATUS promotion.
 _METADATA_DOC_CACHE_LOCK = threading.Lock()
-#: Cap entries so a long-lived process that walks many project roots (or a
-#: large pytest session with unique tmp_path TOMLs) cannot retain every
-#: parsed table until exit.  Eviction is FIFO on insertion order.
+#: Entry cap, so a long-lived process walking many roots (or a pytest session
+#: with unique tmp_path TOMLs) does not retain every parsed table. FIFO eviction.
 _METADATA_DOC_CACHE_MAX = 64
-#: Publication counter for in-memory doc entries, bumped under the lock on
-#: every store/pop/clear.  A reader snapshots it before parsing; a changed
-#: value at publish time means a writer (and possibly a post-write reader)
-#: raced the parse, so the stale parse must not be published over theirs.
-#: A pre-existing stale entry (same-stat rewrite, no race) keeps the old
-#: publication value and is overwritten normally.
+#: Publication counter, bumped under the lock on every store/pop/clear. A
+#: reader snapshots it before parsing; if it changed by publish time, a writer
+#: (and maybe a post-write reader) raced the parse, so the stale parse is not
+#: published over theirs. A stale entry without a race (same-stat rewrite)
+#: keeps the old value and is overwritten normally.
 _METADATA_DOC_PUBLISH_SEQ = 0
-#: Version of the on-disk parsed-row sidecar.  The file fingerprint only says
-#: the input did not change; it says nothing about the parser that produced the
-#: rows, so a deploy must not read sidecars written by older row semantics.
-#: Bump whenever :func:`parse_metadata_doc` changes what it emits, or the
-#: sidecar token gains a component (the v2 token adds the store digest, so a
-#: sidecar written under the stat-only token never matches).
+#: Version of the on-disk parsed-row sidecar. The fingerprint covers input,
+#: not parser, so sidecars from older row semantics must not be read. Bump
+#: when :func:`parse_metadata_doc` output changes or the sidecar token gains a
+#: component (v2 adds the store digest, so stat-only-token sidecars never match).
 _DOC_CACHE_VERSION = 2
 
-#: Path and ``(mtime_ns, ctime_ns, size, ino)`` for every metadata input.  mtime alone misses
-#: another process's rewrite inside one timestamp tick (coarse filesystems,
-#: ``cp -p``); the atomic-rename writers always produce a new inode, and change
-#: time catches an in-place rewrite that restores the old mtime.
+#: Path and ``(mtime_ns, ctime_ns, size, ino)`` per metadata input. mtime alone
+#: misses a rewrite within one tick (coarse filesystems, ``cp -p``); atomic
+#: renames give a new inode, and ctime catches in-place mtime-restoring rewrites.
 MetadataDocFingerprint = tuple[
     tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] | tuple[str, str], ...
 ]
@@ -252,9 +246,8 @@ def _doc_cache_payload_type() -> Any:
     cached = _DOC_CACHE_PAYLOAD_TYPE
     if cached is not None:
         return cached
-    # Built outside the lock: the class is immutable once published, and a
-    # peer that builds the same class concurrently publishes one coherent
-    # object (last store wins; every return sees a fully-built class).
+    # Built outside the lock: the class is immutable once published, and
+    # concurrent builders each publish a coherent object (last store wins).
 
     class _DocCachePayload(msgspec.Struct):
         version: int
@@ -272,8 +265,8 @@ def _fingerprint_token(
     known_fields: frozenset[str] | None,
     digest: str | None = None,
 ) -> list[Any]:
-    # The digest rides beside the stat parts so a same-stat rewrite of an
-    # aged store changes the token even when no fingerprint part moved.
+    # The digest beside the stat parts changes the token on a same-stat
+    # rewrite of an aged store.
     fields_list: list[str] | None = None
     if known_fields is not None:
         with _METADATA_DOC_CACHE_LOCK:
@@ -289,10 +282,10 @@ def _fingerprint_token(
     ]
 
 
-#: ``sidecar -> (stat identity, fingerprint token)`` of each sidecar this process
-#: wrote.  One still holding that write is stale for any other token, so the read
-#: skips parsing it: a batch of edits otherwise parses the 22 MB sidecar of
-#: guild-rebrew's functions store once per edit only to find it stale.
+#: ``sidecar -> (stat identity, fingerprint token)`` per sidecar this process
+#: wrote. One still holding that write is stale for any other token, so reads
+#: skip parsing it (else an edit batch parses guild-rebrew's 22 MB functions
+#: sidecar once per edit only to find it stale).
 _WRITTEN_DOC_CACHES: OrderedDict[Path, tuple[tuple[int, int, int, int], list[Any]]] = OrderedDict()
 
 
@@ -341,8 +334,8 @@ def _read_doc_cache(
             has_bom = head.startswith(b"\xef\xbb\xbf")
             if has_bom:
                 head = head[3:]
-            # Fast-reject compact stale sidecars written by msgspec.json.encode
-            # in <0.05 ms without reading/decoding 30+ MiB.
+            # Reject stale compact msgspec.json.encode sidecars in <0.05 ms
+            # without decoding 30+ MiB.
             if (
                 head.startswith(b'{"version":')
                 and b',"rows":[' in head
@@ -355,9 +348,8 @@ def _read_doc_cache(
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, msgspec.DecodeError) as exc:
-        # A present-but-unreadable sidecar is not a cold cache: every read
-        # would re-parse the TOML and re-try the sidecar, invisible to the
-        # operator.  Name it once per failure, like the verify cache does.
+        # An unreadable sidecar is not a cold cache: every read would silently
+        # re-parse and retry. Report it once per failure, like the verify cache.
         logger.warning("ignoring unreadable metadata doc cache %s: %s", cache_path, exc)
         return None
     if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
@@ -516,9 +508,9 @@ def load_metadata_doc(
         path = path.resolve()
     version = metadata_format(path)
     store = metadata_store(path)
-    # Reuse a single read-only SQLite/PostgreSQL connection across
-    # fingerprint() -> digest() -> read() when the store (or a routed reader)
-    # uses a DB backend, avoiding redundant connect + schema checks.
+    # Share one read-only SQLite/PostgreSQL connection across
+    # fingerprint() -> digest() -> read() for DB backends (or routed readers),
+    # skipping repeat connect + schema checks.
     use_sqlite_scope = isinstance(store, (SqliteStore, RoutedStore))
     use_pgsql_scope = isinstance(store, (PgsqlStore, RoutedStore))
     with (
@@ -533,15 +525,12 @@ def load_metadata_doc(
         if not current_fp:
             pop_metadata_doc_cache(cache, path)
             return {}
-        # An aged file's stat cannot tell a same-size rewrite with a restored
-        # mtime from the bytes a cached parse was made from (the fingerprint
-        # only hashes racy files), so both cache layers key on the store digest
-        # beside the fingerprint.  A fingerprint whose parts already carry a
-        # content hash (every member racy) keys cache layers on those hashes
-        # instead of re-hashing the whole store on every cached read; hashing
-        # again there measured ~half the cost of a cache hit on a large store.
-        # A missing digest (the store could not be read) leaves both layers
-        # cold for this read.
+        # Stat cannot tell a same-size, mtime-restoring rewrite of an aged file
+        # (the fingerprint hashes only racy files), so both cache layers also
+        # key on the store digest. When every part already carries a content
+        # hash (all members racy), key on those instead: re-hashing measured
+        # ~half a large store's cache-hit cost. A missing digest (unreadable
+        # store) leaves both layers cold for this read.
 
         def _fp_digest() -> str | None:
             hashes: list[str] = []
@@ -569,12 +558,11 @@ def load_metadata_doc(
                     exc,
                 )
                 digest = None
-    # Cache entries are keyed on the fingerprint plus the digest part (see
-    # the store below), so the hit test builds the same composite key.  The
-    # digest rides as a one-str part; the cast admits it past the element
-    # type (a digest is opaque, like the sixth stat element).  The known-field
-    # set joins the key too: it changes which rows parse_metadata_doc rejects,
-    # so a hit parsed under a broader set must not answer a narrower reader.
+    # Same composite key as the store below: fingerprint plus a one-str digest
+    # part (the cast admits it; opaque like the sixth stat element). The
+    # known-field set joins the key since it changes which rows
+    # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
+    # reader.
     fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
     cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
     use_slim = slim and path.name == "rebrew-functions.toml"
@@ -582,8 +570,8 @@ def load_metadata_doc(
         publish_seq = _METADATA_DOC_PUBLISH_SEQ
         cached = cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:
-            # Deep copy: callers mutate the entries they get (merge overlays,
-            # status promotion), and an aliased dict would corrupt the cache.
+            # Deep copy: callers mutate entries (merge overlays, status
+            # promotion); aliasing would corrupt the cache.
             return clone_plain(cached[1]) if deepcopy else cached[1]
         if use_slim:
             slim_cached = _SLIM_DOC_CACHE.get(path)
@@ -623,10 +611,10 @@ def load_metadata_doc(
 
     store.read(description, validate=validate)
     result = parsed[0] if parsed else {}
-    # RoutedStore and SqliteStore parse fresh rows from text; a concrete
-    # store class declaring detaches_validated_rows=True (TomlStore) clones
-    # each member before calling validate on the final view. Check the
-    # concrete class dict so a subclass overriding read() stays protected.
+    # RoutedStore and SqliteStore parse fresh rows; a class declaring
+    # detaches_validated_rows=True (TomlStore) clones members before
+    # validating the final view. Check the concrete class dict so a subclass
+    # overriding read() stays protected.
     if type(store) not in (RoutedStore, SqliteStore) and not type(store).__dict__.get(
         "detaches_validated_rows", False
     ):
@@ -675,8 +663,8 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
     if not sep or address[:2] not in ("0x", "0X"):
         return None
     digits = address[2:]
-    # int() also accepts underscores, Unicode digits, and trailing whitespace;
-    # those spellings must not resolve to a VA other readers skip.
+    # int() accepts underscores, Unicode digits and trailing whitespace, which
+    # must not resolve to a VA other readers skip.
     if not digits or digits.strip("0123456789abcdefABCDEF"):
         return None
     return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(digits, 16)
@@ -888,8 +876,9 @@ def load_metadata_for_write(
 ) -> dict[str, Any]:
     """Open a current metadata document under the caller's write lock."""
     version = metadata_format(path)
-    # Every backend's read applies the validator to the combined document (and
-    # TomlStore also to each fragment), so the document is not validated again here.
+    # Every backend's read already validated the combined document (TomlStore
+    # also each fragment).
+
     doc = metadata_store(path).read(
         description,
         validate=lambda member: parse_metadata_doc(

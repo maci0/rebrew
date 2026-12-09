@@ -1,4 +1,4 @@
-"""Tests for compiler/compile.py classification — the central status decisions."""
+"""Tests for compiler/compile.py classification: the central status decisions."""
 
 import random
 
@@ -281,9 +281,8 @@ class TestClassifyCompareResult:
         r = classify_compare_result(False, "diff", b"\x55\x89\xe5", b"\x55", None)
         assert r.match_percent < 60.0
         assert r.status == "STUB"
-        # delta = abs(size diff) + mismatches — the 2 missing target bytes are
-        # already counted by abs(3-1); adding `missing` again double-counted
-        # short objects (regression fixed).
+        # delta = abs(size diff) + mismatches; abs(3-1) already counts the 2
+        # missing target bytes; adding `missing` again double-counted short objects.
         assert r.delta == 2
 
     @pytest.mark.parametrize(
@@ -313,7 +312,7 @@ class TestClassifyCompareResult:
 
     def test_size_mismatch_delta_includes_truncated_length_diff(self) -> None:
         # The SIZE_MISMATCH caller truncates both sides before classifying and
-        # passes the pre-truncation length difference — delta must include it
+        # passes the pre-truncation length difference; delta must include it
         # (10B vs 5B with 1 common-prefix diff → 6, not 1).
         r = classify_compare_result(
             False,
@@ -344,7 +343,7 @@ class TestClassifyCompareResult:
 
     def test_size_mismatch_without_size_delta_unchanged(self) -> None:
         # Direct classify on untruncated bytes still counts the size diff via
-        # abs(len diff) — size_delta defaults to 0.
+        # abs(len diff); size_delta defaults to 0.
         r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55\x89\xe5", b"\x55", None)
         assert r.status == "SIZE_MISMATCH"
         assert r.delta == 2
@@ -379,7 +378,7 @@ class TestClassifyCompareResult:
 
     def test_minimal_body_vs_large_target_is_stub(self) -> None:
         """A 3-byte `return 0` skeleton body against a 42-byte target must
-        classify STUB (unimplemented skeleton), not a bare SIZE_MISMATCH —
+        classify STUB (unimplemented skeleton), not a bare SIZE_MISMATCH;
         the caller truncates the longer side, so the original lengths arrive
         via full_obj_size / full_target_size."""
         r = classify_compare_result(
@@ -416,7 +415,7 @@ class TestClassifyCompareResult:
 
     def test_minimal_body_without_full_sizes_stays_size_mismatch(self) -> None:
         """Without the original lengths (other callers), the heuristic falls
-        back to the truncated view — no false STUB."""
+        back to the truncated view (no false STUB)."""
         r = classify_compare_result(
             False,
             "SIZE_MISMATCH",
@@ -439,7 +438,7 @@ class TestClassifyMatchStatus:
         assert classify_match_status(True, 10, 10, []) == "EXACT"
 
     def test_matched_default_relocs_exact(self) -> None:
-        # The default relocs sentinel is the empty tuple — must behave like [].
+        # The default relocs sentinel (empty tuple) must behave like [].
         assert classify_match_status(True, 10, 10) == "EXACT"
 
     def test_matched_with_relocs_reloc(self) -> None:
@@ -502,7 +501,7 @@ class TestIsMatched:
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not
-        a stub — target < _STUB_TARGET_MIN."""
+        a stub: target < _STUB_TARGET_MIN."""
         r = classify_compare_result(
             False,
             "SIZE_MISMATCH",

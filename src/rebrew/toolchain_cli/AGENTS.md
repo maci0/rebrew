@@ -8,5 +8,5 @@ Externals (the only allowed imports from other Rebrew packages): `cli`, `compile
 
 ## Contracts
 
-- Typer `app` and `main_entry()` live only in `__init__.py`; `vendor.py`, `smoke.py`, and `updates.py` remain non-CLI helper modules and never import `__init__.py`.
-- Import and patch helpers in their owning module (`vendor.py`, `smoke.py`, or `updates.py`).
+- Typer `app` and `main_entry()` live only in `__init__.py`; non-CLI helpers `vendor.py`, `smoke.py`, `updates.py` never import it.
+- Import and patch helpers via their owning module.

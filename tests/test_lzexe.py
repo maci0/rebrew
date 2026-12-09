@@ -157,10 +157,9 @@ class TestCorruption:
         del data[len(data) // 3 : len(data) // 3 + 100]
         f = tmp_path / "corrupt.exe"
         f.write_bytes(bytes(data))
-        # The deletion lands inside the stub signature region, so detection
-        # (not decompression) is what rejects this file. Pin that branch:
-        # the old if/else raised in both arms, so it passed even if
-        # unpack_lzexe silently accepted a file detection rejected.
+        # The deletion hits the stub signature, so detection (not
+        # decompression) rejects the file; pin that branch, since unpack_lzexe
+        # could otherwise silently accept a file detection rejected.
         assert lzexe_version(f) is None
         with pytest.raises(NotLzexeError):
             unpack_lzexe(f)

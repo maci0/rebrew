@@ -1,39 +1,32 @@
 """Declared license of every distribution the committed ``uv.lock`` pins.
 
-Provenance: each value is the license string the pinned artifact declares in
-its own ``METADATA`` — ``License-Expression`` when present, else ``License``,
-else the first ``Classifier: License ::`` line.  Nothing here is interpreted
-or upgraded to a different grant: a trove classifier such as
+Each value is the pinned artifact's own ``METADATA`` string:
+``License-Expression``, else ``License``, else the first
+``Classifier: License ::`` line. Never interpreted or upgraded: e.g.
 ``OSI Approved :: BSD License`` does not say which BSD, and guessing would
-put a license claim in a release artifact that upstream never made.
+make a claim upstream never made.
 
-``generate_sbom.py`` reads this table so the CycloneDX inventory carries a
-license for every component, and
-``tests/test_packaging.py`` fails when the lock and this table disagree, so a
+``generate_sbom.py`` reads this table for every CycloneDX component's
+license; ``tests/test_packaging.py`` fails when lock and table disagree, so
 ``uv lock --upgrade`` cannot ship an unrecorded grant.
 
-``NOASSERTION`` marks a package whose metadata did not name a grant this table
-could record verbatim: ``pyxdia`` puts the whole MIT text in a multi-line
-``License`` field and ships no trove classifier, leaving no single-line field
-to quote.  It is the SPDX value for
-"not determined" and is a claim about this table, not about the package.
+``NOASSERTION`` (SPDX "not determined", a claim about this table, not the
+package) marks metadata with no grant to quote verbatim: ``pyxdia`` puts the
+whole MIT text in a multi-line ``License`` field with no trove classifier.
 """
 
 from __future__ import annotations
 
-# Non-registry sources have no version-independent identity: a path checkout
-# and a commit-pinned git dependency are recorded by name.
+# Non-registry sources (path checkout, commit-pinned git) are recorded by name.
 PATH_OR_GIT_LICENSES = {
-    # The maci0 fork wheel/sdist: PEP 639 metadata ships only License-File
-    # entries (LICENSE Apache-2.0, NOTICE, compiler-rt/LICENSE.TXT
-    # Apache-2.0 with LLVM exceptions) — no License-Expression, License, or
-    # classifier to quote. Apache-2.0 is the grant the bundled LICENSE text
-    # declares; recorded verbatim from that file's first line pattern.
+    # maci0 fork: PEP 639 metadata has only License-File entries (LICENSE
+    # Apache-2.0, NOTICE, compiler-rt/LICENSE.TXT Apache-2.0 with LLVM
+    # exceptions), nothing to quote; Apache-2.0 is recorded verbatim from the
+    # bundled LICENSE's first line pattern.
     "atheris": "Apache-2.0",
     "m2c": "GPL-3.0-only",
     "python-flirt": "License :: OSI Approved :: Apache Software License",
-    # resembl 7.0.1 declares License-Expression: GPL-3.0-only (PEP 639).
-    # There is no free-text License field on that artifact.
+    # resembl 7.0.1: License-Expression GPL-3.0-only (PEP 639), no License field.
     "resembl": "GPL-3.0-only",
 }
 

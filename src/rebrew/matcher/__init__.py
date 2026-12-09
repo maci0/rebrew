@@ -159,7 +159,7 @@ if TYPE_CHECKING:
         utc_now_iso as utc_now_iso,
     )
 
-# (submodule, attribute) — resolved on first attribute access.
+# (submodule, attribute): resolved on first attribute access.
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_c_ast": (".ast_engine", "parse_c_ast"),
     "build_candidate": (".compiler", "build_candidate"),
@@ -300,7 +300,7 @@ def __getattr__(name: str) -> Any:
         if mod_name == ".mutator":
             _load_mutator_exports()
         return value
-    # Packaged mut_* ops — do not load mutator for submodule names
+    # Packaged mut_* ops: do not load mutator for submodule names
     # (``from rebrew.matcher import compiler`` must raise so importlib can
     # bind the submodule).
     if name.startswith("mut_"):

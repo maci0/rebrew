@@ -259,11 +259,11 @@ class TestCiPins:
         assert "inputs.python-version" in credential
         assert "inputs.uv-version" in credential
         assert ".python-version" in credential
-        # The resembl path dependency is built from the sibling checkout uv
-        # syncs, and its pin lives only in this action's inputs (mirrored by
-        # the Makefile, pinned aligned in test_resembl_ref_aligned), which
-        # setup-uv's own key cannot see: a ref/sha bump must miss too, or
-        # the previous checkout's build is restored under the new pin.
+        # The resembl path dependency builds from the sibling checkout uv
+        # syncs; its pin lives only in this action's inputs (mirrored by the
+        # Makefile, aligned in test_resembl_ref_aligned), invisible to
+        # setup-uv's key. A ref/sha bump must miss too, or the old build is
+        # restored under the new pin.
         assert "inputs.resembl-ref" in credential
         assert "inputs.resembl-sha" in credential
 
@@ -281,11 +281,10 @@ class TestCiPins:
         """
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert _uv_env_defaults()["python-version"] == pin
-        # The pre-commit entries carry the pin literally (eight sites):
-        # they run the gate tools directly, outside the Makefile's
-        # PYTHON_PIN. A bump of .python-version alone left them on the
-        # old patch — same interpreter drift the uv-env guard exists to
-        # stop, with no test noticing.
+        # Pre-commit entries carry the pin literally (eight sites), running
+        # gate tools outside the Makefile's PYTHON_PIN. Bumping only
+        # .python-version left them on the old patch: the interpreter drift
+        # the uv-env guard stops, unnoticed.
         hooks = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         spelled = re.findall(r"--python (\S+)", hooks)
         assert spelled, "pre-commit hooks lost their --python pin"
@@ -299,9 +298,8 @@ class TestCiPins:
             f".pre-commit-config.yaml pins {sorted(set(pins))}, .python-version is {pin}"
         )
         # toolchain-sync.yml reads the pin from .python-version at run time
-        # (as tools/ci_uv_sync.sh does); a spelled literal there would drift
-        # on a bump with nothing noticing, so forbid the copy and require
-        # the read-back.
+        # (as tools/ci_uv_sync.sh does); a literal would drift silently on a
+        # bump, so forbid it and require the read-back.
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert 'python_pin="$(cat .python-version)"' in sync
         assert "3.15" not in sync, "toolchain-sync.yml spells a Python literal"
@@ -320,9 +318,8 @@ class TestCiPins:
         assert "rev-parse HEAD" in recipe
         assert "RESEMBL_SHA" in recipe
         assert "RESEMBL_SHA" in (ROOT / "tools" / "ci_clone_resembl.sh").read_text(encoding="utf-8")
-        # RESEMBL_DIR override must bridge to the pyproject-pinned sibling:
-        # uv resolves ../resembl regardless of the Makefile variable, so
-        # validating RESEMBL_DIR without linking it let `make setup
+        # RESEMBL_DIR must bridge to the pyproject-pinned sibling: uv resolves
+        # ../resembl regardless, so validating without linking let `make setup
         # RESEMBL_DIR=<path>` pass ensure-resembl then fail inside uv.
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert "RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)" in makefile
@@ -393,12 +390,10 @@ class TestCiPins:
         assert overrides == [f'["{python_version}"]', "${{ matrix.python-version }}"], overrides
         assert f"matrix.python-version == '{python_version}'" in ci
         assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
-        # The drift verdict's own `--python` argument must carry the same
-        # pin: the assertion above guards the setup-uv input key, not the
-        # `uv run --python <pin>` line. The workflow reads the pin from
-        # .python-version at run time (as tools/ci_uv_sync.sh does), so a
-        # bump moves it with the pin site instead of leaving a stale
-        # literal; forbid any spelled copy.
+        # The drift verdict's `--python` must carry the same pin: the assertion
+        # above guards the setup-uv input key, not `uv run --python <pin>`.
+        # The workflow reads .python-version at run time (as
+        # tools/ci_uv_sync.sh does), so a bump moves it; forbid any literal.
         sync_text = SYNC_YML.read_text(encoding="utf-8")
         spelled = re.findall(r"--python (\S+)", sync_text)
         assert spelled == ['"$python_pin"'], spelled
@@ -466,11 +461,10 @@ class TestCiPins:
     @pytest.mark.parametrize(
         ("workflow", "job", "floor"),
         [
-            # Floors, not the declared values: the gate is "a job needs at
-            # least this long", so raising a timeout is allowed and shrinking
-            # it below the work it does is not. A kill mid-job is reported as
-            # a failure of whichever gate was running, which reads as a code
-            # defect when the cause is a cold cache or a slow index.
+            # Floors, not declared values: raising a timeout is allowed,
+            # shrinking it below the job's work is not. A mid-job kill fails
+            # whichever gate was running, reading as a code defect when the
+            # cause is a cold cache or slow index.
             (
                 "ci.yml",
                 "lint",
@@ -569,17 +563,15 @@ class TestCiPins:
         assert install is not None, "uv-env never installs the pinned interpreter"
         assert install > setup_uv
         assert steps[install]["env"]["PYTHON_VERSION"] == "${{ inputs.python-version }}"
-        # The install names the managed flavor explicitly: a bare
-        # `uv python install <patch>` could satisfy the version from a
-        # system interpreter carrying a different zlib (see the
-        # Makefile's UV_RUN_MANAGED rationale) while buildinfo records
-        # only the version line.
+        # The install names the managed flavor: a bare `uv python install
+        # <patch>` could use a system interpreter with a different zlib (see
+        # the Makefile's UV_RUN_MANAGED rationale); buildinfo records only
+        # the version line.
         assert 'uv python install --managed-python "$PYTHON_VERSION"' in steps[install]["run"]
-        # Fail-fast + ambient scrub like every sibling step: the
-        # single-line form got GitHub's `bash -e` only (no pipefail) and
-        # honored a workflow-exported UV_* / PYTHON* / GIT_* knob (an
-        # index override, a shadow UV_PYTHON_INSTALL_DIR) that silently
-        # changed which managed interpreter lands.
+        # Fail-fast + ambient scrub like sibling steps: the single-line form
+        # got only `bash -e` (no pipefail) and honored workflow-exported
+        # UV_* / PYTHON* / GIT_* knobs (index override, shadow
+        # UV_PYTHON_INSTALL_DIR) that silently changed the interpreter.
         install_run: str = steps[install]["run"]
         assert install_run.startswith("set -euo pipefail\n"), install_run[:40]
         for name in (
@@ -685,10 +677,9 @@ class TestCiPins:
                     all_extras.add(name)
         assert all_extras == {"lint", "test"}
         assert {suffixes[name] for name in all_extras} == {"all-extras"}
-        # The package job syncs a third dependency set (--no-default-groups
-        # --no-install-project in smoke-wheel), so it must not share the
-        # plain jobs' cache key either; every other job syncs plainly and
-        # may share the default (empty) suffix.
+        # The package job syncs a third set (--no-default-groups
+        # --no-install-project in smoke-wheel), so it needs its own cache key;
+        # other jobs sync plainly and share the default (empty) suffix.
         assert suffixes["package"] == "package"
         assert {name for name, suffix in suffixes.items() if suffix} == all_extras | {"package"}
 
@@ -913,9 +904,8 @@ class TestCiPins:
             "the SBOM step must prove it wrote one"
         )
         # The regen rewrites dist/rebrew.cdx.json after `make build` recorded
-        # sbom-sha256; verify-dist in the same step re-checks those bytes
-        # before attestation, so a drifted regen cannot ship a BOM the
-        # buildinfo does not name.
+        # sbom-sha256; verify-dist in the same step re-checks it before
+        # attestation, so no BOM ships that buildinfo does not name.
         assert "make verify-dist" in steps[sbom], (
             "the SBOM step must re-verify the regenerated BOM against buildinfo"
         )
@@ -1095,11 +1085,10 @@ class TestCiPins:
         restore = next(
             step for step in steps if step["name"] == "Restore previous per-test timings"
         )
-        # First-party download (same publisher as the upload): the honest
-        # supply-chain posture is no third-party action at all.  The
-        # cross-run search dawidd6 provided is reproduced by resolving
-        # the previous run via the API, and an empty run-id (first run)
-        # downloads nothing, which the report step names as a skip.
+        # First-party download (same publisher as the upload), no third-party
+        # action. The previous run is resolved via the API (replacing
+        # dawidd6's cross-run search); an empty run-id (first run) downloads
+        # nothing, and the report step names it a skip.
         assert restore["uses"].startswith("actions/download-artifact@")
         assert "dawidd6" not in CI_YML.read_text(encoding="utf-8")
         assert restore["with"]["name"] == "coverage-timings"
@@ -1110,21 +1099,19 @@ class TestCiPins:
         )
         assert steps.index(resolve) < steps.index(restore)
         assert "previous-run" in resolve["run"]
-        # The branch name is attacker-controlled on a fork PR: interpolated
-        # into the script it runs as shell before the first command, and
-        # raw in the query string a `&` or `#` corrupts the lookup. It
-        # reaches the shell only through env, `gh api -f` URL-encodes it,
-        # and the run id binds as a number via --argjson, not script text.
+        # The branch name is attacker-controlled on a fork PR: interpolated, it
+        # runs as shell; raw in the query, `&` or `#` corrupts the lookup. It
+        # reaches the shell only via env, `gh api -f` URL-encodes it, and the
+        # run id binds as a number via --argjson, not script text.
         assert "${{" not in resolve["run"], resolve["run"]
         assert resolve["env"]["HEAD_BRANCH"] == "${{ github.head_ref || github.ref_name }}"
         assert resolve["env"]["CURRENT_RUN_ID"] == "${{ github.run_id }}"
         assert '-f "head_branch=${HEAD_BRANCH}"' in resolve["run"]
         assert "--argjson current" in resolve["run"]
-        # A missing gh/jq fails the step: jq is installed pinned above and
-        # gh ships with the runner, so either going missing means the
-        # image changed. A failed API lookup still degrades to size
-        # balancing but must name the failure and its error; swallowing
-        # stderr behind ``|| true`` read a broken lookup as a first run.
+        # A missing gh/jq fails the step (jq is pinned above, gh ships with
+        # the runner; absence means the image changed). A failed API lookup
+        # degrades to size balancing but names the failure and error;
+        # ``|| true`` on stderr read a broken lookup as a first run.
         assert "gh not on PATH" in resolve["run"]
         assert "jq not on PATH" in resolve["run"]
         assert resolve["run"].index("gh not on PATH") < resolve["run"].index("gh api")
@@ -1176,13 +1163,11 @@ class TestCiPins:
             MAKEFILE.read_text(encoding="utf-8").split("\ntest:", 1)[1].split("\n\n", 1)[0]
         )
         assert "mkdir -p build/coverage" in test_recipe
-        # The record must actually feed the balancer: ``coverage_shards``
-        # reads shard records plus this named gauge, and consumes it
-        # after reading (same-dir timings), so the hook's durations
-        # balance the next local coverage run instead of byte size
-        # without a stale record surviving to a later upload. (A
-        # partial test-one record is excluded on purpose; see
-        # test_coverage_shards.)
+        # The record must feed the balancer: ``coverage_shards`` reads shard
+        # records plus this gauge and consumes it (same-dir timings), so hook
+        # durations balance the next local coverage run instead of byte size,
+        # with no stale record reaching a later upload. (Partial test-one
+        # records are excluded on purpose; see test_coverage_shards.)
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
         assert '"junit-test.xml"' in shards
         assert "_timing_records" in shards
@@ -1473,12 +1458,10 @@ class TestCiPins:
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
         assert 'have="$("${bin_dir}/vnu" --version' in text
-        # Idempotent: a warm cache must not re-download, which makes
-        # the actions/cache step in ci.yml worth having. The fast path
-        # must check the jar digest beside the launcher, not only the
-        # version the launcher prints: a restored cache whose jar was
-        # replaced under a correct launcher would otherwise run
-        # unchecked bytes. The digest is recorded at install time.
+        # Idempotent: a warm cache must not re-download (the point of
+        # ci.yml's actions/cache step). The fast path checks the jar digest
+        # (recorded at install) beside the launcher, not just its printed
+        # version, or a replaced jar under a correct launcher runs unchecked.
         assert "Already installed and matching both pins" in text
         assert 'echo "REUSED-vnu:' in text
         assert ".vnu-jar.sha256" in text
@@ -1623,11 +1606,10 @@ class TestCiPins:
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("chmod +x")
         assert 'have="$("${staging}/biome" --version' in text
-        # Idempotent: a warm cache must not re-download, which makes
-        # the actions/cache step in ci.yml worth having. The fast path
-        # must digest the cached binary itself, not only trust the
-        # version it prints: a tampered cache entry can print the pin
-        # while being different bytes.
+        # Idempotent: a warm cache must not re-download (the point of
+        # ci.yml's actions/cache step). The fast path digests the cached
+        # binary, not just its printed version: a tampered entry can print
+        # the pin with different bytes.
         assert "Already installed and matching both pins" in text
         assert 'echo "REUSED-biome:' in text
         assert 'have_sha="$(sha256_of' in text
@@ -3385,7 +3367,7 @@ class TestCiPins:
             "uv build --sdist --managed-python --python $(PYTHON_PIN) --offline"
             " --no-sources --no-create-gitignore --out-dir dist"
         )
-        # setuptools pin must be read from pyproject.toml, not hardcoded —
+        # setuptools pin must be read from pyproject.toml, not hardcoded;
         # otherwise bumping build-system.requires leaves a lying buildinfo.
         assert "setuptools=80.10.2" not in text
         # The pin is read from pyproject at build time via this exact sed
@@ -6491,7 +6473,7 @@ unshare() {
             if _is_text(p)
         ]
         # Non-vacuity: both root configs are tracked text files, so an
-        # empty target list means the ROOT/glob wiring broke — yamllint
+        # empty target list means the ROOT/glob wiring broke; yamllint
         # must not be handed nothing and pass.
         assert ROOT / ".pre-commit-config.yaml" in targets
         assert ROOT / ".yamllint.yml" in targets
@@ -7593,7 +7575,7 @@ class TestRequireExtras:
         uv = bin_dir / "uv"
         # Record only the `uv run` probe: ensure-uv now also probes
         # `uv --version` (broken-launcher check), which must not read as
-        # the extras run — and must not overwrite/stand in for it.
+        # the extras run and must not overwrite/stand in for it.
         uv.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = "run" ]; then printf "%s\\n" "$*" > "$PREFLIGHT_UV_CALL"; fi\n'
@@ -7857,7 +7839,7 @@ class TestBenchBuildModeGate:
     # stay clean. A later ``-O`` token on the same command wins
     # (compiler flags apply left to right), so the scan takes the last
     # ``-O`` token (after ``cc``/``gcc``/``clang`` or ``$(CC)``): it
-    # must be exactly ``-O2`` — a trailing ``-O0``/``-O3``/``-Ofast``
+    # must be exactly ``-O2``: a trailing ``-O0``/``-O3``/``-Ofast``
     # after an ``-O2``, or a bare ``-O`` (``-O1``), is wrong-mode even
     # though an earlier ``-O2`` stands on the line.
     _C_ANY_MODE = re.compile(r"(?:^|[\s'\"])-O(?:0|1|2|3|s|z|fast|g)?(?=[\s'\"]|$)")

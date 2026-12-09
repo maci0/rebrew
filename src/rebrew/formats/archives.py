@@ -14,8 +14,8 @@ _AR_SIZE_RE = re.compile(rb"[0-9]+\Z")
 def _ar_member_size(field: bytes) -> int:
     """Parse an ar member size: decimal digits only, space-padded.
 
-    Bare ``int(field)`` also accepts ``1_0`` and ``+10`` — spellings no ar
-    writer emits and other readers refuse — so a crafted header would size
+    Bare ``int(field)`` also accepts ``1_0`` and ``+10``, spellings no ar
+    writer emits and other readers refuse, so a crafted header would size
     a member differently here than in the tool that later reads it.
     """
     digits = field.strip()

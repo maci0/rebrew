@@ -1,14 +1,13 @@
 # Decomp Project Idioms: codegen cheat-sheet
 
-For each matching idiom in probes 19-30: the C
-shape, the per-version signature (VC 6.0 /O2 unless noted), and what
-to look for in the disassembly.  The machine-readable bytes are in
-[codegen_corpus.json](../../src/rebrew/codegen_corpus.json) (probes 19-30); the probe 19-20 rows are verified across the
-corpus's MSVC versions 2.0-11.0 (no 4.0/4.2 rows) at /O2 and /O1 + SPs plus
-bcc32/Watcom/GCC/Zig, and the 16-bit MSVC 1.52 and Turbo C 3.1 at /O1 (MSVC 1.0,
-1.5 and Turbo C 2.0 have no probe 19-20 rows).  "Version-agnostic" = the idiom cannot fingerprint the
-version (useful: it means the shape is reliable regardless of MSVC
-era).
+Per idiom in probes 19-30: the C shape, the per-version signature (VC 6.0
+/O2 unless noted) and the disassembly look-for. Machine-readable bytes:
+[codegen_corpus.json](../../src/rebrew/codegen_corpus.json) (probes 19-30).
+Probe 19-20 rows are verified across the corpus's MSVC 2.0-11.0 (no 4.0/4.2
+rows) at /O2 and /O1 + SPs, bcc32/Watcom/GCC/Zig, and 16-bit MSVC 1.52 and
+Turbo C 3.1 at /O1 (MSVC 1.0, 1.5 and Turbo C 2.0 have no probe 19-20 rows).
+"Version-agnostic" = cannot fingerprint the version, so the shape is reliable
+in every MSVC era.
 
 ## PRNG / LCG
 
@@ -157,18 +156,19 @@ era).
 The exact VC 6.0 /O2 signatures for `atoi_like`, `checksum`, `clamp8`,
 `clip_rect`, `fixed_div`, `fixed_mul`, `hex_nibble`, the three LCGs,
 `pool_alloc`, `ring_next` and `str_cat` do **not** appear in the
-rebrew-test-projects win2k set or guild's server.dll (either the idiom is
-unused there or the surrounding context changes the bytes): recorded
-as corpus validation negatives, not claims of absence elsewhere.
+rebrew-test-projects win2k set or guild's server.dll (idiom unused there, or
+context changes the bytes): corpus validation negatives, not claims of
+absence elsewhere.
 
 ## Validation summary (VC 6.0 /O2 signatures × 27 binaries)
 
-These are recorded results from `idiom_sweep.py`, an external script
-absent from this checkout. The entries follow probe number through
-Probe28, then list the later commercial Watcom Probe26-r rerun and
-Probes 29 and 30. Short shared prefixes can inflate hit counts, such as
-the `8b 44 24 08 8b 4c 24 04` prefix shared by `array2d` and `lerp`.
-Read these counts as candidate occurrences of a shape.
+Recorded results from `idiom_sweep.py`, an external script absent from this
+checkout. Entries follow probe number through Probe28, then the later
+commercial Watcom Probe26-r rerun and Probes 29 and 30. Short shared prefixes
+(e.g. `8b 44 24 08 8b 4c 24 04`, shared by `array2d` and `lerp`) can inflate
+hit counts; read counts as candidate occurrences of a shape. Listed
+**Negatives** are not byte-exact in the scanned set and are recorded as
+validation negatives, not absence claims.
 
 - Present in the wild: `array2d` (guild 33-49×/EXE, 8 win2k binaries),
   `lerp` (33-49×, 8 win2k), `bit_pack` (34-41×, 5 win2k),
@@ -180,64 +180,52 @@ Read these counts as candidate occurrences of a shape.
   `bswap16`/`endian32` (guild 4-5×) all appear in the wild; the
   centering, function-pointer-table, AABB and endian idioms are real
   decomp targets.
-- Probe22 additions: `ah_hi` (the `*player & 0x6000` shape, guild 1×),
+- Probe22 hits: `ah_hi` (the `*player & 0x6000` shape, guild 1×),
   `clear_fresh` (fresh-alloc inline clear; guild 2-5× + server.dll 5× +
   pinball 2×), `clear_opaque` (inline rep-stosd memset, guild 1×),
-  `byte_dead`/`byte_live2`/`fold_dead`/`f17_switch_dead` (the xor-form
-  zero-extend byte loads, guild 1-2×) and `negidm1` (the setne+neg
-  form, guild 1×) all hit; the `uc_add` and-form (`and eax,0xff`) is the
-  single most common guild marker (29-53×).  **Negatives**: the exact
-  fused `negidm2` bytes, the `test ah,0x60` flag-preamble, the
-  wide-range live `f17_switch` and the an1/an2 length-check shapes do
-  not appear byte-exact in the scanned set (the guild originals use the
-  register-role variants the doc describes); recorded as validation
-  negatives, not absence claims.
-- Probe23 additions: `argslot` (the 5.0/6.0 dead-arg-slot reuse, guild
-  1-3×), `idx7` (the lea-×8−1 index form, guild 9-21×), `idx3/5/12/24`
-  + `lea_load` (guild 33-49×; shared prefix with the array2d/lerp
-  family), `scan_rot` (byte-scan loop, guild 29-53×),
-  `udiv24` (the `0xaaaaaaab` /24 magic; guild 5-7× + server.dll 2×)
-  and `zeropush` (guild 34-41×) all hit.  **Negatives**: `ifconv1`
-  (the sbb-trick exact bytes), `div60`, `bytecmp1/2`, `addfold`,
-  `sib_scan` and `fpu_clamp` do not appear byte-exact; the guild
-  originals' register dances differ from the probe forms; recorded as
-  validation negatives.
-- Probe24 additions: `wze`/`wze2` (the **5.0/6.0 `xor;mov ax` word
+  `byte_dead`/`byte_live2`/`fold_dead`/`f17_switch_dead` (xor-form
+  zero-extend byte loads, guild 1-2×), `negidm1` (setne+neg form, guild
+  1×); the `uc_add` and-form (`and eax,0xff`) is the most common guild
+  marker (29-53×). **Negatives**: exact fused `negidm2` bytes, the
+  `test ah,0x60` flag-preamble, wide-range live `f17_switch`, the an1/an2
+  length-check shapes (guild originals use the register-role variants the
+  doc describes).
+- Probe23 hits: `argslot` (5.0/6.0 dead-arg-slot reuse, guild 1-3×),
+  `idx7` (lea-×8−1 index form, guild 9-21×), `idx3/5/12/24` + `lea_load`
+  (guild 33-49×; prefix shared with array2d/lerp), `scan_rot` (byte-scan
+  loop, guild 29-53×), `udiv24` (`0xaaaaaaab` /24 magic; guild 5-7× +
+  server.dll 2×), `zeropush` (guild 34-41×). **Negatives**: `ifconv1`
+  (sbb-trick exact bytes), `div60`, `bytecmp1/2`, `addfold`, `sib_scan`,
+  `fpu_clamp` (guild originals' register dances differ from the probe
+  forms).
+- Probe24 hits: `wze`/`wze2` (the **5.0/6.0 `xor;mov ax` word
   zero-extend; the doc's MSVC6 form is in the guild binary, 2×**),
-  `wze3` (`and eax,0xffff` cast, guild 5-6×), `wcmp` (word compare
-  chain, guild 2× + server.dll 1×), `fadd_ip2` (float add, guild
-  1-4×) all hit; the `bmask1/2`, `fadd_ip`, `fstore`, `idx_chain` and
-  `wze_add` signatures share the common `8b 44 24 04`-family prefix
-  (29-53×).  **Negatives**: `sz_disp` (the dec-chain
-  exact bytes), `wand`, `bmask3` and the field-store fold do not appear
-  byte-exact in the scanned set; recorded as validation negatives.
-- Probe25 additions: `clamp_le0`/`clamp_lt0`/`clamp_gt0` (the branchless
-  setle clamp; guild 1× + sndrec32 1×), `mul589`/`mul589u` (the
-  5.0/6.0 lea-chain form; guild 2×), `sum_load` (byte-first sum;
-  guild 11-18× + server.dll 1×) and `bpush`/`bpush2` (34-41×, shared prefix) all hit.  **Negatives**: `bpush3` (the memory-source
-  raw-byte push exact bytes) and the 7.0+ `imul` ×589 form do not
-  appear byte-exact in the scanned set; recorded as validation
-  negatives.
-- Probe26 additions: `er1` (the inline early-return signature; guild
-  2× + CLIPBRD 1×), `er2`/`er4` (guild 14-19× + server.dll 4×) all
-  hit; the inline early-return placement is the default shape in the
-  wild.  **Negative**: `er3` (the `jns`-based variant) does not appear
-  byte-exact; recorded as a validation negative.
-- Probe27 additions: `fail_epi` (the shared fail epilogue; guild 6×/5×),
+  `wze3` (`and eax,0xffff` cast, guild 5-6×), `wcmp` (word compare chain,
+  guild 2× + server.dll 1×), `fadd_ip2` (float add, guild 1-4×); `bmask1/2`,
+  `fadd_ip`, `fstore`, `idx_chain` and `wze_add` share the common
+  `8b 44 24 04`-family prefix (29-53×). **Negatives**: `sz_disp`
+  (dec-chain exact bytes), `wand`, `bmask3`, the field-store fold.
+- Probe25 hits: `clamp_le0`/`clamp_lt0`/`clamp_gt0` (branchless setle
+  clamp; guild 1× + sndrec32 1×), `mul589`/`mul589u` (5.0/6.0 lea-chain
+  form; guild 2×), `sum_load` (byte-first sum; guild 11-18× + server.dll
+  1×), `bpush`/`bpush2` (34-41×, shared prefix). **Negatives**: `bpush3`
+  (memory-source raw-byte push exact bytes), the 7.0+ `imul` ×589 form.
+- Probe26 hits: `er1` (inline early-return signature; guild 2× + CLIPBRD
+  1×), `er2`/`er4` (guild 14-19× + server.dll 4×); inline early-return
+  placement is the default shape in the wild. **Negative**: `er3`
+  (`jns`-based variant).
+- Probe27 hits: `fail_epi` (shared fail epilogue; guild 6×/5×),
   `callee_defer` (entry-push + fail-pop; guild 1-4× + explorer 1× +
-  winmine 1×), `fill_iv` (countdown fill loop; TL 1× + np_recompiled
-  1×) and `or_100000` (mspaint 1× + wordpad 1×) all hit.  **Negatives**:
-  `or_1000` (the 5.0/6.0 byte-slot or) and `fill_nested` do not appear
-  byte-exact in the scanned set; recorded as validation negatives.
-- Probe28 additions (decompedia DP + CODEGEN_PATTERNS sources): `cmp_ge1`/
-  `cmp_lt1` (guild 6-8× + server.dll 1× + pinball 2×), `cmp_gt0`/
-  `cmp_le0` (guild 6-12×), `m1idiom`/`m1alt` (the setne/subtract-one -1 compare;
-  guild 6-8× + server.dll 1×), `fp4` (float const form; guild 3×),
-  `ret_int` (guild 8×) and `rot3`/`rot16` (shift-pair; TL 3×) all
-  hit.  **Negatives**: `fp1`/`fp2`/`fp3` (the fadd/fsub const forms;
-  the rel32 const address differs per binary, so byte-exact misses)
-  and `ret_char`/`ret_short` are not byte-exact in the scanned set;
-  recorded as validation negatives.
+  winmine 1×), `fill_iv` (countdown fill loop; TL 1× + np_recompiled 1×),
+  `or_100000` (mspaint 1× + wordpad 1×). **Negatives**: `or_1000`
+  (5.0/6.0 byte-slot or), `fill_nested`.
+- Probe28 hits (decompedia DP + CODEGEN_PATTERNS sources): `cmp_ge1`/
+  `cmp_lt1` (guild 6-8× + server.dll 1× + pinball 2×), `cmp_gt0`/`cmp_le0`
+  (guild 6-12×), `m1idiom`/`m1alt` (setne/subtract-one -1 compare; guild
+  6-8× + server.dll 1×), `fp4` (float const form; guild 3×), `ret_int`
+  (guild 8×), `rot3`/`rot16` (shift-pair; TL 3×). **Negatives**:
+  `fp1`/`fp2`/`fp3` (fadd/fsub const forms; the rel32 const address
+  differs per binary), `ret_char`/`ret_short`.
 - Probe26-r additions (round 26/27; commercial Watcom 10.0a/10.5/
   10.5a/10.6/11.0 `-otexan` rows): all 35 signatures (`add`, `mul`,
   `div10`, `udiv10`, `fmul`, `idx7`, `callit`) swept against the same

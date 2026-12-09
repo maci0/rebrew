@@ -98,9 +98,9 @@ app = typer.Typer(
 
 _INCLUDE_RE = re.compile(r"^\s*#\s*include\s+")
 _EXTERN_RE = re.compile(r"^\s*extern\s+")
-# A bare function prototype (`int f(void);`) is the same declaration kind as an
-# `extern` one. The merged TU cannot carry two different spellings of the
-# same symbol, so both forms feed the same conflict check.
+# A bare prototype (`int f(void);`) is the same declaration kind as `extern`;
+# the merged TU cannot carry two spellings of one symbol, so both feed one
+# conflict check.
 _DECL_RE = re.compile(r"^\s*(?:extern\s+)?(?:[A-Za-z_]\w*[\s\*]+)+[A-Za-z_]\w*\s*\([^;{]*\)\s*;")
 _TYPEDEF_RE = re.compile(r"^\s*typedef\s+")
 _PRAGMA_INTRINSIC_RE = re.compile(r"^\s*#\s*pragma\s+intrinsic\s*\(")
@@ -259,9 +259,9 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
             if i in address_bound_lines:
                 i += 1
                 continue
-            # An extern can span lines (`extern int f(int a,` / `int b);`).
-            # Taking only the first line drops its newline, so the next
-            # declaration glues onto it. Consume through the semicolon.
+            # An extern can span lines (`extern int f(int a,` / `int b);`);
+            # consume through the semicolon so the next declaration does not
+            # glue onto it.
             chunk = [lines[i]]
             j = i
             while not _ends_declaration(chunk[-1]):
@@ -277,9 +277,8 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
                 externs.append(stripped)
                 lines_to_remove.add(i)
         elif _TYPEDEF_RE.match(stripped):
-            # Hoist multi-line typedefs (``typedef struct {...} X_t;``) whole;
-            # consume until braces balance and the closing semicolon appears,
-            # else leave them in place.
+            # Hoist multi-line typedefs (``typedef struct {...} X_t;``) whole,
+            # through balanced braces and the closing semicolon; else leave them.
             chunk = [lines[i]]
             j = i
             depth = stripped.count("{") - stripped.count("}")
@@ -426,9 +425,8 @@ def _collect_input_files(
 
 # --- Definition merge --------------------------------------------------------
 # The output keeps each C definition and the file-scope objects defined beside
-# it.  Rows whose file names an input move to the output.  A file-level naked,
-# struct, or callers fence is
-# dropped, because the result has a second function.
+# it. Rows whose file names an input move to the output. File-level naked,
+# struct, and callers fences are dropped: the result has a second function.
 
 _NO_VA = 2**63
 
@@ -468,8 +466,8 @@ class _InputLayout:
     stores: list[_Piece]
     functions: list[_Piece]
     #: Data rows naming this file that no object in it defines (an extern
-    #: declaration, a compiler literal).  They move to the output with the code
-    #: that uses them; nothing is lost because the row never anchored a definition.
+    #: declaration, a compiler literal). They move to the output with the code
+    #: using them; they never anchored a definition.
     carried: list[tuple[str, int, str]]
 
 
@@ -1015,11 +1013,9 @@ def _collect_file_scope_prototypes(text: str) -> list[str]:
 
     try:
         # Call sites, casts, definitions and object declarations are not
-        # declarations, and an unparseable line is skipped instead of misread.
-        # The tree-sitter grammar still parses MSVC calling conventions, so
-        # the original text can be parsed directly: masking would blank
-        # __cdecl out and the reported declaration would no longer match the
-        # source the user must fix.
+        # declarations; an unparseable line is skipped, not misread. Parse the
+        # original text (tree-sitter handles MSVC calling conventions): masking
+        # would blank __cdecl and the report would not match the source.
         tree, _source = parse_c_source(text)
     except Exception as exc:
         import logging
@@ -1242,10 +1238,9 @@ def _commit_definitions(
         )
     except Exception as exc:
         if publisher is not None:
-            # A custom publisher (the coordinated stage) owns rollback of
-            # the output bytes and of the metadata stores it journaled, so
-            # undoing the retarget here would double-restore under a lock
-            # the transaction no longer holds.  Just surface the failure.
+            # A custom publisher (the coordinated stage) owns rollback of the
+            # output and journaled metadata; undoing here would double-restore
+            # under a lock the transaction no longer holds. Surface the failure.
             error_exit(f"Merge could not publish or retarget: {exc}", json_mode=json_output)
         output_note = _rollback_output(output_path, previous)
         _undo_retarget(
@@ -1428,14 +1423,12 @@ def _merge_include_inputs(
             if identities[path]["links"]:
                 raise ValueError(f"{path}: symlinked include search context requires manual review")
             identity = json.dumps(identities[path], sort_keys=True)
-            # observed already holds the bytes scan_include_closure read for
-            # this path; a second read_bytes() re-read every header from disk.
-            # Keep the re-read only when no captured bytes exist (unexpected
-            # path), preserving the change-detection guard.
+            # observed holds the bytes scan_include_closure read; re-read from
+            # disk only when none were captured (unexpected path), keeping the
+            # change-detection guard.
             captured = observed.get(resolved)
             # No captured bytes for a lexical path is itself a change.
-            # ``resolved`` is the pair's own resolved spelling; re-resolving
-            # here only re-stats the same path the closure already resolved.
+            # ``resolved`` is the pair's own resolved spelling; no re-resolve.
             if captured is None or path_identity_digest(path) != identity:
                 raise ValueError(f"{path}: include changed while loading closure")
             verified.add(resolved)
@@ -1445,9 +1438,8 @@ def _merge_include_inputs(
                 raise ValueError(f"{path}: include identity differs across target contexts")
             observed_inputs[key] = identity
         for path, content in observed.items():
-            # Lexical entries were verified just above against the captured
-            # bytes; re-reading them here repeated the closure read per header.
-            # Non-lexical entries (selected sources) keep the byte check.
+            # Lexical entries were verified above against captured bytes;
+            # non-lexical entries (selected sources) keep the byte check.
             if path not in verified and not file_bytes_equal(path, content):
                 raise ValueError(f"{path}: include changed while loading closure")
             key = str(resolved_path(path))
@@ -1678,10 +1670,8 @@ def _merge_definitions(
         merged_text, extern_report = consolidate_declarations(merged_text, syntax=syntax)
         _warn_externs(extern_report)
     else:
-        # Report only: a plain merge keeps every declaration verbatim, so the
-        # output itself is never rewritten here. The report carries the
-        # conflicts into the dry-run payload, and the apply step below
-        # refuses when this plain path would emit an uncompilable file.
+        # Report only: a plain merge keeps declarations verbatim. Conflicts go
+        # into the dry-run payload; apply below refuses an uncompilable output.
         extern_report = ExternReport(conflicts=_prototype_conflicts(merged_text))
         _warn_externs(extern_report)
     payload = _merge_payload(
@@ -1937,9 +1927,8 @@ def main(
         error_exit("Merge requires at least two source files", json_mode=json_output, kind="usage")
 
     cfg = require_config(target=target, json_mode=json_output)
-    # Direct main() calls in tests leave typer OptionInfo sentinels in place
-    # of real bools (every option param is affected, not just this one) —
-    # coerce so a sentinel never enables the shared path by truthiness.
+    # Direct main() calls in tests leave typer OptionInfo sentinels for every
+    # option; coerce so a sentinel never enables the shared path by truthiness.
     shared = shared is True
     try:
         raw_names = accept_unresolved_includes or []

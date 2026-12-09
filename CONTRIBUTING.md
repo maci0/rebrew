@@ -6,14 +6,14 @@ and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 
 ## Bootstrap (clean clone)
 
-`make doctor` labels failed checks and warnings `CHECK`, with details below.
-Missing required host tools cause a nonzero exit. If only the sibling checkout
-or venv extras are missing, it exits zero and suggests `make clone-resembl` and
-`make setup`. Rerun after setup. Make targets check their own prerequisites.
-uv selects Python from `.python-version`. The bootstrap below is a Linux
-x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
-apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
-the CI `platforms` probe — the `make platforms` invocation without make
+`make doctor` labels failed checks and warnings `CHECK`, details below. It
+exits nonzero on missing required host tools; with only the sibling checkout or
+venv extras missing it exits zero and suggests `make clone-resembl` and `make
+setup`. Rerun after setup. Make targets check their own prerequisites. uv
+selects Python from `.python-version`. The bootstrap assumes a Linux x86_64
+host (or WSL2 on Windows), as do the Makefile, bash helpers, and
+apt/pacman/dnf hints. Native Windows/macOS contributors run only
+the CI `platforms` probe: the `make platforms` invocation without make
 (`SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0)` on
 POSIX, `$env:SOURCE_DATE_EPOCH = git log -1 --pretty=%ct` in PowerShell,
 then `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
@@ -50,10 +50,9 @@ build/coverage`); the full gates run in CI.
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
 | venv `prove` extra and `similarity` group | | `make types`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
-`ensure-unshare-build` also probes `unshare --user --map-root-user true` (the
-probe CI runs after relaxing AppArmor's
-`kernel.apparmor_restrict_unprivileged_userns`) and warns when namespaces are
-denied, instead of letting the native tests skip silently.
+`ensure-unshare-build` also probes `unshare --user --map-root-user true` (as CI
+does after relaxing AppArmor's `kernel.apparmor_restrict_unprivileged_userns`)
+and warns when namespaces are denied instead of letting native tests skip silently.
 
 ```bash
 # from the directory that will hold both checkouts:
@@ -72,19 +71,18 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 
 ## Adding a dependency
 
-Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs
-`uv add --bounds major` to update `pyproject.toml` and `uv.lock` together
-(the major cap keeps the written floor inside the ceiling the metadata
-gate requires). Every dependency carries a floor and a major ceiling
-(`ty<2`, `skills-ref<1` included); do not hand-write a tighter
-sub-major ceiling. `make setup` and lockfile gates reject drift with `--locked`. Use
+Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`: it runs
+`uv add --bounds major`, updating `pyproject.toml` and `uv.lock` together and
+keeping the floor inside the major ceiling the metadata gate requires. Every
+dependency carries a floor and a major ceiling (`ty<2`, `skills-ref<1`
+included); do not hand-write a tighter sub-major ceiling. `make setup` and lockfile gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.
 
 For each `name==version`, record the pinned artifact's license verbatim in
-`tools/licenses.py`. Use its METADATA `License-Expression`, one-line
-`License`, or first `Classifier: License ::`, in that order. Use `NOASSERTION`
-when none supplies a recordable grant. Preserve classifier text such as
+`tools/licenses.py` from its METADATA `License-Expression`, one-line `License`,
+or first `Classifier: License ::`, in that order; `NOASSERTION` when none
+supplies a recordable grant. Preserve classifier text such as
 `OSI Approved :: BSD License` without guessing an SPDX identifier.
 Copyleft, attribution-bearing, and restrictive grants also need a `NOTICE`
 section. `TestCycloneDxSbom::test_license_table_covers_the_lock_exactly`

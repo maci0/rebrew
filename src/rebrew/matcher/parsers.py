@@ -159,10 +159,9 @@ def parse_obj_symbol_and_relocs(
             code, reloc_dict = parse_obj_omf16(obj_path, symbol, data=data)
             if code is not None:
                 return code, reloc_dict, []
-            # The built-in parser handles supported 16-bit MSVC near and far
-            # records. Fall back to objconv when it cannot extract the symbol.
-        # Convert via objconv into a TemporaryDirectory so the .coff is
-        # cleaned up after each OMF compile.
+            # The built-in parser handles 16-bit MSVC near/far records;
+            # objconv is the fallback when it cannot extract the symbol.
+        # objconv into a TemporaryDirectory: the .coff is removed per OMF compile.
         import tempfile
 
         with tempfile.TemporaryDirectory(prefix="omfcoff-") as td:
@@ -210,10 +209,8 @@ def _parse_coff(
     if coff is None:
         return None, None, []
 
-    # Match the symbol across compiler naming conventions: MSVC prefixes
-    # (_name), Watcom/Borland suffix (name_), or bare (name).  wcc386 emits
-    # trailing underscores (callg_); the rebrew annotation layer derives
-    # MSVC-style leading-underscore symbols.
+    # Match MSVC prefix (_name), Watcom/Borland suffix (name_; wcc386 emits
+    # callg_), or bare (name); annotations derive MSVC-style _name symbols.
     sym_names = [symbol]
     if symbol.startswith("_"):
         sym_names.append(symbol[1:])
@@ -221,9 +218,9 @@ def _parse_coff(
     else:
         sym_names.append("_" + symbol)
         sym_names.append(symbol + "_")
-    # Materialize the symbols once: lazily-iterated coff.symbols generators
-    # hold nanobind iterator refs that LIEF's refleak detector flags at
-    # interpreter shutdown (every parse leaked → non-zero exit).
+    # Materialize symbols once: lazy coff.symbols generators hold nanobind
+    # iterator refs that LIEF's refleak detector flags at shutdown (non-zero
+    # exit).
     symbols = list(coff.symbols)
     target_sym = next(
         (s for s in symbols if s.name in sym_names and s.section is not None),
@@ -237,9 +234,8 @@ def _parse_coff(
     content = bytes(section.content)
     func_start = target_sym.value
     target_off = getattr(section, "offset", None)
-    # Match symbols by COFF section_idx (LIEF 1.0 exposes it directly as an int),
-    # avoiding per-symbol Section wrapper allocations while still separating
-    # COMDAT sections that share the ".text" name.
+    # Match by COFF section_idx (an int in LIEF 1.0): no per-symbol Section
+    # wrappers, and COMDAT sections sharing ".text" stay separate.
     target_sec_idx = getattr(target_sym, "section_idx", None)
     sec_offsets: list[int] = []
     for s in symbols:
@@ -352,9 +348,9 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
     import shutil
     import subprocess
 
-    # Prefer the vendored (pinned) objconv over a PATH binary — the vendored
-    # copy is the byte-reproducible one and carries the 16-bit OMF fix; a
-    # system objconv may be an arbitrary version (vendored only in a checkout).
+    # Prefer the vendored (pinned, checkout-only) objconv over PATH: it is
+    # byte-reproducible and carries the 16-bit OMF fix; a system one may be
+    # any version.
     from rebrew.utils import argv_operand, find_install_tool, run_process_group
 
     path_objconv = shutil.which("objconv")
@@ -378,10 +374,9 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"objconv timed out converting OMF {obj_path}") from exc
-    # Mere existence of the output is not proof of conversion: a failed
-    # objconv run can leave a zero-length file that LIEF would silently
-    # parse as None.  Require a non-empty output AND a clean exit — a real
-    # COFF object is always at least the 20-byte file header.
+    # Existence is not proof: a failed objconv run can leave a zero-length
+    # file LIEF silently parses as None. Require a clean exit AND non-empty
+    # output (a real COFF object has at least the 20-byte file header).
     out = Path(out_path)
     if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
         raise ValueError(f"objconv failed to convert OMF {obj_path}: {r.stderr[-300:]}")
@@ -725,7 +720,7 @@ def _list_macho_symbols(obj_path: str) -> list[str]:
     symbols = []
     for sym in binary.symbols:
         if sym.name and getattr(sym, "type", 0) > 0:
-            # Strip leading underscore (Mach-O convention) — exactly one
+            # Strip leading underscore (Mach-O convention): exactly one
             name = sym.name[1:] if str(sym.name).startswith("_") else sym.name
             symbols.append(str(name))
     return symbols

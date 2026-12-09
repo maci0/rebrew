@@ -33,15 +33,13 @@ lazy from rebrew.config import load_config
 
 log = logging.getLogger(__name__)
 
-#: Statuses a ``functions.status`` may hold: ``KNOWN_STATUSES`` plus ``UNKNOWN``
-#: (what a catalog row that omits STATUS gets).  The TOML writer applies the
-#: same set to every row it stores, so the sanitizer and this set are one rule.
+#: Allowed ``functions.status`` values: ``KNOWN_STATUSES`` plus ``UNKNOWN`` (a
+#: catalog row without STATUS). The TOML writer applies this set to every row.
 FUNCTION_DB_STATUSES: frozenset[str] = COVERAGE_DB_STATUSES
 
-#: Statuses allowed in ``globals.status``.  Empty string (no verdict yet)
-#: plus the data-metadata verdicts — derived from the same constants
-#: ``metadata.data`` / the grid emit so the two writers cannot drift from the
-#: annotation vocabulary.
+#: Allowed ``globals.status`` values: empty (no verdict yet) plus the
+#: data-metadata verdicts, from the constants ``metadata.data`` and the grid
+#: emit so the writers cannot drift.
 GLOBAL_DB_STATUSES: frozenset[str] = frozenset(
     {
         "",
@@ -54,15 +52,12 @@ GLOBAL_DB_STATUSES: frozenset[str] = frozenset(
 )
 
 
-#: Per-target retention cap for the history: only the newest N status-change
-#: rows per target survive a rebuild.  The dashboard pages the newest 100 (max
-#: 5000) — keeping 10k per target preserves 2+ full pages of history while
-#: bounding unbounded growth.
+#: Newest status-change rows kept per target on rebuild. The dashboard pages
+#: the newest 100 (max 5000), so 10k keeps 2+ full pages while bounding growth.
 HISTORY_RETENTION = 10_000
 
-#: Fallback cell geometry for a section row whose hand-edited JSON omits
-#: ``unitBytes``/``columns`` or carries a non-positive value (a zero-width grid
-#: cell is not a cell).
+#: Fallback for a section row whose ``unitBytes``/``columns`` is missing or
+#: non-positive.
 DEFAULT_GRID_GEOMETRY = 64
 
 #: Retain the signed 64-bit range for normalized coverage fields.
@@ -73,18 +68,12 @@ _SQLITE_INT_MIN = -(2**63)
 def _coerce_int(value: Any) -> int | None:
     """Parse an integer from JSON-ish input, or ``None`` when *value* is unusable.
 
-    ``bool`` is rejected on its own: it subclasses ``int``, so ``True`` would
-    land as ``1``.  Non-finite floats (``NaN``, ``±inf``) are rejected because
-    ``int(inf)`` raises, and on Python 3.13+ ``max``/``min`` with ``NaN`` can
-    silently pick a bound (``max(0, min(1, nan))`` → ``1``), which would invent
-    a delta.  Non-integral floats (``12.9``, ``-1.5``) are rejected too:
-    ``int()`` truncates toward zero and would store a wrong byte_delta (``12``
-    for ``12.9``, or ``0`` after clamping a truncated ``-1``).  A value outside
-    the signed 64-bit range is out of range for every field it feeds.
-    Underscore and non-ASCII digit spellings are rejected too: ``int()``
-    reads ``1_0`` as ten and any Unicode decimal digit as its value, which
-    is what :func:`rebrew.utils.parse_int_literal` refuses, so a string
-    spelling has one meaning across the codebase.
+    Rejected: ``bool`` (``True`` would land as ``1``); non-finite floats
+    (``int(inf)`` raises, and ``max(0, min(1, nan))`` → ``1`` invents a delta);
+    non-integral floats (``int()`` truncates ``12.9`` to ``12``, ``-1.5`` to
+    ``0`` after clamping); values outside signed 64-bit; underscore and
+    non-ASCII digit strings (``int()`` reads ``1_0`` as ten), matching
+    :func:`rebrew.utils.parse_int_literal` so a string has one meaning.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -122,11 +111,8 @@ def clamp_nonneg_int(value: Any) -> int | None:
 def positive_int_or(value: Any, default: int) -> int:
     """Return *value* when it is a positive ``int``, else *default*.
 
-    ``bool`` is rejected on its own: it subclasses ``int``, so ``True``
-    passes both an ``isinstance(..., int)`` and a ``> 0`` guard and would
-    land as a 1-byte grid cell, one cell per byte of the section.  A value
-    past the 64-bit ceiling is rejected for the reason :func:`parse_int`
-    drops it.
+    Rejects ``bool`` (``True`` would pass as a 1-byte grid cell) and values
+    past the 64-bit ceiling, like :func:`parse_int`.
     """
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= _SQLITE_INT_MAX:
         return default
@@ -170,13 +156,11 @@ def clamp_unit_interval(value: Any) -> float | None:
 def _clamp_verify_similarity(value: Any) -> float | None:
     """Normalize verify-cache similarity into the document's ``[0.0, 1.0]`` field.
 
-    ``rebrew verify`` stores ``code_similarity`` on a 0–100 percent scale
-    (``Sim %`` in the summary table).  The coverage document and
-    ``docs/COVERAGE_DOCUMENT.md`` use the unit interval.  Always divide by 100:
-    a pass-through for ``[0, 1]`` treated ``1.0`` (1% Sim) as a perfect
-    match and ``0.5`` (0.5%) as 50%.  This helper is only used for the
-    verify-cache import path, which is always percent-scale.  Non-finite
-    and ``> 100`` inputs are rejected; negatives clamp to ``0.0``.
+    ``rebrew verify`` stores ``code_similarity`` as 0–100 percent (``Sim %``);
+    the document (``docs/COVERAGE_DOCUMENT.md``) uses the unit interval. Always
+    divide by 100: the verify-cache import path is always percent-scale, and
+    passing ``[0, 1]`` through read ``1.0`` (1%) as perfect. Rejects
+    non-finite and ``> 100``; negatives clamp to ``0.0``.
     """
     parsed = _as_finite_float(value)
     if parsed is None or parsed > 100.0:
@@ -201,13 +185,11 @@ def _clamp_effective_match(value: Any) -> int | None:
     return None
 
 
-#: Known cell states emitted by catalog/grid.py.  Function cells set
-#: ``state = item["status"].lower()``, so every ``KNOWN_STATUSES`` value can
-#: appear lowercased (including ``extract_error`` / ``invalid_va``).  Deriving
-#: those from ``KNOWN_STATUSES`` keeps the CHECK and the sanitizer in lockstep
-#: with the annotation vocabulary.  Gap/label states and
-#: data-metadata verdicts are not function STATUSes, so they are unioned in
-#: explicitly.  ``near_match`` is the accepted alias for ``near_matching``.
+#: Cell states catalog/grid.py emits. Function cells use
+#: ``item["status"].lower()``, so every ``KNOWN_STATUSES`` value (including
+#: ``extract_error`` / ``invalid_va``) is derived lowercased; gap/label states
+#: and data-metadata verdicts are unioned in. ``near_match`` aliases
+#: ``near_matching``.
 _GAP_AND_DATA_CELL_STATES: frozenset[str] = frozenset(
     {
         "near_match",
@@ -236,13 +218,10 @@ _CellRow = tuple[str, str, int, int, int, str, str, str | None, str | None]
 def _canonical_cell_state(value: Any) -> str | None:
     """Return the known cell state *value* names, or ``None`` if it names none.
 
-    Case and surrounding whitespace are normalized first: every entry in
-    :data:`KNOWN_CELL_STATES` is lower-case by construction, so a hand-edited
-    ``"EXACT"`` or ``"Stub"`` names a state the store already holds rather than
-    an unknown one.  A cell left in the wrong case silently counted as neither
-    its own state nor a known gap state in ``section_cell_stats`` and in the
-    per-section byte summary, because every reader there compares lower-case
-    literals.
+    Case and surrounding whitespace are normalized, so a hand-edited
+    ``"EXACT"`` or ``"Stub"`` names a known state; readers such as
+    ``section_cell_stats`` and the per-section byte summary compare lower-case
+    literals and would otherwise count it as nothing.
     """
     state = str(value or "none").strip().casefold()
     return state if state in KNOWN_CELL_STATES else None
@@ -330,10 +309,8 @@ def load_coverage_datasets(
 ) -> list[tuple[str, dict[str, Any]]]:
     """Build the catalog input for every target to write.
 
-    The coverage dict is generated in-process by
-    :func:`rebrew.catalog.pipeline.build_catalog_data`; there is no snapshot
-    file in between, so a document can never describe an older tree than the
-    one that produced it.
+    Generated in-process by :func:`rebrew.catalog.pipeline.build_catalog_data`
+    with no snapshot file, so a document never describes an older tree.
     """
     from rebrew.catalog.pipeline import build_catalog_data
 
@@ -366,9 +343,8 @@ def write_coverage(
 ) -> list[Path]:
     """Write every target's document and report the result.  Returns the paths.
 
-    The output directory is created first: the writer replaces files in place
-    (``os.replace`` of a sibling temp file) and has nothing to put a project's
-    first document into.
+    The output directory is created first because the writer ``os.replace``s
+    a sibling temp file.
     """
     from rebrew.coverage.toml import write_coverage_toml
 
@@ -390,11 +366,9 @@ def _verify_cache_belongs_to_project(
 ) -> bool:
     """Whether a raw verify-cache document holds this project's current verdicts.
 
-    Delegates to the one identity predicate in :mod:`rebrew.verify.cache`, so
-    the rows imported into ``verify_results`` are the same rows ``rebrew
-    verify`` and ``rebrew status`` would serve.  A directory with no project
-    config has no compiler or binary identity to compare and falls back to
-    the target-and-version check.
+    Delegates to :mod:`rebrew.verify.cache`'s identity predicate, so imported
+    rows match what ``rebrew verify`` and ``rebrew status`` serve. Without a
+    project config, falls back to the target-and-version check.
     """
     from rebrew.verify.cache import CACHE_VERSION, cache_identity_matches
 
@@ -413,26 +387,20 @@ def import_verify_rows(
 ) -> list[tuple[Any, ...]] | None:
     """Rows for ``verify_results``, or ``None`` when the cache says nothing about this target.
 
-    The verify cache supplies byte/diff measurements. Current canonical function
-    receipts supply similarity even without that cache, and supersede its score.
-    Both use the same normalized field and three-state answer below.
+    The verify cache supplies byte/diff measurements; current canonical function
+    receipts supply similarity (even without the cache) and supersede its score.
 
-    The three-state answer is the whole contract, because reading it as a list
-    loses the difference between two facts:
+    The three-state answer is the contract:
 
-    * ``None`` — no cache, an unreadable one, one belonging to another target or
-      compiler config, an ``entries`` value that is not a table, or a table
-      whose every row is unusable.  The caller keeps whatever rows it has.
-    * ``[]`` — the cache is ours and its ``entries`` table is empty.  That is an
-      answer about this target (it holds no verdicts), so the caller prunes.
+    * ``None``: no, unreadable, or foreign (target/compiler config) cache, a
+      non-table ``entries``, or every row unusable. The caller keeps its rows.
+    * ``[]``: our cache with an empty ``entries`` table; the caller prunes.
     * otherwise the rows ``(target, va, verified_at, byte_delta, diff_lines,
       similarity, reg_delta, effective_match)``.
 
-    *previous_measured* is keyed by VA: ``(its five measurement fields, the
-    stamp it was measured at)``, which
-    :func:`rebrew.coverage.toml.previous_measurements` reads out of the previous
-    document.  *now_iso* is only the fallback stamp for when the cache file's
-    mtime cannot be read.
+    *previous_measured* maps VA to ``(five measurement fields, measured stamp)``
+    from :func:`rebrew.coverage.toml.previous_measurements`. *now_iso* is the
+    fallback stamp when the cache file's mtime is unreadable.
     """
     from rebrew.verify.cache import cache_path_for, load_verify_cache_raw
 
@@ -484,8 +452,7 @@ def import_verify_rows(
                 "measured_at": metadata_row["verification"].get("measured_at", now_iso),
             }
 
-    # verified_at is when the cache was last updated, and its file mtime is the
-    # only stamp the cache document does not already carry.
+    # verified_at is the cache file's mtime (last update).
     verified_at = now_iso
     with contextlib.suppress(OSError):
         from rebrew.metadata.document import utc_from_epoch_ns
@@ -496,15 +463,12 @@ def import_verify_rows(
     for va_key, item in entries.items():
         if not isinstance(item, dict):
             continue
-        # parse_int_literal, not parse_int: this spelling keeps a negative VA by
-        # clamping it to 0 below, where parse_int would drop the row, and it
-        # rejects a float VA the same way it rejects a non-numeric one.
+        # parse_int_literal, not parse_int: a negative VA clamps to 0 below
+        # (parse_int would drop the row); a float VA is rejected as non-numeric.
         try:
             va_int = parse_int_literal(str(item.get("va", va_key)))
         except (ValueError, TypeError) as exc:
-            # The whole-wipe guard below covers an entries table that yields
-            # nothing; one unreadable VA would still silently drop that row
-            # from the rebuilt coverage document.
+            # Warn: the whole-wipe guard below does not cover one dropped row.
             log.warning(
                 "build_db: verify cache entry %r has an unusable va (%s); "
                 "its verdict is dropped from the coverage document",
@@ -525,15 +489,11 @@ def import_verify_rows(
             )
         )
     if not rows:
-        # An ``entries`` table that exists but yields no parseable VA is not the
-        # empty table: nothing is known, so the caller must not prune.  A ``[]``
-        # here would let one corrupt cache wipe a target's rows.
+        # Entries with no parseable VA mean nothing is known: return None so
+        # one corrupt cache cannot make the caller prune a target's rows.
         return [] if not entries else None
-    # A rebuild re-measures the same verdicts from the same cache, and the cache
-    # file's mtime moves on every verify run, so stamping that mtime would
-    # relabel an unchanged verdict as freshly measured on every coverage export.  A row
-    # whose measurements are identical keeps the time it was first measured; a
-    # changed or new verdict gets the new one.
+    # The cache mtime moves on every verify run; an unchanged verdict keeps its
+    # first measured time, so only changed or new verdicts get the new stamp.
     for index, row in enumerate(rows):
         known = previous_measured.get(row[1])
         if known is not None and tuple(known[0]) == row[3:]:

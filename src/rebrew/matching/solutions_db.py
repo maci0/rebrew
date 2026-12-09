@@ -61,7 +61,7 @@ def _collect_best(cfg: Any) -> list[dict[str, Any]]:
     # replaces the incumbent on an equal score.
     for rec in iter_ga_runs(cfg.root):
         # Key on (target, va, symbol), not (target, va): the log holds two
-        # record shapes — a run outcome with a real VA, and a solution
+        # record shapes: a run outcome with a real VA, and a solution
         # fingerprint written by ``save_solution`` with va="" (the function is
         # identified by its symbol there).  Keying on VA alone collapsed every
         # solved function of a target onto ("TARGET", ""), so the table showed

@@ -115,7 +115,7 @@ class LintResult:
     status_counts: Counter[str] = field(default_factory=Counter)
     kind_counts: Counter[str] = field(default_factory=Counter)
     lines: list[str] = field(default_factory=list)
-    # Address anchors parsed from lines — reused by the batch W029 VA index
+    # Address anchors parsed from lines: reused by the batch W029 VA index
     # instead of re-parsing every file (was a second full header pass).
     headers: list[tuple[dict[str, str], dict[str, bool]]] | None = None
 
@@ -151,7 +151,7 @@ class LintResult:
         lines = self.display_lines(quiet)
         if lines:
             # One console.print per call: per-line prints each paid Rich's
-            # full markup+highlight+wrap pipeline (2401 calls — half of
+            # full markup+highlight+wrap pipeline (2401 calls: half of
             # batch-lint time).  highlight=False drops the ReprHighlighter
             # decoration only; the explicit colour tags above still apply.
             console.print("\n".join(lines), highlight=False)
@@ -238,15 +238,15 @@ def check_E013_duplicate_va(
     if va_int is None or seen_vas is None:
         return
     # Key on (module, va) so a multi-module file whose blocks share a VA
-    # (a valid layout) is not flagged, while a true duplicate — same module
-    # + VA, in the same or another file — is.
+    # (a valid layout) is not flagged, while a true duplicate (same module
+    # + VA, in the same or another file) is.
     key: Any = (module, va_int) if module else va_int
     defines = block_defines(lines, binding_line) if kind in DATA_KINDS else True
     if key in seen_vas:
         # Data-binding duplicates collide only when BOTH sides define the
         # symbol (two initializers = LNK4006 risk).  The normal
-        # progressive-ownership shape — owner TU extern-declares (or bare
-        # claim) while link scaffolding holds the single definition — is
+        # progressive-ownership shape, where the owner TU extern-declares (or bare
+        # claim) while link scaffolding holds the single definition, is
         # unambiguous and must not fail the gate.
         if kind in DATA_KINDS and not (defines and (seen_va_defines or {}).get(key, False)):
             if seen_va_defines is not None:
@@ -270,7 +270,7 @@ def check_W018_cflags(
     if has_annotation:
         return
     # Only warn if the target config also has no default cflags.  cfg.cflags
-    # (the user-facing default, empty when unset) is the right fallback —
+    # (the user-facing default, empty when unset) is the right fallback:
     # cfg.base_cflags is always-on /nologo /c /MT glue, so checking it would
     # make this warning never fire.
     has_config_default = bool(getattr(cfg, "cflags", "") if cfg else "")

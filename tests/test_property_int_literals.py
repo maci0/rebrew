@@ -100,10 +100,9 @@ class TestParseIntLiteral:
     @settings(max_examples=300)
     def test_only_value_error(self, text: str, base: int) -> None:  # type: ignore[misc]
         """A malformed literal is a ``ValueError``, never a ``TypeError``."""
-        # A parser that silently returned a value for malformed input would
-        # pass a bare suppress() with no assertion. Require that an accepted
-        # value is exactly the base reading of the ASCII digit body, so a
-        # garbage return (e.g. 0 for "hello") fails here.
+        # A bare suppress() passes a parser returning garbage (0 for
+        # "hello"): an accepted value must equal the base reading of the
+        # ASCII digit body.
         try:
             value = parse_int_literal(text, base=base)
         except ValueError:

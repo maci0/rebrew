@@ -1,25 +1,20 @@
 """release_check.py — the version / changelog / tag contract a release must meet.
 
-Manual by design (CONTRIBUTING.md "Cut the release in this order"): a version
-that is bumped only on a release commit means wiring this into CI would fail
-every other push.  ``make release-check`` runs it before the tag is cut, so a
-release whose ``__version__`` is not past the last tag, whose working tree is
-dirty, whose changelog notes are split across ``[Unreleased]`` and
-``[<version>]``, whose bump is a patch while the dated section carries a
-``**Breaking:**`` entry, or whose resembl pin (``RESEMBL_REF`` /
-``RESEMBL_SHA``) names a commit the published tag does not resolve to
-(``git ls-remote``) fails with a named reason instead of shipping
-half-documented files or a pin every fresh clone refuses. GitHub release
-artifacts are verified separately.
-
-This script reads the version from the package, checks the changelog, and
-reports the reason for each failure.
+Manual by design (CONTRIBUTING.md "Cut the release in this order"): the
+version is bumped only on release commits, so in CI it would fail every
+other push. ``make release-check`` runs it before tagging and names the
+reason when ``__version__`` is not past the last tag, the tree is dirty,
+changelog notes are split across ``[Unreleased]`` and ``[<version>]``, a
+patch bump carries a ``**Breaking:**`` entry, or the resembl pin
+(``RESEMBL_REF`` / ``RESEMBL_SHA``) names a commit the published tag does
+not resolve to (``git ls-remote``). GitHub release artifacts are verified
+separately.
 
 Usage:
 
     python tools/release_check.py
 
-Exits 0 when the tree is ready to tag, 1 with every problem it found otherwise.
+Exits 0 when ready to tag, else 1 listing every problem.
 """
 
 from __future__ import annotations
@@ -64,8 +59,8 @@ def _last_tag() -> str:
 def _is_bumped_past(version: str, last: str) -> bool:
     """True when ``version`` sorts strictly after the last tag's version.
 
-    Compare tuples of leading numeric segments, so 0.10.0 outranks 0.9.0.
-    The parser stops at the first nonnumeric dot-separated segment.
+    Compares tuples of leading numeric segments (0.10.0 > 0.9.0), stopping
+    at the first nonnumeric segment.
     """
     last_parts = _release_segments(last.removeprefix("v"))
     new_parts = _release_segments(version)
@@ -89,8 +84,7 @@ def _changelog() -> str:
 def _section_body(text: str, heading: re.Pattern[str]) -> list[str]:
     """Return the non-blank lines under the first heading ``heading`` matches.
 
-    The block ends at the next ``## `` heading, so a section is read the way a
-    reader reads it: until the next section, not to the end of the file.
+    The block ends at the next ``## `` heading, not the end of the file.
     """
     body: list[str] = []
     inside = False
@@ -147,22 +141,17 @@ def _problems(version: str, text: str) -> list[str]:
 def _bump_problems(version: str, last: str, text: str) -> list[str]:
     """Return every reason the bump itself is the wrong level for the notes.
 
-    The tree-level gates in ``tests/test_packaging.py`` catch a bad bump long
-    after the fact; this is the same rule at the moment the tag is cut, where
-    it can still be fixed by editing the version.
+    Same rule as ``tests/test_packaging.py``, applied at tag time while
+    editing the version still fixes it.
     """
     problems: list[str] = []
     if not _is_bumped_past(version, last):
-        # The version still names the last tag, so its dated section is a
-        # shipped release; the not-bumped problem already reports that, and
-        # scoring it here would blame a release for a bump that has not
-        # happened yet.
+        # Not bumped (reported elsewhere): the dated section is already shipped.
         return problems
     segment = re.compile(r"^## \[" + re.escape(version) + r"\] - ")
     breaking = [line for line in _section_body(text, segment) if line.startswith("- **Breaking:**")]
-    # A break staged under [Unreleased] still ships in this release once the
-    # block is dated, so score it here too: a patch cut straight from
-    # [Unreleased] must not slip past the minor-bump rule.
+    # A break under [Unreleased] ships in this release, so a patch cut from it
+    # still needs the minor bump.
     breaking += [
         line
         for line in _section_body(text, re.compile(r"^## \[Unreleased\]$"))
@@ -193,7 +182,7 @@ def _resembl_pin() -> tuple[str, str]:
 def _ls_remote_tag(ref: str) -> str | None:
     """``git ls-remote`` lines for tag *ref* of :data:`RESEMBL_REMOTE`, None when unreadable.
 
-    No in-process git protocol client is installed, so this runs git.
+    Runs git: no in-process git protocol client is installed.
     """
     try:
         result = subprocess.run(

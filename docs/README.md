@@ -1,8 +1,7 @@
 # Rebrew documentation
 
-[Getting started](GETTING_STARTED.md) walks through a first byte match. For manual setup
-and first-run errors, see [Project setup](ONBOARDING.md). For daily matching, multiple
-targets, and CI, see [Workflow](WORKFLOW.md).
+[Getting started](GETTING_STARTED.md): first byte match. [Project setup](ONBOARDING.md): manual
+setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple targets, and CI.
 
 ## Commands and project configuration
 

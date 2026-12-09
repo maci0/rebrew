@@ -1,8 +1,8 @@
 # Cross-Tool Name Normalization
 
-Each reverse engineering tool generates default names for discovered functions.
-Rebrew joins discoveries by **virtual address (VA)** and retains tool-specific names
-for cross-referencing. Name conversion depends on the ingestion or source-generation path.
+Each reverse engineering tool auto-names discovered functions. Rebrew joins
+discoveries by **virtual address (VA)** and keeps tool-specific names for
+cross-referencing. Name conversion depends on the ingestion or source-generation path.
 
 ---
 
@@ -18,16 +18,16 @@ for cross-referencing. Name conversion depends on the ingestion or source-genera
 | FLIRT (r2) | `flirt.` | lower | `.` | `flirt.memcpy` |
 
 > [!IMPORTANT]
-> Preserve observed names such as `CreateGameObject` and `_inflate` in their
-> tool provenance fields. The placeholder rule below classifies spellings.
+> Keep observed names such as `CreateGameObject` and `_inflate` in their tool
+> provenance fields. The placeholder rule below classifies spellings.
 
 ---
 
 ## Name conversion
 
-`rebrew.naming.sanitize_name()` creates safe C filenames and identifiers. It
-rewrites Ghidra's `FUN_` prefix to `func_` and lowercases that suffix. Other
-prefixes retain their spelling, with punctuation replaced by underscores:
+`rebrew.naming.sanitize_name()` makes safe C filenames and identifiers. It
+rewrites Ghidra's `FUN_` prefix to `func_` and lowercases that suffix; other
+prefixes keep their spelling, with punctuation replaced by underscores:
 
 | Input | `sanitize_name()` result |
 |-------|--------------------------|
@@ -36,20 +36,20 @@ prefixes retain their spelling, with punctuation replaced by underscores:
 | `sub_10001000` | `sub_10001000` |
 | `fcn.10001000` | `fcn_10001000` |
 
-The sanitizer also removes surrounding and repeated underscores, guards leading
+The sanitizer also strips surrounding and repeated underscores, guards leading
 digits, and caps the result at 64 characters. It can change user-assigned names
-when making a C identifier; it does not rewrite the tool's provenance column.
+to make a C identifier, but never rewrites the tool's provenance column.
 
-`rebrew.catalog.loaders.parse_rizin_afl()` handles discovery separately. It
-converts `->`, `loc`, and `sub.*` labels to `fcn.<va>` with at least eight
-lowercase hex digits. Other names, including existing `fcn.` names, pass through.
+`rebrew.catalog.loaders.parse_rizin_afl()` handles discovery separately,
+converting `->`, `loc`, and `sub.*` labels to `fcn.<va>` with at least eight
+lowercase hex digits; other names, existing `fcn.` names included, pass through.
 Neither path normalizes every tool's auto-name to one shared string.
 
 ---
 
 ## Cross-Reference Model
 
-Rebrew stores tool-specific names as **parallel metadata columns**, keyed by VA:
+Tool-specific names are **parallel metadata columns** keyed by VA:
 
 ```
 VA (integer)  ←  canonical join key
@@ -59,11 +59,11 @@ VA (integer)  ←  canonical join key
   └── detected_by   ["list"]         (sources that list the VA: "list", "exports")
 ```
 
-This design allows:
+VA keys support:
 
-- **Lookup in any direction**: given `FUN_10001000` from a Ghidra script, find the matching function-list name via the shared VA.
-- **Display name**: the coverage grid uses the selected source binding's name. `ghidra_name` and `list_name` remain separate provenance fields.
-- **Size**: the inventory is the only size source. `size_by_tool` holds its size under `list`, `canonical_size` is that size, and `size_reason` is `list` (or `none` when the row has no size).
+- **Lookup in any direction**: from `FUN_10001000` in a Ghidra script, find the function-list name via the shared VA.
+- **Display name**: the coverage grid uses the selected source binding's name; `ghidra_name` and `list_name` stay separate provenance fields.
+- **Size**: the inventory is the only size source. `size_by_tool` holds it under `list`, `canonical_size` equals it, and `size_reason` is `list` (`none` when the row has no size).
 
 ### Where This Lives
 
@@ -77,7 +77,7 @@ This design allows:
 ## Detecting Auto-Generated vs User-Assigned Names
 
 A name is **not meaningful** (auto-generated / placeholder) when
-`rebrew.workspace.names.is_placeholder_name` accepts it: the one rule behind
+`rebrew.workspace.names.is_placeholder_name` accepts it. That one rule backs
 `is_meaningful` in `binsync/importer.py` (shared by `binsync/diff.py` and
 `binsync/overlay.py`), lint W023, the default-names recommendation and the
 dependency graph's focus lookup, and the `placeholder_name` the
@@ -88,10 +88,10 @@ hex labels with their calling-convention decorations, rebrew's `fcn.<hex>`
 catalog labels and synthetic `g_<4 to 8 hex>` globals, and the dependency
 graph's `fn_0x<hex>` nodes.
 
-Names outside the pattern are treated as meaningful. A chosen name can match
-the pattern, and a tool-generated name can fall outside it.
+Other names are meaningful. A chosen name can match the pattern, and a
+tool-generated name can fall outside it.
 
-`rebrew.naming.normalize_name()` is separate from both ingestion and C-name
+`rebrew.naming.normalize_name()` is separate from ingestion and C-name
 sanitization: it strips import/calling-convention decorations and folds Unicode
 case for cross-source symbol matching (see `library/crt_match.py`).
 
@@ -99,22 +99,21 @@ case for cross-source symbol matching (see `library/crt_match.py`).
 
 - **`rebrew sync pull`** (and `rebrew binsync` import/diff/overlay, via
   `rebrew.binsync.importer.is_meaningful`, which is `not
-  is_placeholder_name`): skips placeholder names such as `func_10001000`
-  when applying incoming name changes.
+  is_placeholder_name`): skips incoming placeholder names such as
+  `func_10001000`.
 
 ---
 
 ## Adding a New Tool
 
-To add support for a new RE tool (e.g. IDA, Binary Ninja, angr):
+To support a new RE tool (e.g. IDA, Binary Ninja, angr):
 
 ### 1. Ingestion
 
 Add a parser for the tool's function list in `catalog/loaders.py` or a new
-module. Discovery inventory consumes `va`, `size`, and `name`. The Ghidra
-function structure uses `tool_name` and falls back to `name`. To retain a
-separate provenance name for the new tool, carry it alongside the existing
-record fields:
+module. Discovery inventory consumes `va`, `size`, and `name`; the Ghidra
+function structure uses `tool_name`, falling back to `name`. To keep a separate
+provenance name for the new tool, carry it beside the existing record fields:
 
 ```python
 {"va": int, "size": int, "name": str, "<tool>_name": str}
@@ -123,8 +122,8 @@ record fields:
 ### 2. Function Registry
 
 `build_function_registry()` in `catalog/registry.py` reads one inventory. A new
-tool is a second source only if it is a separate input (not the same
-`function_structure.json` again): pass its rows in, add a pass that sets
+tool is a second source only as a separate input (not the same
+`function_structure.json` again): pass its rows in and add a pass that sets
 
 ```python
 registry[va]["<tool>_name"] = entry["<tool>_name"]
@@ -139,10 +138,10 @@ between the two sizes.
 
 Extend `PLACEHOLDER_NAME_PATTERN` in `rebrew/workspace/names.py` for the new
 tool's auto-labels, in syntax Python `re` and RE2 read alike, with cases in
-`tests/test_workspace_names.py`. Preserve the calling-convention decorations it
-already recognizes.
-If source generation needs a prefix rewrite, extend `sanitize_name()` in
-`rebrew/naming.py` and its tests while retaining the shared C-identifier guards.
+`tests/test_workspace_names.py`, keeping the calling-convention decorations it
+already recognizes. If source generation needs a prefix rewrite, extend
+`sanitize_name()` in `rebrew/naming.py` and its tests, keeping the shared
+C-identifier guards.
 
 ### 4. Coverage document
 

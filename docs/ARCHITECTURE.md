@@ -107,9 +107,9 @@ See [compile backends](TOOLCHAIN.md#compile-backends) for execution and
 ## Metadata routing and provenance
 
 [`metadata/functions.py`](../src/rebrew/metadata/functions.py) owns `METADATA_FIELD_TYPES`,
-`METADATA_FIELDS`, and `SYNC_FIELD_RULES`. Data-field schemas, the
-linter, and integration projections reuse those definitions. Keep field shapes
-and native sync permissions there rather than copying catalogs into callers.
+`METADATA_FIELDS`, and `SYNC_FIELD_RULES`; data-field schemas, the linter, and
+integration projections reuse them. Keep field shapes and native sync
+permissions there; never copy catalogs into callers.
 
 [METADATA_FORMAT.md](METADATA_FORMAT.md) defines durable identity and field
 rules; [METADATA.md](METADATA.md) owns canonical/derived/cache tiers and the
@@ -131,8 +131,8 @@ Registry publication has its own [snapshot contract](DEVELOPMENT.md#registry-sna
 
 ## Key architectural rules
 
-Project commands resolve settings through the project config. Standalone
-inspection can take an explicit artifact. Source discovery uses `iter_sources`
-and batch metadata binding uses `iter_source_bindings`. Coverage views read
-live inputs or explicitly selected snapshots. See [repository rules](../AGENTS.md)
+Project commands resolve settings through the project config; standalone
+inspection can take an explicit artifact. Source discovery uses `iter_sources`,
+batch metadata binding `iter_source_bindings`. Coverage views read live inputs
+or explicitly selected snapshots. See [repository rules](../AGENTS.md)
 for import direction, registry publication, and metadata writes.

@@ -256,7 +256,7 @@ def _import_signature(meta_imports: Iterable[ImportMeta]) -> list[tuple[str, lis
     for dll, names in per_dll.items():
         sig.append((dll, sorted(names)))
     # Sort the outer list too: the MSVC6 linker orders descriptors by hash, so
-    # the built DLL order need not match the reference's — only the set does.
+    # the built DLL order need not match the reference's, only the set does.
     sig.sort()
     return sig
 
@@ -583,7 +583,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     struct.pack_into("<I", built, _data_hdr + 8, _meta_section(meta, ".data").vs)
 
     # ---- 5. replace .reloc (at the built file's own .reloc offset) ----
-    # The built file's .reloc raw pointer comes from its own headers —
+    # The built file's .reloc raw pointer comes from its own headers;
     # the reference's raw_ptr belongs to the reference's layout.
     reloc_raw = meta.reloc + b"\x00" * (reloc_size - len(meta.reloc))
     if new_rptr + len(reloc_raw) > len(built):
@@ -633,7 +633,7 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
     e_b, opt_b, _ = _section_table(info_b)
 
     # The header block ends at the reference's SizeOfHeaders (from the
-    # reference optional header) — never a hardcoded file alignment.
+    # reference optional header), never a hardcoded file alignment.
     size_of_headers = struct.unpack_from("<I", header, e_r + 24 + 60)[0]
 
     # ---- 1. DOS stub + e_lfanew (header block is relocated losslessly) ----
@@ -665,7 +665,7 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
         new += b[size_of_headers:]
         b[:] = new
         report.changed = True
-        # e_lfanew changed — recompute the header offsets before step 2
+        # e_lfanew changed: recompute the header offsets before step 2
         relocated_e = pe_lfanew(b)
         if relocated_e is None:
             raise ValueError("built binary is not a PE")
@@ -677,7 +677,7 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
     # TimeDateStamp, CheckSum and the section table are all linker-stamped.
     # If the section layout already converged (same names, RVAs and raw
     # pointers), every one of those fields is derivable from the reference and
-    # can be copied verbatim — recomputing any of them would never match a
+    # can be copied verbatim; recomputing any of them would never match a
     # reference whose .text still differs.
     n_b = struct.unpack_from("<H", b, e_b + 4 + 2)[0]
     opt_size_b = struct.unpack_from("<H", b, e_b + 4 + 16)[0]
@@ -706,7 +706,7 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
         b[e_b : e_b + hdr_size_r] = header[e_r : e_r + hdr_size_r]
         report.changed = True
     else:
-        # Section layout not converged — fall back to stamping only the
+        # Section layout not converged: fall back to stamping only the
         # fields that are safe regardless of layout.
         ts = struct.unpack_from("<I", header, e_r + 4 + 4)[0]
         if struct.unpack_from("<I", b, e_b + 4 + 4)[0] != ts:
@@ -759,9 +759,9 @@ FIXER_ORDER: tuple[str, ...] = ("imports", "data", "pe-metadata")
 #: so they only describe the built binary when the link placed every function
 #: at the reference's VA.  Calibration: the reference validates 100%, a link
 #: that is 0x3a29 bytes short on the library side (guild-rebrew, 2026-09-11)
-#: validates 4%.  A wrong-offset patch is silent by construction — the operand
+#: validates 4%.  A wrong-offset patch is silent by construction (the operand
 #: rewrite skips values outside .rdata/.data and the call rewrite checks the
-#: E8/E9 opcode plus two bytes of context either side — so without this check a
+#: E8/E9 opcode plus two bytes of context either side), so without this check a
 #: misaligned .text is padded to the reference's VirtualSize and shipped.
 #: Exact decimal gate (9/10), not the float ``0.9``: callers cross-multiply
 #: ``ok * denominator >= total * numerator`` in integers, so a coverage one

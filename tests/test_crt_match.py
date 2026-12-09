@@ -63,16 +63,14 @@ class TestCrtIndexBuilding:
         entries = build_crt_index(tmp_path, "MSVCRT")
         asm_names = {entry.name.lower() for entry in entries if entry.is_asm}
 
-        # The index keeps the source's real decoration; `normalize_name` does the
-        # underscore stripping at comparison time (so `_memcpy` and the binary's
-        # `_memcpy` both normalize to `memcpy`).
+        # The index keeps the source's decoration; `normalize_name` strips
+        # underscores at compare time (both `_memcpy`s become `memcpy`).
         assert "memcpy" in {normalize_name(n) for n in asm_names}
 
     def test_build_index_keeps_double_underscore_asm_names(self, tmp_path: Path) -> None:
-        """`__allmul PROC` must index verbatim.  The old regex swallowed one
-        underscore (`_allmul`), and `normalize_name` preserves a double
-        underscore, so the whole `_MSVC6_ASM_FUNCTIONS` set could never match a
-        binary name."""
+        """`__allmul PROC` indexes verbatim. The old regex dropped one
+        underscore (`_allmul`) while `normalize_name` keeps double
+        underscores, so no `_MSVC6_ASM_FUNCTIONS` name could ever match."""
         _write(
             tmp_path / "MUL.ASM",
             "__allmul PROC\nmov eax, eax\nret\n__allmul ENDP\n",
@@ -405,8 +403,8 @@ class TestCollectLibraryAnnotations:
         assert ann.va == 0x10001000
 
     def test_library_marker_cross_module_collected(self, tmp_path: Path) -> None:
-        """LIBRARY markers of non-target modules (documented library_modules
-        convention) must NOT be dropped by the parser's target filter."""
+        """The parser's target filter keeps LIBRARY markers of non-target
+        modules (documented library_modules convention)."""
         from rebrew.library.crt_match import collect_library_annotations
 
         cfg = self._cfg(tmp_path)
@@ -517,8 +515,8 @@ class TestMatchAll:
         (crt / "MALLOC.C").write_text("int malloc(int n) { return n; }\n", encoding="utf-8")
         cfg = _cli_cfg(tmp_path, library_modules=["MSVCRT"], crt_sources={"MSVCRT": "crt"})
         matches = match_all(cfg)
-        # "malloc" hits the function entry (exact, 0.95) and the filename
-        # entry (filename-based, 0.85) — sorted by confidence.
+        # "malloc" hits the function entry (exact, 0.95) and filename entry
+        # (0.85), sorted by confidence.
         assert len(matches) == 2
         best = matches[0]
         assert best.va == 0x10001000
@@ -691,8 +689,8 @@ class TestCrtMatchCli:
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--fix-source", "--all", "--json"])
         assert result.exit_code == 0
-        # SOURCE is metadata-routed: it must land in cfg.metadata_dir (the
-        # reversed_dir parent), not in a stray toml next to the .c file.
+        # SOURCE goes to cfg.metadata_dir (reversed_dir parent), not a stray
+        # toml beside the .c file.
         entry = get_entry(tmp_path, 0x10001000, "MSVCRT")
         assert entry.get("source") == "MALLOC.C:1"
         assert not (src / "rebrew-functions.toml").exists()
@@ -763,8 +761,7 @@ class TestCrtMatchCliBranches:
         assert "_malloc" in out
         assert "0x10001000" in out
         assert "0.90" in out
-        # Rich wraps the Reason cell when the table is narrow (each wrapped
-        # line becomes a table row), so assert the reason's words appear.
+        # Rich wraps the narrow Reason cell into rows; assert its words appear.
         flat = out.replace("\n", " ")
         assert "normalized name" in flat
         assert "match" in flat
@@ -797,7 +794,7 @@ class TestCrtMatchCliBranches:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A marker module with no index falls back to every configured index
-        (same rule as match_all) — 0 matches, not a spurious module error."""
+        (as match_all): 0 matches, not a module error."""
 
         from typer.testing import CliRunner
 
@@ -871,9 +868,9 @@ class TestCrtMatchCliBranches:
         assert "Updated SOURCE annotations: 1" in result.output
 
     def test_match_all_falls_back_to_all_indexes(self, tmp_path: Path) -> None:
-        """LIBRARY markers using the TARGET's module (e.g. SERVER) still match
-        against every configured library index — the library identity comes
-        from the name match, not the marker module."""
+        """LIBRARY markers with the TARGET's module (e.g. SERVER) match every
+        configured library index: identity comes from the name, not the
+        marker module."""
         from rebrew.library.crt_match import match_all
 
         src = tmp_path / "src" / "SERVER"
@@ -898,10 +895,9 @@ class TestCrtMatchCliBranches:
             crt_sources={"MSVCRT": "crt"},
         )
         matches = match_all(cfg)
-        # Index holds the parsed definition (line 1) and the filename-derived
-        # entry (line 0) for the same FREE.C; both match, highest confidence
-        # first.  An exact count/star tuple pins both, and a regression that
-        # dropped the fallback index would return [] here.
+        # FREE.C's parsed definition (line 1) and filename entry (line 0) both
+        # match, highest confidence first; the exact tuple pins both (a lost
+        # fallback index returns []).
         assert [
             (m.binary_name, m.source.module, m.source.file, m.source.line) for m in matches
         ] == [
@@ -961,8 +957,8 @@ class TestFixSourceDryRun:
 
 
 class TestSourceAutoWritable:
-    """Filename-only evidence must never auto-write SOURCE, however high
-    its confidence. The filename-stem score of 0.85 met the auto-write threshold."""
+    """Filename-only evidence never auto-writes SOURCE, whatever its
+    confidence (the 0.85 stem score met the threshold)."""
 
     def _match(self, line: int, confidence: float = 0.85) -> object:
         from rebrew.library.crt_match import CrtMatch
@@ -1018,7 +1014,7 @@ class TestSourceAutoWritable:
         )
         crt = tmp_path / "crt"
         crt.mkdir()
-        # No parsed qsort definition — only the QSORT.C filename entry matches.
+        # No parsed qsort definition; only the QSORT.C filename entry matches.
         (crt / "QSORT.C").write_text("int not_qsort(void) { return 0; }\n", encoding="utf-8")
         cfg = _cli_cfg(tmp_path, library_modules=["MSVCRT"], crt_sources={"MSVCRT": "crt"})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
@@ -1029,9 +1025,9 @@ class TestSourceAutoWritable:
 
 
 class TestSingleVaModuleFallback:
-    """Single-VA matching must fall back to every configured index when the
-    marker module (e.g. "SERVER") owns no crt_sources entry — same rule
-    match_all already uses.  Was: "No CRT index configured for module"."""
+    """Single-VA matching falls back to every configured index when the
+    marker module (e.g. "SERVER") has no crt_sources entry, as match_all
+    does. Was: "No CRT index configured for module"."""
 
     def _cfg(self, tmp_path: Path, *, crt_sources: dict[str, str]) -> SimpleNamespace:
         return _cli_cfg(tmp_path, library_modules=["MSVCRT"], crt_sources=crt_sources)

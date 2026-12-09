@@ -71,10 +71,9 @@ def run_one_input(data: bytes) -> None:
         if kind in {"angle", "next"}:
             assert ">" not in name
 
-    # Every spec the scanner reports must come from a line of the masked
-    # text that is in directive position (starts with ``#`` after optional
-    # whitespace, possibly via the ``%:`` digraph): a spec invented from
-    # comment or literal text would pin a header the compiler ignores.
+    # Every reported spec comes from a masked-text line in directive position
+    # (``#`` or ``%:`` after optional whitespace); one from comment or literal
+    # text would pin a header the compiler ignores.
     masked_lines = list(split_source_lines(masked))
     assert len(specs) <= len(masked_lines)
 

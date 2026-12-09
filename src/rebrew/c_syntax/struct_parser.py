@@ -77,8 +77,8 @@ def _iter_definition_nodes(
                 kinds.add("struct")
             if has_body and b"enum" in text:
                 kinds.add("enum")
-            # Match read_source_text: undefined CP1252 bytes → U+FFFD,
-            # not UnicodeDecodeError that skips the rest of the file.
+            # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
+            # UnicodeDecodeError skipping the rest of the file.
             yield frozenset(kinds), text.decode(encoding, errors="replace"), node, code_bytes
         else:
             if node.has_error:

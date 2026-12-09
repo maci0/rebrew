@@ -372,11 +372,9 @@ def _gap_classes(
     text_size = info.text_size
     out: dict[tuple[int, int], str] = {}
     for prev_va, curr_va in pairwise(vas):
-        # pairwise drops the trailing element, which is the one with no
-        # successor.
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12,
-        # shifting the gap by one byte) and raises on inf/NaN/str/None; a
-        # corrupt size reads as unknown (0), matching cu_map._canonical_size.
+        # pairwise drops the trailing element (no successor). try_parse_int:
+        # bare int() truncates a corrupt float size (12.9 -> 12) and raises on
+        # inf/NaN/str/None; a corrupt size reads as 0, like cu_map._canonical_size.
         size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0)) or 0
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
@@ -448,11 +446,9 @@ class _PartitionScorer:
             ann = self._annotations.get(va)
             if ann is None:
                 continue
-            # The stored path is a display form: shared sources sit outside
-            # the reversed dir, so it can be ``../``-prefixed, and an older
-            # absolute value resolves as itself.  Re-root and refuse anything
-            # that lands outside the project's source trees — there is nothing
-            # legitimate left to read.
+            # The stored path is a display form (``../``-prefixed for shared
+            # sources; an older absolute value resolves as itself). Re-root and
+            # refuse anything outside the project's source trees.
             resolved = contained_path(
                 source_roots(self._cfg),
                 ann.filepath,
@@ -523,11 +519,10 @@ class _PartitionScorer:
         """Directory holding *va*'s real source file (override resolution root)."""
         ann = self._annotations.get(va)
         rel = str(getattr(ann, "filepath", "") or "")
-        # The stored path is metadata-supplied and the walk-up that follows
-        # reads a rebrew-libraries.toml at every level, so it must not start
-        # outside the source roots: an escaping value would pick up a
-        # libraries file the tree author does not own and hand its flags to
-        # the compiler.  Unresolvable falls back to the display base.
+        # The metadata-supplied path starts a rebrew-libraries.toml walk-up, so
+        # it must stay inside the source roots, else a foreign libraries file
+        # hands its flags to the compiler. Unresolvable falls back to the
+        # display base.
         resolved = contained_path(source_roots(self._cfg), rel) if rel else None
         if resolved is None:
             resolved = Path(self._cfg.reversed_dir)
@@ -696,9 +691,8 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
                 preloaded_data_rows=data_rows_for_path(metadata_dir, src, index=data_index),
             )
         except (OSError, ValueError) as exc:
-            # Every annotation in this file is then absent from the fallback
-            # map, so its functions enter no partition and the sweep reports
-            # a clean run over an incomplete set.
+            # Skipped, this file's annotations miss the fallback map, its functions
+            # enter no partition, and the sweep reports a clean but incomplete run.
             logging.getLogger(__name__).warning(
                 "merge-sweep: skipping unparseable source %s: %s", src, exc
             )

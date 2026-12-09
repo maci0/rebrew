@@ -1515,10 +1515,9 @@ class TestReSessionReuse:
             calls.append(cmd)
             if "Ps" in cmd[3]:
                 (Path(cmd[3].split("Ps ", 1)[1].split(";", 1)[0].strip())).write_bytes(b"database")
-                # The marker is `tool\ndigest\n`; the digest is empty here
-                # because `shutil.which` is stubbed to a bare name (the real
-                # `_re_analysis_key` cannot hash it), and `_re_cached_digest_ok`
-                # compares it before reusing the project.
+                # Marker is `tool\ndigest\n`; digest is empty because `shutil.which`
+                # is stubbed to a bare name `_re_analysis_key` cannot hash, and
+                # `_re_cached_digest_ok` compares it before reusing the project.
                 Path(
                     Path(cmd[3].split("Ps ", 1)[1].split(";", 1)[0].strip()).parent,
                     "rebrew_tool.sha256",
@@ -1910,15 +1909,12 @@ class TestConcurrentRegistryRefresh:
         with ThreadPoolExecutor(max_workers=1) as reader:
             with dc._BACKEND_REFRESH_LOCK:
                 probed = reader.submit(_probe)
-                # ``started`` proves the reader was scheduled (a plain sleep
-                # would pass vacuously if it had not run yet, lock or not).
-                # ``started`` is set before the probe takes the refresh lock,
-                # so a done-check after 50ms still passes vacuously if the
-                # reader was descheduled between the two statements and the
-                # lock regression shipped.  Poll until the future settles or
-                # the deadline expires: under a correct lock the future can
-                # never complete here, so expiry — not a fixed sleep — is
-                # the proof, and a lock-free reader completes promptly.
+                # ``started`` proves the reader ran, but is set before the probe
+                # takes the refresh lock, so a done-check after a fixed sleep still
+                # passes vacuously if the reader was descheduled between the two.
+                # Poll until the future settles or the deadline expires: under a
+                # correct lock it never completes here, so expiry is the proof; a
+                # lock-free reader completes promptly.
                 assert started.wait(timeout=5.0)
                 deadline = time.monotonic() + 0.3
                 while not probed.done() and time.monotonic() < deadline:

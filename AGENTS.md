@@ -4,7 +4,7 @@ Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generat
 
 Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
-**Never:** weaken ruff/ty gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+**Never:** weaken ruff/ty gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (mode 0444; write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
 
 ## Compiler Profiles
 
@@ -26,7 +26,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make gen-fixtures` after changing the fixture generator.
 - `make coverage` checks the `COV_FLOOR` floor (see Never).
 
-Bare `uv run --frozen pytest` shares the config but syncs only the default groups (no `prove`/`similarity` extras, no sibling/host preflights) — run `make setup` first and prefer `make test-one` for the edit loop. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
+Bare `uv run --frozen pytest` shares the config but syncs only the default groups (no `prove`/`similarity` extras, no sibling/host preflights). Run `make setup` first and prefer `make test-one` for the edit loop. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
@@ -69,7 +69,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 
 ## Test Patterns
 
-Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; existing unannotated test functions predate the convention — do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
+Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; existing unannotated test functions predate the convention; do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
 Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
@@ -89,7 +89,7 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Metadata writers**: Identity uses `file`, `symbol`, `name`, `kind`; reconstruction source, STRUCT/CALLERS and support purposes are metadata-only. `rebrew source register` validates current addresses and preserves stored fields. STATUS via `update_source_status` / `update_statuses_batch`; BLOCKER via `update_field` / `remove_field`. Writers lock through storage. TOML files and SQLite databases use **mode 0444** at rest; PostgreSQL uses database permissions. BinSync files remain 0644 because its client rewrites them.
 - **STATUS is earned**: `rebrew test`/`verify` record byte verdicts; `prove` records `PROVEN`, replaced by next byte verdict. `intake`/`source document-unmatched` can seed `STUB`. Normal writes preserve earned `EXACT`/`RELOC`/`PROVEN` against tooling failures, keep `SKIP` parked, keep `STUB` against `SIZE_MISMATCH`/`MISSING_SIZE`. `force=True` bypasses guards.
 - **Evidence and integrations**: `METADATA_FIELD_TYPES` owns function field shapes; data validation derives its shared shapes. `origins` records accepted external fields, `verification` records comparison inputs/time, and `updated_by` / `updated_at` describe ordinary edits. Keep those independent. BinSync push/pull/diff share `SYNC_FIELD_RULES` and a binary-scoped baseline; previews/failures never advance it. See [metadata ownership](docs/METADATA.md) and [BinSync reconciliation](docs/BINSYNC_INTEGRATION.md).
-- **Live coverage**: dashboards use `coverage.project.load_project_coverage` (no snapshot). `coverage export --output` creates optional portable documents. Comparison writers own `status_history`; preserve older exports with `coverage import-history` before retiring them. Accounting (status/todo): file agreement, accounted `.text`, stored initialized-data verdict bytes — separate denominators; library/padding visible, data overlaps count once, BSS is not file bytes ([status accounting](docs/CLI.md#rebrew-status)). Read `CompareResult` via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack.
+- **Live coverage**: dashboards use `coverage.project.load_project_coverage` (no snapshot). `coverage export --output` creates optional portable documents. Comparison writers own `status_history`; preserve older exports with `coverage import-history` before retiring them. Accounting (status/todo): file agreement, accounted `.text`, stored initialized-data verdict bytes are separate denominators; library/padding visible, data overlaps count once, BSS is not file bytes ([status accounting](docs/CLI.md#rebrew-status)). Read `CompareResult` via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack.
 - **Source contract audits** reuse `source.selection.collect_target_sources` and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings, static scope, ABI/value contradictions, uncertain evidence distinct. Canonical-header edits: exact snapshotted bytes, source/provenance rollback writer. Never edit external SDK files or manufacture verdicts.
 - **Readability edits** use `source drop-dead-casts --dry-run` for typed cast
   review, `data resolve` for candidate allocation ranges, and `source symbolize`

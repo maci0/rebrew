@@ -120,8 +120,8 @@ class TestSanitizeName:
         assert sanitize_name(raw) == expected
 
     def test_unicode_nfc_nfd_sanitization(self) -> None:
-        # NFC and NFD spellings must yield the exact same sanitized ASCII name,
-        # with the accented letter folded to its base rather than deleted.
+        # NFC and NFD yield the same ASCII name, the accented letter folded
+        # to its base, not deleted.
         nfc = "caf\u00e9"
         nfd = "caf\u0065\u0301"
         assert sanitize_name(nfc) == sanitize_name(nfd) == "cafe"
@@ -135,8 +135,8 @@ class TestSanitizeName:
         assert sanitize_name("stra\u00dfe") == "strasse"
 
     def test_punctuation_run_becomes_one_underscore(self) -> None:
-        # Every non-alphanumeric in a run collapses to a single underscore, so
-        # the result never carries the empty runs the character sub alone leaves.
+        # A run of non-alphanumerics collapses to one underscore (no empty
+        # runs the character sub alone leaves).
         assert sanitize_name("my.func!@#$") == "my_func"
         assert sanitize_name("my___func") == "my_func"
 
@@ -149,8 +149,8 @@ class TestSanitizeName:
         assert sanitize_name("___") == "unnamed"
 
     def test_capped_at_64_chars(self) -> None:
-        # The cap keeps a generated identifier inside MSVC's limit; it slices
-        # after the strip, so a long leading underscore run cannot eat the cap.
+        # The cap keeps identifiers within MSVC's limit; slicing after the
+        # strip stops a leading underscore run eating the cap.
         assert len(sanitize_name("a" * 100)) == 64
         assert sanitize_name("_" * 10 + "b" * 100) == "b" * 64
 
@@ -173,8 +173,8 @@ class TestMakeFilename:
         assert make_filename("BitReverse") == "BitReverse.c"
 
     def test_crt_symbol_gets_its_own_file(self) -> None:
-        # A CRT import's own name is already the file's subject; prefixing it
-        # would bury it under a directory the reversing guide never mentions.
+        # A CRT import's name is the file's subject; a prefix would bury it
+        # under a directory the reversing guide never mentions.
         assert make_filename("memset") == "memset.c"
 
     def test_existing_prefix_is_kept_verbatim(self) -> None:
@@ -373,10 +373,10 @@ class TestInsideAnnotatedVasLanes:
                 existing[va] = {"size": str(rng.randint(-5, 5000))}
             funcs = [SimpleNamespace(va=rng.randint(0, 100_000)) for _ in range(2000)]
             funcs += [SimpleNamespace(va=v) for v in list(existing)[:50]]
-            # Endpoint probes: span end itself is outside, end-1 inside.
-            # A dedicated isolated span guarantees probe==end hits a lane
-            # whose prefix-max end is exactly that probe (random spans can
-            # nest an endpoint inside a wider span, hiding an off-by-one).
+            # Endpoint probes: span end is outside, end-1 inside. An isolated
+            # span makes probe==end hit a lane whose prefix-max end is that
+            # probe (random spans can nest it in a wider span, hiding an
+            # off-by-one).
             existing[900_000] = {"size": "100"}
             funcs += [SimpleNamespace(va=900_100), SimpleNamespace(va=900_099)]
             spans = [

@@ -106,9 +106,8 @@ _PAGES: list[tuple[str, str]] = [
     ("graph.html", "Call graph"),
 ]
 
-# Rows per HTML page for index/strings/imports tables.  Keeps the entry
-# document's HTML parse budget small on large projects (thousands of
-# functions, strings, or imports); extra pages are linked via a no-JS pager.
+# Rows per index/strings/imports page, bounding the entry document's parse
+# cost on large projects; extra pages link via a no-JS pager.
 _TABLE_PAGE_SIZE = 250
 
 
@@ -120,9 +119,8 @@ def _available_cpus() -> int:
 def _total_pages(total: int) -> int:
     """Ceiling page count for *total* rows at ``_TABLE_PAGE_SIZE`` rows/page.
 
-    The one computation the index, strings and paged-table renderers share so
-    they cannot drift on the ceil/floor edge (a single-page table still counts
-    as one page).
+    Shared by the index, strings and paged-table renderers so they agree on
+    the ceil edge; an empty table is one page.
     """
     return max(1, -(-total // _TABLE_PAGE_SIZE))
 
@@ -130,8 +128,8 @@ def _total_pages(total: int) -> int:
 # Strings-table cells longer than these collapse into a <details> disclosure.
 _STRING_CELL_CHARS = 80
 _REFS_CELL_COUNT = 5
-# Mermaid past this stays out of graph.html.  A few thousand functions is
-# hundreds of KB of source; the page keeps the opening lines and links the file.
+# Mermaid past this stays out of graph.html (a few thousand functions is
+# hundreds of KB); the page keeps the opening lines and links the file.
 _MERMAID_INLINE_MAX = 32 * 1024
 # Files this command owns inside the output directory (plus .gz / .br / .zst sidecars).
 # Anything else in --output is left alone.
@@ -145,11 +143,9 @@ _OWNED_REPORT_FILE = re.compile(
 )
 
 
-#: Status token -> the mark classes the stylesheet colours.  A status the
-#: vocabulary does not know (a stale status token, a hand-edited TOML) gets the
-#: bare ``st`` class rather than a class name built from the token, which
-#: would otherwise add selectors of its own.  DISPATCH is a graph fill and
-#: never body text.
+#: Status token -> mark classes the stylesheet colours. An unknown status
+#: (stale token, hand-edited TOML) gets bare ``st``, never a class built from
+#: the token. DISPATCH is a graph fill, never body text.
 _STATUS_CLASSES: dict[str, str] = {
     status: f"st s-{status}" for status in STATUS_HEX if status != "DISPATCH"
 }
@@ -173,14 +169,11 @@ class _ScrubbedStr(str):
 def _render_template(name: str, **context: Any) -> str:
     """Render one Jinja2 template from ``rebrew/templates/report/``.
 
-    Every string context value is scrubbed first: binary-derived names,
-    symbols and string literals reach the page through many templates, and
-    a bidi or control character in any of them reorders or hides the label
-    a screen reader announces (WCAG 1.3.1, 4.1.2). Markup fragments are
-    ``Markup`` values, passed through untouched: their own templates were
-    already scrubbed when they rendered, and double-escaping would break
-    them. Lists, tuples and dicts are walked for the same reason: row
-    tuples and card pairs carry the text.
+    Every string context value is scrubbed first: a bidi or control character
+    in a binary-derived name, symbol or literal reorders or hides what a screen
+    reader announces (WCAG 1.3.1, 4.1.2). ``Markup`` fragments pass untouched
+    (already scrubbed; double-escaping breaks them). Lists, tuples and dicts
+    are walked, since row tuples and card pairs carry text.
     """
     return _ScrubbedStr(
         _template_env()
@@ -203,19 +196,15 @@ def _scrub_html_context(value: Any) -> Any:
     return value
 
 
-#: CSS comments in the report template. Browsers never read them, but the
-#: stylesheet is inlined in every page head, so each comment is paid for
-#: once per page on the wire (721 B raw / 422 B gzip at last measurement).
+#: CSS comments in the report template, stripped because the stylesheet is
+#: inlined in every page head (721 B raw / 422 B gzip at last measurement).
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
-#: Selector prefixes only a paged table page can match.  ``graph.html`` has no
-#: table, card, legend, or pager, so carrying those rules in its head paid
-#: ~1.3 KB raw (~0.5 KB gzip) on every load for rules that can never match.
-#: Kept out of the graph page's stylesheet by :func:`_stylesheet`'s
-#: ``graph_only`` path; every other page keeps the full stylesheet.  The
-#: graph body renders no ``h3``, ``.note``, or ``code`` either (its failure
-#: placeholder takes the note stylesheet, not this one), so the ``code``
-#: half of the shared ``td.mono,code`` rule drops with the ``td.`` half.
+#: Selector prefixes only a paged table page can match, dropped from
+#: ``graph.html`` by :func:`_stylesheet`'s ``graph_only`` path (~1.3 KB raw,
+#: ~0.5 KB gzip per load). The graph body renders no table, card, legend,
+#: pager, ``h3``, ``.note`` or ``code`` (its failure placeholder takes the
+#: note stylesheet), so both halves of ``td.mono,code`` drop.
 _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".cards",
     ".card",
@@ -237,13 +226,10 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".visually-hidden",
 )
 
-#: Selector prefixes no plain table page matches: strings/imports tables
-#: render no cards, status legend, or status marks, so those rules paid
-#: 429 gzip B on every such page (measured: full 1733 vs plain-table
-#: 1304 gzip).  The function-row cell classes (``td.file`` / ``td.blocker``)
-#: ride only the index function table, so plain tables paid 19 gzip B for
-#: them too.  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
-#: path.  Index pages keep them: their body carries cards and the legend.
+#: Selector prefixes strings/imports tables never match: cards, status legend,
+#: status marks (429 gzip B; full 1733 vs plain-table 1304 gzip) and the
+#: index-only ``td.file`` / ``td.blocker`` (19 gzip B). Dropped comma-aware by
+#: :func:`_stylesheet`'s ``plain_table`` path; index pages keep them.
 _PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
     ".cards",
     ".card",
@@ -255,11 +241,9 @@ _PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
     "td.blocker",
 )
 
-#: Selector prefixes a note page matches none of (heading + note only):
-#: the full stylesheet paid 810 gzip B there for table, card, legend,
-#: status, and pager rules (measured: note-only 923 vs full 1733 gzip).
-#: A note page carrying a stub table (``extra``) instead takes the
-#: plain-table variant, which keeps the table rules.
+#: Selector prefixes a heading-plus-note page never matches (810 gzip B;
+#: note-only 923 vs full 1733 gzip). A note page with a stub table
+#: (``extra``) takes the plain-table variant instead.
 _NOTE_DROP_PREFIXES: tuple[str, ...] = (
     *_PLAIN_TABLE_DROP_PREFIXES,
     ".table-scroll",
@@ -274,23 +258,17 @@ _NOTE_DROP_PREFIXES: tuple[str, ...] = (
     ".visually-hidden",
 )
 
-#: Selector prefixes index continuation pages match none of: cards ride
-#: page 1 only (``index_body.html.j2``), so pages 2+ paid 99 gzip B for
-#: ``.cards``/``.card`` rules.  The same page-1-only body carries the
-#: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``,
-#: so continuation pages match none of those either (256 raw B more).
-#: The legend and status marks stay: every continuation page carries them.
+#: Selector prefixes index pages 2+ never match: cards (99 gzip B), the
+#: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``
+#: (256 raw B more) ride page 1 only (``index_body.html.j2``). Legend and
+#: status marks stay.
 _INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".note", "h3")
 
-#: Selector fragments only ``graph.html`` can match: every other report page
-#: renders no ``pre.mermaid`` block or ``.mermaid-scroll`` region, yet the
-#: stylesheet is inlined in every page head, so those rules were paid on
-#: every paged table page for selectors that can never match there
-#: (364 B raw, 42 B gzip / 41 B zstd at last measurement).  Dropped by
-#: :func:`_reduce_css` on the non-graph path.  The one shared selector,
-#: ``.table-scroll,.mermaid-scroll`` in the print block, keeps its
-#: table-scroll half: :func:`_reduce_rules` drops only the graph-only
-#: alternatives of a comma list and drops the rule when none remain.
+#: Selector fragments only ``graph.html`` matches (364 B raw, 42 B gzip /
+#: 41 B zstd at last measurement), dropped elsewhere by :func:`_reduce_css`.
+#: The print block's ``.table-scroll,.mermaid-scroll`` keeps its table-scroll
+#: half: :func:`_reduce_rules` drops only graph-only comma alternatives, and
+#: the rule only when none remain.
 _GRAPH_ONLY_CSS_MARKERS: tuple[str, ...] = (".mermaid-scroll", "pre.mermaid")
 
 
@@ -345,25 +323,18 @@ def _require_stylesheet_covers(
 ) -> None:
     """Fail the build when a stylesheet variant silently loses a rule.
 
-    Each variant drops only the selector prefixes above by design; any
-    other selector in the template that vanishes from a variant (a new
-    rule whose prefix nobody classified, drift between the drop lists
-    and the template) would ship a page with dead interactive styling --
-    focus outlines, skip-link placement, touch-target heights -- and no
-    existing test would notice, because the variant tests only pin what
-    they knew to look for. Naming the lost selectors at build time keeps
-    the drop lists a deliberate, reviewed classification of every rule.
+    Each variant may drop only its classified prefixes. Any other lost
+    selector (an unclassified new rule, drop-list drift) would ship dead
+    styling (focus outlines, skip-link placement, touch-target heights)
+    that variant tests would miss, so the build names it and fails.
     """
     keep = _css_selectors(variant)
     lost = []
     for selector in _css_selectors(source):
         if selector in keep:
             continue
-        # A dropped comma alternative is classified when the dropped
-        # prefix matches the selector it shared a rule with: ``td.mono,code``
-        # loses only ``td.mono`` (prefix ``td.``), and the surviving ``code``
-        # is in *keep*, so neither half reports lost. Marker drops work the
-        # same way on the alternatives that carry the marker.
+        # Comma alternatives are checked separately: ``td.mono,code`` loses
+        # ``td.mono`` (prefix ``td.``) and keeps ``code``. Markers likewise.
         if selector.startswith(dropped) or (
             markers and any(marker in selector for marker in _GRAPH_ONLY_CSS_MARKERS)
         ):
@@ -385,13 +356,9 @@ def _stylesheet(
 ) -> str:
     """The inlined report stylesheet with comments and line breaks stripped.
 
-    The template keeps its comments for the people editing it; the served
-    copy drops them, mirroring ``dashboard_assets.script_for_wire`` for JS.
-    Stripping stays in ``_stylesheet`` (not the template) so the source
-    comments survive where a reader of the template needs them. Line
-    breaks collapse the same way, joined on one space so descendant
-    combinators keep their required whitespace; the stylesheet rides in
-    every page head, so each break is paid per page.
+    The template keeps its comments for editors; the copy in every page head
+    drops them, like ``dashboard_assets.script_for_wire`` for JS. Lines join
+    on one space so descendant combinators keep their whitespace.
 
     ``plain_table`` drops the card/legend/status rules no strings or
     imports table matches; ``note_only`` additionally drops the table
@@ -424,11 +391,9 @@ def _stylesheet(
         variant = _reduce_css(squeezed)
         _require_stylesheet_covers(squeezed, variant, (), markers=True)
         return variant
-    # graph.html renders no table, card, legend, or pager: drop the rules
-    # only those elements can match.  Rules are ``selector{...}`` at the top
-    # level plus the three media blocks; a media block keeps only its
-    # surviving inner rules (and drops entirely when none survive, except
-    # reduced-motion, which carries no table rule and always survives).
+    # graph.html: drop table/card/legend/pager rules. A media block keeps its
+    # surviving inner rules and drops when none survive (reduced-motion has
+    # no table rule and always survives).
     variant = _drop_table_only_rules(squeezed)
     _require_stylesheet_covers(squeezed, variant, _TABLE_ONLY_CSS_PREFIXES)
     return variant
@@ -437,11 +402,9 @@ def _stylesheet(
 def _drop_table_only_rules(css: str) -> str:
     """Remove rules whose selector starts with a table-only prefix.
 
-    Works on the squeezed stylesheet, where rules are ``selector{body}``
-    with no nested braces except inside ``@media`` blocks. Comma lists
-    keep their surviving alternatives, like :func:`_drop_prefix_rules`:
-    ``td.mono,code`` loses both halves here because the graph body renders
-    no table cell and no ``code`` element.
+    Comma lists keep surviving alternatives like :func:`_drop_prefix_rules`;
+    ``td.mono,code`` loses both halves (the graph body has no table cell or
+    ``code``).
     """
 
     def _keep(selector: str) -> str | None:
@@ -456,12 +419,8 @@ def _drop_table_only_rules(css: str) -> str:
 def _reduce_css(css: str) -> str:
     """Drop the graph-only mermaid rules from a non-graph page stylesheet.
 
-    Every other report page renders no ``pre.mermaid`` block or
-    ``.mermaid-scroll`` region, so those rules can never match there yet
-    were paid in every paged table page head.  The one shared selector,
-    the print block's ``.table-scroll,.mermaid-scroll``, keeps its
-    table-scroll half: only the graph-only alternatives of a comma list
-    are dropped, and a rule with no alternative left drops whole.
+    See :data:`_GRAPH_ONLY_CSS_MARKERS`; only graph-only comma alternatives
+    drop, and a rule with none left drops whole.
     """
 
     def _keep(selector: str) -> str | None:
@@ -478,11 +437,9 @@ def _reduce_css(css: str) -> str:
 def _reduce_rules(css: str, keep: Callable[[str], str | None]) -> str:
     """Keep the rules of *css* whose selector *keep* accepts, as rewritten.
 
-    ``keep`` maps a selector to the selector to serve, or ``None`` to drop
-    the rule.  Works on the squeezed stylesheet, where rules are
-    ``selector{body}`` with no nested braces except inside ``@media``
-    blocks; a media block keeps only its surviving inner rules and drops
-    entirely when none do.
+    ``keep`` maps a selector to the one to serve, or ``None`` to drop the
+    rule. Expects the squeezed stylesheet (``selector{body}``, nesting only in
+    ``@media``); a media block drops when none of its rules survive.
     """
     out: list[str] = []
     i = 0
@@ -556,13 +513,11 @@ def _pager_nav(
 ) -> str:
     """No-JS first/prev/next/last pager for multi-page report tables.
 
-    *span* is the address range of this page (``0x10001000–0x10003f70``),
-    so a reader can open the page that contains an address.  Numbered links
-    jump straight to a nearby page; First and Last cover the ends a long
-    report would otherwise take a click per page to reach.
+    *span* is this page's address range (``0x10001000–0x10003f70``) for
+    finding an address. Numbered links reach nearby pages; First and Last
+    reach the ends.
 
-    *bottom* marks the copy that repeats under the table, which a table of up
-    to ``_TABLE_PAGE_SIZE`` rows otherwise pushes off the screen.
+    *bottom* marks the copy repeated under the table.
     """
     if total_pages <= 1:
         return ""
@@ -587,11 +542,10 @@ def _pager_nav(
                 "text": "Previous",
             }
         )
-    # Two pages either side.  A wider window turns a long report's pager into
-    # a second nav row; First/Last already reach the ends, so those two
-    # numbers are not linked a second time.  An ellipsis marks each run of
-    # skipped pages between First/Previous or the window and Next/Last, so
-    # "Previous · 3" on page 5 of 10 does not read as consecutive pages.
+    # Two pages either side (wider wraps to a second nav row). First/Last
+    # already link the ends, so those numbers are not repeated. An ellipsis
+    # marks each skipped run, so "Previous · 3" on page 5 of 10 does not
+    # read as consecutive.
     window = range(max(1, page - 2), min(total_pages, page + 2) + 1)
     if window.start > 1 and window.start > 2:
         items.append({"current": False, "ellipsis": True, "text": "…"})
@@ -665,14 +619,11 @@ def _write_static(
 ) -> None:
     """Write *content* and max-effort ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller.
 
-    *kinds* is what the file carries; it is recorded in *declared* under the
-    file's name and under each sidecar written.
+    *kinds* is recorded in *declared* under the file's and each sidecar's name.
 
-    Sidecars that do not shrink the body are removed.  A static server that
-    prefers ``name.gz`` over ``name`` would otherwise keep serving the previous
-    page after this one stopped compressing.  :func:`rebrew.compression.precompress`
-    pins gzip ``mtime=0``, so an unchanged page keeps a byte-identical sidecar
-    across rebuilds.
+    Sidecars that do not shrink the body are removed, so a server preferring
+    ``name.gz`` cannot serve a stale page. :func:`rebrew.compression.precompress`
+    pins gzip ``mtime=0``, so unchanged pages keep byte-identical sidecars.
     """
     if isinstance(content, str):
         atomic_write_text(path, content, encoding="utf-8", durable=False)
@@ -739,10 +690,8 @@ def _data_table(caption: str, headers: list[str], rows_html: str) -> str:
 def _no_functions_note(reversed_dir: Path | None) -> Markup:
     """Why the index and the call graph are empty, naming the directory read.
 
-    "The project's reversed directory" names a config key, not a place: a
-    reader who has to go looking for it cannot tell an empty directory from the
-    wrong one.  The path the loader actually read is the one thing on the page
-    that settles that.
+    The path actually read tells an empty directory from the wrong one; the
+    config key name alone does not.
     """
     if reversed_dir is None:
         return Markup(
@@ -758,16 +707,14 @@ def _no_functions_note(reversed_dir: Path | None) -> Markup:
 def _status_legend(statuses: set[str]) -> str:
     """A disclosure naming every status the page shows, one line each.
 
-    The cards and the table both print bare tokens, and a static page cannot
-    link a reader to ``docs/MATCH_TYPES.md`` on the machine that generated it.
-    Closed by default: the names are reference, not the first thing to read,
-    and an open block would push a long table off the screen.
+    Cards and table print bare tokens, and a static page cannot link to the
+    generating machine's ``docs/MATCH_TYPES.md``. Closed by default so it
+    does not push a long table off screen.
     """
     rows = status_legend_rows(statuses)
     if not rows:
         return ""
-    # A table row saved without a STATUS prints the UNKNOWN the classifier
-    # gives it, so that token needs its own line beside the stored ones.
+    # Rows without STATUS print the classifier's UNKNOWN, which needs a line.
     if "UNKNOWN" in statuses and all(status != "UNKNOWN" for status, _ in rows):
         rows = [*rows, ("UNKNOWN", STATUS_SUMMARIES["UNKNOWN"])]
     styled_rows = [(status, _STATUS_CLASSES.get(status, "st"), meaning) for status, meaning in rows]
@@ -787,12 +734,11 @@ def _page(
 ) -> str:
     """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
 
-    ``graph`` selects the trimmed stylesheet for ``graph.html``, whose body
-    has no table, card, legend, or pager for the dropped rules to match.
-    ``plain_table`` (strings/imports tables) drops the card/legend/status
-    rules those bodies never match; ``note_only`` (heading plus note)
-    drops the table and pager rules too.  ``continuation`` (index pages
-    2+) drops only the card rules, which ride page 1 only.
+    Stylesheet variants drop rules the body cannot match: ``graph``
+    (``graph.html``: table, card, legend, pager), ``plain_table``
+    (strings/imports: card/legend/status), ``note_only`` (heading plus note:
+    those plus table and pager), ``continuation`` (index pages 2+: page-1-only
+    card rules).
     """
     page = _render_template(
         "base.html.j2",
@@ -811,11 +757,8 @@ def _page(
         ),
         body=body,
     )
-    # Served pages drop the template's inter-tag line breaks (only
-    # whitespace between a ``>`` and the next ``<``, never inside text or
-    # the squeezed stylesheet, which has no line breaks left): every page
-    # pays them again on the wire and in its sidecars. Templates stay
-    # readable in source.
+    # Drop inter-tag line breaks (whitespace between ``>`` and ``<`` only,
+    # never text) from every served page and sidecar; templates stay readable.
     return _INTER_TAG_WS_RE.sub("><", page)
 
 
@@ -861,12 +804,10 @@ def _collect_functions(
 ) -> list[dict[str, Any]]:
     """Return per-function rows (name, va, file, status, size, cflags, blocker) sorted by VA.
 
-    Mirrors the aggregation done by :func:`rebrew.status.collect_status` so
-    the table stays consistent with the summary cards: same annotation source,
-    same data-kind skip, same arch-aware VA floor (``min_valid_va_for``).
-    The blocker text
-    (written by ``rebrew diagnose near --fix-blocker`` / ``diff --fix-blocker``) comes
-    from ``rebrew-functions.toml`` metadata.
+    Mirrors :func:`rebrew.status.collect_status` so the table matches the
+    cards: same annotation source, data-kind skip and arch-aware VA floor
+    (``min_valid_va_for``). Blocker text (from ``rebrew diagnose near
+    --fix-blocker`` / ``diff --fix-blocker``) comes from ``rebrew-functions.toml``.
     """
     from rebrew.metadata.functions import load_metadata
 
@@ -893,18 +834,15 @@ def _collect_functions(
         try:
             entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except (OSError, ValueError, KeyError) as exc:
-            # A migrated project keeps STATUS and BLOCKER only in this store, so
-            # a failed load renders every function as UNKNOWN with no blocker,
-            # and the finished HTML report reads as complete.  Say which store
-            # failed, matching the sibling loaders.
+            # STATUS and BLOCKER live only here, so a failed load shows every
+            # function UNKNOWN in a report that looks complete; name the store.
             logging.getLogger(__name__).warning(
                 "metadata load failed for %s: %s; report shows no statuses or blockers",
                 metadata_dir,
                 exc,
             )
             entries = {}
-    # One traversal feeds both halves below: the source scan and the library
-    # header scan used to walk the same tree separately.
+    # One traversal feeds both the source scan and the library header scan.
     min_va = min_valid_va_for(cfg)
     bound_iter = (
         bound_sources
@@ -942,10 +880,9 @@ def _collect_functions(
                     "blocker": str(md.get("blocker", "")),
                 }
             )
-    # library_*.h entries (rebrew library identify / rebrew library crt-match --fix-source) are counted
-    # by the summary cards (collect_status scans them via naming.load_data) but
-    # were missing from this table: iter_sources does not glob library_*.h, and
-    # their rows need library_bindings_for_file.
+    # library_*.h entries (rebrew library identify / crt-match --fix-source)
+    # count in the cards (collect_status via naming.load_data); iter_sources
+    # does not glob them, so add their rows via library_bindings_for_file.
     for header in iter_library_headers(reversed_path, cfg, scanned=tree):
         for ann in library_bindings_for_file(
             header,
@@ -968,8 +905,7 @@ def _collect_functions(
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_display_path(header, reversed_path),
-                    # rebrew-functions.toml is the authoritative blocker store;
-                    # the binding carries the copy this pass already loaded.
+                    # rebrew-functions.toml is authoritative; the binding holds a loaded copy.
                     "blocker": str(
                         entries.get((ann.module, ann.va), {}).get("blocker") or ann.blocker or ""
                     ),
@@ -1044,18 +980,15 @@ def _render_index(
 ) -> list[tuple[str, str]]:
     """Render index.html (+ ``index-pN.html`` when the table exceeds one page)."""
     sc = report.status_counts
-    # One percentage. With a known .text size the code-account card is that
-    # share and Byte-matched is a count. Without a size, Byte-matched carries
-    # the function share and the code-account card says the size was not measured.
+    # One percentage: the code-account card's share of a known .text size
+    # (Byte-matched is then a count), else Byte-matched's function share
+    # (the code-account card says the size was not measured).
     over_text: dict[str, Any] | None = None
     if report.total_text_bytes > 0:
         matched_card = f"{report.matched_functions}/{report.total_functions}"
-        # The percentage's numerator is the accounted bytes (matched plus
-        # alignment fill), so that is what has to fit the measured .text.  A
-        # span outside .text leaves its bytes in both sums and the ratio reads
-        # as e.g. 102.4%, which reads as a broken number.  "100%+" states the
-        # figure is at least a full section without inventing one; the note
-        # gives the byte counts.
+        # Accounted bytes (matched plus alignment fill) can exceed .text when a
+        # span lies outside it; show "100%+" instead of e.g. 102.4%, with the
+        # byte counts in the note.
         if report.accounted_text_bytes > report.total_text_bytes:
             counted = f"{report.matched_bytes} bytes of matched functions and identified libraries"
             if report.padding_bytes:
@@ -1085,11 +1018,9 @@ def _render_index(
     )
 
     card_html = _cards(cards)
-    # The cards print the tokens the legend explains, so the two travel
-    # together: DISPLAY_STATUSES has a card whether or not the count is zero.
+    # The legend explains the card tokens; DISPLAY_STATUSES always have cards.
     shown = set(sc) | set(DISPLAY_STATUSES)
-    # A table row saved without a STATUS prints the UNKNOWN the classifier
-    # gives it, so that token needs its own line beside the stored ones.
+    # Rows without STATUS print the classifier's UNKNOWN, which needs a line.
     if any(fn["status"] == "UNKNOWN" for fn in functions):
         shown.add("UNKNOWN")
     legend_html = _status_legend(shown)
@@ -1127,9 +1058,7 @@ def _render_index(
 
     total = len(functions)
     total_pages = _total_pages(total)
-    # The strings and imports pages open with a count; the index carried none,
-    # so a single-page table gave a reader no idea how much of the target it
-    # was showing.  A multi-page table reads the total off its pager.
+    # Open with a count like strings/imports; a single-page table has no pager total.
     intro = _count_phrase(total, "reversed function", "reversed functions")
     pages: list[tuple[str, str]] = []
     for page_num in range(1, total_pages + 1):
@@ -1156,9 +1085,7 @@ def _render_index(
             heading = "Function index"
             title = "Function index"
         else:
-            # Every page of the table prints the same coloured Status column,
-            # so every page carries the key that explains it.  A reader who
-            # opens index-pN.html from a link or the pager landed without one.
+            # Every page has the coloured Status column, so every page carries its key.
             heading = "Function index (continued)"
             title = f"Function index ({page_num}/{total_pages})"
         body = _render_template(
@@ -1194,9 +1121,8 @@ def _note_page(
 ) -> str:
     """Render a full page whose body is a heading plus a single explanatory note.
 
-    A page carrying a table in ``extra`` takes the plain-table stylesheet
-    (table rules kept, card/legend/status rules dropped); a bare note
-    takes the note-only stylesheet.
+    A table in ``extra`` selects the plain-table stylesheet; a bare note the
+    note-only one.
     """
     body = _render_template(
         "note_body.html.j2",
@@ -1273,17 +1199,12 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     total = len(strings)
     total_pages = _total_pages(total)
     pages: list[tuple[str, str]] = []
-    # The count travels with the table the way the index and imports pages
-    # carry theirs: a single-page table renders no pager, so without it the
-    # reader has no idea how many strings the page is holding.
+    # Count intro, like index and imports: a single-page table has no pager.
     intro = (
         f"{_count_phrase(total, 'string', 'strings')} extracted from the binary's "
         "data sections (min length 4)."
     )
-    # The Refs and Referenced-from columns read n/a on every page of the
-    # table, so the note that says why travels with the table, not with the
-    # first page of it: a reader who opens strings-pN.html from a link or the
-    # pager would otherwise meet the n/a with no explanation on the page.
+    # Refs/Referenced-from read n/a on every page, so every page carries the note why.
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = strings[start : start + _TABLE_PAGE_SIZE]
@@ -1351,8 +1272,7 @@ def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None,
         refs_short = f"{first} (+{len(xrefs) - _REFS_CELL_COUNT} more)"
     else:
         count = str(len(xrefs))
-        # Spelled out rather than a dash: the Refs column already reads 0,
-        # and an em dash beside it reads like the n/a the failed scan emits.
+        # "none", not a dash, which would read like the failed scan's n/a.
         refs_full = ", ".join(f"0x{x.from_va:08x}" for x in xrefs) or "none"
     return f"0x{s.va:08x}", s.section, s.kind, text_short, s.text, count, refs_short, refs_full
 
@@ -1376,9 +1296,8 @@ def _paginate_rows(
 ) -> list[tuple[str, str]]:
     """One HTML page per ``_TABLE_PAGE_SIZE`` chunk of import or stub rows.
 
-    *extra_first* is appended on page 1 only.  *extra_all* is appended on
-    every page (a link to a table that did not fit here). Each row starts
-    with its address for the pager.
+    *extra_first* goes on page 1, *extra_all* (a link to a table that did not
+    fit) on every page. Each row starts with its address for the pager.
     """
     total = len(rows)
     if total == 0:
@@ -1430,9 +1349,8 @@ def _imports_note(target: str, message: str) -> list[tuple[str, str]]:
 def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
     """Render imports.html and overflow pages for the PE import table and stubs.
 
-    Both tables use the index row budget.  Stubs stay on the first imports
-    page when each table fits in that budget; a longer stub list moves to
-    ``import-stubs.html`` so the entry page is one table, not two full dumps.
+    Both tables use the index row budget. Stubs stay on the first page when
+    each table fits; a longer stub list moves to ``import-stubs.html``.
     """
     target = _target_name(cfg)
     binary = _target_binary(cfg)
@@ -1510,15 +1428,11 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         )
 
     if not import_rows:
-        # ``extra_first`` carries the stub table.  ``parse_imports`` and
-        # ``find_import_stubs`` read the table with different parsers, so
-        # ``stub_rows`` can be non-empty exactly when ``import_rows`` is not;
-        # dropping it there loses the only list of imports the page had.
-        # ``extra_all`` is only a link to the stub pages: on this single
-        # page the stub table below already covers it, so appending the
-        # link too would send the reader from the table to itself.  The
-        # long-stub shape instead carries only that link, so this page
-        # names the stub pages and they are reachable from here.
+        # ``parse_imports`` and ``find_import_stubs`` use different parsers, so
+        # stubs may exist without import rows; keep ``extra_first`` (the stub
+        # table), the page's only import list. ``extra_all`` links the stub
+        # pages; in the long-stub shape it is the only content, else the
+        # table already covers it.
         if stub_rows:
             note = (
                 "No import table found in the target binary; the "
@@ -1579,9 +1493,9 @@ def _mermaid_preview(mermaid: str) -> str:
 def _graph_body(mermaid: str, *, spilled: bool, nodes: int, edges: int, dispatch: int) -> str:
     """graph.html body.  Small sources stay inline; large ones link the file.
 
-    ``<div role='region'>`` (not ``<pre>``) so the heading/description
-    association and the scroll region are explicit: a screen reader maps
-    ``<pre>`` to a generic text block, which swallows the label.
+    ``<div role='region'>``, not ``<pre>`` (a generic text block to screen
+    readers, swallowing the label), keeps the heading/description and scroll
+    region explicit.
     """
     counts = ", ".join(
         (
@@ -1608,12 +1522,10 @@ def _render_graph(
 ) -> tuple[str, str | None, str | None]:
     """Render graph.html, optional adjacency.txt, and optional spilled Mermaid.
 
-    Returns ``(html_page, adjacency_text_or_none, mermaid_or_none)``.  The
-    third value is the full Mermaid source when it is larger than
-    ``_MERMAID_INLINE_MAX`` and was left out of the HTML.  Call-graph
-    generation is best-effort: any failure (malformed source bindings,
-    unreadable sources, rendering errors) degrades to a note inside the page
-    rather than aborting the whole report.
+    Returns ``(html_page, adjacency_text_or_none, mermaid_or_none)``; the
+    third is the full Mermaid source when over ``_MERMAID_INLINE_MAX``. Any
+    failure (malformed bindings, unreadable sources, rendering errors)
+    degrades to a note in the page.
     """
     target = _target_name(cfg)
     reversed_dir = getattr(cfg, "reversed_dir", None)
@@ -1645,8 +1557,7 @@ def _render_graph(
                 cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
             )
             sizes = {int(item["va"]): int(item["size"]) for item in inventory}
-            # Resolve each distinct path once: ``Path.resolve()`` stats the
-            # filesystem, and nodes repeat files across many functions.
+            # Resolve each distinct path once; nodes repeat files.
             resolved: dict[str, Path] = {}
 
             def _resolved(rel: str) -> Path:
@@ -1682,8 +1593,7 @@ def _render_graph(
                 None,
             )
         # Stub-only projects (e.g. an intake'd NE target) have no source
-        # edges — augment with the binary call graph when the target binary
-        # is available so graph.html shows the real call structure.
+        # edges; use the binary call graph when the target binary exists.
         if not edges:
             bin_path = getattr(cfg, "target_binary", None)
             if bin_path and Path(bin_path).exists():
@@ -1744,9 +1654,9 @@ def _render_graph(
 def _ne_ranges(info: Any) -> list[tuple[int, int, str]]:
     """``(lo, hi, node-key)`` ranges for an NE target's functions.
 
-    The key uses depgraph's node-key scheme (``va:0x…``) so the augmented edges
-    link to the nodes ``build_graph`` produced; a bare ``fcn_…`` label rendered
-    phantom nodes disconnected from the real ones.
+    Keys use depgraph's ``va:0x…`` scheme so augmented edges link to
+    ``build_graph``'s nodes; bare ``fcn_…`` labels rendered disconnected
+    phantom nodes.
     """
     from rebrew.formats.ne_loader import enumerate_ne_functions
 
@@ -1770,10 +1680,9 @@ def _adjacency_list(
 ) -> str:
     """Plain-text adjacency list over *nodes*: ``name [status] va -> callees``."""
     lines = [f"{len(nodes)} nodes, {len(edges)} direct edges, {len(dispatch_edges)} dispatch edges"]
-    # The display label is the symbol, not the internal node key
-    # (`va:0x…`/`sym:…`); render_mermaid/render_dot already do this.
+    # Label by symbol, not node key (`va:0x…`/`sym:…`), like render_mermaid/render_dot.
     labels = {name: (info.get("symbol", "") or name) for name, info in nodes.items()}
-    # Build callee sets once instead of scanning the full edge list per node.
+    # Build callee sets once, not per node.
     callees_by_src = _callees_by_source(edges)
     dispatch_by_src = _callees_by_source(dispatch_edges)
     for name in sorted(nodes):
@@ -1804,10 +1713,9 @@ def _collect_bound_sources(
 ) -> list[tuple[Path, list[Any]]]:
     """Run ``iter_source_bindings(..., skip_contradicted=True)`` in parallel chunks on large trees.
 
-    ``tree-sitter`` parses release the GIL using per-thread parsers, so sharding
-    across CPU workers speeds up anchor-contradiction checks on multi-thousand-file
-    projects while preserving exact source order, ``strict_bindings()``, and
-    ``binding_conflicts()`` collection.
+    ``tree-sitter`` parses release the GIL (per-thread parsers), so sharding
+    speeds up anchor-contradiction checks on multi-thousand-file projects,
+    preserving source order, ``strict_bindings()`` and ``binding_conflicts()``.
     """
     workers = min(_available_cpus(), 8)
     if len(sources) < 256 or workers <= 1:
@@ -1871,12 +1779,11 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
 
         {"out": str, "pages": [...], "summary": {totals...}}
 
-    Every page is written even when its data source is missing or broken —
-    such pages degrade to an explanatory note instead.  Oversized index,
-    strings, and import tables spill into companion pages; a Mermaid source
-    over ``_MERMAID_INLINE_MAX`` spills into ``callgraph.mmd``.  Each text
-    asset also gets ``.gz`` / ``.br`` / ``.zst`` sidecars when compression shrinks it.
-    Owned files this run did not write are removed.
+    Every page is written; a missing or broken data source degrades to a
+    note. Oversized index, strings and import tables spill into companion
+    pages; Mermaid over ``_MERMAID_INLINE_MAX`` spills into ``callgraph.mmd``.
+    Text assets get ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller. Owned
+    files this run did not write are removed.
     """
     out.mkdir(parents=True, exist_ok=True)
     reversed_dir = getattr(cfg, "reversed_dir", None)
@@ -1922,11 +1829,10 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     graph_html, adjacency, spilled_mermaid = _render_graph(
         cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
     )
-    # Each renderer declares its output content kinds (SiteDataKind),
-    # read from its renderer: the function index lists names, addresses, files,
-    # statuses, flags and blocker notes; the strings pages list each string's
-    # referencing addresses; the import pages list the binary's import table; the
-    # graph page, the adjacency list and the spilled Mermaid are the call graph.
+    # Content kinds (SiteDataKind) per output: the function index lists names,
+    # addresses, files, statuses, flags and blockers; strings pages list
+    # referencing addresses; import pages the import table; the graph page,
+    # adjacency list and spilled Mermaid are the call graph.
     page_files: list[tuple[str, str, tuple[SiteDataKind, ...]]] = []
     page_files.extend(
         (name, content, _NO_WITHHELD)
@@ -1944,9 +1850,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     page_files.extend((name, content, _NO_WITHHELD) for name, content in _render_imports(cfg))
     page_files.append(("graph.html", graph_html, ("call_graph",)))
     declared: dict[str, tuple[SiteDataKind, ...]] = {}
-    # The mark every page links, written once per site rather than inlined
-    # into each document.  It is text, so the sidecars apply like any other
-    # owned asset.
+    # The mark every page links, written once per site (with sidecars), not inlined.
     written: list[tuple[str, str | bytes, tuple[SiteDataKind, ...]]] = [
         ("favicon.svg", FAVICON_SVG, _NO_WITHHELD),
         ("og.svg", SOCIAL_SVG, _NO_WITHHELD),
@@ -1963,10 +1867,9 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         if _write_static is _DEFAULT_WRITE_STATIC:
             from rebrew.compression import WireEncoding
 
-            # Write raw assets first, then schedule individual (asset, codec)
-            # compression jobs in longest-processing-time order (brotli > zstd >
-            # gzip weighted by payload size) so the largest asset's .br and .zst
-            # run concurrently across cores instead of serially on one worker.
+            # Write raw assets, then schedule (asset, codec) jobs longest first
+            # (brotli > zstd > gzip, weighted by size) so the largest asset's
+            # .br and .zst run concurrently.
             codec_specs: tuple[tuple[str, WireEncoding, int], ...] = (
                 (".br", "br", 3),
                 (".zst", "zstd", 2),
@@ -2042,8 +1945,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         "byte_coverage_pct": report.byte_coverage_pct,
         "status_counts": report.status_counts,
     }
-    # Primary nav pages stay first and stable for --json consumers; extras
-    # (index-p2.html, …) follow in write order.
+    # Primary nav pages first for --json consumers; extras follow in write order.
     primary_names = ["index.html", "strings.html", "imports.html", "graph.html"]
     extra = [n for n, _content, _kinds in page_files if n not in primary_names]
     return {
@@ -2072,24 +1974,21 @@ def decomp_dev_report(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The objdiff-format report document for decomp.dev ingestion, and its summary.
 
-    decomp.dev (the decomp-scene progress hub) polls a GitHub Actions
-    artifact named ``<version>_report`` containing a ``report.json`` in the
-    objdiff report format (``objdiff-core/protos/report.proto``, version 2,
-    JSON-serialized).  This emits that file from rebrew's existing status
-    data:
+    decomp.dev (the decomp-scene progress hub) polls a GitHub Actions artifact
+    ``<version>_report`` holding ``report.json`` in objdiff report format
+    (``objdiff-core/protos/report.proto``, version 2, JSON). Built from status data:
 
-    - ``EXACT``/``RELOC`` functions count as fully matched
-      (``fuzzy_match_percent`` 100) from the stored status and evidence;
-    - ``NEAR_MATCHING`` and ``PROVEN`` functions (bytes differ) carry their
-      cached ``match_percent`` when the verify cache has one, else 0;
-    - everything else (STUB, unannotated registry functions) is 0.
+    - ``EXACT``/``RELOC``: fully matched (``fuzzy_match_percent`` 100) from
+      stored status and evidence;
+    - ``NEAR_MATCHING``/``PROVEN`` (bytes differ): cached ``match_percent``
+      from the verify cache, else 0;
+    - everything else (STUB, unannotated registry functions): 0.
 
     Use ``rebrew verify --text --raw-link`` to check linked placement.
 
-    ``total_functions``/``total_code`` come from the SHARED progress model
-    (``rebrew.status.collect_status`` — ghidra-functions ∪ annotated set and
-    the binary's ``.text`` size), so progress is measured against the whole
-    binary and matches what ``rebrew status`` reports.
+    ``total_functions``/``total_code`` come from the shared progress model
+    (``rebrew.status.collect_status``: ghidra-functions ∪ annotated set and
+    ``.text`` size), matching ``rebrew status`` over the whole binary.
 
     Returns the document and the machine-readable summary dict.
     """
@@ -2097,8 +1996,7 @@ def decomp_dev_report(
     from rebrew.workspace.status import FUZZY_STATUSES, MATCHED_STATUSES
 
     sizes: dict[int, int] = {}
-    # One walk of the reversed tree and one trusted bind serve the units below
-    # and the shared progress model (collect_status).
+    # One tree walk and trusted bind serve the units and collect_status.
     tree = scan_files(cfg.reversed_dir)
     inventory: list[dict[str, Any]] | None = None
     sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=tree))
@@ -2112,7 +2010,7 @@ def decomp_dev_report(
         from rebrew.metadata.functions import load_metadata
 
         inventory = trusted_function_list(cfg)
-        # The scan's per-source reads serve the units too: each source is read once.
+        # Each source is read once for the scan and the units.
         metadata_root = cfg.metadata_dir
         per_source = scan_source_bindings(
             cfg.reversed_dir,
@@ -2140,9 +2038,7 @@ def decomp_dev_report(
         )
     annos_by_file: list[tuple[str, list[Any]]] = []
     for path, annos in bound:
-        # Relative to reversed_dir, like every other source-path computation in
-        # this module: a bare basename made two `pool.c` under different
-        # directories indistinguishable in report.json.
+        # Relative to reversed_dir: bare basenames made two `pool.c` indistinguishable.
         if trusted is not None:
             from dataclasses import replace
 
@@ -2154,9 +2050,8 @@ def decomp_dev_report(
             ]
         annos_by_file.append((rel_display_path(path, cfg.reversed_dir), annos))
 
-    # Cached match_percent for NEAR_MATCHING (the fuzzy measure).  Verify-cache
-    # keys are strings (JSON object keys); VAs here are ints, so normalize
-    # both sides through int() instead of testing key types.
+    # Cached match_percent for NEAR_MATCHING (fuzzy measure). Verify-cache keys
+    # are JSON strings; parse them to int VAs.
     cached_pct: dict[int, float] = {}
     try:
         from rebrew.verify.cache import cache_path_for, load_verify_cache
@@ -2181,11 +2076,8 @@ def decomp_dev_report(
                     continue
                 except TypeError, ValueError:
                     continue
-                # Corrupt cache entries once stored NaN; NaN * size poisons
-                # the unit/project fuzzy totals (and sorts break on NaN).  A
-                # percent above 100 is clamped too: it is a fraction of the
-                # function's bytes, so it would report more matched code than
-                # the unit has.
+                # Skip NaN (corrupt entries; poisons fuzzy totals and sorts);
+                # clamp to 100, or a unit reports more matched code than it has.
                 if not math.isfinite(pct):
                     continue
                 cached_pct[va_key] = max(0.0, min(100.0, pct))
@@ -2201,11 +2093,8 @@ def decomp_dev_report(
             return 100.0
         if trusted is not None and status == "NEAR_MATCHING":
             record = trusted_by_va.get(va)
-            # record.size is validated > 0 on the trusted path, but a
-            # zero-size record must read as unmeasured, not ZeroDivisionError.
-            # Exact integer percent: ``100.0 * match_count`` raises
-            # OverflowError on a huge-int count from a corrupt cache before
-            # the division can shrink it back into float range.
+            # A zero-size record reads as unmeasured. Integer math: ``100.0 *
+            # match_count`` overflows on a huge-int count from a corrupt cache.
             if not record or not record.size:
                 return 0.0
             try:
@@ -2244,11 +2133,8 @@ def decomp_dev_report(
                 }
             )
             unit_code += size
-            # Exact share: ``size * fuzzy`` raises OverflowError on a
-            # huge-int annotation size (corrupt metadata), and an inf
-            # term read as 0.0% through floor_pct. Fraction keeps the
-            # term exact for any int size; floor_pct floors the ratio
-            # back to a float percent at the end.
+            # Fraction: float ``size * fuzzy`` overflows on a huge-int size
+            # (corrupt metadata), and inf read as 0.0%.
             unit_fuzzy_frac += Fraction(size) * Fraction(str(fuzzy)) / 100
             unit_fns += 1
             if a.status in matched_statuses:
@@ -2266,8 +2152,7 @@ def decomp_dev_report(
                     if unit_code
                     else 0.0,
                     "total_functions": unit_fns,
-                    # By status, like matched_code: a NEAR_MATCHING percent
-                    # cached at one decimal rounds 99.96 up to 100.0.
+                    # By status like matched_code: a cached 99.96 rounds to 100.0.
                     "matched_functions": unit_matched_fns,
                 },
                 "functions": items,
@@ -2275,17 +2160,14 @@ def decomp_dev_report(
         )
         fuzzy_code_frac += unit_fuzzy_frac
 
-    # Top-level measures come from the SHARED progress model
-    # (rebrew.status.collect_status) so the decomp.dev report, `rebrew
-    # status`, and the HTML report all agree on the same numbers — the
-    # status counts are verify-overlaid (a verify cache that demoted a
-    # metadata EXACT is reflected here) and the denominator is the
-    # ghidra-functions ∪ annotated set.
+    # Top-level measures come from the shared progress model
+    # (rebrew.status.collect_status), so this, `rebrew status` and the HTML
+    # report agree: counts are verify-overlaid (a demoted metadata EXACT shows)
+    # over the ghidra-functions ∪ annotated set.
     status = collect_status(cfg, tree=tree, trusted=trusted, bound_inventory=inventory)
     registry_total = status.total_functions or 0
     matched_functions = status.matched_functions
-    # Trusted coverage keeps library code apart: matched_code is the original
-    # code's matched bytes, beside the library account (trusted_library).
+    # matched_code excludes library code, accounted in trusted_library.
     matched_code = status.matched_bytes - status.library_verified_bytes
     text_size = status.total_text_bytes or get_text_section_size(cfg.target_binary) or 0
     trusted_library = (
@@ -2300,15 +2182,12 @@ def decomp_dev_report(
         else {}
     )
 
-    # The fuzzy numerator sums each annotation's declared SIZE; a size running
-    # past .text, or two annotations over one function, adds up past the whole
-    # binary and the consumer renders a progress bar above 100%. The HTML
-    # report already special-cases that overflow; cap it so both agree.
+    # Declared SIZEs past .text or overlapping annotations can sum past the
+    # binary (a >100% bar); cap like the HTML report does.
     if text_size:
         fuzzy_code_frac = min(fuzzy_code_frac, Fraction(text_size))
 
-    # Data measures: rebrew places data rather than "matching" it, so report
-    # the totals honestly and leave matched/complete data at 0.
+    # Rebrew places data, not "matches" it: report totals, matched/complete 0.
     data_size = 0
     try:
         from rebrew.formats.binary_loader import load_binary

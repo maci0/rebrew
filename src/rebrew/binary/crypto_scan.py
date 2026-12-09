@@ -244,11 +244,10 @@ def _glob_matcher(pattern: str) -> re.Pattern[str]:
     return re.compile(".*".join(re.escape(part) for part in pattern.split("*")), re.IGNORECASE)
 
 
-#: ``(group, pattern, needle, glob)`` per entry of ``_NAME_PATTERNS``, in table
-#: order.  A ``*`` pattern gets a precompiled glob; a pattern without one gets a
-#: lowercased substring *needle*.  Name detection runs the whole table per
-#: import and per project function, so re-splitting, re-escaping and
-#: re-compiling the same fixed patterns on every call was repeated work.
+#: ``(group, pattern, needle, glob)`` per ``_NAME_PATTERNS`` entry, in order:
+#: a ``*`` pattern gets a precompiled glob, others a lowercased substring
+#: *needle*. Precomputed because name detection runs the table per import
+#: and per project function.
 _NAME_MATCHERS: tuple[tuple[str, str, str, re.Pattern[str] | None], ...] = tuple(
     (group, pattern, pattern.lower(), None if "*" not in pattern else _glob_matcher(pattern))
     for group, pattern in _NAME_PATTERNS
@@ -385,9 +384,7 @@ def _project_function_names(target: str | None) -> list[str]:
     except (ImportError, AttributeError, OSError, ValueError, KeyError) as exc:
         # Name signal unavailable (broken catalog/config): the scan still
         # runs on constants/imports, but a silent [] reads as "no project
-        # crypto names". Log; a plain missing config stays quiet via
-        # FileNotFoundError's OSError subclass check below is not needed —
-        # one warning per scan is the honest degraded signal.
+        # crypto names", so warn once per scan.
         logging.getLogger(__name__).warning(
             "cannot load project function names for crypto scan (name signal skipped): %s: %s",
             type(exc).__name__,

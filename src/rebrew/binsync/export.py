@@ -205,9 +205,8 @@ def _write_struct_toml(
         offset = field.get("offset")
         if offset is None:
             offset = next_offset
-        # Remote records are untrusted: bare int() truncated 12.9 to 12,
-        # invented 1 from True, and raised OverflowError on inf. Route
-        # through _as_int like every other size/offset in this module.
+        # Untrusted remote value: bare int() truncates 12.9, accepts True as 1,
+        # raises OverflowError on inf; _as_int, like every size/offset here.
         member_offset = _as_int(offset, field=f"struct {name} member {member_name} offset")
         if member_offset < 0:
             raise ValueError(
@@ -424,10 +423,8 @@ def export_state(
     func_entries = [e for e in entries if e.is_function]
     global_entries = [e for e in entries if e.is_data]
 
-    # Also include functions from the project file / catalog that have not yet
-    # been reversed (no .c annotation).  This makes BinSync reflect the full
-    # binary, not just the reversed subset, so that collaborators see the
-    # complete function list with offsets and sizes.
+    # Add unreversed catalog functions (no .c annotation) so collaborators see
+    # the whole binary's function list with offsets and sizes.
     catalog_func_entries: list[_CatalogFunction] = []
     # Whether every catalog function was read: --clean deletes only against a whole list.
     catalog_complete = True
@@ -442,14 +439,10 @@ def export_state(
         bin_path = cfg.target_binary
         registry = build_function_registry(funcs, cfg, bin_path)
         reversed_vas = {e.va for e in func_entries}
-        # `va in reversed_vas` is an exact START match, so a catalog VA falling
-        # *inside* an annotated function was exported as a separate function.
-        # Heuristic discovery produces these constantly: it emits switch arms as
-        # pseudo-functions (`case.0x1000ad61.*`) and splits bodies it cannot
-        # walk.  Exporting them pollutes the shared state, and because import
-        # reads the same state back, `sync pull` then proposes creating them
-        # as real functions -- inside code that is already EXACT/RELOC.
-        # Build spans from the annotated sizes and skip anything they contain.
+        # `reversed_vas` matches starts only. Skip catalog VAs inside annotated
+        # spans too: heuristic discovery emits switch arms (`case.0x1000ad61.*`)
+        # and split bodies there, which `sync pull` would read back and propose
+        # as new functions inside EXACT/RELOC code.
         annotated_spans = sorted(
             (e.va, e.va + int(getattr(e, "size", 0) or 0))
             for e in func_entries
@@ -460,18 +453,15 @@ def export_state(
         for va, reg_entry in registry.items():
             if va in reversed_vas or _inside_annotated(va):
                 continue
-            # Skip IAT thunks — they are not user functions
+            # Skip IAT thunks; they are not user functions
             if reg_entry.get("is_thunk"):
                 continue
             # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
-            # Fabricate a minimal annotation-like object for export.
-            # Keep raw name only (no leading underscore) — the export step
-            # derives the symbol, so stdcall decoration @N would be double-counted
-            # if we pre-decorate here, and calling convention is unknown for
-            # catalog-only entries anyway.
+            # Raw name, undecorated: export derives the symbol (pre-decorating
+            # would double @N), and catalog-only entries have no known convention.
             raw_name = reg_entry.get("list_name") or f"func_{va:08x}"
             catalog_func_entries.append(
                 _CatalogFunction(
@@ -482,7 +472,7 @@ def export_state(
             )
     except Exception as exc:
         # A failed catalog scan would silently ship an incomplete export
-        # (every not-yet-reversed function missing) — surface it.
+        # (every not-yet-reversed function missing); surface it.
         catalog_complete = False
         logger.warning("Catalog scan failed — export omits catalog-only functions", exc_info=True)
         console.print(
@@ -491,9 +481,7 @@ def export_state(
         )
 
     if module is not None:
-        # Catalog-only entries carry no module attribution (""), so under a
-        # --module filter they would all be exported unconditionally,
-        # violating the filter contract.
+        # Catalog-only entries have no module (""), so they would bypass --module.
         catalog_func_entries = []
 
     # Nothing at all to export?
@@ -703,9 +691,8 @@ def export_state(
         serial.write_metadata(outdir, user=user)
         metadata_file = str(outdir / serial.METADATA_FILE)
 
-    # BinSync binds a repo to one binary through the MD5 at its root.  Emit it
-    # so a state dir is self-identifying and doctor can catch a dir pointed at
-    # the wrong target.
+    # BinSync binds a repo to one binary by the root MD5; doctor uses it to
+    # catch a state dir pointed at the wrong target.
     binary_hash = ""
     if not dry_run:
         binary_hash = _write_binary_hash(outdir, cfg)
@@ -738,8 +725,7 @@ def export_state(
                 if cleaned:
                     console.print(f"[dim]Cleaned {len(cleaned)} orphan TOML(s)[/dim]")
         except Exception as exc:
-            # --clean is an explicit request: silently skipping it would leave
-            # the user believing stale TOMLs are gone (state-dir drift).
+            # --clean was requested; failing silently hides stale TOMLs.
             logger.warning("Orphan TOML cleanup failed", exc_info=True)
             console.print(
                 f"[yellow]warning:[/] --clean failed ({exc.__class__.__name__}: {exc}); "
@@ -753,10 +739,8 @@ def export_state(
     for w in warnings_list:
         console.print(f"[yellow]warning:[/yellow] {w}", markup=False)
 
-    # Freshness manifest BEFORE git so an unchanged re-export leaves a clean
-    # tree (no post-commit timestamp dirt that the next --git would commit).
-    # The commit id is returned in the CLI result / git log — writing it back
-    # into manifest.toml after commit would re-dirty the working tree.
+    # Manifest before git so an unchanged re-export leaves a clean tree. The
+    # commit id goes in the CLI result / git log, not manifest.toml (re-dirties).
     manifest_hash = ""
     if not dry_run:
         manifest_hash = _write_manifest(
@@ -852,7 +836,7 @@ def _write_manifest(
         same_input = not input_hash or existing.get("input_hash") == input_hash
         same_schema = existing.get("metadata_schema") == FORMAT_VERSION
         if same_target and same_binary and same_input and same_schema:
-            # Fully unchanged — no rewrite, no timestamp bump.
+            # Fully unchanged; no rewrite, no timestamp bump.
             return content_hash
     doc = tomlkit.document()
     doc["exported_at"] = stamp_now(None)

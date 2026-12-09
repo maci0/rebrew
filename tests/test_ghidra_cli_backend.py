@@ -38,9 +38,9 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
 
 
 class TestOpToArgs:
-    """Op translation — the six sync op types map to ghidra-cli argv.
+    """Op translation: the six sync op types map to ghidra-cli argv.
 
-    Keys mirror what the producers emit (``addressOrSymbol``/``labelName``
+    Keys mirror producer output (``addressOrSymbol``/``labelName``
     from commands.py, ``address`` for create-function, ``location`` for
     set-function-prototype).
     """
@@ -70,9 +70,8 @@ class TestOpToArgs:
         ) == ["comment", "set", "0x10001000", "hi", "--comment-type", "plate"]
 
     def test_set_bookmark(self) -> None:
-        """ghidra-cli 0.2.1 has no `bookmark` subcommand — the status
-        category is represented as a plate comment at the address (the same
-        visual marker, e.g. `/rebrew: EXACT`)."""
+        """ghidra-cli 0.2.1 has no `bookmark` subcommand, so the status category
+        becomes a plate comment at the address (same marker, e.g. `/rebrew: EXACT`)."""
         assert _op_to_args(
             {
                 "tool": "set-bookmark",
@@ -173,8 +172,8 @@ class TestApplyCommandsViaCli:
         assert "/x.dll" in calls[0]
 
     def test_already_exists_counts_as_success(self, monkeypatch) -> None:
-        """Re-applying an existing label is an error for Ghidra but a success
-        for the idempotent MCP path — the cli backend must match."""
+        """Re-applying an existing label errors in Ghidra but succeeds on the
+        idempotent MCP path; the cli backend matches MCP."""
 
         def fake_run(argv, capture_output=False, text=False, timeout=None, **_kwargs):
             return type(
@@ -192,8 +191,8 @@ class TestApplyCommandsViaCli:
         assert errs == 0
 
     def test_multiline_stacktrace_already_exists_counts_as_success(self, monkeypatch) -> None:
-        """Ghidra JVM stack traces have the exception on line 1 and frame traces on
-        subsequent lines — must still be recognized as idempotent success."""
+        """A JVM stack trace (exception on line 1, frames after) still counts as
+        idempotent success."""
 
         def fake_run(argv, capture_output=False, text=False, timeout=None, **_kwargs):
             return type(
@@ -262,8 +261,8 @@ class TestApplyCommandsViaCli:
         assert second == first
 
     def test_timeout_kills_ghidra_cli_grandchildren(self, tmp_path: Path) -> None:
-        """A timed-out op counts as an error and its JVM-like grandchild dies
-        with it instead of outliving the sync loop."""
+        """A timed-out op is an error, and its JVM-like grandchild dies with it
+        rather than outliving the sync loop."""
         pidfile = tmp_path / "grandchild.pid"
         fake_cli = tmp_path / "ghidra-cli"
         fake_cli.write_text(

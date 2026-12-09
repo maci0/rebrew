@@ -1,4 +1,4 @@
-"""compiler/overrides.py — resolve effective toolchain + CFLAGS for a source.
+"""compiler/overrides.py: resolve effective toolchain + CFLAGS for a source.
 
 Domain resolution for the compiler/flags fallback chain (per-function
 metadata → nearest ``rebrew-libraries.toml`` → per-module CFLAGS preset →
@@ -49,7 +49,7 @@ def resolve_cflags(
     posix-style profile falls back to no flags instead of the MSVC spelling.
     An explicitly empty per-module preset also means "no flags".
     Single source of truth so match/diff/verify/test/
-    prove/probe/diagnose gap agree on the flags a function compiles with — a per-module preset
+    prove/probe/diagnose gap agree on the flags a function compiles with; a per-module preset
     must not make ``rebrew match run`` report EXACT while ``rebrew verify``
     recompiles with different flags and demotes it.
     """
@@ -67,7 +67,7 @@ def resolve_cflags(
         if not (cfg is not None and getattr(cfg, "cflags_explicit", False)):
             # The /O2 /Gd fallback is MSVC-only: gcc/watcom/tcc reject "/O2"
             # as a nonexistent input file.  Posix-style profiles fall back to
-            # no user flags instead — mirroring the base_cflags loader
+            # no user flags instead, mirroring the base_cflags loader
             # default in rebrew.config, which fixed this same bug class there.
             msvc_default = "" if getattr(cfg, "posix_style", False) else "/O2 /Gd"
             cfg_cflags = cfg_cflags or msvc_default
@@ -84,7 +84,7 @@ def resolve_overrides_steps(
 ) -> tuple[str | None, str, list[dict[str, Any]]]:
     """Resolve the effective (toolchain, cflags) and record the decision chain.
 
-    Core of :func:`resolve_compile_overrides` — same fallback chain, plus a
+    Core of :func:`resolve_compile_overrides`: same fallback chain, plus a
     list of *steps* documenting every decision point so ``rebrew diagnose config``
     can explain *why* a function compiles with the compiler+flags it does.
     Each step is a dict with a ``source`` key: ``"function"`` (per-function
@@ -155,7 +155,7 @@ def resolve_compile_overrides(
 
     This is the single source of truth so verify / test / match / prove all
     compile every function of a library with the same compiler + flags.
-    Returns ``(toolchain, cflags)`` — toolchain is ``None`` when no override
+    Returns ``(toolchain, cflags)``; toolchain is ``None`` when no override
     names a compiler (project default profile applies).
     """
     toolchain, cflags, _steps = resolve_overrides_steps(
@@ -184,13 +184,13 @@ def _override_memo_key(
 
     * the target and the project-default flags (``cflags``,
       ``cflags_explicit``, ``posix_style``, ``compiler_profile``, the module
-      preset) — ``verify --all-targets`` builds one config per target in a
+      preset): ``verify --all-targets`` builds one config per target in a
       single process, and without them a shared source resolves against the
       FIRST target's flags for every later target.
-    * the stat fingerprint of the nearest library file — a ``rebrew library
+    * the stat fingerprint of the nearest library file: a ``rebrew library
       set`` write (or a hand edit during ``verify --watch``) otherwise leaves
       the pre-write toolchain/CFLAGS in force for the process lifetime.
-    * the library-preset generation — a preset plugin installed after startup
+    * the library-preset generation: a preset plugin installed after startup
       (``refresh_all()``) fills toolchain/cflags for a library file that
       declares only ``library = "..."``, and that write touches no file the
       file fingerprint can see.

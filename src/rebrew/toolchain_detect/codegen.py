@@ -502,11 +502,10 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
         return None
 
     info = ToolchainInfo(detected_by="pe-meta")
-    # Only PE binaries reach here (guarded by the hasattr above); cast so
-    # mypy knows pe exposes the PE-only attributes (imports, optional_header)
-    # while preserving the duck-typing that keeps mock-based tests working.
-    # Any (not lief.PE.Binary): `lief` is lazily imported and mock-patched,
-    # so no statically resolvable name exists here.
+    # Only PE reaches here (hasattr guard above). Cast so the type checker sees
+    # PE-only attributes (imports, optional_header); Any, not
+    # lief.PE.Binary: `lief` is lazily imported and mock-patched, so no static
+    # name exists; duck-typing keeps mock-based tests working.
     pe = cast("Any", pe)
     major = pe.optional_header.major_linker_version
     minor = pe.optional_header.minor_linker_version

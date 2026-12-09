@@ -1,17 +1,17 @@
 # MSVC 6.0: codegen patterns
 
-MSVC 6.0 (1998, CL 12.00) shares many instruction patterns with VC 5.0.
-The tested service packs generated identical code on the probes below.
+MSVC 6.0 (1998, CL 12.00) shares many instruction patterns with VC 5.0;
+tested service packs generate identical code on the probes below.
 
-**Profiles:** `msvc-6.0` + `msvc-6.0-sp1..sp6`.  Rich-header C1 builds:
-**8168 (RTM, SP1, SP2), 8447 (SP3), 8966 (SP4/SP5), 9782 (SP6)**.
-The C1 build narrows the service pack to one of these groups. Linker 6.0.
+**Profiles:** `msvc-6.0` + `msvc-6.0-sp1..sp6`.  Rich-header C1 builds
+(narrow the SP to a group): **8168 (RTM, SP1, SP2), 8447 (SP3), 8966
+(SP4/SP5), 9782 (SP6)**. Linker 6.0.
 
 ## Prologue & frame pointer
 
-- Simple `/O1` and `/O2` probes often omit the frame pointer and use
-  `[esp+4]` onwards for arguments. The unoptimized smoke object
-  `msvc-6.0/t.obj` uses `push ebp; mov ebp,esp` (`55 8b ec`), as do
+- Simple `/O1` and `/O2` probes often omit the frame pointer; args from
+  `[esp+4]`. Unoptimized smoke `msvc-6.0/t.obj` uses
+  `push ebp; mov ebp,esp` (`55 8b ec`), as do
   Probe7 `_seh1`/`_seh2` at `/O2` and Probe13 `_bf_set` at `/O1`.
   `/Oy-` disables frame-pointer omission.
 - `bigstack` (6 KB frame): `mov eax,0x1770; call __chkstk; …; add
@@ -21,23 +21,21 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 - Direct `[esp+N]` loads; wrapper calls: /O2 `mov eax,[esp+4]; push eax`
   (`8b 44 24 04 50`) + `add esp,N`; /O1 `push dword [esp+4]`
-  (`ff 74 24 04`) + `pop ecx`.  The two are mutually exclusive per
-  function: mixed presence means a per-file mixed /O build.
+  (`ff 74 24 04`) + `pop ecx`.  Mutually exclusive per function; both
+  present means a per-file mixed /O build.
 
 ## Register conventions
 
-- Callee-saved registers are `ebx/esi/edi`. The Guild VC 6.0 case
-  uses immediate stores (`mov [mem],imm32`, `c7`) where the earlier
-  cases hoist the constant into a callee-saved register. See
-  [RULES.md](../RULES.md) B9 for the probe comparison.
+- Callee-saved: `ebx/esi/edi`. The Guild VC 6.0 case uses immediate
+  stores (`mov [mem],imm32`, `c7`) where earlier cases hoist the
+  constant into a callee-saved register ([RULES.md](../RULES.md) B9).
 - Unsigned char sum: `mov dl,[mem]` + `add eax,edx` (same as 5.0).
 
 ## Integer division
 
-- **Magic constants, shift after `mov eax,edx`**: same tail order as
-  VC 5.0: `x/3u` → `mov eax,0xAAAAAAAB; mul [esp+4]; mov eax,edx; shr eax,1`.
+- **Magic constants, shift after `mov eax,edx`** (VC 5.0 tail order): `x/3u` → `mov eax,0xAAAAAAAB; mul [esp+4]; mov eax,edx; shr eax,1`.
   Full constant set and signed tails as in [msvc-5.md](msvc-5.md).
-- In these unsigned probes, VC 7.0 shifts `edx` before `mov eax,edx`.
+- Unsigned probes: VC 7.0 shifts `edx` before `mov eax,edx`.
 
 ## FPU / SSE
 
@@ -61,16 +59,15 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
   `lea esi,[esi]` (4B), `8d 74 20 00`/…, `8d a4 24 00 00 00 00` (7B);
   inter-function/link-time padding.  `cc cc` int3 runs are MSVC-style
   filler (rt63: 34 int3 runs).
-- Linked VC 6.0 samples recorded roughly ten `8b ff` occurrences per
-  15 KB of `.text` (rt63: 11, tcmd: 12). The VC 5.0 samples recorded
-  zero. Check instruction boundaries because VC 7.0+ also emits the
-  padding form and these bytes can occur inside other instructions.
+- Linked VC 6.0 samples: roughly ten `8b ff` per 15 KB of `.text`
+  (rt63: 11, tcmd: 12); VC 5.0 samples: zero. Check instruction
+  boundaries: VC 7.0+ also emit this padding, and the bytes can occur
+  inside other instructions.
 
 ## Stack probes
 
-- `mov eax,<size>; call __chkstk`: same as every 32-bit MSVC version.
-  Detect via the `b8 imm32 e8` shape in stripped binaries; the
-  `__chkstk` symbol survives in objects.
+- `mov eax,<size>; call __chkstk`: every 32-bit MSVC. Stripped
+  binaries: detect the `b8 imm32 e8` shape; objects keep `__chkstk`.
 
 ## Switch dispatch
 
@@ -84,10 +81,9 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 ## 100% unique to this version
 
-- **Differences from VC 5.0:** VC 6.0 emits `fadd`/`fmul` with positive
-  constants on the FP shapes where VC 5.0 uses negated constants
-  (see [msvc-5.md](msvc-5.md)). Probe12 also records different caller
-  bodies for `f2` and `fl`; both versions retain the helper calls.
+- **Differences from VC 5.0:** `fadd`/`fmul` with positive constants
+  where VC 5.0 uses negated ones ([msvc-5.md](msvc-5.md)); Probe12
+  caller bodies for `f2` and `fl` differ (both keep the helper calls).
 - **Shared with VC 5.0 (era markers):** the unsigned-div magic tail
   `mov eax,edx; shr eax,N` (`8b c2 c1 e8 N`) and the signed-div ECX
   round-trip (`8b c8 c1 e9 1f 03 c1`); VC 7.0+ emits `shr edx,N; mov
@@ -101,9 +97,9 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
   divisions for the quotient and remainder (VC 7.0+ shares one; see
   [msvc-7.md](msvc-7.md)).  Verified in probe9 (`dm3`/`udm3`).
 - **Bitfield get/set: 5.0/6.0 share a 67B packing form** (VC 2.0/4.1
-  a 77B form, 7.0+ the movzx-based 60B-and-smaller forms); the
-  bitfield code shrinks monotonically across versions (77→55B);
-  version-ladder evidence, not a single byte marker.
+  a 77B form, 7.0+ movzx-based forms of 60B and less); size shrinks
+  monotonically across versions (77→55B): version-ladder evidence,
+  not a single byte marker.
 - **SEH frame `push -1`**: `__try/__except` functions open the SEH
   frame with `push -1` (`6a ff`) in VC 2.0–7.1 (VC 8.0+ uses
   `push -2`); VC 5.0–7.1 load `fs:[0]` after the frame (VC 2.0/4.x
@@ -113,29 +109,27 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
   on; VC 4.1/5.0 do `mul` then tail-jump to the shift helper.
   Verified in probe7 (`mulhi`).
 - **SP levels are codegen-identical:** every probe2–probe5 function
-  produces byte-identical output across SP1–SP6 at **both /O1 and
-  /O2** (the smoke `_add` is identical too); the SPs differ in the
-  compiler binary (C1 build), not in the tested code shape.  Treat
-  the Rich-header C1 build as evidence for the service-pack group.
-  Complex-function optimizer differences between SPs are possible but
-  not reproduced.
-- What IS unique to the 6.0 family vs 7.0+: no `lea esp,[esp]`
-  loop-alignment nops in the tested bodies and the shift-after-move
-  unsigned division tails.  Identity must come from the Rich header (C1
-  builds 8168/8447/8966/9782) + linker 6.0.
+  (and the smoke `_add`) is byte-identical across SP1–SP6 at **both
+  /O1 and /O2**; SPs differ in compiler binary (C1 build), not tested code shape; C1 build
+  is evidence for the SP group.  Complex-function optimizer
+  differences between SPs are possible but not reproduced.
+- Unique to the 6.0 family vs 7.0+: no `lea esp,[esp]` loop-alignment
+  nops in tested bodies, and shift-after-move unsigned division tails.
+  Identity must come from the Rich header (C1 builds
+  8168/8447/8966/9782) + linker 6.0.
 
 ## Version deltas
 
-- From VC 5.0: the x87 constant and address forms differ on the probes above.
-- To VC 7.0: `lea esp,[esp]` loop-alignment nops appear. Unsigned division
-  shifts move before `mov eax,edx`. `movzx` replaces `mov dl;add` for unsigned char
-  sums; linked binaries show `mov edi,edi` padding.
+- From VC 5.0: x87 constant and address forms differ (probes above).
+- To VC 7.0: `lea esp,[esp]` loop-alignment nops appear; unsigned
+  division shifts move before `mov eax,edx`; `movzx` replaces
+  `mov dl;add` for unsigned char sums; linked binaries show
+  `mov edi,edi` padding.
 
 ## Probe12: static-helper inlining: verified negative
 
-VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
-`/O1` and `/O2`. VC 7.0 inlines all three in Probe12. The VC 6.0
-`/O2` corpus records for those callers measure 14, 31, and 52 bytes, respectively.
+VC 6.0 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
+`/O2` (`/O2` callers: 14, 31, 52 bytes); VC 7.0 inlines all three.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -161,9 +155,8 @@ VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
   by every MSVC version; no other probed toolchain uses rep-movs here.
 - **zero-compare era**: `a == 0` = load + `test` + `setz` at /O2
   (5.0–7.1 form; 8.0+ compares in memory against the zero register).
-- **SP spot-check**: VC 6.0 SP2/SP4/SP5 byte-identical to the 6.0
-  RTM on every probe14 function (SP1/SP3/SP6 already verified on
-  probe13).
+- **SP spot-check**: 6.0 SP2/SP4/SP5 byte-identical to RTM on probe14
+  (SP1/SP3/SP6 verified on probe13).
 
 ## Probe15: setcc + address forms: verified
 
@@ -175,8 +168,7 @@ VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
   10.0/11.0: `add reg,reg` + scale-8).
 - **stdcall args load in REVERSE order**: the 5.0–9.0 form
   (2.0/4.1 and 11.0 use direct order; Zig/LLVM also reverses).
-- **SP spot-check**: 6.0 SP1/SP3/SP6 byte-identical to the 6.0 RTM
-  on the probe15 set.
+- **SP spot-check**: 6.0 SP1/SP3/SP6 byte-identical to RTM on probe15.
 
 ## Probe16: 64-bit division + C++: verified
 
@@ -252,7 +244,7 @@ VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Verification
 
-Probe `/O1`/`/O2` via `rebrew/msvc:6.0-win32` (`msvc600_{O1,O2}.obj`);
+`/O1`/`/O2` via `rebrew/msvc:6.0-win32` (`msvc600_{O1,O2}.obj`);
 probe2 at `/O2` across **all six SP images** (`out2/msvc600sp{1..6}_O2.obj`):
 every probe2 function byte-identical across SP1–SP6; smoke `msvc-6.0/t.obj`
 + `msvc-6.0-sp3/sp5/sp6/t.obj` (identical `_add`);

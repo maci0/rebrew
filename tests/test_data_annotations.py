@@ -16,7 +16,7 @@ from rebrew.data.scan import (
 
 
 class TestEstimateTypeSize:
-    """Test the C type size estimation helper."""
+    """C type size estimation."""
 
     @pytest.mark.parametrize(
         ("type_str", "size"),
@@ -48,10 +48,10 @@ class TestEstimateTypeSize:
 
 
 class TestBssVerification:
-    """Test BSS layout verification logic."""
+    """BSS layout verification."""
 
     def test_no_bss_section(self) -> None:
-        """Should return empty report when no .bss found."""
+        """No .bss yields an empty report."""
         scan = ScanResult()
         report = verify_bss_layout(scan, {})
         assert report.bss_size == 0
@@ -67,7 +67,7 @@ class TestBssVerification:
         assert len(report.known_entries) == 0
 
     def test_bss_with_contiguous_globals(self) -> None:
-        """Globals that fill BSS contiguously should have no gaps."""
+        """Contiguous globals leave no gaps."""
         scan = ScanResult(
             globals={
                 "g_a": GlobalEntry(
@@ -109,7 +109,7 @@ class TestBssVerification:
         assert report.coverage_pct == 6.2  # 16 of 256, floored
 
     def test_bss_with_gap(self) -> None:
-        """Should detect gap between non-contiguous globals."""
+        """Detects a gap between non-contiguous globals."""
         scan = ScanResult(
             globals={
                 "g_a": GlobalEntry(
@@ -130,7 +130,7 @@ class TestBssVerification:
         assert gap.after == "g_b"
 
     def test_bss_gap_at_start(self) -> None:
-        """Should detect gap at the beginning of BSS."""
+        """Detects a gap at the start of BSS."""
         scan = ScanResult(
             globals={
                 "g_a": GlobalEntry(
@@ -147,7 +147,7 @@ class TestBssVerification:
         assert gap.before == "<bss_start>"
 
     def test_bss_report_to_dict(self) -> None:
-        """Test BssReport serialization."""
+        """BssReport serialization."""
         report = BssReport(
             bss_va=0x10030000,
             bss_size=0x100,
@@ -168,7 +168,7 @@ class TestBssVerification:
         assert d["summary"]["gaps"] == 1
 
     def test_bss_report_json_serializable(self) -> None:
-        """Test that BssReport can be serialized to JSON."""
+        """BssReport serializes to JSON."""
         report = BssReport(
             bss_va=0x10030000,
             bss_size=256,
@@ -180,7 +180,8 @@ class TestBssVerification:
         assert loaded["bss_va"] == "0x10030000"
 
     def test_globals_outside_bss_ignored(self) -> None:
-        """Globals with VAs outside .bss range should be excluded."""
+        """Globals with VAs outside .bss are excluded."""
+
         scan = ScanResult(
             globals={
                 "g_bss": GlobalEntry(

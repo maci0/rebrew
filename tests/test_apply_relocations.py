@@ -94,7 +94,7 @@ def test_build_symbol_resolver_unions_funcs_and_data() -> None:
 
 
 def test_build_symbol_resolver_function_wins_on_collision() -> None:
-    # If both maps have the same key (rare but possible), function VA wins —
+    # If both maps have the same key (rare but possible), function VA wins:
     # data labels can shadow function names but never the other way.
     funcs = {0x10001000: "shared"}
     data = {"shared": 0x10025000}

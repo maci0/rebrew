@@ -466,9 +466,9 @@ class TestJsonOutput:
         result = lint_file(f)
         d = result.to_dict()
         assert d["passed"] is False
-        # Exact error, not ``> 0``: an empty file's sole diagnostic is the
-        # missing-metadata binding E001 at line 1 — a second spurious
-        # error (or a different code) would pass a length check.
+        # Exact match, not ``> 0``: an empty file's sole diagnostic is E001
+        # (missing metadata binding) at line 1; a spurious extra error or
+        # different code would pass a length check.
         assert d["errors"] == [
             {"line": 1, "code": "E001", "message": "Missing function metadata binding"}
         ]

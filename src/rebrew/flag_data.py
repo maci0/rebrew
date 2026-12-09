@@ -39,7 +39,7 @@ COMMON_MSVC_FLAGS: Flags = [
     Checkbox(id="msvc_fp_consistency", flag="/Op"),
 ]
 
-# MSVC 6.0 — excludes flags only available in 7.x+
+# MSVC 6.0: excludes flags only available in 7.x+
 MSVC6_FLAGS: Flags = [
     FlagSet(
         id="msvc_opt_level",
@@ -71,7 +71,7 @@ MSVC6_FLAGS: Flags = [
 # Flag IDs only available in MSVC 7.x+
 MSVC7_ONLY_IDS = ("msvc_disable_buffer_security_checks", "msvc_fp")
 
-# Sweep tiers — which flag IDs to include per effort level.
+# Sweep tiers: which flag IDs to include per effort level.
 # quick:    core code-affecting axes (~fast)
 # targeted: core + specific codegen-altering flags (/Oy, /Op)
 # normal:   adds codegen, inline, callconv (~moderate)
@@ -112,9 +112,9 @@ MSVC_SWEEP_TIERS: dict[str, list[str] | None] = {
 # --- Hand-maintained flag families below -------------------------------------
 # Everything from this marker to EOF is preserved by tools/sync_decomp_flags.py
 # (the sync regenerates only the MSVC sections above).  Do not edit the MSVC
-# sections by hand — re-run tools/sync_decomp_flags.py.
+# sections by hand; re-run tools/sync_decomp_flags.py.
 
-# Open Watcom wcc386 — 32-bit OMF codegen.  Flags are wcc386's own:
+# Open Watcom wcc386: 32-bit OMF codegen.  Flags are wcc386's own:
 # -o{space|time|all} optimization, -5/-6 codegen, -zp packing, -bm memory.
 WATCOM_FLAGS: Flags = [
     FlagSet(
@@ -148,10 +148,10 @@ WATCOM_SWEEP_TIERS: dict[str, list[str] | None] = {
 }
 
 
-# MSVC 1.52 (16-bit) — 16-bit codegen flags (DOSBox CL.EXE).  The 16-bit
+# MSVC 1.52 (16-bit): 16-bit codegen flags (DOSBox CL.EXE).  The 16-bit
 # compiler shares /O opt levels; codegen is /G2 (286) /G3 (386); /Aw /Au
 # select far data (huge/small memory models); /AS /AM /AC /AL are the
-# memory models — far-code models (AM/AL) emit retf + lcall/ljmp and are
+# memory models; far-code models (AM/AL) emit retf + lcall/ljmp and are
 # what 16-bit Windows games are typically built with.
 MSVC152_FLAGS: Flags = [
     FlagSet(
@@ -197,7 +197,7 @@ MSVC152_SWEEP_TIERS: dict[str, list[str] | None] = {
 
 
 # Borland Turbo C++ 3.1 (borland-3.1, 16-bit DOS) / Borland C++ 5.5 (borland-5.5,
-# 32-bit) — shared Borland flag dialect (-O1 size / -O2 speed / -Od none;
+# 32-bit): shared Borland flag dialect (-O1 size / -O2 speed / -Od none;
 # -K unsigned char default; -Z suppress redundant reloads).  Verified
 # against the real compilers (TCC under DOSBox, bcc32 under wine).
 BORLAND_FLAGS: Flags = [
@@ -218,7 +218,7 @@ BORLAND_SWEEP_TIERS: dict[str, list[str] | None] = {
 }
 
 
-# GCC / Clang (ELF/x86_64) — posix flag family for the GCC and
+# GCC / Clang (ELF/x86_64): posix flag family for the GCC and
 # Clang images.  A minimal posix flag
 # space so `rebrew match flags` emits flags these compilers accept
 # (the MSVC fallback would produce /O2 etc. that gcc rejects).  Clang

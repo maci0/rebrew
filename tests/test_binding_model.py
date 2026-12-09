@@ -1,4 +1,4 @@
-"""Tests for rebrew.metadata.bindings — SourceBinding dataclass and parsers."""
+"""Tests for rebrew.metadata.bindings: SourceBinding dataclass and parsers."""
 
 lazy from pathlib import Path
 
@@ -140,7 +140,7 @@ class TestAnnotationDataclass:
         assert d["module"] == "SERVER"
         assert d["cflags"] == "/O2"
         # to_dict completeness: every volatile compile-routing field must be
-        # serialised — toolchain routes the compiler image just like cflags.
+        # serialised: toolchain routes the compiler image just like cflags.
         assert d["toolchain"] == "msvc-5.0"
         assert d["kind"] == "FUNCTION"
         assert d["filepath"] == "foo.c"
@@ -213,7 +213,7 @@ class TestAnnotationValidation:
         assert any("SIZE" in e for e in errors)
 
     def test_missing_cflags_no_error(self) -> None:
-        """CFLAGS is optional — missing cflags should not produce a validation error."""
+        """CFLAGS is optional: missing cflags should not produce a validation error."""
         ann = SourceBinding(
             va=0x10001000,
             size=42,
@@ -225,7 +225,7 @@ class TestAnnotationValidation:
         assert not any("CFLAGS" in e for e in errors)
 
     def test_no_symbol_warning_when_derived(self) -> None:
-        """SYMBOL is now derived from C definition — no warning needed."""
+        """SYMBOL is now derived from C definition: no warning needed."""
         ann = SourceBinding(
             va=0x10001000,
             size=42,
@@ -316,7 +316,7 @@ class TestAnnotationValidateBranches:
 
 
 class TestStdcallParamSizeDeclspec:
-    """__declspec(...) groups contain parens — the param-list must not be
+    """__declspec(...) groups contain parens: the param-list must not be
     confused with the declspec group."""
 
     def test_naked_void_is_zero(self) -> None:

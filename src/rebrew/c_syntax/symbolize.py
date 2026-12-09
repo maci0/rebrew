@@ -146,8 +146,8 @@ def missing_relocations(
         cfg, {sym.name for sym in symbols if not sym.is_function}, unique=unique
     )
     row_starts = [row.va for row in rows]
-    # Prefix-max of row ends: lets the unique-site check below decide
-    # containment by bisect instead of scanning every row per site.
+    # Prefix-max of row ends: the unique-site check bisects for containment
+    # instead of scanning every row per site.
     row_ends_prefix_max: list[int] = []
     furthest_end = 0
     for row in rows:
@@ -248,9 +248,9 @@ def symbolize_file(
     text, declared = declare_externs(text, declare) if declare else (text, [])
     changed = sum(row["count"] for row in rewrites)
     if not dry_run and (changed or declared):
-        # Publish atomically: a concurrent `verify --watch` (or any source
-        # scan) reading this file mid-rewrite would otherwise see a truncated
-        # body and cache verdicts for bytes that never matched.
+        # Publish atomically: a concurrent `verify --watch` or source scan
+        # would otherwise read a truncated body and cache verdicts for bytes
+        # that never matched.
         atomic_write_text(source, text, encoding="utf-8", errors="surrogateescape")
     return {
         "file": rel_display_path(source, cfg.root),

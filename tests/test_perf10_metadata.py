@@ -84,9 +84,8 @@ def test_main_refuses_unpinned_current_output(
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Planted slowdown end to end: baseline tight at 1s, current row
-    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
-    # its verdicts to exit 0 would pass a doubled median unseen.
+    # Planted slowdown: baseline tight at 1s, current row tight at 2s.
+    # ``--compare`` must exit 1, or a doubled median passes unseen.
     import hashlib
     import platform as _platform
 
@@ -431,10 +430,8 @@ class TestBenchmarkWorkloads:
             assert row["cache_state"] and row["dimensions"]
 
     def test_binding_reset_clears_data_index(self, tmp_path: Path) -> None:
-        # The cache_state claim says each sample rebuilds both file
-        # indexes. Without the data-index clear only the first sample
-        # rebuilt the data index; later samples timed warm hits under
-        # the rebuild claim.
+        # cache_state claims each sample rebuilds both file indexes; without
+        # the data-index clear later samples timed warm hits.
         import rebrew.metadata.data as data_mod
 
         fixture, _sources = bench.build_binding_fixture(tmp_path)

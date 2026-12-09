@@ -53,9 +53,9 @@ def pascal_syntax(
     implementation = words.index(b"implementation") if b"implementation" in words else -1
     is_unit = bool(words and words[0] == b"unit")
     declarations: dict[int, list[tuple[str, str, str]]] = {}
-    # Tokens are in source order. Advance on every heading keyword, including
-    # ones rejected below, so a kept routine is not counted from a cursor past
-    # its start. Recounting to byte 0 was quadratic in the routine count.
+    # Tokens are in source order. Advance on every heading keyword, even
+    # rejected ones, so a kept routine is never counted from a cursor past its
+    # start. Recounting from byte 0 was quadratic in routine count.
     line_cursor = 0
     line_number = 1
     for idx, word in enumerate(words):

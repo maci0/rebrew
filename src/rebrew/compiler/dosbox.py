@@ -1,9 +1,9 @@
-"""compiler/dosbox.py — sandbox directories for the 16-bit DOSBox toolchains.
+"""compiler/dosbox.py: sandbox directories for the 16-bit DOSBox toolchains.
 
 DOSBox 0.74-3 breaks when the mounted drive sits on tmpfs (e.g. ``/tmp``):
 the autoexec shell starts treating commands as ``cd`` and nothing runs.
 Sandboxes must therefore live on a non-tmpfs filesystem (the user home when
-writable, else a real-disk fallback — see :func:`make_sandbox_dir`).
+writable, else a real-disk fallback; see :func:`make_sandbox_dir`).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ class DosboxError(RebrewError, RuntimeError):
 
 
 #: Sandboxes created by :func:`make_sandbox_dir` (default 16-bit workdirs).
-#: One atexit hook sweeps the list — registering ``rmtree`` per call would
+#: One atexit hook sweeps the list; registering ``rmtree`` per call would
 #: accumulate one callback (and leave every dir live) until process exit.
 _SANDBOXES: list[Path] = []
 #: Reuse one sandbox per *(prefix, thread)*. Sequential 16-bit TU compiles no longer accumulate
@@ -36,15 +36,13 @@ _SANDBOXES: list[Path] = []
 #: orphaned dirs.
 _SANDBOX_BY_PREFIX: dict[tuple[str, int], Path] = {}
 _SANDBOX_TOKENS = threading.local()
-#: ``itertools.count.next`` is a read-modify-write, not an atomic increment
-#: (same hazard the dashboard and ops request-id minters guard): on a
-#: free-threaded build two workers minting concurrently could read the same
-#: value, handing both the same sandbox token and therefore the same staged
-#: tree.  :func:`_sandbox_token` advances it only under :data:`_SANDBOX_LOCK`.
+#: ``itertools.count.next`` is not atomic (the hazard the dashboard and ops
+#: request-id minters guard): free-threaded, two concurrent workers could get
+#: the same token and staged tree, so :func:`_sandbox_token` advances it only
+#: under :data:`_SANDBOX_LOCK`.
 _SANDBOX_TOKEN_SEQ = itertools.count(1)
-#: sandbox token -> the thread that owns it, for the liveness check in
-#: :func:`_reap_dead_thread_sandboxes_locked`.  Guarded by
-#: :data:`_SANDBOX_LOCK`.
+#: Sandbox token -> owning thread, for the liveness check in
+#: :func:`_reap_dead_thread_sandboxes_locked`; guarded by :data:`_SANDBOX_LOCK`.
 _SANDBOX_OWNER: dict[int, threading.Thread] = {}
 _SANDBOX_ATEXIT_REGISTERED = False
 _SANDBOX_LOCK = threading.Lock()
@@ -165,7 +163,7 @@ def make_sandbox_dir(prefix: str) -> Path:
         )
     with _SANDBOX_LOCK:
         # Re-check: another worker may have published the same key while
-        # we created a dir — keep theirs and drop the orphan.  The orphan
+        # we created a dir; keep theirs and drop the orphan.  The orphan
         # delete happens after the lock is dropped, like the reaper's.
         existing = _SANDBOX_BY_PREFIX.get(cache_key)
         if existing is None or not existing.is_dir():
@@ -211,7 +209,7 @@ def _cleanup_sandboxes() -> None:
 
 
 def read_uppercase(sandbox: Path, name: str) -> str:
-    """Read a file DOSBox wrote — it FAT-uppercases names (DCCOUT.TXT)."""
+    """Read a file DOSBox wrote; it FAT-uppercases names (DCCOUT.TXT)."""
     for candidate in (sandbox / name.upper(), sandbox / name):
         if candidate.exists():
             return candidate.read_text(encoding="utf-8", errors="replace")

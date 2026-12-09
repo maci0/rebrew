@@ -49,8 +49,8 @@ class TestOutputsIdentical:
         assert not outputs_identical("status --json", tmp_path)
 
     def test_differing_exit_codes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        # First invocation exits 0, second exits 1 (count via a marker file
-        # in the sandbox — $HOME is unreliable in the test subprocess).
+        # First run exits 0, second exits 1 (counted via a sandbox marker file;
+        # $HOME is unreliable in the subprocess).
         marker = tmp_path / "count"
         _install_rebrew(
             tmp_path,

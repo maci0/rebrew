@@ -12,24 +12,22 @@ int tick(void) { return 1; }
 extern const unsigned char lookup[256];
 ```
 
-Each anchor identifies exactly the next C declaration. Stack one line per target
-when targets share the declaration. Blank lines and comments may intervene;
-preprocessor directives and other code may not. An anchor must bind one
-unambiguous declarator. An extern declares a symbol without owning its storage.
-By default, generated C uses C89-safe block comments. See
-[address comment settings](CONFIG.md#address-comment-syntax) for other styles.
-Strings cannot establish identities. A full-line anchor can bind a
-block-scope `extern`.
+Each anchor binds exactly the next C declaration, which must have one
+unambiguous declarator; stack one line per target sharing it. Blank lines and
+comments may intervene; preprocessor directives and other code may not. An
+extern declares a symbol without owning its storage; a full-line anchor can
+bind a block-scope `extern`. Strings cannot establish identities. Generated C
+defaults to C89-safe block comments ([other styles](CONFIG.md#address-comment-syntax)).
 
 `rebrew source register [SOURCE] --dry-run` previews identities recovered from
-these addresses; run without `--dry-run` to record them. It validates the complete
-selection before writes and preserves existing metadata fields. With no SOURCE,
-it scans configured sources and headers. `--support "reason"` with one source
+these addresses; without `--dry-run` it records them, validating the whole
+selection before writing and preserving existing fields. With no SOURCE it
+scans configured sources and headers. `--support "reason"` with one source
 records its target-scoped support purpose in `rebrew-functions.toml` under `[source.files]`.
 
-Sources without addresses remain supported through stored `file`, `symbol`,
-`name`, and `kind` identities. Library inventories without a C declaration are
-metadata-only. No fake definitions or storage are needed for inventory rows.
+Sources without addresses use stored `file`, `symbol`, `name`, and `kind`
+identities. Library inventories without a C declaration are metadata-only and
+need no fake definitions or storage.
 
 ## Managed stores
 
@@ -55,16 +53,16 @@ status = "STUB"
 ```
 
 Source identity paths are relative to `cfg.metadata_dir`; pass that directory
-to readers and writers. Compiled LIBRARY providers use the project root, as
-specified in the [source contract](METADATA.md#current-source-contract).
-Configured source directories must remain inside the metadata root; see the
-[configuration rule](CONFIG.md#what-the-config-loader-provides).
+to readers and writers. Compiled LIBRARY providers use the project root
+([source contract](METADATA.md#current-source-contract)). Configured source
+directories must stay inside the metadata root
+([configuration rule](CONFIG.md#what-the-config-loader-provides)).
 
-Edit these stores through the CLI or owning APIs. Anchors and registration
-establish identity. See [verdict writers](METADATA_FORMAT.md#functions) for
+Edit these stores through the CLI or owning APIs; anchors and registration
+establish identity. Preserve provenance and comparison inputs when moving or
+renaming identities. See [verdict writers](METADATA_FORMAT.md#functions) for
 comparison state and [metadata storage](METADATA.md#storage-api-and-backend-selection)
-for backend and permission rules. Preserve provenance and comparison inputs
-when moving or renaming identities.
+for backend and permission rules.
 
 See [metadata ownership](METADATA.md) and [ADR 030](adr/030-address-only-source.md).
 
@@ -124,31 +122,30 @@ original assembly with `rebrew source document-assembly` to exempt that definiti
 
 ### Refreshing the scaffold
 
-`rebrew init --refresh-agents --check` previews W033 fixes. Apply with
-`rebrew init --refresh-agents`. It refreshes generated files and removes
-unchanged retired skills recorded in the scaffold manifest. Locally modified
-retired files are reported and kept.
+`rebrew init --refresh-agents --check` previews W033 fixes;
+`rebrew init --refresh-agents` refreshes generated files and removes unchanged
+retired skills recorded in the scaffold manifest, reporting and keeping locally
+modified ones.
 
 ### Stray stores
 
-W036 reports stores outside `metadata_dir`, `reversed_dir`, and
-`shared_dir`. Readers resolve a store by directory with no fallback. A
-second copy answers for its own directory when a command is pointed at it.
-Confirm that no command uses the copy before removing it.
+W036 reports stores outside `metadata_dir`, `reversed_dir`, and `shared_dir`.
+Readers resolve a store by directory with no fallback, so a second copy answers
+for its own directory when a command points there. Confirm no command uses it
+before removing it.
 
 ### Data extent warnings
 
-W037 checks byte sizes it can compute for the selected target. For a `span`
-row, it measures the extern declaration when the file has no definition.
-For a tiled allocation, the check adds contiguous same-file definitions whose alias rows
-name the allocation as `backing`. A gap before the next tile is reported if
-it starts within the stored extent. Ambiguous or uncomputable extents are
-skipped. Review the definition before correcting metadata with `rebrew data
+W037 checks computable byte sizes for the selected target. A `span` row with no
+definition in the file is measured by its extern declaration. A tiled allocation
+sums contiguous same-file definitions whose alias rows name it as `backing`; a
+gap before the next tile is reported if it starts within the stored extent.
+Ambiguous or uncomputable extents are skipped. Review the definition before correcting metadata with `rebrew data
 set --type '0xVA=TYPE'` or `rebrew data set --size 0xVA=BYTES`.
 
-W038 checks whether two named rows in the same module have intersecting
-`[va, va + size)` extents, using `size` or a computable `type`. An `alias`
-with a `backing` is a view and is excluded. Adjacent extents do not overlap.
+W038 flags two named rows in one module whose `[va, va + size)` extents
+(from `size` or a computable `type`) intersect; adjacent extents do not. An
+`alias` with a `backing` is a view and is excluded.
 Correct a stale extent (W037 may identify it) or record the view with
 `rebrew data set --storage-kind 0xVA=alias --backing 0xVA=GLOBAL`.
 `rebrew status` counts overlapping bytes once.

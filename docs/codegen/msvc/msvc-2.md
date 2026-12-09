@@ -1,15 +1,14 @@
 # MSVC 2.0: codegen patterns
 
-First 32-bit MSVC (1994, "Microsoft C/C++ 9.00").  The 32-bit cdecl/COFF
-line starts here. Later dossiers refer back to the shared patterns as they
-compare specific probes.
+First 32-bit MSVC (1994, "Microsoft C/C++ 9.00"), start of the 32-bit
+cdecl/COFF line; later dossiers refer back to these shared patterns.
 
 **Profiles:** `msvc-2.0`; image `rebrew/msvc:2.0-win32`, linker 2.50,
 no Rich header (early linkers write none).
 
 ## Prologue & frame pointer
 
-- The simple `/O2` probes omit the frame pointer. Args are at `[esp+4]`/`[esp+8]`, e.g.
+- Simple `/O2` probes omit the frame pointer; args at `[esp+4]`/`[esp+8]`, e.g.
   `mov eax, dword ptr [esp+4]` (`8b 44 24 04`).
 - Unoptimized: `push ebp; mov ebp,esp` (`55 8b ec`), args at `[ebp+8]`
   (smoke object `.cache/smoke/msvc-2.0/t.obj`: `55 8b ec 8b 45 08 03 45 0c
@@ -27,8 +26,8 @@ no Rich header (early linkers write none).
   `esi, edi`).
 - Loop indices live in any free register (`eax` in bigstack, `esi` in
   bsum).
-- **Micro-detail:** zero-tests compare against a zeroed register instead
-  of `test reg,reg`; `bsum` uses `xor eax,eax … cmp edx,eax` (`3b d0`)
+- **Micro-detail:** zero-tests compare against a zeroed register, not
+  `test reg,reg`; `bsum` uses `xor eax,eax … cmp edx,eax` (`3b d0`)
   where VC 5.0+ emits `test edx,edx` (`85 d2`).
 
 ## Integer division
@@ -36,9 +35,9 @@ no Rich header (early linkers write none).
 - **Real `div`/`idiv` for the probed non-power-of-two divisors**: `x/3u` →
   `mov ecx,3` (`b9 03 00 00 00`) · `mov eax,[esp+4]` · **`sub edx,edx`
   (`2b d2`)** · `div ecx` (`f7 f1`).  Signed: `cdq` (`99`) + `idiv ecx`. Probe3 `u2` and `s2` use shifts.
-- **`sub edx,edx` to zero the dividend's high half is the VC 2.0/4.x
-  marker**: VC 5.0+ (and every other compiler probed) uses
-  `xor edx,edx` (`33 d2`).  Unique to the real-div era within this set.
+- **`sub edx,edx` zeroing the dividend's high half is the VC 2.0/4.x
+  (real-div era) marker**: VC 5.0+ and every other probed compiler use
+  `xor edx,edx` (`33 d2`).
 
 ## FPU / SSE
 
@@ -46,8 +45,8 @@ no Rich header (early linkers write none).
   `fadd qword [esp+4]` (`dc 44 24 04`); `ret`.
 - **`a+1.0` uses `fld1` (`d9 e8`)** then `fadd qword [esp+4]`: the
   VC 2.0/4.x encoding (VC 5.0: fsub-negation; VC 6.0+: `fadd [const]`).
-- `a/10.0` compiles to a multiply by the reciprocal stored in `.rdata`:
-  `fld qword [esp+4]; fmul qword [const]`; never `fdiv` and never
+- `a/10.0` multiplies by the `.rdata` reciprocal:
+  `fld qword [esp+4]; fmul qword [const]`; never `fdiv` or
   `fld1`-based constant synthesis.
 
 ## Loops
@@ -58,7 +57,7 @@ no Rich header (early linkers write none).
 ## String ops
 
 - `p[i]=0x3e8` (memset-shaped) → `mov eax,0x3e8; rep stosd` (`f3 ab`):
-  MSVC string-op inlining already present in 2.0.
+  string-op inlining already in 2.0.
 - Signed char scan: `movsx` (`0f be`); unsigned char sum: `movzx`
   (`0f b6`); VC 2.0 uses `movzx edi, byte ptr [ecx+esi]`.
 
@@ -70,8 +69,8 @@ no Rich header (early linkers write none).
 ## Stack probes
 
 - Frames > 4 KB: `mov eax,<size>` (`b8 70 17 00 00` for 6000) + `call
-  __chkstk`.  The `__chkstk` symbol appears in objects; stripped PEs lose
-  it (detect the `b8 imm32 e8` prologue shape instead).
+  __chkstk`.  Objects keep the `__chkstk` symbol; stripped PEs lose it
+  (detect the `b8 imm32 e8` prologue shape).
 
 ## Switch dispatch
 
@@ -97,23 +96,23 @@ no Rich header (early linkers write none).
   `i2d`/`i2f`).  **SEH `fs:[0]` load before the frame**:
   `__try/__except` loads `mov eax,fs:[0]` (`64 a1 00 00 00 00`)
   before `push ebp; mov ebp,esp` (verified in probe7 `seh1`; shared
-  with 4.1). Later Probe29 tests distinguish 2.0 from 4.1 on specific
-  shapes. The linker version remains a separate identity signal.
+  with 4.1). Probe29 distinguishes 2.0 from 4.1 on specific shapes;
+  the linker version is a separate identity signal.
 
 ## Version deltas (vs nothing: first 32-bit)
 
 - From the 16-bit line (VC 1.x): 32-bit registers/stack, COFF objects,
   `[esp+N]`/`[ebp+N]` args instead of `[bp+N]`; no `leave` epilogues, no
   `fwait`-interspersed FPU.
-- To VC 4.1: the early probe matched. Probe29 records differences in
-  bitfield extraction and argument loading.
+- To VC 4.1: early probe matched; Probe29 differs in bitfield
+  extraction and argument loading.
 - To VC 5.0: real `div` → magic constants; `sub edx,edx` → `xor edx,edx`;
   `cmp reg,zeroreg` → `test reg,reg`.
 
 ## Probe12: static-helper inlining: verified negative
 
-VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
-`/O1` and `/O2`. VC 7.0 inlines all three in Probe12.
+VC 2.0 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
+`/O2`; VC 7.0 inlines all three.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -142,8 +141,8 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 - **Branch-based signed comparison**: Probe15 `_s_lt` (`a < b`) uses
   `mov eax,[esp+4]; cmp [esp+8],eax; mov eax,1; jg`, skipping
-  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`).
-  The comparable VC 5.0+ cases use `setcc`.
+  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`);
+  VC 5.0+ use `setcc`.
 - **shift counts load as BYTES**: `a << b` loads b via `mov cl,
   [esp+8]` (`8a 4c 24 08`) where 5.0+ load the full dword.
 - **stdcall args load in DIRECT order**: `std_add` = `mov eax,
@@ -152,9 +151,9 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe16: 64-bit division: verified
 
-- The corpus has no VC 2.0/4.x i64 rows for Probe16. The later
-  [Probe30 results](#probe30-round-30-era-markers-20) cover VC 2.0
-  and 4.1 conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
+- No VC 2.0/4.x i64 rows for Probe16;
+  [Probe30](#probe30-round-30-era-markers-20) covers VC 2.0/4.1
+  conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors
 
@@ -218,9 +217,9 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Verification
 
-Probe compiled with `rebrew/msvc:2.0-win32` at `/O1` and `/O2`
+Early-probe observations: `rebrew/msvc:2.0-win32` at `/O1` and `/O2`
 (`.cache/fp_probe/out/msvc200_{O1,O2}.obj`), disassembled via objconv and
 capstone; smoke object `.cache/smoke/msvc-2.0/t.obj` (unoptimized `add`).
-These objects verify the early probe observations. The separate Probe29 results above distinguish VC 2.0 from 4.1.
+Probe29 (above) distinguishes VC 2.0 from 4.1.
 
 See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

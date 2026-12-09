@@ -1,28 +1,25 @@
 """normalize_sdist.py – Rewrite an sdist or wheel so its bytes depend only on content.
 
-setuptools copies each file's mtime, mode, and owner into the sdist tar, and
-copies each source file's mode into the wheel zip.  Git stores only the
-executable bit, so the other bits follow the checkout umask: umask 002 yields
-0664 wheel entries and umask 022 yields 0644.  ``RECORD`` is hardcoded to
-0664.  This rewrites both archives in place, through a sibling temp file each,
-and leaves both on disk 0644 whatever the caller's umask.  File contents are
-untouched.
+setuptools copies each file's mtime, mode, and owner into the sdist tar and
+each source mode into the wheel zip. Git stores only the executable bit, so
+other bits follow the checkout umask (002 → 0664 wheel entries, 022 → 0644);
+``RECORD`` is hardcoded 0664. Both archives are rewritten in place via a
+sibling temp file each and left 0644 on disk regardless of umask. File
+contents are untouched.
 
-Sdists: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH``, owner
-``0:0`` with no names, mode ``0644`` (``0755`` for directories and for any
-entry that carried an execute bit), and a gzip header with no
-timestamp or file name.  Non-regular entries (links, devices) and
-absolute or ``..`` member names are refused, not rewritten: forwarding a
-link name or dev numbers would ship builder-machine state, and a
-traversal name would escape the extraction directory downstream.
+Both: entries sorted by name, mtime ``SOURCE_DATE_EPOCH``, mode ``0644``
+(``0755`` for directories and any entry with an execute bit). Non-regular
+entries (links, devices) and absolute or ``..`` names are refused, not
+rewritten: they would ship builder-machine state or escape the extraction
+directory downstream.
 
-Wheels: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH`` (clamped
-to 1980-2107, the range the ZIP date field can hold, and floored to the
-format's two-second resolution), mode ``0644`` (``0755`` for directories and
-for any entry that carried an execute bit).  ``RECORD`` hashes cover file
-bytes, not zip metadata, so they stay valid.  The same name and entry-type
-refusals as the sdist apply; a directory-mode entry without the trailing
-slash is rewritten with it so extractors read it as a directory.
+Sdists also get owner ``0:0`` with no names and a gzip header with no
+timestamp or file name.
+
+Wheels: mtime clamped to 1980-2107 (the ZIP date range) and floored to its
+two-second resolution. ``RECORD`` hashes cover file bytes, not zip metadata,
+so they stay valid. A directory-mode entry without a trailing slash gains one
+so extractors read it as a directory.
 
 Usage:
 
@@ -47,42 +44,31 @@ lazy from pathlib import Path
 
 _EXEC_MODE = 0o755
 _FILE_MODE = 0o644
-# Any execute bit (owner, group, or other) marks an entry the source
-# intended as executable; Git tracks exactly that distinction and nothing
-# finer, so the normalizer collapses to _EXEC_MODE on it instead of
-# preserving the builder's full umask-derived mode.
+# Any execute bit (owner, group, other) means executable, the only mode Git
+# tracks; collapse to _EXEC_MODE rather than keep the umask-derived mode.
 _ANY_EXECUTE = 0o111
-# ZIP local headers cannot store dates before 1980-01-01 UTC, nor after
-# 2107-12-31 23:59:58 UTC (the DOS date field is 7 bits of year offset from
-# 1980).  An out-of-range epoch is clamped rather than wrapped: a 2200 epoch
-# overflows the field and lands the entry on a different date entirely.
+# ZIP local headers store 1980-01-01 to 2107-12-31 23:59:58 UTC (7-bit year
+# offset from 1980). Clamp, don't wrap: a 2200 epoch would land on another date.
 _ZIP_EPOCH_FLOOR = 315532800
 _ZIP_EPOCH_CEILING = 4354819198
-# The DOS time field stores seconds in pairs, so any odd second is dropped on
-# write and a reader never sees it.  Flooring here makes the stored value the
-# one a reader gets back, and keeps the wheel's mtime the same instant the
-# sdist records (tar PAX stores seconds exactly).
+# DOS time stores even seconds; flooring makes the stored value what a reader
+# gets and keeps the wheel's mtime equal to the sdist's (tar PAX is exact).
 _ZIP_SECOND_RESOLUTION = 2
 _ZIP_COMPRESS_LEVEL = 6
-# create_system 3 marks external_attr as a Unix mode.  Pin it so the bytes
-# do not depend on whether the normalizer itself ran on Windows.
+# create_system 3 = Unix mode in external_attr; pinned so Windows runs match.
 _ZIP_CREATE_UNIX = 3
-# Fix the creator/extract versions too: a fresh ZipInfo defaults
-# create_version to the running interpreter's DEFAULT_VERSION, so an
-# entry a non-Unix (or older/newer) builder stamped reads back at a
-# different version than a Unix one even when every other field is
-# pinned. 20 is the ZIP level deflate requires (2.0) with no ZIP64.
+# Pin creator/extract versions: ZipInfo defaults create_version to the
+# interpreter's DEFAULT_VERSION, which varies by builder. 20 = ZIP 2.0, the
+# level deflate requires without ZIP64.
 _ZIP_CREATE_VERSION = 20
 
 
 def _unsafe_member_name(name: str) -> bool:
     """Absolute, drive-relative, or ``..``-escaping archive member names.
 
-    ``PurePosixPath`` is not used: it collapses ``.`` and otherwise
-    normalizes, which would hide the name the archive actually carries.
-    A ``..`` component is refused wherever it sits, including a harmless
-    ``pkg/../pkg/file``: setuptools never emits one, and downstream
-    extractors disagree on whether the un-collapsed form escapes.
+    Not ``PurePosixPath``: its normalization would hide the actual name. A
+    ``..`` component is refused anywhere, even ``pkg/../pkg/file``:
+    setuptools never emits one, and extractors disagree on whether it escapes.
     """
     if not name or "\x00" in name:
         return True
@@ -94,12 +80,11 @@ def _unsafe_member_name(name: str) -> bool:
 def _replace_atomically(path: Path, write: Callable[[Path], None]) -> None:
     """Write the rewritten archive to a sibling temp file, then put it at *path*.
 
-    mkstemp: a predictable "<name>.norm" would be followed when it already
-    exists as a symlink, truncating whatever it points at.
+    mkstemp: a predictable "<name>.norm" symlink would be followed and its
+    target truncated.
 
-    Set _FILE_MODE before replacement. This avoids the earlier mismatch where
-    the wheel kept mkstemp's 0600 mode and the sdist followed the caller's umask,
-    despite the buildinfo recording umask 022.
+    _FILE_MODE is set before replacement, so neither archive keeps mkstemp's
+    0600 or the caller's umask (the buildinfo records umask 022).
     """
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".norm")
     os.close(fd)
@@ -116,7 +101,7 @@ def normalize(path: Path, epoch: int) -> None:
     """Rewrite the sdist at *path* with deterministic tar and gzip metadata."""
     with tarfile.open(path, "r:gz") as src:
         entries: list[tuple[tarfile.TarInfo, bytes | None]] = []
-        # Reading in archive order avoids rewinding the gzip stream for payloads.
+        # Archive order: no gzip rewind for payloads.
         for member in src:
             fileobj = src.extractfile(member) if member.isfile() else None
             data = None
@@ -124,13 +109,10 @@ def normalize(path: Path, epoch: int) -> None:
                 with fileobj:
                     data = fileobj.read()
             entries.append((member, data))
-    # Duplicate names would sort adjacent and both survive into the output;
-    # refuse them as the wheel path does (same-name payload divergence).
-    # Non-regular entries are refused for the same reason: a link or device
-    # entry's payload is empty, and rewriting it as-is would forward the
-    # builder's link target or device numbers into the shipped archive.
-    # Absolute and ``..`` names are refused rather than stripped: stripping
-    # silently renames the entry the sdist's own contents describe.
+    # Refuse, as the wheel path does: duplicate names (both would survive,
+    # payloads may diverge); non-regular entries (would forward the builder's
+    # link target or device numbers); absolute and ``..`` names (stripping
+    # would silently rename the entry).
     seen_names: set[str] = set()
     for member, _data in entries:
         if _unsafe_member_name(member.name):
@@ -147,9 +129,8 @@ def normalize(path: Path, epoch: int) -> None:
     def _write(tmp: Path) -> None:
         with (
             tmp.open("wb") as raw,
-            # compresslevel pinned: the default (9) is a stdlib detail, and
-            # XFL in the gzip header records the level, so a future default
-            # change would change sdist bytes for the same inputs.
+            # compresslevel pinned: the gzip XFL byte records it, and the
+            # stdlib default (9) may change.
             gzip.GzipFile(
                 filename="", fileobj=raw, mode="wb", mtime=0, compresslevel=_ZIP_COMPRESS_LEVEL
             ) as gz,
@@ -159,12 +140,8 @@ def normalize(path: Path, epoch: int) -> None:
                 member.mtime = epoch
                 member.uid = member.gid = 0
                 member.uname = member.gname = ""
-                # Git records only the executable bit; the rest of the mode
-                # follows the checkout umask.  Collapsing every entry to
-                # _FILE_MODE would silently drop that bit and ship a
-                # non-executable script entry point, so an entry that
-                # carried any execute bit keeps _EXEC_MODE and every other
-                # regular file normalizes to _FILE_MODE.
+                # Keep Git's executable bit (_EXEC_MODE) so script entry points
+                # stay executable; other regular files become _FILE_MODE.
                 if member.isdir() or member.mode & _ANY_EXECUTE:
                     member.mode = _EXEC_MODE
                 else:
@@ -193,13 +170,11 @@ def _zip_date(epoch: int) -> tuple[int, int, int, int, int, int]:
 def normalize_wheel(path: Path, epoch: int) -> None:
     """Rewrite the wheel at *path* with sorted entries, fixed mtimes, and modes 0644/0755.
 
-    Duplicate member names are refused: ``src.read(name)`` resolves to the
-    last entry, so a wheel carrying the same name twice would silently
-    rewrite both entries to that payload and hide the corruption.
-    Absolute, backslash-separated, or ``..`` names and non-regular Unix
-    entry types (link, device) are refused as on the sdist path: a ``\\``
-    separator is a directory boundary to Windows extractors even though
-    POSIX readers see one flat name.
+    Duplicate names are refused: ``src.read(name)`` returns the last entry,
+    so both would silently get that payload. As on the sdist path, absolute,
+    backslash-separated, or ``..`` names and non-regular Unix entries (link,
+    device) are refused; ``\\`` is a directory boundary to Windows
+    extractors though POSIX sees one flat name.
     """
     entries: list[tuple[str, bytes, int]] = []
     with zipfile.ZipFile(path) as src:
@@ -208,9 +183,7 @@ def normalize_wheel(path: Path, epoch: int) -> None:
             name = info.filename
             full_mode = info.external_attr >> 16
             source_mode = full_mode & 0o7777
-            # Only a Unix-created entry's mode high bits name a file type;
-            # on other creators those bits are zero and the entry is
-            # treated as a regular file, as before.
+            # Only Unix-created entries encode a file type; others are regular files.
             kind = stat.S_IFMT(full_mode) if info.create_system == _ZIP_CREATE_UNIX else 0
             if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
                 raise SystemExit(f"unsupported wheel entry type: {name!r} in {path}")
@@ -239,18 +212,14 @@ def normalize_wheel(path: Path, epoch: int) -> None:
                 info.create_system = _ZIP_CREATE_UNIX
                 info.create_version = _ZIP_CREATE_VERSION
                 info.extract_version = _ZIP_CREATE_VERSION
-                # Fresh ZipInfo defaults these to 0/empty; assign explicitly
-                # so a builder-stamped value cannot ride through a stdlib
-                # default change (this normalizer decides the shipped bytes).
+                # Explicit, not ZipInfo's 0/empty defaults: this decides shipped bytes.
                 info.volume = 0
                 info.internal_attr = 0
                 info.flag_bits = 0
                 info.extra = b""
                 info.comment = b""
                 kind = stat.S_IFDIR if is_dir else stat.S_IFREG
-                # Same collapsing rule as the sdist: keep the executable
-                # bit an entry carried, drop every other mode bit that
-                # follows the builder's umask.
+                # Sdist rule: keep the executable bit, drop umask-derived bits.
                 mode = _EXEC_MODE if is_dir or source_mode & _ANY_EXECUTE else _FILE_MODE
                 info.external_attr = (kind | mode) << 16
                 payload = b"" if is_dir else data
@@ -275,12 +244,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
-    # ASCII digits in datetime range only (see check_env_source_date_epoch in
-    # config/env.py, mirrored by tools/generate_sbom.py): ``isdigit`` alone
-    # admits non-ASCII digits ``int()`` rejects, and an epoch past year 9999
-    # makes ``time.gmtime`` overflow. One bound everywhere: two tools reading
-    # the same SOURCE_DATE_EPOCH must not disagree on whether it is valid
-    # (the wheel's ZIP clamp below still applies to in-range epochs).
+    # ASCII digits in datetime range only, the same bound as
+    # check_env_source_date_epoch in config/env.py and tools/generate_sbom.py:
+    # ``isdigit`` admits non-ASCII digits ``int()`` rejects, and past year 9999
+    # ``time.gmtime`` overflows. The ZIP clamp still applies to in-range epochs.
     _significant = epoch_text.lstrip("0") if epoch_text and epoch_text.isascii() else ""
     if (
         not epoch_text

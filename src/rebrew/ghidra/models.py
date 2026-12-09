@@ -60,9 +60,8 @@ class JsonRpcResponse:
             jsonrpc=str(d.get("jsonrpc") or "2.0"),
             id=request_id if isinstance(request_id, (int, str)) else None,
             result=result if isinstance(result, dict) else None,
-            # Presence, not truthiness: an empty ``{}`` error object is a
-            # (malformed) error reply, not a success — ``JsonRpcError``
-            # already degrades it to code -1 / "Unknown error".
+            # Presence, not truthiness: an empty ``{}`` error is a malformed
+            # error reply; ``JsonRpcError`` degrades it to -1 / "Unknown error".
             error=JsonRpcError.from_dict(err) if err is not None else None,
         )
 

@@ -110,12 +110,10 @@ class TestScanGlobals:
     def test_filters_function_declarations(self, tmp_path: Path) -> None:
         _write_c(tmp_path, "bar.c", EXTERN_WITH_FUNCTIONS)
         result = scan_globals(tmp_path)
-        # Should find the data global
         assert "g_counter" in result.globals
-        # Should NOT find function forward declarations
+        # Function forward declarations and dllimports are not globals.
         assert "ResolveEntityById" not in result.globals
         assert "LogMessage" not in result.globals
-        # Should NOT find dllimport functions
         assert "MessageBoxA" not in result.globals
 
     def test_type_conflict_detection(self, tmp_path: Path) -> None:
@@ -138,10 +136,7 @@ class TestScanGlobals:
         assert entry.to_dict()["type"] == "int"
 
     def test_header_redeclaration_keeps_definition_type(self, tmp_path: Path) -> None:
-        """A header's incomplete redeclaration is the same global, not a conflict.
-
-        The .c definition's type is the one the size ruler uses.
-        """
+        """A header's incomplete redeclaration is the same global, not a conflict; the size ruler uses the .c definition's type."""
         _write_c(
             tmp_path,
             "obj.c",
@@ -254,9 +249,8 @@ class TestScanGlobals:
     def test_pointer_array_equivalent_bounds_agree(self, tmp_path: Path) -> None:
         """``int (*g[2])[3]`` and ``int (*g[1 + 1])[03]`` are the same type.
 
-        The brackets inside the parentheses were not folded, so the two
-        spellings compared as different types. ``int (*g[2])[4]`` stays
-        a different pointee.
+        Unfolded brackets inside the parentheses made them differ.
+        ``int (*g[2])[4]`` stays a different pointee.
         """
         _write_c(tmp_path, "a.c", "extern int (*g[2])[3];\n")
         _write_c(tmp_path, "b.c", "extern int (*g[1 + 1])[03];\n")
@@ -271,7 +265,7 @@ class TestScanGlobals:
         assert disagreed.type_conflicts[0]["name"] == "g"
 
     def test_multiple_files_same_global(self, tmp_path: Path) -> None:
-        """Same global declared in multiple files should appear once with all files listed."""
+        """A global declared in several files appears once, listing all files."""
         content_a = TYPE_CONFLICT_A  # extern int g_shared;
         content_b = TYPE_CONFLICT_B.replace("extern char *g_shared;", "extern int g_shared;")
         _write_c(tmp_path, "a.c", content_a)
@@ -287,8 +281,7 @@ class TestScanGlobals:
         assert result.globals["g_double_ptr"].type_str == "char **"
 
     def test_same_name_different_va_both_kept(self, tmp_path: Path) -> None:
-        """The same name annotated at two VAs is two globals: the second
-        file's annotation must not be skipped as 'already handled'."""
+        """One name annotated at two VAs is two globals; the second annotation is not skipped as 'already handled'."""
         _write_c(
             tmp_path,
             "a.c",
@@ -310,8 +303,7 @@ class TestScanGlobals:
         assert vas == [0x10001000, 0x10002000]
 
     def test_other_target_global_is_omitted(self, tmp_path: Path) -> None:
-        """A shared file's other-target marker, and the extern under it, stay
-        off this target's inventory. A library marker stays."""
+        """A shared file's other-target marker and its extern stay off this target's inventory; a library marker stays."""
         _write_c(
             tmp_path,
             "twin.c",
@@ -335,8 +327,7 @@ class TestScanGlobals:
         assert names == {"g_server_only", "__argc"}
 
     def test_other_target_file_externs_are_omitted(self, tmp_path: Path) -> None:
-        """An extern in a file that only marks another target is that
-        target's data, even with no GLOBAL line above it."""
+        """An extern in a file marking only another target is that target's data, even without a GLOBAL line above it."""
         _write_c(
             tmp_path,
             "client.c",
@@ -546,7 +537,7 @@ class TestBssFix:
         assert "// DATA:" not in content
         assert "char gap_00001010[16];" in content
         assert "char gap_00001030[32];" in content
-        # SIZE/SECTION/NOTE are NOT in the .c file — they live in rebrew-data.toml
+        # SIZE/SECTION/NOTE live in rebrew-data.toml, not the .c file.
         assert "// STATUS:" not in content
         assert "// SIZE:" not in content
         assert "// SECTION:" not in content
@@ -570,11 +561,11 @@ class TestBssFix:
         assert entry_2["file"] == "bss_padding.c"
 
     def test_rerun_preserves_existing_declarations(self, tmp_path: Path) -> None:
-        """Re-running `rebrew data fix-bss` must preserve the arrays written by the
-        first run: the generated file's own DATA annotations close the gaps
-        they fill, so a second scan reports FEWER gaps — regenerating from
-        scratch would empty bss_padding.c while rebrew-data.toml still
-        claims coverage."""
+        """A `rebrew data fix-bss` rerun preserves the first run's arrays.
+
+        Their DATA annotations close the gaps they fill, so the next scan
+        reports fewer gaps; regenerating from scratch would empty
+        bss_padding.c while rebrew-data.toml still claims coverage."""
         report1 = BssReport(
             bss_va=0x1000,
             bss_size=0x200,
@@ -585,8 +576,7 @@ class TestBssFix:
         first = fix_file.read_text(encoding="utf-8")
         assert "char gap_00001010[16];" in first
 
-        # Second run: the 0x1010 gap is gone from the scan (its array now
-        # fills it), but a NEW gap at 0x1030 appears.
+        # Second run: the 0x1010 array fills its gap; a new gap at 0x1030 appears.
         report2 = BssReport(
             bss_va=0x1000,
             bss_size=0x200,
@@ -594,12 +584,12 @@ class TestBssFix:
         )
         _generate_bss_fix(report2, tmp_path, "GAME")
         second = fix_file.read_text(encoding="utf-8")
-        # Old declaration survives; new one added.
+        # Old declaration kept, new one added.
         assert "char gap_00001010[16];" in second
         assert "char gap_00001030[32];" in second
 
-        # Third run with NO new gaps: file content and mtime unchanged
-        # (a no-op rewrite would invalidate verify caches via mtime).
+        # Third run, no new gaps: content and mtime unchanged (a no-op
+        # rewrite would invalidate verify caches via mtime).
         report3 = BssReport(bss_va=0x1000, bss_size=0x200, gaps=[])
         before_mtime = fix_file.stat().st_mtime_ns
         _generate_bss_fix(report3, tmp_path, "GAME")
@@ -627,11 +617,9 @@ def _make_dispatch_binary(
     pointers: list[int],
     ptr_fmt: str = "<I",
 ) -> tuple[bytes, dict[str, dict[str, int]]]:
-    """Build a minimal fake binary with .text and .data sections for dispatch tests.
+    """Return (binary_bytes, sections_dict) for a fake dispatch-test binary.
 
-    .text is empty (all zeros, ``text_size`` bytes).
-    .data starts immediately after and contains the packed ``pointers`` list.
-    Returns (binary_bytes, sections_dict).
+    .text is ``text_size`` zero bytes; .data follows it, holding the packed ``pointers``.
     """
 
     text_file_offset = 0
@@ -682,7 +670,7 @@ class TestFindDispatchTables:
         assert tables[0].num_entries == 3
 
     def test_big_endian_target_pointers_decode_in_target_order(self) -> None:
-        """A big-endian ELF (GameCube PPC, N64 MIPS) stores pointers MSB first."""
+        """Big-endian ELF (GameCube PPC, N64 MIPS) stores pointers MSB first."""
         ptrs = self._ptrs_in_text(3)
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, ptrs, ptr_fmt=">I"
@@ -693,7 +681,7 @@ class TestFindDispatchTables:
         assert [e.target_va for e in tables[0].entries] == ptrs
 
     def test_64_bit_target_pointers_stride_at_eight(self) -> None:
-        """A 64-bit table read at 4-byte slots would see half its entries off-pointer."""
+        """A 64-bit table read in 4-byte slots sees half its entries off-pointer."""
         ptrs = self._ptrs_in_text(3)
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, ptrs, ptr_fmt="<Q"
@@ -723,7 +711,7 @@ class TestFindDispatchTables:
         assert tables == []
 
     def test_custom_min_table_len_raises_threshold(self) -> None:
-        """A table of 3 entries should be rejected when min_entries=4."""
+        """min_entries=4 rejects a 3-entry table."""
         ptrs = self._ptrs_in_text(3)
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, ptrs
@@ -732,7 +720,7 @@ class TestFindDispatchTables:
         assert tables == []
 
     def test_custom_min_table_len_lowers_threshold(self) -> None:
-        """A run of 2 entries should be accepted when min_entries=2."""
+        """min_entries=2 accepts a 2-entry run."""
         ptrs = self._ptrs_in_text(2)
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, ptrs
@@ -742,7 +730,7 @@ class TestFindDispatchTables:
         assert tables[0].num_entries == 2
 
     def test_default_behavior_unchanged_by_none_max_stride(self) -> None:
-        """Passing max_stride=None should produce identical results to the default."""
+        """max_stride=None matches the default."""
         ptrs = self._ptrs_in_text(4)
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, ptrs
@@ -752,25 +740,23 @@ class TestFindDispatchTables:
         assert len(default_result) == len(none_stride_result)
         for dt, nt in zip(default_result, none_stride_result, strict=True):
             assert dt.num_entries == nt.num_entries
-            # Same entry count and run length is not "identical results": a
-            # scan that found different tables still satisfies the above.
+            # Equal entry counts alone would pass for different tables.
             assert dt.va == nt.va
             assert dt.entries == nt.entries
 
     def test_larger_max_stride_merges_split_tables(self) -> None:
         """The scanner checks every four-byte slot, including the non-pointer word.
 
-        The pointers on either side of that word are eight bytes apart. The
-        default max_stride of four splits the runs. Eight keeps all six
-        pointers in one table.
+        Pointers around that word are eight bytes apart: the default
+        max_stride of four splits the run; eight keeps all six in one table.
         """
         text_ptrs = self._ptrs_in_text(6)
-        # Insert a non-text-pointer word in between to create a gap at index 3
+        # Non-text-pointer word at index 3.
         pointers_with_gap = text_ptrs[:3] + [0xDEADBEEF] + text_ptrs[3:]
         binary, sections = _make_dispatch_binary(
             self._TEXT_VA, self._TEXT_SIZE, self._DATA_VA, pointers_with_gap
         )
-        # Default: gap breaks the run into two tables of 3
+        # Default: the gap splits it into two tables of 3.
         default_tables = find_dispatch_tables(binary, sections, {})
         assert len(default_tables) == 2
 
@@ -823,9 +809,8 @@ class TestEstimateTypeSize:
     def test_abstract_pointer_array_counts_every_pointer(self) -> None:
         """``int (*[4])`` is four pointers, not one.
 
-        The brackets sit inside the parentheses, so the object was sized
-        as a single pointer. ``int (*)[4]`` stays one pointer.
-        ``sizeof`` of the abstract form is the whole array.
+        Brackets inside the parentheses were sized as one pointer.
+        ``int (*)[4]`` stays one pointer; ``sizeof`` of the abstract form is the whole array.
         """
         from rebrew.c_syntax.types import type_size
         from rebrew.data.layout import data_symbol_size, estimate_type_size
@@ -844,9 +829,9 @@ class TestEstimateTypeSize:
     def test_named_array_of_pointers_to_array_counts_the_pointers(self) -> None:
         """``int (*table[2])[3]`` is two pointers. The name sits in the parentheses.
 
-        The first bracket was read as a broken bound, so the declaration
-        was sized as one pointer. ``int (*table[4])`` is four pointers.
-        ``int (*[2])[3]`` stays two, and ``char (*)[4]`` stays one.
+        Reading the first bracket as a broken bound sized it as one pointer.
+        ``int (*table[4])`` is four pointers; ``int (*[2])[3]`` stays two,
+        ``char (*)[4]`` one.
         """
         from rebrew.c_syntax.types import type_size
         from rebrew.data.layout import estimate_type_size
@@ -865,9 +850,9 @@ class TestEstimateTypeSize:
     def test_named_pointer_to_array_is_one_pointer(self) -> None:
         """``char (*row)[4]`` is one pointer. The name sits in the parentheses.
 
-        The pointee bound was the object's dimension, so the declaration
-        was 16 bytes. ``int (*table[2])[3]`` stays two pointers, and a
-        ``(*)`` inside a bound stays that bound.
+        Treating the pointee bound as its dimension made it 16 bytes.
+        ``int (*table[2])[3]`` stays two pointers; a ``(*)`` inside a
+        bound stays that bound.
         """
         from rebrew.c_syntax.types import type_size
         from rebrew.data.layout import data_symbol_size, estimate_type_size
@@ -885,9 +870,9 @@ class TestEstimateTypeSize:
     def test_named_pointer_array_symbol_extent_counts_the_pointers(self) -> None:
         """``int (*table[2])[3]`` covers eight bytes.
 
-        The element type kept its parentheses, so the extent stayed
-        unknown. ``char (*row)[4]`` stays one pointer. A function
-        pointer stays unknown. An explicit size still wins.
+        A parenthesized element type left the extent unknown.
+        ``char (*row)[4]`` stays one pointer, a function pointer unknown;
+        an explicit size wins.
         """
         from rebrew.data.layout import data_symbol_size
 
@@ -903,9 +888,9 @@ class TestEstimateTypeSize:
     def test_parenthesized_array_name_keeps_its_bound(self) -> None:
         """``int (table[4])`` is four ints. The name sits in parentheses.
 
-        The brackets were not a dimension, so the declaration was one
-        int. ``int (table[2][3])`` is six ints. ``int (*table[4])`` stays
-        four pointers, and a ``sizeof`` bound stays that bound.
+        Ignoring the brackets sized it as one int. ``int (table[2][3])`` is
+        six ints; ``int (*table[4])`` stays four pointers; a ``sizeof``
+        bound stays that bound.
         """
         from rebrew.data.layout import estimate_type_size
 
@@ -919,9 +904,8 @@ class TestEstimateTypeSize:
     def test_const_pointer_array_counts_the_pointers(self) -> None:
         """``int (* const table[2])[3]`` is two pointers.
 
-        ``const`` sat between the star and the name, so the brackets were
-        not a dimension and the declaration was one pointer.
-        ``char (* const row)[4]`` stays one pointer.
+        ``const`` between star and name hid the dimension (sized as one
+        pointer). ``char (* const row)[4]`` stays one pointer.
         """
         from rebrew.c_syntax.parser import array_type_shape
         from rebrew.c_syntax.types import type_size
@@ -945,9 +929,8 @@ class TestEstimateTypeSize:
     def test_sizeof_named_pointer_array_keeps_the_bound(self) -> None:
         """``int[sizeof(int (*table[2])[3])]`` is eight ints.
 
-        The name sat inside the sizeof type, so the bound did not fold
-        and the declaration was one int. ``int[sizeof(int (*[2])[3])]``
-        stays eight ints.
+        A name inside the sizeof type left the bound unfolded (one int).
+        ``int[sizeof(int (*[2])[3])]`` stays eight ints.
         """
         from rebrew.c_syntax.types import type_size
         from rebrew.data.layout import data_symbol_size, estimate_type_size
@@ -963,9 +946,9 @@ class TestEstimateTypeSize:
     def test_sizeof_named_pointer_to_array_is_one_pointer(self) -> None:
         """``int[sizeof(char (*row)[4])]`` is four ints.
 
-        The name sat inside the sizeof type, so the bound did not fold
-        and the declaration was one int. ``char (*row)[4]`` stays one
-        pointer. ``int[sizeof(char (*)[4])]`` stays four ints.
+        A name inside the sizeof type left the bound unfolded (one int).
+        ``char (*row)[4]`` stays one pointer; ``int[sizeof(char (*)[4])]``
+        four ints.
         """
         from rebrew.c_syntax.types import type_size
         from rebrew.data.layout import data_symbol_size, estimate_type_size
@@ -981,10 +964,10 @@ class TestEstimateTypeSize:
     def test_cdecl_pointer_array_counts_the_pointers(self) -> None:
         """``int (__cdecl *table[2])[3]`` is two pointers.
 
-        ``__cdecl`` sat before the star, so the brackets were not a
-        dimension and the declaration was one pointer.
-        ``char (__cdecl *row)[4]`` stays one pointer.
+        ``__cdecl`` before the star hid the dimension (sized as one
+        pointer). ``char (__cdecl *row)[4]`` stays one pointer;
         ``void (__cdecl *cbs[4])(int)`` is four function pointers.
+
         """
         from rebrew.c_syntax.parser import array_type_shape
         from rebrew.c_syntax.types import type_size
@@ -1030,10 +1013,8 @@ class TestEstimateTypeSize:
         # Flexible ``T[0]`` must not report a zero-byte extent.
         assert estimate_type_size("char[0]") == 1
         assert estimate_type_size("int[0]") == 4
-        # An unfoldable bound is unknown extent (0), not one element: a
-        # name, a literal past signed-int range (left a string by the
-        # folder), or a negative fold must not price the global at a
-        # single element's bytes.
+        # An unfoldable bound (name, literal past signed-int range, negative
+        # fold) is unknown extent (0), not one element.
         assert estimate_type_size("char[n]") == 0
         assert estimate_type_size("char[4294967296]") == 0
         assert estimate_type_size("char[-1]") == 0
@@ -1042,7 +1023,7 @@ class TestEstimateTypeSize:
         assert estimate_type_size("int (*[0])") == 4
 
     def test_unknown_type_is_unknown_size(self) -> None:
-        """An unknown typedef or struct is unknown (0), as in ``data_symbol_size``, not 4."""
+        """An unknown typedef or struct has unknown size (0), as in ``data_symbol_size``, not 4."""
         from rebrew.data.layout import data_symbol_size, estimate_type_size
 
         for text in ("my_custom_t", "struct Big", "struct Big[8]", "Matrix"):
@@ -1135,8 +1116,7 @@ class TestBssFixDryRun:
         assert entry["file"] == "bss_padding.c"
 
     def test_fix_rerun_keeps_existing_arrays(self, tmp_path: Path) -> None:
-        """A second run must preserve the first run's array: regenerating from
-        scratch deletes declarations its own metadata still claims."""
+        """A second run keeps the first run's array; regenerating from scratch deletes declarations its metadata still claims."""
         from rebrew.data.cli import _generate_bss_fix
         from rebrew.data.scan import BssReport
 
@@ -1155,8 +1135,7 @@ class TestBssFixDryRun:
 
 
 class TestBuildDispatchKnownFunctions:
-    """Dispatch naming must merge function-list/Ghidra-structure names for
-    targets no source file covers (e.g. FLIRT-identified CRT functions)."""
+    """Dispatch naming merges function-list/Ghidra-structure names for targets no source covers (e.g. FLIRT-identified CRT)."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         src = tmp_path / "src" / "SERVER"
@@ -1206,7 +1185,7 @@ class TestBuildDispatchKnownFunctions:
 
         cfg = self._cfg(tmp_path)
         known = build_dispatch_known_functions(cfg, cfg.reversed_dir)  # type: ignore[arg-type]
-        # No source files — the function-list registry provides the name.
+        # No source files: the function-list registry supplies the name.
         assert known[0x2000]["name"] == "crt_handler"
         assert known[0x2000]["status"] == ""
 
@@ -1221,8 +1200,7 @@ class TestBuildDispatchKnownFunctions:
 
 
 class TestBssFixMessage:
-    """`rebrew data fix-bss` must not claim "layout perfect" when there is nothing to
-    verify (zero annotated BSS globals)."""
+    """`rebrew data fix-bss` does not claim "layout perfect" with zero annotated BSS globals."""
 
     def test_no_gaps_with_known_entries_perfect(self, tmp_path: Path, capsys) -> None:
         from rebrew.data.cli import _generate_bss_fix
@@ -1249,8 +1227,7 @@ class TestBssFixMessage:
 
 
 class TestFindDispatchTablesSparse:
-    """Sparse dispatch tables: entries separated by non-pointer slots within
-    the stride must form ONE table."""
+    """Entries separated by non-pointer slots within the stride form ONE table."""
 
     _TEXT_VA = 0x10001000
     _TEXT_SIZE = 0x1000
@@ -1281,7 +1258,8 @@ class TestFindDispatchTablesSparse:
     def test_entries_beyond_stride_split_runs(self) -> None:
         from rebrew.data.scan import find_dispatch_tables
 
-        # Two groups of 3 pointers, 0x40 apart (> stride) — two tables.
+        # Two groups of 3 pointers 0x40 apart (> stride): two tables.
+
         data = bytearray(128)
         ptrs = [self._TEXT_VA + i * 0x10 for i in range(6)]
         for i, slot in enumerate((0, 4, 8, 0x40, 0x44, 0x48)):

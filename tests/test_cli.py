@@ -362,9 +362,8 @@ class TestRunCliFailureEnvelope:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         # Regression: a finished run_cli text parse left _invocation_root_seen
-        # set. A later direct CliRunner invoke (never wrapped by run_cli,
-        # so capture_invocation_args never fires) must not inherit that
-        # stale capture: with --json in argv its error stays JSON.
+        # set. A later direct CliRunner invoke (no run_cli, so no
+        # capture_invocation_args) must not inherit it: with --json its error stays JSON.
         from typer.testing import CliRunner
 
         from rebrew.cli import confirm_abort
@@ -534,9 +533,8 @@ class TestRequirePositiveSize:
         assert require_positive_size(42) == 42
 
     def test_negative_size_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
-        # `// SIZE: -4` (or `--size -4`) used to reach `obj_bytes[:-4]` and
-        # the `matched / size * 100` percent, reporting a negative match
-        # percentage with no error.
+        # `// SIZE: -4` (or `--size -4`) reached `obj_bytes[:-4]` and
+        # `matched / size * 100`, silently reporting a negative percentage.
         with pytest.raises(typer.Exit):
             require_positive_size(-4)
         assert "-4" in capsys.readouterr().err
@@ -977,12 +975,12 @@ class TestResolveSourceArg:
             encoding="utf-8",
             metadata_fields={"GAME.0x1000": {"kind": "FUNCTION"}},
         )
-        # No function at this VA — argument passes through unchanged.
+        # No function at this VA: argument passes through unchanged.
         assert resolve_source_arg(self._cfg(tmp_path), "0x2000") == Path("0x2000")
 
     def test_nonexistent_returns_path_as_is(self, tmp_path: Path) -> None:
         result = resolve_source_arg(self._cfg(tmp_path), "no_such_func")
-        # Returns Path("no_such_func") which doesn't exist — caller handles it
+        # Nonexistent path passes through; the caller handles it.
         assert result == Path("no_such_func")
 
     def test_va_scan_skip_warns_not_debug_only(

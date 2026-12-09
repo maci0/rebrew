@@ -105,7 +105,7 @@ class TestSandboxLifecycle:
                 path = make_sandbox_dir("rebrew-test-concurrent-")
                 with lock:
                     results.append(path)
-                # Stay alive until the main thread finishes asserting — otherwise
+                # Stay alive until the main thread finishes asserting; otherwise
                 # a fast worker's death would let a slow peer reap its sandbox.
                 hold.wait(timeout=30)
             except BaseException as exc:

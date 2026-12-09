@@ -1,4 +1,4 @@
-"""Tests for rebrew match solutions — the GA solutions database CLI."""
+"""Tests for rebrew match solutions, the GA solutions database CLI."""
 
 from __future__ import annotations
 

@@ -251,7 +251,7 @@ def main(
         return
     # `load_config`, not `require_config`: naming files explicitly lints them
     # without a project (config-aware rules off).  Bare `rebrew lint` has no
-    # such fallback — see the `reversed_dir` branch below.
+    # such fallback (see the `reversed_dir` branch below).
     cfg = None
     no_config = False
     config_error = ""
@@ -303,7 +303,7 @@ def main(
         )
 
     # Cross-file duplicate tracking: VAs (E013) and global names (W021).
-    # seen_vas keys are (module, va) tuples — bare int would falsely flag
+    # seen_vas keys are (module, va) tuples; bare int would falsely flag
     # cross-module files that legitimately share a VA in different targets.
     seen_vas: dict[Any, str] = {}
     seen_va_defines: dict[Any, bool] = {}
@@ -389,7 +389,7 @@ def main(
                     # W016 stays warn-only; record why every VA resolves to no section.
                     # WARNING, not DEBUG: this fires once per batch on the first
                     # SECTION-less binding, and at DEBUG an operator saw only
-                    # "no section" warnings with no reason — the resolver being
+                    # "no section" warnings with no reason: the resolver being
                     # disabled by an unreadable binary was invisible.
                     log.warning(
                         "W016 section lookup disabled: %s cannot be read: %s", _bin_path, exc
@@ -465,12 +465,12 @@ def main(
 
     if display_buf:
         # One Rich print for the whole batch: nothing else prints during the
-        # loop, so the output bytes are identical — one markup+wrap pass
+        # loop, so the output bytes are identical: one markup+wrap pass
         # instead of ~400 per-file envelopes (the largest remaining lint
         # cost after the W029 batching).
         console.print("\n".join(display_buf), highlight=False)
 
-    # W029: redundant cflags across metadata + presets — batch-level, since
+    # W029: redundant cflags across metadata + presets: batch-level, since
     # no single .c file owns a preset and the redundancy is about the fallback
     # ladder.  Attribute per-function warnings back to the file that hosts the
     # VA when possible; presets and unattributed VAs land on a synthetic entry.
@@ -492,7 +492,7 @@ def main(
                         continue
                     with contextlib.suppress(ValueError):
                         va_to_result[(m, int(v, 16))] = (r, int(keys.get("_LINE", "1")))
-            # Presets: no single file — emit on a synthetic "config" result.
+            # Presets: no single file; emit on a synthetic "config" result.
             if preset_redundant:
                 syn = LintResult(Path("rebrew-project.toml"))
                 for hit in preset_redundant:
@@ -514,7 +514,7 @@ def main(
                         warning_count += 1
                         if not json_output and not quiet:
                             # Show the newly added warnings inline (the batch
-                            # loop already printed these files) — collected
+                            # loop already printed these files), collected
                             # and emitted as ONE Rich print below: per-hit
                             # prints were 1600 console calls on a
                             # 400-file tree, ~27% of lint's runtime.
@@ -536,7 +536,7 @@ def main(
                     syn2.display(quiet=False)
                 warning_count += len(syn2.warnings)
 
-    # W031, W033-W038: the same batch-level shape as W029 — no .c file owns the
+    # W031, W033-W038: the same batch-level shape as W029: no .c file owns the
     # metadata store or the scaffold, so each finding lands on the artifact it
     # describes and the per-file loop stays untouched.
     if cfg is not None:

@@ -1,8 +1,7 @@
 # MSVC 8.0: codegen patterns
 
-MSVC 8.0 (VS 2005, CL 14.00.50727; SP1 = 14.00.50727.762).  **/GS
-security cookies become default-on for buffer functions**: the big
-codegen change of this version.
+MSVC 8.0 (VS 2005, CL 14.00.50727; SP1 = 14.00.50727.762). Main codegen
+change: **/GS security cookies default-on for buffer functions**.
 
 **Profiles:** `msvc-8.0`, `msvc-8.0-sp1`; Rich builds 50727; linker 8.0.
 
@@ -17,9 +16,9 @@ codegen change of this version.
   (`33 c4`) · `mov [esp+0x1770],eax` (`89 84 24 70 17 00 00`); the
   frame grows 4 bytes for the cookie slot; epilogue reloads it, `xor
   ecx,esp` (`33 cc`), `call __security_check_cookie`.
-- The `__security_cookie` / `__security_check_cookie` symbols survive in
-  objects and unstripped binaries.  VC 7.x emits no cookie: /GS on a
-  buffer function is the 8.0+ marker.
+- `__security_cookie` / `__security_check_cookie` symbols survive in
+  objects and unstripped binaries. VC 7.x emits no cookie, so /GS on a
+  buffer function marks 8.0+.
 
 ## Register conventions
 
@@ -38,11 +37,10 @@ codegen change of this version.
 ## Loops
 
 - Loop-alignment nops inside bodies: `bigstack` uses **`lea ebx,[ebx]`
-  (`8d 9b 00 00 00 00`)**; the nop register differs from 7.0/7.1's
-  `lea esp,[esp]` (8.0's census still shows 2× `8d 64 24 00` in other
-  functions).  The lea-based intra-body alignment nop is the 7.0+
-  marker; the specific register varies by version and function and is
-  not a reliable version discriminator on its own.
+  (`8d 9b 00 00 00 00`)**, not 7.0/7.1's `lea esp,[esp]` (still 2×
+  `8d 64 24 00` in other 8.0 functions). The lea intra-body nop marks
+  7.0+; its register varies by version and function, so it does not
+  discriminate versions alone.
 - No loop unrolling in the probe (`bsum` still 33B-style; VC 9.0
   unrolls).
 
@@ -64,11 +62,10 @@ codegen change of this version.
 
 - **Variable-count left rotate in Probe2**: `x<<n | x>>(32-n)` compiles to a single
   `rol eax,cl` (`d3 c0`) from VC 8.0 on; VC 2.0–7.1 emit the shift pair
-  (`d3 e8; d3 e2`).  Verified: probe2 `rotl` is byte-identical in
-  8.0/9.0/10.0/11.0 (`8b 44 24 04 8b 4c 24 08 d3 c0 c3`), the shift-pair
-  form in every earlier version.  Unique to 8.0+ among the line (an era
-  marker, not 8.0-only). Probe28 `rot3`, `rot8` and `rot16` still use
-  multiple instructions at `/O1` and `/O2`.
+  (`d3 e8; d3 e2`). Probe2 `rotl` is byte-identical in 8.0–11.0 (`8b 44
+  24 04 8b 4c 24 08 d3 c0 c3`): an 8.0+ era marker, not 8.0-only.
+  Probe28 `rot3`, `rot8`, `rot16` still use multiple instructions at
+  `/O1` and `/O2`.
 - **Inline 2^52-bias FP→unsigned**: `(unsigned)a` compiles to the
   x87 bias trick (`fistp qword [esp]; mov eax,[esp+0xc]; or eax,0xC0000;
   … fistp`) from VC 8.0 on (`0d 00 0c 00 00` = `or eax,0xC0000`); VC
@@ -88,22 +85,19 @@ codegen change of this version.
 - **`fldz` FP-loop accumulator init**: FP accumulation loops seed
   the accumulator with `fldz` (`d9 ee`) from VC 8.0 on; VC 2.0–7.1
   load 0.0 from `.rdata`.  Verified in probe8 (`fs1`/`fs2`/`fs3`).
-- **`/arch:SSE2` switches copies and compares to SSE**, with
-  `/arch:SSE2`, VC 8.0/9.0 emit `movq xmm0,[s]; movq [d],xmm0`
-  (`f3 0f 7e`/`66 0f d6`) twice per 16-byte copy (eight bytes per
-  transfer), `pxor xmm0,xmm0` for
-  16-byte memset, and `movsd; comisd; jbe` (`66 0f 2f`) for FP
-  compares: the same SSE forms VC 11.0 produces by default (see
-  [msvc-11.md](msvc-11.md)).  Verified in probe11 (`mc16`/`ms16`/
-  `fcmp`).  Basic x87 FP adds are NOT affected (fadd1 stays x87).
-- /GS is shared by 8.0–11.0. The early probes used similar nop, cookie and
-  division sequences (519B vs 551B at /O2). Later probes distinguish
+- **`/arch:SSE2` moves copies and compares to SSE**: VC 8.0/9.0 emit
+  `movq xmm0,[s]; movq [d],xmm0` (`f3 0f 7e`/`66 0f d6`) twice per
+  16-byte copy, `pxor xmm0,xmm0` for 16-byte memset, `movsd; comisd; jbe`
+  (`66 0f 2f`) for FP compares: VC 11.0's default forms (see
+  [msvc-11.md](msvc-11.md)). Verified in probe11 (`mc16`/`ms16`/`fcmp`).
+  Basic x87 adds stay x87 (`fadd1`).
+- /GS is shared by 8.0–11.0. Early probes had similar nop, cookie and
+  division sequences (519B vs 551B at /O2); later probes distinguish
   specific shapes.
-- **Service pack:** 8.0 SP1 is codegen-identical to 8.0 RTM
-  (probes 1–5, /O1 and /O2). This does not hold for every later probe:
-  probe17 `_alloc_flags` at `/O2` differs (`lea ecx,[eax+1]` in SP1 versus
-  `mov ecx,1` in RTM, 47B versus 49B). Identity via Rich build 50727 +
-  linker 8.0.
+- **Service pack:** 8.0 SP1 matches RTM in probes 1–5 (/O1, /O2) but not
+  everywhere: probe17 `_alloc_flags` at `/O2` differs (SP1 `lea
+  ecx,[eax+1]`, 47B; RTM `mov ecx,1`, 49B). Identity via Rich build
+  50727 + linker 8.0.
 
 ## Version deltas
 
@@ -113,8 +107,8 @@ codegen change of this version.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1, matching
-the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
+Small static helpers inline at /O2 and /O1 (VC 7.0+ era marker). Verified
+in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + encoding quirks: verified
 
@@ -131,11 +125,10 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 ## Probe14: statement idioms: verified
 
 - **`g_counter++` / `g_counter--` use `add eax,1` / `sub eax,1`
-  (`83 c0 01` / `83 e8 01`)** where every other version (2.0–7.1,
-  9.0–11.0) uses `inc`/`dec` (`40`/`48`): a third independent
-  confirmation of VC 8.0's add-over-inc encoding (probe13: strlen +
-  `g_val+1`; probe14: `g_inc`/`g_dec`).  Family-level: GCC emits
-  `83 c0 01` too.
+  (`83 c0 01` / `83 e8 01`)**; 2.0–7.1 and 9.0–11.0 use `inc`/`dec`
+  (`40`/`48`). Third confirmation of add-over-inc (probe13: strlen,
+  `g_val+1`; probe14: `g_inc`/`g_dec`); family-level, GCC emits `83 c0
+  01` too.
 - **zero-compare**: `a == 0` = `cmp dword ptr [esp+4],eax` against
   the zero register (`33 c0 39 44 24 04 0f 94 c0`), the 8.0+ form
   (5.0–7.1: load+`test`; 2.0/4.x: `cmp [mem],1; sbb; neg`).
@@ -145,11 +138,9 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **`/GS` cookie prologue**: the buffer function opens
   `sub esp,0x44; mov eax,[__security_cookie]; xor eax,esp; mov
-  [esp+0x40],eax` (`a1 <abs> 33 c4 89 44 24 40`): the verified
-  cookie-mix form, MSVC-unique among the probed toolchains (no other
-  emits stack cookies).  The 8.0 copy loop also shows the `add eax,1`
-  (`83 c0 01`) encoding: a FIFTH independent confirmation of the
-  add-over-inc trait.
+  [esp+0x40],eax` (`a1 <abs> 33 c4 89 44 24 40`): cookie-mix form, unique
+  to MSVC among probed toolchains (no other emits stack cookies). The copy
+  loop's `add eax,1` (`83 c0 01`) is a fifth add-over-inc confirmation.
 - **signed setcc compares in memory**: `a < b` = `cmp ecx,[esp+8]`
   (`8b 4c 24 04 33 c0 3b 4c 24 08 0f 9c c0`): the 8.0+ form
   (5.0–7.1 load both; shared memory-form with GCC/Zig).
@@ -207,7 +198,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe26-r: msvc8.0p (fleet-gap round)
 
-- **msvc8.0p** (decomp.me id, patched 8.0; widberg repo commit 52c8293): codegen is standard VC8-era (FP reload dance `d9 5c 24 04 …`, `add eax,1` for inc); verified-negative, no new corpus rows vs our 8.0 RTM/SP1.
+- **msvc8.0p** (decomp.me id, patched 8.0; widberg repo commit 52c8293): standard VC8 codegen (FP reload dance `d9 5c 24 04 …`, `add eax,1` for inc); verified-negative, no new corpus rows vs 8.0 RTM/SP1.
 
 ## Probe29: round-29 era markers (8.0)
 

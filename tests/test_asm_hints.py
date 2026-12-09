@@ -48,7 +48,7 @@ def _cfg(tmp_path: Path, binary: Path) -> SimpleNamespace:
 
 class TestHintFor:
     def test_switch_dispatch(self) -> None:
-        # jmp dword ptr [eax*4 + 0x10313d0] — jump-table switch dispatch
+        # jmp dword ptr [eax*4 + 0x10313d0]: jump-table switch dispatch
         insns = _insns("ff 24 85 d0 13 03 01")
         hint = _hint_for(insns, 0) or ""
         assert "switch dispatch" in hint
@@ -93,19 +93,19 @@ class TestHintFor:
         assert "switch dispatch" in (_hint_for(wide, 0) or "")
 
     def test_plain_jmp_no_hint(self) -> None:
-        # jmp 0x1009c76 — direct tail call, not a dispatch
+        # jmp 0x1009c76: direct tail call, not a dispatch
         insns = _insns("e9 76 9c 01 00")
         assert _hint_for(insns, 0) is None
 
     def test_eh_ctor_prolog_hint(self) -> None:
-        # mov eax, 0x1033d1e; call 0x1030660 — EH-ctor registration prolog
+        # mov eax, 0x1033d1e; call 0x1030660: EH-ctor registration prolog
         insns = _insns("b8 1e 3d 03 01 e8 ce 74 02 00")
         hint = _hint_for(insns, 1) or ""
         assert "EH-ctor" in hint
         assert "not C-reproducible" in hint
 
     def test_esp_disp8_hint(self) -> None:
-        # mov eax, dword ptr [esp + 0x1c] — MASM folds the disp8 encoding
+        # mov eax, dword ptr [esp + 0x1c]: MASM folds the disp8 encoding
         insns = _insns("8b 44 24 1c")
         hint = _hint_for(insns, 0) or ""
         assert "_emit" in hint
@@ -127,7 +127,7 @@ class TestHintFor:
 
     def test_iat_forwarder_hint_with_lookbehind_prefix(self) -> None:
         """The backward scan must not be broken by a lookbehind prefix
-        (instructions before the function start) — the pushes immediately
+        (instructions before the function start): the pushes immediately
         before the call count regardless of what precedes them."""
         # Prefix (previous function tail: `add esp,8; ret`), then the
         # forwarder's 3 pushes + call [IAT].
@@ -180,7 +180,7 @@ class TestHintFor:
         assert hint is not None and "declared global" in hint
 
     def test_equality_boolean_hint(self) -> None:
-        # cmp eax, 1; sbb eax, eax; inc eax — MSVC `!x` lowering; plain C
+        # cmp eax, 1; sbb eax, eax; inc eax: MSVC `!x` lowering; plain C
         # under MSVC5 compiles to a different epilogue (neg/sbb/neg/dec)
         insns = _insns("83 f8 01 1b c0 40")
         hint = _hint_for(insns, 1) or ""
@@ -188,12 +188,12 @@ class TestHintFor:
         assert "naked asm" in hint
 
     def test_equality_boolean_needs_cmp_1(self) -> None:
-        # sbb without the preceding `cmp reg,1` — no hint
+        # sbb without the preceding `cmp reg,1`: no hint
         insns = _insns("1b c0 40")
         assert _hint_for(insns, 0) is None
 
     def test_one_arg_forwarder_hint(self) -> None:
-        # mov eax,[esp+4]; push eax; call [IAT] — 1-arg forwarder.
+        # mov eax,[esp+4]; push eax; call [IAT]: 1-arg forwarder.
         insns = _insns("8b 44 24 04 50 ff 15 5c 12 00 01")
         call_idx = next(i for i, x in enumerate(insns) if x.mnemonic == "call")
         hint = _hint_for(insns, call_idx) or ""
@@ -201,7 +201,7 @@ class TestHintFor:
         assert "1-arg" in hint
 
     def test_two_arg_compact_forwarder_hint(self) -> None:
-        # push [esp+4]; push [esp+8]; call [IAT] — compact 2-arg form.
+        # push [esp+4]; push [esp+8]; call [IAT]: compact 2-arg form.
         insns = _insns("ff 74 24 04 ff 74 24 08 ff 15 5c 12 00 01")
         call_idx = next(i for i, x in enumerate(insns) if x.mnemonic == "call")
         hint = _hint_for(insns, call_idx) or ""
@@ -209,7 +209,7 @@ class TestHintFor:
         assert "2-arg" in hint
 
     def test_plain_push_call_is_not_forwarder(self) -> None:
-        # push imm; push reg; call [IAT] — plain argument call, no hint.
+        # push imm; push reg; call [IAT]: plain argument call, no hint.
         insns = _insns("68 10 00 00 00 50 ff 15 5c 12 00 01")
         call_idx = next(i for i, x in enumerate(insns) if x.mnemonic == "call")
         assert _hint_for(insns, call_idx) is None
@@ -261,7 +261,7 @@ class TestAnnotationForOperand:
 class TestRunHexModeAnnotations:
     def _make_probe(self, tmp_path: Path) -> Path:
         """PE whose .text has an IAT call, a string push, and a post-decrement
-        loop — the three annotation targets."""
+        loop: the three annotation targets."""
         imports = [("KERNEL32.dll", ["HeapCreate"])]
         pre = bytearray()
 

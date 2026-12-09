@@ -136,9 +136,8 @@ class TestRunHelp:
     def test_missing_route_is_not_ok(self) -> None:
         ok, output = vsc._run_help("not-a-rebrew-command")
         assert not ok
-        # The failure must name the route Typer rejected, not merely be
-        # non-empty (any of "", a traceback, or wrong-route help qualifies
-        # under bare `assert output`).
+        # Name the rejected route; bare `assert output` would pass "", a
+        # traceback, or wrong-route help.
         assert "not-a-rebrew-command" in output
         assert "No such command" in output
 

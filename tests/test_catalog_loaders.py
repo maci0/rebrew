@@ -237,9 +237,8 @@ class TestScanReversedDirLibraryHeaders:
         )
         entries = scan_reversed_dir(src, cfg=cfg)
         got = [e for e in entries if e.va == 0x1000]
-        # Exactly one LIBRARY row, carrying the store's identity — not
-        # merely "some entry at this VA with this kind" (a duplicate or a
-        # FUNCTION-kind row for the same VA would pass `any(...)`).
+        # Exactly one LIBRARY row with the store's identity; `any(...)` would
+        # also pass a duplicate or a FUNCTION-kind row at this VA.
         assert len(got) == 1
         assert got[0].kind == "LIBRARY"
         assert got[0].symbol == "_fflush"
@@ -430,9 +429,8 @@ class TestScanReversedDirStoreReads:
             return 97.5
 
         def similarity_checker(_cfg: Any) -> Any:
-            # Match the real _SimilarityChecker protocol: scan_reversed_dir
-            # uses it as a context manager (`with similarity_checker(cfg)
-            # as check`), and a bare callable stub diverged from it.
+            # Match _SimilarityChecker: scan_reversed_dir uses it as a context
+            # manager (`with similarity_checker(cfg) as check`).
             class _StubChecker:
                 def __enter__(self) -> Any:
                     return self
@@ -537,7 +535,7 @@ class TestCachedFunctionList:
         os.utime(inv, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns + 2_000_000_000))
         second = loaders_mod.cached_function_list(cfg)
         assert second == ({"va": 0x2000, "size": 16, "name": "b"},)
-        # Same path key — no orphaned path:mtime entries.
+        # Same path key: no orphaned path:mtime entries.
         assert len(loaders_mod._function_list_cache) == 1
 
     def test_repeat_call_returns_the_cached_tuple(
@@ -765,9 +763,8 @@ class TestCachedFunctionList:
             encoding="utf-8",
         )
         # Every stat sees a newer fingerprint, as if another process rewrote the
-        # file.  Counting rather than a fixed pair: the structure-JSON memo takes
-        # its own stat, so the number of fingerprints per call is an
-        # implementation detail, not part of the behaviour under test.
+        # file. Counted, not a fixed pair: the structure-JSON memo stats too, so
+        # fingerprints per call are an implementation detail.
         counter = itertools.count(1)
         monkeypatch.setattr(loaders_mod, "_inventory_fingerprint", lambda _p: f"{next(counter)}:1")
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))

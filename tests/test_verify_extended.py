@@ -2856,9 +2856,9 @@ class TestCompareBaseline:
             "summary": {"total": 1, "passed": 1, "failed": 0},
         }
         monkeypatch.setattr("rebrew.verify.cache.load_baseline", lambda _cfg: (previous, None))
-        # NOTE: save_verify_cache is intentionally NOT mocked — a failed
-        # gate run must not write the compile cache either, so a CI failure
-        # records no new state.
+        # save_verify_cache is intentionally NOT mocked: a failed gate run
+        # must not write the compile cache either, so a CI failure records
+        # no new state.
         monkeypatch.setattr("rebrew.verify.cli._apply_or_preview_status", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.verify.cli._print_results", lambda *a, **k: None)
 

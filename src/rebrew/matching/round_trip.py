@@ -505,7 +505,7 @@ def _resolve_string_symbols_in_target(
                     # byte, or a 0xff sentinel (MSVC string pools are often
                     # delimited by 0xffffffff).  Printable ASCII (0x20-0x7e) and
                     # high-ASCII (0x80-0xfe) are string content, so a probe
-                    # matching there is a substring of a longer string — e.g.
+                    # matching there is a substring of a longer string: e.g.
                     # "at\x00" inside "Sat\x00" (the day-name table).
                     if pos == file_off:
                         found[sym_name] = sec_va + (pos - file_off)
@@ -684,7 +684,7 @@ def _run_round_trip(
         error_exit(f"target binary missing: {cfg.target_binary}", json_mode=json_output)
 
     reasm = bytearray(original)
-    # info is loaded lazily — only parsed when at least one function reaches
+    # info is loaded lazily: only parsed when at least one function reaches
     # the file-offset lookup.  This avoids touching LIEF when the splice set
     # is empty or every entry fails compilation.
     info: BinaryInfo | None = None
@@ -696,7 +696,7 @@ def _run_round_trip(
     # Naked reconstruction is a round-trip-only capability: the
     # REBREW_ALLOW_NAKED define selects the `__declspec(naked)` + __asm
     # branch of fenced sources (exact bytes) instead of the idiomatic C
-    # fallback.  It is NEVER added by test/verify/match — only here.
+    # fallback.  It is NEVER added by test/verify/match: only here.
     if allow_naked:
         define = "-DREBREW_ALLOW_NAKED" if cfg.posix_style else "/DREBREW_ALLOW_NAKED"
         for fn in splice_set:
@@ -751,7 +751,7 @@ def _run_round_trip(
                     section_va=fn.va,
                 )
             except UnresolvedSymbolError as exc:
-                # Catalog gap — we can't splice but the original bytes are still
+                # Catalog gap: we can't splice but the original bytes are still
                 # in the reasm buffer, so SHA equality is preserved.  Don't count
                 # this as a mismatch by default; --strict-catalog fails the run.
                 skipped_catalog.append(_mismatch(fn, "unresolved_symbol", exc.symbol))
@@ -777,7 +777,7 @@ def _run_round_trip(
             # SIZE metadata may include trailing NOP/INT3 padding that the
             # compiler never emits (Ghidra sizes often do).  `rebrew test`
             # tolerates that (padding-tolerant byte compare), so round-trip
-            # must too — compare against the trimmed span, otherwise a
+            # must too: compare against the trimmed span, otherwise a
             # genuinely matched function reports a false "oversize" because
             # len(compiled) < SIZE (e.g. cm_ExAllocThemaPredigt: SIZE 176,
             # compiles to 172, 4 trailing padding bytes).
@@ -845,7 +845,7 @@ def _run_round_trip(
     # not blocked by header cosmetics.  Values come from [link] config where
     # set; unconfigured fields are copied from the ORIGINAL so the patched
     # header matches it.  file_align is reported but not patched (needs a
-    # relink — /ALIGN).  Runs before the SHA comparison so a truly identical
+    # relink: /ALIGN).  Runs before the SHA comparison so a truly identical
     # reasm reports match=True.
     header_parity: list[dict[str, object]] = []
     if fix_headers and target_fmt in ("", "pe") and original[:2] == b"MZ":
@@ -878,11 +878,11 @@ def _run_round_trip(
     # Match = byte-exactness of the rebuilt PE AND no verification failures.
     # Passthrough fallbacks keep the SHA equal even when a splice fails, but a
     # mismatch (compile drift, oversize, reloc failure, drift) means a function
-    # in the splice set was not verified — the round trip is incomplete, so the
+    # in the splice set was not verified: the round trip is incomplete, so the
     # CLI exits non-zero (docs: "exit 1 on mismatch").
     # Catalog gaps are informational unless --strict-catalog is set.  Under
     # --strict-catalog, an entry that neither spliced nor mismatched went to
-    # skipped_catalog, so `catalog_ok` alone already fails the run — a
+    # skipped_catalog, so `catalog_ok` alone already fails the run: a
     # separate "nothing verified" term is redundant (every splice-set entry
     # terminates in exactly one of spliced / mismatch / skipped_catalog).
     catalog_ok = not strict_catalog or not skipped_catalog
@@ -900,7 +900,7 @@ def _run_round_trip(
     # clipped to .text: a SIZE that overruns the section (or a neighbour)
     # otherwise reported coverage above 100%.
     # Keep the lazy-LIEF contract (see the `info` comment above): when nothing
-    # reached the file-offset lookup, don't parse the binary — coverage is 0.
+    # reached the file-offset lookup, don't parse the binary: coverage is 0.
     text_size = info.text_size if info is not None else 0
     text_clip = (0, text_size) if text_size else None
     text_va = info.text_va if info is not None else 0
@@ -1031,7 +1031,7 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
     # the export and data maps.
     wanted_module = preset_module_key(target_module_name) if target_module_name else None
     funcs: dict[int, str] = dict(cfg.dll_exports)  # base layer: PE exports
-    # Data names live in cfg.metadata_dir/rebrew-data.toml — not under each
+    # Data names live in cfg.metadata_dir/rebrew-data.toml: not under each
     # annotated source's parent directory.  DATA/GLOBAL annotations are also
     # folded in below.
     data: dict[str, int] = {}
@@ -1053,7 +1053,7 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
                 continue
             # DATA/GLOBAL annotations (e.g. an IAT import slot annotated as a
             # global named like its function) belong in the data map, never in
-            # the function VA map — otherwise a same-named function is shadowed
+            # the function VA map: otherwise a same-named function is shadowed
             # and REL32 calls resolve to the data slot (CreateListenSocket:
             # function@0x10009e60 vs data@0x101deb14).
             if ann.is_data:

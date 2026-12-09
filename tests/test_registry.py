@@ -93,11 +93,10 @@ def _fake_entry_points(**groups: list[tuple[str, str]]) -> Any:
 def _install_fake_module(
     monkeypatch: pytest.MonkeyPatch, name: str, **attrs: Any
 ) -> types.ModuleType:
-    """Insert an importable fake module into sys.modules (importlib hits it).
+    """Insert an importable fake module into sys.modules, where importlib finds it.
 
-    Registered through ``monkeypatch.setitem`` so the entry is gone again when
-    the test ends: a bare ``sys.modules[name] = mod`` leaves every fake plugin
-    importable for the rest of the session.
+    Uses ``monkeypatch.setitem`` so the entry leaves with the test; a bare
+    ``sys.modules[name] = mod`` keeps the fake importable all session.
     """
     mod = types.ModuleType(name)
     for k, v in attrs.items():
@@ -118,9 +117,8 @@ _DETECTION_FIELDS = {
 def _publish_detection_tables(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
     """Republish the detection snapshot with *fields* replaced.
 
-    Readers take :func:`rebrew.toolchain_detect.detection_tables`, so a fixture
-    that patched one module global alone would no longer be what any reader
-    sees — it would be testing a fiction.
+    Readers take :func:`rebrew.toolchain_detect.detection_tables`, so patching
+    one module global alone changes nothing any reader sees.
     """
     import dataclasses
 
@@ -133,10 +131,9 @@ def _publish_detection_tables(monkeypatch: pytest.MonkeyPatch, **fields: Any) ->
     )
 
 
-#: Module globals that ``refresh_*()`` rebinds.  A plugin test that calls a
-#: refresh with a fake entry point would otherwise leave that plugin in the
-#: process-wide registry for every test that runs after it.  The mutation
-#: weight memo is positional over ``ALL_MUTATIONS``, so it is cleared with it.
+#: Module globals ``refresh_*()`` rebinds; restored so a fake-entry-point
+#: plugin does not leak into later tests.  The mutation weight memo is
+#: positional over ``ALL_MUTATIONS``, so it is cleared with it.
 _REGISTRY_SNAPSHOTS: tuple[tuple[str, str], ...] = (
     ("rebrew.formats.binary_loader", "_PLUGIN_LOADERS"),
     ("rebrew.compiler.cache", "_CACHE_BACKENDS"),
@@ -162,9 +159,8 @@ _REGISTRY_SNAPSHOTS: tuple[tuple[str, str], ...] = (
 def _isolate_registry_state() -> Any:
     """Keep refresh-induced registry changes test-local.
 
-    The ``refresh_*`` functions rebind module globals, so without this a
-    plugin registered by one test stays in the process-wide registry for
-    every test that runs after it.
+    ``refresh_*`` rebinds module globals; otherwise one test's plugin stays
+    registered for every later test.
     """
     import importlib
 
@@ -197,9 +193,9 @@ def test_registry_snapshot_table_matches_production() -> None:
 def _activate_cli_plugins(app: typer.Typer, existing: set[str] | None = None) -> Any:
     """Mount third-party CLI components onto *app*.
 
-    The caller patches ``rebrew.registry.entry_points``; this builds a fresh
-    context with the app as the ``cli`` service and activates the discovered
-    components on it, the same path :func:`rebrew.app.main.compose` uses.
+    The caller patches ``rebrew.registry.entry_points``; builds a fresh context
+    with the app as ``cli`` service and activates the discovered components,
+    as :func:`rebrew.app.main.compose` does.
     """
     from rich.console import Console
 
@@ -847,10 +843,10 @@ class TestCliRegistry:
             ],
             ctx,
         )
-        # The patch must be gone for invocation: a global ``import_module``
-        # replacement breaks CliRunner's lazy resolution, so the stub never
-        # ran standalone (exit 1, RegistryError escaping) and this test only
-        # passed behind earlier tests that had imported the commands.
+        # Unpatch before invoking: a global ``import_module`` replacement
+        # breaks CliRunner's lazy resolution, so standalone the stub failed
+        # (exit 1, RegistryError) and the test passed only after earlier
+        # tests imported the commands.
         monkeypatch.undo()
         cmd = CliRunner().invoke(fresh, ["somecmd"])
         assert cmd.exit_code == 2, cmd.output
@@ -864,8 +860,8 @@ class TestCliRegistry:
     def test_duplicate_does_not_shadow_builtin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A colliding plugin must NOT replace the packaged command.
 
-        The loader skips a third-party name already held by a built-in, so the
-        built-in stays usable instead of being shadowed by a stub.
+        The loader skips a third-party name a built-in holds, so no stub
+        shadows the built-in.
         """
         fresh = typer.Typer()
         ran: list[str] = []
@@ -884,9 +880,8 @@ class TestCliRegistry:
             _fake_entry_points(**{"rebrew.commands": [("test", "rebrew.diagnose")]}),
         )
         _activate_cli_plugins(fresh, existing={"test"})
-        # The packaged command still runs; a shadowing stub would exit 2.
-        # Exit 0 alone also passes a no-op replacement that runs nothing, so
-        # pin that the packaged body itself executed.
+        # A shadowing stub would exit 2; exit 0 also passes a no-op, so pin
+        # that the packaged body executed.
         result = CliRunner().invoke(fresh, ["test"])
         assert result.exit_code == 0, result.output
         assert ran == ["packaged"]
@@ -1056,10 +1051,10 @@ class TestFlagSetRegistry:
     ) -> None:
         """A sweep worker never pairs one generation's flags with another's tiers.
 
-        ``refresh_flag_sets`` rebinds two module globals; readers combine them
-        into the axes a sweep runs.  A torn read (new flags, previous tiers)
-        selects an axis id neither list defines, so the profile sweeps as the
-        empty combo — a whole sweep silently discarded.
+        ``refresh_flag_sets`` rebinds two globals that readers combine into
+        sweep axes.  A torn read (new flags, old tiers) selects an axis id
+        neither defines, so the profile sweeps the empty combo and the whole
+        sweep is silently discarded.
         """
         from rebrew.flags import FlagSet
         from rebrew.matcher import compiler
@@ -1121,8 +1116,8 @@ class TestFlagSetRegistry:
     def test_snapshot_reads_under_the_publish_lock(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """``_flag_set_snapshot`` acquires the lock ``refresh_flag_sets`` publishes under.
 
-        The lock is what makes the two globals one generation; a reader that
-        skips it can take the new flag set against the previous tiers.
+        The lock makes the two globals one generation; skipping it can pair the
+        new flag set with the previous tiers.
         """
         from rebrew.matcher import compiler
 
@@ -1336,11 +1331,10 @@ class TestRegistryOwnership:
 class TestDetectionTablesSnapshot:
     """The detection registries publish as ONE generation.
 
-    They are one component: a profile a plugin adds to the version tables and
-    the family it adds to the compat table must be visible to the same reader,
-    or `cmake-toolchain` writes a compiler version its own tables disagree
-    about.  A refresh is the only writer, and its contribution leaves with the
-    entry point that declared it.
+    A plugin's version-table profile and compat-table family must reach the
+    same reader, or `cmake-toolchain` writes a compiler version its own tables
+    disagree about.  A refresh is the only writer; a contribution leaves with
+    its entry point.
     """
 
     def test_snapshot_matches_the_globals_of_that_generation(
@@ -1588,9 +1582,9 @@ class TestMsvcVersionRegistry:
             _fake_entry_points(**{"rebrew.msvc_versions": [("p", "msvc_ver_bad:provider")]}),
         )
         rich, eras = td.merged_msvc_version_tables()
-        # A bare integer key is not ``build:<n>``: the row is dropped and the
-        # packaged table is unchanged. Non-emptiness alone would pass if the
-        # key were parsed as 8168 and ``mytc`` were appended.
+        # A bare integer key is not ``build:<n>``: the row is dropped, the
+        # packaged table unchanged. Non-emptiness alone would pass if 8168
+        # parsed and ``mytc`` were appended.
         assert rich[8168] == td.RICH_BUILD_PROFILES[8168]
         assert "mytc" not in rich[8168]
         assert eras == td.LINKER_ERA_PROFILES
@@ -1821,9 +1815,9 @@ class TestToolchainOrigin:
     def test_docker_probed_once_for_the_whole_table(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One `docker info` per listing, not one per toolchain.
 
-        `docker_available` memoizes only a positive answer, so a present CLI
-        against an unresponsive daemon re-probes every call; a per-row probe
-        made the listing pay that timeout once per registered toolchain.
+        `docker_available` memoizes only a positive answer, so an unresponsive
+        daemon re-probes every call; a per-row probe paid that timeout once per
+        registered toolchain.
         """
         import rebrew.compiler.toolchain as toolchain
 
@@ -1850,10 +1844,10 @@ class TestToolchainRegistryConcurrency:
     """A refresh must publish a new generation, never edit the live one.
 
     Readers take no lock (``TOOLCHAINS.items()`` in ``init-profiles``,
-    ``sorted(TOOLCHAINS)`` on the unknown-toolchain error path).  An in-place
-    ``update()``/``del`` let a single read straddle two generations: a retired
-    name still visible while its replacement is not.  Republishing instead
-    gives every reader one frozen, self-consistent snapshot.
+    ``sorted(TOOLCHAINS)`` on the unknown-toolchain error path).  In-place
+    ``update()``/``del`` let one read straddle generations (a retired name
+    visible, its replacement not); republishing gives each reader one frozen
+    snapshot.
     """
 
     def test_refresh_does_not_mutate_a_published_registry(self) -> None:
@@ -1994,12 +1988,11 @@ class TestInitSkillsOverlay:
 
 
 class TestRealEntryPointMetadata:
-    """Discovery through real importlib.metadata dist-info — no monkeypatch.
+    """Discovery through real importlib.metadata dist-info, no monkeypatch.
 
-    The rest of the suite fakes ``entry_points()``; this test builds an
-    installed-style distribution (a ``*.dist-info`` dir with an
-    ``entry_points.txt`` + a module on sys.path) and exercises the actual
-    discovery path, proving the mechanism works against real metadata."""
+    The rest of the suite fakes ``entry_points()``; this builds an installed
+    distribution (``*.dist-info`` with ``entry_points.txt``, module on
+    sys.path) and runs the real discovery path."""
 
     def test_mutation_discovered_via_real_dist_info(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2099,10 +2092,9 @@ class TestDecompilerAutoProbe:
     ) -> None:
         """A second discovery pass must not treat the first pass's plugin as a duplicate.
 
-        Seeding the merge from the published map re-merged every entry-point
-        backend into itself, so ``refresh_backends()`` warned per backend, kept
-        the stale callable, and dropped the backend out of the republished
-        auto-probe order.
+        Seeding the merge from the published map re-merged each entry-point
+        backend into itself: ``refresh_backends()`` warned per backend, kept the
+        stale callable, and dropped it from the republished auto-probe order.
         """
         import rebrew.decompiler as dc
         from rebrew.decompiler import _merge_entry_point_backends, refresh_backends
@@ -2156,8 +2148,8 @@ class TestSkillsDirWarning:
 
 
 class TestNativeElfToolchains:
-    """gcc/clang are ELF profiles backed by their docker images (the compiler
-    runs natively inside the image) — an ELF profile must actually compile."""
+    """gcc/clang ELF profiles run natively inside their docker images; an ELF
+    profile must actually compile."""
 
     def test_gcc_clang_in_registry(self) -> None:
         from rebrew.compiler.toolchain import TOOLCHAINS
@@ -2412,9 +2404,9 @@ class TestFlagDataSyncPreservation:
 
 class TestImportRegistrationWrapping:
     def test_non_import_error_is_wrapped(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A plugin module raising anything at import (SyntaxError, ValueError)
-        escaped the RegistryError the skip/degrade policy keys on, so one broken
-        optional plugin bricked the module importing it."""
+        """Any plugin import error (SyntaxError, ValueError) escaped the
+        RegistryError the skip/degrade policy keys on, so one broken optional
+        plugin bricked its importer."""
         import importlib
 
         from rebrew.registry import Registration, RegistryError, import_registration

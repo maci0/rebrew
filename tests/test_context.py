@@ -1,4 +1,4 @@
-"""Tests for context.py — universal decompiler context file generation."""
+"""Tests for context.py: universal decompiler context file generation."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path
@@ -55,8 +55,8 @@ class TestContext:
     def test_sources_only_excludes_library_headers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`--sources-only` must drop the library headers; the flag used to
-        gate only the sources, i.e. do the opposite of its help text."""
+        """`--sources-only` drops library headers (it once gated the sources,
+        the opposite of its help text)."""
         hdr = tmp_path / "library_gfx.h"
         hdr.write_text("struct H { int x; };\n", encoding="utf-8")
         src = tmp_path / "mod.c"
@@ -101,8 +101,8 @@ class TestContext:
         out = tmp_path / "ctx.c"
         r = CliRunner().invoke(context.app, ["--output", str(out)])
         assert r.exit_code == 0, r.output
-        # Existence alone passes if the broken file poisons the output or
-        # the skip drops the generated header: only the header remains.
+        # Existence alone would pass if the broken file poisoned the output or
+        # the skip dropped the header; assert only the header remains.
         text = out.read_text(encoding="utf-8")
         assert "AUTO-GENERATED" in text
         assert "Broken" not in text

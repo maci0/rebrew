@@ -59,8 +59,8 @@ class TestParseHelpers:
             assert parse_source_ext(5) == ".c"
 
     def test_parse_source_ext_bare_dot_entry_dropped(self) -> None:
-        # A lone "." is not an extension (source_glob would emit "*." /
-        # "*.{,c}"); mixed with valid entries it must drop, not survive.
+        # A lone "." is no extension (source_glob would emit "*." / "*.{,c}");
+        # among valid entries it is dropped.
         with pytest.warns(ConfigWarning, match="empty extension"):
             assert parse_source_ext(".,.c") == ".c"
         with pytest.warns(ConfigWarning, match="Expected non-empty source_ext"):
@@ -103,8 +103,8 @@ class TestSplitCompilerRunner:
         assert command == "cl"
 
     def test_exe_suffixed_and_windows_spelled_runners_detected(self) -> None:
-        """``wine.exe`` and a backslash-spelled ``tools\\wibo`` name the same
-        runners; a Windows checkout must not lose runner detection."""
+        """``wine.exe`` and backslash ``tools\\wibo`` name the same runners, so
+        Windows checkouts keep runner detection."""
         runner, _ = split_compiler_runner({"command": r"wine.exe C:\tools\CL.EXE"})
         assert runner == "wine.exe"
         runner, _ = split_compiler_runner({"command": r"tools\wibo.exe toolchain\CL.EXE"})

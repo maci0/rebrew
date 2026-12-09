@@ -2,18 +2,18 @@
 
 Identify and match native code by compiler fingerprints.
 
-Each major compiler version covers prologues, register conventions, integer
+Each major-version page covers prologues, register conventions, integer
 division, FPU, loops, string ops, padding, stack probes, adjacent-version
 differences, and fingerprints verified 100% unique to that version.
 
-Cross-references: [TOOLCHAIN.md](../TOOLCHAIN.md) (profiles and detection),
+See also [TOOLCHAIN.md](../TOOLCHAIN.md) (profiles, detection) and
 [CODEGEN_PATTERNS.md](../CODEGEN_PATTERNS.md) (MSVC6 C-source rules for byte
 matching).
 
 ## Index
 
-These pages cover the measured compiler corpus. Use `rebrew toolchain list`
-for the complete profile inventory.
+Pages cover the measured compiler corpus; `rebrew toolchain list` gives the
+full profile inventory.
 
 | File | Compiler | rebrew profiles |
 |---|---|---|
@@ -35,19 +35,18 @@ for the complete profile inventory.
 | [delphi/delphi.md](delphi/delphi.md) | Delphi 1.0 (16-bit NE Pascal) | `delphi-1.0` |
 | [zig/zig.md](zig/zig.md) | Zig (`zig cc` → MinGW-w64) | `mingw-16.2.0` (structural) |
 
-Cross-cutting references: the **[rules catalog](RULES.md)** categorizes
-behavior-level codegen rules, and the **[decomp idiom cheat-sheet](DECOMP_IDIOMS.md)**
-maps the probe 19-30 game idioms to their per-version signatures and
-disassembly look-fors (calling conventions, register allocation,
-arithmetic, FP, memory ops, control flow, frames, 64-bit, C++, toolchain
-identity) across all toolchains with verification status; the
-**[uniqueness table](#uniqueness-table)** lists byte markers; and
-**[codegen_corpus.json](../../src/rebrew/codegen_corpus.json)** holds the machine-readable per-function
-bytes (see below).
+Cross-cutting: the **[rules catalog](RULES.md)** categorizes behavior-level
+codegen rules; the **[decomp idiom cheat-sheet](DECOMP_IDIOMS.md)** maps the
+probe 19-30 game idioms to per-version signatures and disassembly look-fors
+(calling conventions, register allocation, arithmetic, FP, memory ops, control
+flow, frames, 64-bit, C++, toolchain identity) across all toolchains with
+verification status; the **[uniqueness table](#uniqueness-table)** lists byte
+markers; **[codegen_corpus.json](../../src/rebrew/codegen_corpus.json)** holds
+machine-readable per-function bytes (see below).
 
 ## Shared file template
 
-The dossiers group common topics by toolchain: **Identity** (CL.EXE / Rich-header C1
+Dossiers group common topics per toolchain: **Identity** (CL.EXE / Rich-header C1
 builds / linker versions / profiles) · **Prologue & frame pointer** ·
 **Argument passing** · **Register conventions** · **Integer division** ·
 **FPU / SSE** · **Loops** · **String ops** · **Padding & nops** · **Stack
@@ -74,10 +73,9 @@ The dimensions a codegen fingerprint lives on:
 
 ## Uniqueness table
 
-Each row names the compiler versions that emitted the pattern for the cited
-probe. Some patterns distinguish versions within one compiler family and
-also occur in another family. The last column identifies the probe used
-to verify the observation.
+Each row names the compiler versions that emitted the pattern in the cited
+probe (last column). Some patterns separate versions within one family yet
+occur in another family.
 
 | Marker | Bytes | Observed in | Verified |
 |---|---|---|---|
@@ -164,128 +162,122 @@ to verify the observation.
 | **Delphi stack-check far call in prologue** | `b8 <size>; 9a` (`lcall`) | Delphi 1.0 (DCC) | ✓ probe3 (dpr) |
 | **`leave; ret N` callee-cleanup epilogue** | `c9 c2 N N` | Delphi 1.0 (DCC) | ✓ probe3 (dpr) |
 
-**Service-pack verdicts** (probe5+7+8+9+10 sweeps; the SP1 images probed
-for the first time): **VC 7.0 SP1 is the only SP with codegen differences
-in these early sweeps: SEVENTEEN probe functions.** Later corpus results are
-summarized [below](#machine-readable-corpus-codegen_corpusjson).  (a) 4 structural: the
-`==`/`!=` FP family (`fcmp2`/`fc5`/`fc8`/`fc9`) switch from the
-two-load `fucompp` (`da e9`) to `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes
-shorter).  (b) 2 marshalling: `fl`/`cl` (floor/ceil) pass the FP
-libcall argument via `fstp`-temp in RTM vs `push`-pair in SP1.  (c) 11
-scheduling/layout: the FP loops `fs1`/`fs2`/`fs3`/`ff1`, the char-array
-`cb16`, and all six stack-probe functions `sp1024…sp8192` differ in
-register allocation and stack layout (±2 bytes).  The relational
-compares, the 64-bit compares and everything else are unchanged.  The
-fucompp style is shared by 7.0 RTM, 7.1 (RTM+SP1) and 10.0 (RTM+SP1);
-the fcomp style by 2.0–6.0, 8.0 and 9.0.  VC 7.1 SP1, 8.0 SP1, 10.0
-SP1: codegen-identical to their RTMs (probes 1–10). For VC 9.0 SP1,
-the initial `/O1`/`/O2` attempt failed with C1350. The images checked
-(9.0 RTM and SP1, 10.0 RTM and SP1, and 11.0) did not ship `sched.dll`.
-Staging it let the compiler start and exposed that the archived SP1
-compiler targets Itanium. The packaged x86 corpus cannot substantiate
-the earlier `/Od` identity claim. See the [retraction](msvc/msvc-9.md#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
-VC 6.0 SP1–SP6: codegen-identical to RTM at both `/O1` and
-`/O2` (probes 1–10).  VC 5.0 SP1–SP3 ship the same CL.EXE (no distinct
-builds to compare).
+**Service-pack verdicts** (probe5+7+8+9+10 sweeps; first probe of the SP1
+images): **VC 7.0 SP1 is the only SP with codegen differences in these early
+sweeps: SEVENTEEN probe functions.** Later corpus results are summarized
+[below](#machine-readable-corpus-codegen_corpusjson). (a) 4 structural: the
+`==`/`!=` FP family (`fcmp2`/`fc5`/`fc8`/`fc9`) switches from two-load
+`fucompp` (`da e9`) to `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes shorter).
+(b) 2 marshalling: `fl`/`cl` (floor/ceil) pass the FP libcall argument via an
+`fstp` temp in RTM vs a `push` pair in SP1. (c) 11 scheduling/layout: FP loops
+`fs1`/`fs2`/`fs3`/`ff1`, char-array `cb16`, and all six stack-probe functions
+`sp1024…sp8192` differ in register allocation and stack layout (±2 bytes).
+Relational compares, 64-bit compares and everything else are unchanged. The
+fucompp style is shared by 7.0 RTM, 7.1 (RTM+SP1) and 10.0 (RTM+SP1); the
+fcomp style by 2.0–6.0, 8.0 and 9.0. VC 7.1 SP1, 8.0 SP1, 10.0 SP1:
+codegen-identical to their RTMs (probes 1–10). For VC 9.0 SP1, the initial
+`/O1`/`/O2` attempt failed with C1350. The images checked (9.0 RTM and SP1,
+10.0 RTM and SP1, and 11.0) did not ship `sched.dll`; staging it let the
+compiler start and exposed that the archived SP1 compiler targets Itanium. The
+packaged x86 corpus cannot substantiate the earlier `/Od` identity claim. See
+the [retraction](msvc/msvc-9.md#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
+VC 6.0 SP1–SP6: codegen-identical to RTM at `/O1` and `/O2` (probes 1–10).
+VC 5.0 SP1–SP3 ship the same CL.EXE (no distinct builds to compare).
 
-**Corpus validation** (probe10 round): every byte-level marker in this
-table was scanned against the corpus binaries' `.text`
-(win2k-*/bind = VC 5.0, rt63/rt7/skifree32/tcmd = VC 6.0,
-cpubench/test_sse2 = MinGW GCC 16).  Strongly confirmed (corpus hits in
-the claimed versions): `f3 a6` repe-cmpsb (rt63/rt7/tcmd), `d9 fa`
-fsqrt, `dc 0d` reciprocal-fmul, `d9 e8` fld1, `c1 e8 01` 3-byte shift,
-`2b d2` div-zero, `0f 1f`/`0f a5 c2`/`83 e4 f8`/`0f 4f`/`0f 4c`/`d9 ee`/
-`0f 57 c0`/`f3 0f 7e`/`66 0f d6` in the MinGW binaries.  Markers whose
-raw bytes are **context-dependent** (they appear in binaries of versions
-outside the claim because the instruction is common; the marker is the
-*sequence*, not the bytes): `ff 74 24 10` (push [esp+0x10]), `ff 25`/
-`ff 20` (jmp [mem]; IAT jumps), `6a ff`/`6a fe` (push ±1; SEH frame
-vs plain constants), `51 52` (push ecx;push edx), `c2 04 00`/`c2 08 00`
-(ret N; stdcall cleanup), `8d 04 11` (lea [ecx+edx]), `6b c0 64`
-(imul eax,100).  Two claims get **downgrade notes** from corpus hits in
-VC 6.0 binaries: the `cdq`-abs idiom (`99 33 c2 2b c2`, skifree32=1)
-and `imul eax,100` (`6b c0 64`, tcmd=1), both exist in pre-10.0 code
-in *some* context, so the marker is the probe *function's* form, not
-the raw idiom.
+**Corpus validation** (probe10 round): every byte-level marker in this table
+was scanned against the corpus binaries' `.text` (win2k-*/bind = VC 5.0,
+rt63/rt7/skifree32/tcmd = VC 6.0, cpubench/test_sse2 = MinGW GCC 16).
+Strongly confirmed (hits in the claimed versions): `f3 a6` repe-cmpsb
+(rt63/rt7/tcmd), `d9 fa` fsqrt, `dc 0d` reciprocal-fmul, `d9 e8` fld1,
+`c1 e8 01` 3-byte shift, `2b d2` div-zero, and `0f 1f`/`0f a5 c2`/`83 e4 f8`/
+`0f 4f`/`0f 4c`/`d9 ee`/`0f 57 c0`/`f3 0f 7e`/`66 0f d6` in the MinGW
+binaries. **Context-dependent** markers (common instructions whose raw bytes
+appear outside the claimed versions; the marker is the *sequence*, not the
+bytes): `ff 74 24 10` (push [esp+0x10]), `ff 25`/`ff 20` (jmp [mem]; IAT
+jumps), `6a ff`/`6a fe` (push ±1; SEH frame vs plain constants), `51 52`
+(push ecx;push edx), `c2 04 00`/`c2 08 00` (ret N; stdcall cleanup),
+`8d 04 11` (lea [ecx+edx]), `6b c0 64` (imul eax,100). Two claims carry
+**downgrade notes** from VC 6.0 corpus hits: the `cdq`-abs idiom
+(`99 33 c2 2b c2`, skifree32=1) and `imul eax,100` (`6b c0 64`, tcmd=1) both
+exist in pre-10.0 code in *some* context, so the marker is the probe
+*function's* form, not the raw idiom.
 
-**Proven *non*-markers** (verified negative results, incl. the probe11
-flag matrix): **VC 6.0 never emits `cmov`; even under `/G6`** (PPro
-target; `imax/imin/clamp/iabs` stay branches; `/G5` vs `/G6` differ
-only in instruction scheduling; 7 functions, register-order and
-epilogue `pop` placement); VC 7.0 `/G5`≡`/G6` and 7.1 `/G5`≡`/G7`
-(identical); `/fp:fast` ≡ default on the probe2 FP set (no contraction
-opportunities); the `/arch:SSE2` FP-comparison form (`comisd`) and the
-SSE `movq`/`pxor` copy forms are produced by VC 8.0–10.0 under
-`/arch:SSE2`, so the VC 11.0-default markers carry the flag caveat
-(see the table). The VC 6.0 SP levels
-(SP1–SP6) are codegen-identical for every probe3 function: only the
-Rich-header C1 build separates them. VC 4.1 and VC 2.0 matched in the early probe, but [Probe29](msvc/msvc-4.md#probe29-round-29-era-markers-41) distinguishes
-bitfield extraction and argument loading. VC 4.0 and 4.2 have no corpus rows. **MSVC 1.0/1.5/1.52 are codegen-identical
-for probe4.** MSVC uses helpers for the probed 64-bit division.
-In Probe14, VC 5.0/6.0 use shift helpers and VC 7.0+ inline the constant-count
-shifts. In Probe30, VC 10.0/11.0 inline multiplication by 5 at /O2 and keep
-the helper at /O1. When a helper appears, its name can identify the compiler
-family. See the toolchain rows above. No MSVC version emits `cmov` before VC 11.0 (GCC does at default flags); `memcpy` of
-2–16 B inlines as mov pairs and 32–64 B as `rep movsd` in MSVC 2.0–10.0;
-**VC 11.0 does NOT return 16-byte structs in XMM0** (builds them in the
-hidden return buffer; probe4 `s16b`); **no toolchain emits `fldpi`/
-`fldl2e`** for FP constants (all load from `.rdata`); **`bsf`/`bsr` are
-never synthesized** from bit-scan loops; the `imul eax,7` for x*7 is
-shared by VC 7.0/7.1 and Watcom (not unique; downgraded); the `lea
-eax,[eax+eax*2]` for x*3 at /O1 is shared with GCC (not unique);
-`__ftol` is shared by MSVC and Borland; Watcom `-otexan` ≡ `-oneatx`
-(identical probe3 output); Watcom's 16-bit `wcc` and Turbo C 2.0
-had trouble with preprocessor directives in the recorded Probe3 runs. Turbo C 2.0 later accepted a numeric
-`#if 1` and rejected `#if defined(...)`. See [Turbo C](borland/turbo-c.md).
+**Proven *non*-markers** (verified negatives, incl. the probe11 flag matrix):
+**VC 6.0 never emits `cmov`, even under `/G6`** (PPro target;
+`imax/imin/clamp/iabs` stay branches; `/G5` vs `/G6` differ only in
+scheduling: 7 functions, register order and epilogue `pop` placement);
+VC 7.0 `/G5`≡`/G6` and 7.1 `/G5`≡`/G7`; `/fp:fast` ≡ default on the probe2 FP
+set (no contraction opportunities); VC 8.0–10.0 under `/arch:SSE2` produce the
+`comisd` FP compare and SSE `movq`/`pxor` copy forms, so the VC 11.0-default
+markers carry the flag caveat (see the table). VC 6.0 SP1–SP6 are
+codegen-identical for every probe3 function; only the Rich-header C1 build
+separates them. VC 4.1 and VC 2.0 matched in the early probe, but
+[Probe29](msvc/msvc-4.md#probe29-round-29-era-markers-41) distinguishes
+bitfield extraction and argument loading. VC 4.0 and 4.2 have no corpus rows.
+**MSVC 1.0/1.5/1.52 are codegen-identical for probe4.** MSVC uses helpers for
+the probed 64-bit division. In Probe14, VC 5.0/6.0 use shift helpers and VC
+7.0+ inline constant-count shifts. In Probe30, VC 10.0/11.0 inline
+multiplication by 5 at /O2 and keep the helper at /O1. A helper's name can
+identify the compiler family (see the toolchain rows above). No MSVC version
+emits `cmov` before VC 11.0 (GCC does at default flags); MSVC 2.0–10.0 inline
+`memcpy` of 2–16 B as mov pairs and 32–64 B as `rep movsd`; **VC 11.0 does
+NOT return 16-byte structs in XMM0** (it fills the hidden return buffer;
+probe4 `s16b`); **no toolchain emits `fldpi`/`fldl2e`** (FP constants load
+from `.rdata`); **`bsf`/`bsr` are never synthesized** from bit-scan loops;
+`imul eax,7` for x*7 is shared by VC 7.0/7.1 and Watcom (downgraded); the
+/O1 `lea eax,[eax+eax*2]` for x*3 is shared with GCC; `__ftol` is shared by
+MSVC and Borland; Watcom `-otexan` ≡ `-oneatx` (identical probe3 output);
+Watcom 16-bit `wcc` and Turbo C 2.0 had trouble with preprocessor directives
+in the recorded Probe3 runs. Turbo C 2.0 later accepted a numeric `#if 1` and
+rejected `#if defined(...)`. See [Turbo C](borland/turbo-c.md).
 
-Explicitly **not** unique (verified or observed): `mov edi,edi` (`8b ff`)
-appears as padding in linked VC6+ binaries and as operand noise elsewhere,
-not a version marker; `8d 74 26 00` is used by both MSVC6 and GCC as a
-four-byte nop; division magic constants are shared between MSVC 5.0+ and GCC
-(the surrounding sequence discriminates); `fwait` appears in 16-bit MSVC,
-Borland AND Delphi FPU code; the FP-constant *opcode* mix (`fadd` vs `fsub`)
-is unique to VC 5.0 but `dc 25` alone is not (plain `fsub m64` appears in
-any compiler's subtraction).  The `rol` opcode (`d3 c0`) is shared by
-the MSVC 8.0+ rotate idiom and Delphi 1.0's set-membership bit: the
-*context* discriminates (32-bit `rol eax,cl` as a shift-pair
-replacement vs 16-bit `rol ax,cl` in `x in s`), so neither is a
-standalone raw-byte marker.
+Explicitly **not** unique (verified or observed): `mov edi,edi` (`8b ff`) is
+padding in linked VC6+ binaries and operand noise elsewhere, not a version
+marker; MSVC6 and GCC both use `8d 74 26 00` as a four-byte nop; division magic
+constants are shared by MSVC 5.0+ and GCC (the surrounding sequence
+discriminates); `fwait` appears in 16-bit MSVC, Borland AND Delphi FPU code;
+the FP-constant *opcode* mix (`fadd` vs `fsub`) is unique to VC 5.0 but
+`dc 25` alone is not (plain `fsub m64` appears in any subtraction). `rol`
+(`d3 c0`) is shared by the MSVC 8.0+ rotate idiom and Delphi 1.0's
+set-membership bit; *context* discriminates (32-bit `rol eax,cl` replacing a
+shift pair vs 16-bit `rol ax,cl` in `x in s`), so neither is a standalone
+raw-byte marker.
 
 ## Machine-readable corpus: `codegen_corpus.json`
 
 [`codegen_corpus.json`](../../src/rebrew/codegen_corpus.json) is the
 machine-readable codegen corpus. The wheel ships it as
-`rebrew/codegen_corpus.json`, so another detector can pin the file by rebrew
-version and SHA-256 instead of copying values out of rebrew source or reading a
-checkout. Top-level keys:
+`rebrew/codegen_corpus.json`, so another detector can pin it by rebrew version
+and SHA-256 instead of copying values from rebrew source or a checkout.
+Top-level keys:
 
 - `schema_version` (currently `1`) increases when a key is removed or changes
-  meaning. Adding records or cases does not change it; the file's SHA-256 does.
-- `opt_level` is the MSVC `/O1` versus `/O2` wrapper-count rule that
+  meaning. Added records or cases change only the file's SHA-256.
+- `opt_level` is the MSVC `/O1` vs `/O2` wrapper-count rule applied by
   `rebrew.toolchain_detect.opt_level_from_counts` and
-  `opt_level_without_library` apply. `o2_wrappers` and `o1_wrappers` are the
-  counted hex byte patterns. A style wins with at least `min_sites` sites and at
-  least `dominance_ratio` times the other style's count; both styles at
-  `min_sites` or more is `mixed (/O1 + /O2)`; anything else is `""`.
-  `level_cases` pin `opt_level_from_counts(o2, o1)`. `program_cases` pin
+  `opt_level_without_library`. `o2_wrappers` and `o1_wrappers` are the counted
+  hex byte patterns. A style wins with at least `min_sites` sites and at least
+  `dominance_ratio` times the other's count; both styles at `min_sites` or more
+  is `mixed (/O1 + /O2)`; anything else is `""`. `level_cases` pin
+  `opt_level_from_counts(o2, o1)`; `program_cases` pin
   `opt_level_without_library(o2, o1, library_o2, library_o1)`, where `null`
   means the library split explains nothing. `tests/test_toolchain_detect.py`
   fails when the functions and this section disagree.
-- `meta` and `records`: the measured corpus below. `meta.gaps` lists probe objects that
-  yielded no records, by path relative to the rebrew checkout (the packaged
-  file holds no absolute or home-directory paths, which a test enforces);
-  The file retains `meta.gap_count` of 54 from the capture alongside the
-  22 paths listed in `meta.gaps`. Use the list for the packaged paths.
+- `meta` and `records`: the measured corpus below. `meta.gaps` lists probe
+  objects that yielded no records, by path relative to the rebrew checkout (a
+  test enforces no absolute or home-directory paths in the packaged file). The
+  file retains the capture's `meta.gap_count` of 54 alongside the 22 paths in
+  `meta.gaps`; use the list for the packaged paths.
 
 A regenerated corpus must keep `schema_version` and `opt_level`; the test
 fails without them.
 
 `records` holds **17938 records**, one per (toolchain, version, SP, flags,
-probe, function) with `{toolchain, version, sp, flags, probe, function,
-size, bytes}`; generated from the probe objects plus the commercial Watcom 10.x line: MSVC
-1.0, 1.5, 1.52, 2.0, 4.1, 5.0, 6.0, 7.0, 7.1, 8.0, 9.0, 10.0 and 11.0 (1.0/1.5/1.52
-at /O1 only; 4.0 and 4.2 have no rows) with their SP images, bcc32, Watcom 32/16,
-TC 2.0/3.1, MinGW GCC 16.1, Zig and Delphi 1.0.  Query
+probe, function) with `{toolchain, version, sp, flags, probe, function, size,
+bytes}`, generated from the probe objects plus the commercial Watcom 10.x line:
+MSVC 1.0, 1.5, 1.52, 2.0, 4.1, 5.0, 6.0, 7.0, 7.1, 8.0, 9.0, 10.0 and 11.0
+(1.0/1.5/1.52 at /O1 only; 4.0 and 4.2 have no rows) with their SP images,
+bcc32, Watcom 32/16, TC 2.0/3.1, MinGW GCC 16.1, Zig and Delphi 1.0. Query
 examples:
 
 ```python
@@ -301,55 +293,56 @@ d = json.load(open("src/rebrew/codegen_corpus.json"))
 ```
 
 The generator (`gen_codegen_corpus.py`), schema validator
-(`validate_corpus.py`), mechanical sweep (`sweep_corpus.py`) and the
-**query CLI** (`corpus_query.py`; `info` / `matrix <func>` /
-`unique <ver>` / `diff <v1> <v2>` / `look <hex>`) live in the
-local `.cache/fp_probe/` harness, which is unavailable in a repository checkout.
-The [behavior corpus](corpus-behavior.json) records 13,762 outcomes through
-probe 28. Its key is `toolchain|version|sp|flags|probe|function`.
-`callee_pushes` records push offsets for the tracked registers (`bp`, `si`,
-`di` in 16-bit code and `ebx`, `esi`, `edi` in 32-bit code), with `-1` for
-an absent push. `esi_store` is false throughout the capture. The six Delphi 1.0 rows were decoded in 32-bit mode despite their
-16-bit origin. The behavior corpus also contains 417 data symbols decoded as
-instructions (371 `__real@`, four `__xmm@`, and 42 `??_C@` rows).
-Treat those fingerprints as extraction artifacts. Regenerating the
-behavior and matrix indexes requires the original untracked probe harness.
+(`validate_corpus.py`), mechanical sweep (`sweep_corpus.py`) and **query CLI**
+(`corpus_query.py`; `info` / `matrix <func>` / `unique <ver>` /
+`diff <v1> <v2>` / `look <hex>`) live in the local `.cache/fp_probe/`
+harness, unavailable in a repository checkout. The
+[behavior corpus](corpus-behavior.json) records 13,762 outcomes through probe
+28, keyed `toolchain|version|sp|flags|probe|function`. `callee_pushes`
+records push offsets for the tracked registers (`bp`, `si`, `di` in 16-bit
+code; `ebx`, `esi`, `edi` in 32-bit code), `-1` for an absent push.
+`esi_store` is false throughout the capture. The six Delphi 1.0 rows were
+decoded in 32-bit mode despite their 16-bit origin. The behavior corpus also
+contains 417 data symbols decoded as instructions (371 `__real@`, four
+`__xmm@`, 42 `??_C@`); treat those fingerprints as extraction artifacts.
+Regenerating the behavior and matrix indexes requires the original untracked
+probe harness.
 
-The separate [packaged byte corpus](../../src/rebrew/codegen_corpus.json)
-also includes probes 29 and 30. `matrix`/`diff`/`unique` read the
-precomputed [`corpus-matrix.json`](corpus-matrix.json) index for O(1)
-lookups of MSVC byte groups. Its 576 indexed symbols include constants
-and selected `/O2` flag variants, such as `/O2 /G5`, from non-service-pack
-builds. Look up both spellings when a symbol is split across keys such as
-`bf1_get` and `_bf1_get`. A byte group can list the same version more than
-once. Count distinct version labels when comparing compiler coverage.
-`matrix lcg_next` prints the
-per-version byte groups for a function; `look ff 24 85` finds every
-record containing a byte pattern.  The corpus also carries Delphi 1.0
-records (NE user-code segments, function boundaries inferred at
-`ret`/`retf`) and raw-code records for OMF dialects that resist symbol
-listing (e.g. the bcc32 C++ object).  Sweep results: the
-per-toolchain uniqueness confirmed every hand-documented marker and
-surfaced no new cross-toolchain-unique ones. The packaged byte corpus has **4,550
-SP rows**, including 4,466 with an RTM counterpart. The SP-versus-RTM counts and VC 8.0 SP1's `_alloc_flags` are rule
-[J1](RULES.md); the differing VC 7.0 SP1 rows include probe14's `_s64_ret` and
-probe22's `_arr_counter`/`_struct_counter`. The archived VC 9.0 SP1 compiler emitted IA-64 objects after the staged-DLL
-workaround. Its x86 comparison remains blocked. See [VC 9.0](msvc/msvc-9.md).
+The separate [packaged byte corpus](../../src/rebrew/codegen_corpus.json) also
+includes probes 29 and 30. `matrix`/`diff`/`unique` read the precomputed
+[`corpus-matrix.json`](corpus-matrix.json) index for O(1) lookups of MSVC byte
+groups. Its 576 indexed symbols include constants and selected `/O2` flag
+variants (e.g. `/O2 /G5`) from non-service-pack builds. Look up both
+spellings when a symbol is split across keys such as `bf1_get` and
+`_bf1_get`. A byte group can list a version more than once; count distinct
+version labels when comparing coverage. `matrix lcg_next` prints a function's
+per-version byte groups; `look ff 24 85` finds every record containing a byte
+pattern. The corpus also carries Delphi 1.0 records (NE user-code segments,
+function boundaries inferred at `ret`/`retf`) and raw-code records for OMF
+dialects that resist symbol listing (e.g. the bcc32 C++ object). Sweep
+results: per-toolchain uniqueness confirmed every hand-documented marker and
+surfaced no new cross-toolchain-unique ones. The packaged byte corpus has
+**4,550 SP rows**, 4,466 with an RTM counterpart. The SP-vs-RTM counts and VC
+8.0 SP1's `_alloc_flags` are rule [J1](RULES.md); the differing VC 7.0 SP1
+rows include probe14's `_s64_ret` and probe22's
+`_arr_counter`/`_struct_counter`. The archived VC 9.0 SP1 compiler emitted
+IA-64 objects after the staged-DLL workaround; its x86 comparison remains
+blocked. See [VC 9.0](msvc/msvc-9.md).
 
 ## Verification methodology
 
-Probe-based patterns in this folder come from C and C++ programs
-(division, copies, 64-bit, long double, rotates, cmov/SSE2,
-switches, FP constants/conversions, multiply chains, memcmp, struct
-returns, tail calls, sqrt/fdiv, bit idioms, __fastcall, 16-bit long
-arithmetic, SEH, FP loops, bitfields, divmod, stack probes, 64-bit
-compares, floor/ceil/fmod, strchr/memchr), Pascal probes through
-Delphi 1.0's `DCC.EXE`, and flag-matrix passes (/G5-/G7,
-/arch:SSE2/IA32, /fp:fast). The resulting objects are disassembled across the
-probed toolchains; not every compiler accepts every probe. The
-[corpus](#machine-readable-corpus-codegen_corpusjson) records available outputs and
-extraction gaps. An absent row does not establish equivalent codegen.
-Probe3 used a pre-resolved, directive-free source variant for Turbo C 2.0:
+Probe-based patterns here come from C and C++ programs (division, copies,
+64-bit, long double, rotates, cmov/SSE2, switches, FP constants/conversions,
+multiply chains, memcmp, struct returns, tail calls, sqrt/fdiv, bit idioms,
+__fastcall, 16-bit long arithmetic, SEH, FP loops, bitfields, divmod, stack
+probes, 64-bit compares, floor/ceil/fmod, strchr/memchr), Pascal probes
+through Delphi 1.0's `DCC.EXE`, and flag-matrix passes (/G5-/G7,
+/arch:SSE2/IA32, /fp:fast), with objects disassembled across the probed
+toolchains. Not every compiler accepts every probe; the
+[corpus](#machine-readable-corpus-codegen_corpusjson) records available
+outputs and extraction gaps, and an absent row does not establish equivalent
+codegen. Probe3 used a pre-resolved, directive-free source variant for Turbo
+C 2.0:
 
 | Toolchain | Image / binary | Flags |
 |-----------|----------------|-------|
@@ -361,16 +354,15 @@ Probe3 used a pre-resolved, directive-free source variant for Turbo C 2.0:
 | Open Watcom 2.0 | `rebrew/watcom:2.0-win32` (wcc386 entrypoint) | `-otexan` |
 | MinGW GCC 16.1 | `i686-w64-mingw32-gcc` (native) | `-O1`, `-O2` |
 
-Secondary sources: the smoke objects in `.cache/smoke/<profile>/t.obj`
-(one trivial `add` per profile, incl. every VC 6.0 SP level), the 16-bit
-fixtures `tests/fixtures/tg_msvc16*.obj` / `tg_watcom.o`, and the real
-corpus binaries in `../*-rebrew` (win2k-* = VC 5.0, rt63/rt7/skifree32/tcmd
-= VC 6.0, cpubench/test_sse2 = MinGW GCC 16).  Disassembly via
+Secondary sources: smoke objects in `.cache/smoke/<profile>/t.obj` (one
+trivial `add` per profile, incl. every VC 6.0 SP level), the 16-bit fixtures
+`tests/fixtures/tg_msvc16*.obj` / `tg_watcom.o`, and the real corpus binaries
+in `../*-rebrew` (win2k-* = VC 5.0, rt63/rt7/skifree32/tcmd = VC 6.0,
+cpubench/test_sse2 = MinGW GCC 16). Disassembly via
 `tools/objconv/objconv -fasm` (COFF32 + OMF) and capstone through
 `rebrew.matcher.parsers.parse_obj_symbol_bytes`.
 
-**Legend**: a pattern is `✓ verified` when reproduced from the outputs
-above; `observed` when seen in a corpus binary but not reproduced from a
-controlled compile; `not proven unique` when it also appears (or could
-appear) in another compiler's output.  Per-version files cite which source
-verified each claim.
+**Legend**: `✓ verified` = reproduced from the outputs above; `observed` =
+seen in a corpus binary but not reproduced from a controlled compile;
+`not proven unique` = also appears (or could appear) in another compiler's
+output. Per-version files cite which source verified each claim.

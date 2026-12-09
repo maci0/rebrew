@@ -1610,7 +1610,7 @@ def _write_target_metadata(plan: ImportPlan, root: Path) -> bool:
         compiler["profile"] = plan.profile
         rendered = tomlkit.dumps(doc)
         # newline="": crash-safety compare must see a CRLF checkout as
-        # different from the LF canonical text, not collapse to it — the
+        # different from the LF canonical text, not collapse to it; the
         # same guard as the layout package below.
         if (
             not toml_path.is_file()
@@ -1619,7 +1619,7 @@ def _write_target_metadata(plan: ImportPlan, root: Path) -> bool:
             atomic_write_text(toml_path, rendered, encoding="utf-8")
             changed = True
 
-    # Layout package (rebrew-layout.toml only — a splat import has no reference
+    # Layout package (rebrew-layout.toml only: a splat import has no reference
     # binary to derive hex blobs from; postlink fixers need a real package).
     pkg_dir = root / "layout" / plan.target
     pkg_dir.mkdir(parents=True, exist_ok=True)

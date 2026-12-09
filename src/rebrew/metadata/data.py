@@ -58,19 +58,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# In-memory cache for load_data_metadata() — mirrors metadata/functions.py's cache for
-# rebrew-functions.toml.  Without it, batch paths that read data metadata per
-# file (lint) or per function (smart_reloc_compare's global-name resolution)
-# re-parse the TOML on every call.  Keyed by resolved Path; invalidated by
-# stat-fingerprint change or by the write helpers below.
+# In-memory cache for load_data_metadata(), mirroring metadata/functions.py's
+# rebrew-functions.toml cache, so per-file (lint) and per-function
+# (smart_reloc_compare global-name resolution) reads do not re-parse the TOML.
+# Keyed by resolved Path; invalidated by stat-fingerprint change or the write
+# helpers below.
 # ---------------------------------------------------------------------------
 
 _data_metadata_cache: MetadataDocCache = {}
 
-#: Stored ``file`` path -> rows, keyed by the identity of the cached document.
-#: A scan looks up one path per source; without the index each lookup walks
-#: the whole table.  The owner pin stops a freed document's ``id`` from being
-#: reused as a live key.  Cleared on every data-store write.
+#: Stored ``file`` path -> rows, keyed by cached document identity, so a
+#: per-source lookup does not walk the table. The owner pin stops a freed
+#: document's ``id`` being reused as a live key. Cleared on every data write.
 _DATA_FILE_INDEX: dict[int, dict[str, list[tuple[str, int, dict[str, Any]]]]] = {}
 _DATA_FILE_INDEX_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
 _DATA_FILE_INDEX_LOCK = threading.Lock()
@@ -141,8 +140,8 @@ def data_file_index(
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
-            # NFC on both sides, as in _metadata_file_index: a decomposing
-            # volume hands back NFD spellings that must hit NFC identities.
+            # NFC both sides, as in _metadata_file_index: NFD spellings from
+            # a decomposing volume must hit NFC identities.
             norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
             index.setdefault(norm, []).append((module, va, dict(entry)))
     with _DATA_FILE_INDEX_LOCK:
@@ -217,18 +216,17 @@ def data_rows_for_path(
 
 DATA_METADATA_FILENAME = "rebrew-data.toml"
 
-#: Canonical ``storage_kind`` vocabulary for data rows.  Rows with another
-#: spelling are hand-written drift: every consumer switches on the exact
-#: lower-case string, so the writers normalise before validating.
+#: Canonical ``storage_kind`` vocabulary. Other spellings are hand-written
+#: drift; consumers switch on the exact lower-case string, so writers
+#: normalise before validating.
 DATA_STORAGE_KINDS: frozenset[str] = frozenset({"object", "alias", "literal", "span", "import"})
 
-#: Fields owned by the data metadata.  Must match ``_CANONICAL_ORDER``: `type`
+#: Fields owned by the data metadata; must match ``_CANONICAL_ORDER``. `type`
 #: is written by `rebrew data set --type` and the binsync import/overlay paths.
-#: ``UPDATED_BY`` / ``UPDATED_AT`` are the write provenance pair the gated
-#: writers stamp on every change, so "who decided this symbol is DRIFT, and
-#: when" is answerable from the canonical store — the coverage document's
-#: ``verify_results[]`` row is derived and gitignored, and a rebuild carries it
-#: forward but does not recreate it.
+#: Gated writers stamp the ``UPDATED_BY`` / ``UPDATED_AT`` provenance pair on
+#: every change, so the canonical store answers who decided a symbol is DRIFT
+#: and when. The coverage document's ``verify_results[]`` row is derived and
+#: gitignored; a rebuild carries it forward but does not recreate it.
 DATA_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "file": str,
     "kind": str,
@@ -247,10 +245,10 @@ DATA_METADATA_FIELDS = frozenset(key.upper() for key in DATA_METADATA_FIELD_TYPE
 
 #: Data verification verdicts written by ``verify --data``, strongest first.
 #: EXACT: the link map puts the symbol at its reference VA and its bytes match.
-#: VERIFIED: the bytes at the reference VA match; placement was not checked
-#: (no link map, or the map does not name the symbol).
-#: DISPLACED: the link map puts the symbol at another VA. A zero-filled symbol
-#: compares equal anywhere in BSS, so only the map can tell.
+#: VERIFIED: bytes at the reference VA match; placement unchecked (no link
+#: map, or the map does not name the symbol).
+#: DISPLACED: the link map puts the symbol at another VA (a zero-filled symbol
+#: matches anywhere in BSS, so only the map can tell).
 #: DRIFT: the bytes at the reference VA differ or are missing.
 DATA_STATUS_EXACT = "EXACT"
 DATA_STATUS_VERIFIED = "VERIFIED"
@@ -284,8 +282,8 @@ def data_status_bucket(status: object) -> str:
     return "unchecked"
 
 
-# Canonical TOML key order when writing.  Identity first, then the fields
-# `rebrew data set` and the verdict writers already emit.
+# Canonical TOML write order: identity, then fields `rebrew data set` and the
+# verdict writers emit.
 _CANONICAL_ORDER = [
     "file",
     "kind",
@@ -304,10 +302,10 @@ _CANONICAL_ORDER = [
     "verification",
 ]
 
-#: Canonical data identity keys. ``name`` fills an absent value, preserving
-#: explicit renames on repeated registration. Written by :func:`record_data_rows`
-#: rather than :func:`set_data_fields_batch`, which clears a verdict when
-#: ``name`` / ``type`` / ``size`` / ``section`` change.
+#: Canonical data identity keys. ``name`` fills only an absent value, keeping
+#: explicit renames across registrations. Written by :func:`record_data_rows`,
+#: not :func:`set_data_fields_batch` (which clears a verdict when
+#: ``name`` / ``type`` / ``size`` / ``section`` change).
 _DATA_BINDING_IDENTITY = ("file", "kind", "name")
 _DATA_BINDING_FILL = ("type", "size", "section", "note")
 
@@ -367,17 +365,16 @@ def validate_data_field(key: str, value: Any) -> Any:
     if not isinstance(value, str):
         raise ValueError(f"{key} must be a string, got {value!r}")
     if key == "storage_kind":
-        # Canonical spellings are lower-case (see DATA_STORAGE_KINDS); a
-        # hand-written "Alias" is drift, not a new kind.  Normalise at this
-        # boundary instead of rejecting the row or letting it through to
-        # consumers that switch on the exact lower-case string.
+        # Canonical spellings are lower-case (DATA_STORAGE_KINDS); a
+        # hand-written "Alias" is drift, not a new kind. Normalise here rather
+        # than reject the row or pass it to exact-string consumers.
         value = value.strip().lower()
         if value not in DATA_STORAGE_KINDS:
             raise ValueError(f"invalid storage_kind {value!r}")
         return value
     if key == "status":
-        # Mirrors functions.canonical_status: persisted statuses are
-        # upper-case, and hand-written lower-case spellings are drift.
+        # As functions.canonical_status: persisted statuses are upper-case;
+        # lower-case spellings are drift.
         value = value.strip().upper()
         if value not in DATA_STATUSES:
             raise ValueError(
@@ -385,8 +382,8 @@ def validate_data_field(key: str, value: Any) -> Any:
             )
         return value
     if key == "updated_at" and value.strip():
-        # Same rule as the function store: only an aware stamp, normalized
-        # to UTC, may be stored as the provenance pair's instant.
+        # As in the function store: the provenance instant must be an aware
+        # stamp, normalized to UTC.
         from datetime import UTC
 
         return parse_stamp(value, field="updated_at").astimezone(UTC).isoformat()
@@ -524,14 +521,13 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
         and (row.get("size") or 0) > 0
         and row.get("storage_kind", "object") in {"object", "literal"}
     ]
-    # Sorted by VA so each address bisects to its candidate window instead of
-    # scanning every row: the old per-address scan was O(addresses * rows).
+    # Sorted by VA so each address bisects to its window; the old per-address
+    # scan was O(addresses * rows).
     rows.sort(key=lambda entry: entry[1])
     starts = [va for _module, va, _row in rows]
-    # ``prefix_end[i]`` is the furthest end among rows[0..i].  Walking back
-    # from the bisect point stops as soon as it drops below the probe end:
-    # no earlier row can contain the access.  Overlapping aliases still all
-    # report, because the walk visits every row that can reach the address.
+    # ``prefix_end[i]`` is the furthest end among rows[0..i]. The backward walk
+    # from the bisect point stops once it drops below the probe end (no earlier
+    # row can contain the access); every overlapping alias still reports.
     prefix_end: list[int] = []
     furthest = 0
     for _module, va, row in rows:
@@ -851,9 +847,8 @@ def _patch_data_document(
         toml_key = resolve_metadata_key(doc, module, va_int, index=key_index)
         if toml_key not in doc:
             doc[toml_key] = tomlkit.table()
-            # The index is keyed on the NFC-normalized module
-            # (build_metadata_key_index parses with parse_metadata_key),
-            # so store it in that spelling or a later resolve misses.
+            # The index keys on the NFC module (build_metadata_key_index uses
+            # parse_metadata_key); store that spelling or resolves miss.
             key_index[(unicodedata.normalize("NFC", module), va_int)] = toml_key
         elif not isinstance(doc[toml_key], dict):
             raise ValueError(
@@ -887,9 +882,9 @@ def _patch_data_document(
                 raise ValueError("data verification evidence requires its verify verdict")
             evidence_changed = record_verification(entry, evidence, now=now)
         if changed or evidence_changed:
-            # A verdict measured the old symbol extent/identity. Notes and
-            # provenance leave it valid; a new measurement may set it in
-            # the same update as the definition it verified.
+            # A verdict measured the old extent/identity. Notes and provenance
+            # keep it valid; a new measurement may set it in the same update
+            # as the definition it verified.
             if definition_changed and "status" not in fields:
                 entry.pop("status", None)
             tag = str(u.get("updated_by") or "")
@@ -913,8 +908,8 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
     path = (dir_path / DATA_METADATA_FILENAME).resolve()
     if not metadata_store(path).exists():
         return 0
-    # Same rule as the function store, and checked before the store is
-    # opened so a bad target cannot land a partial delete.
+    # As in the function store; checked before opening the store so a bad
+    # target cannot land a partial delete.
     for module, va in targets:
         if not module:
             raise ValueError(f"data entry delete missing module: {(module, va)!r}")
@@ -980,8 +975,8 @@ def move_data_entry(
         index = build_metadata_key_index(doc)
         old_key = index.get((module, old_va))
         new_key = index.get((module, new_va))
-        # Nothing records the address a row moved from, so a replayed move
-        # cannot be told from a mistyped old_va aimed at an occupied address.
+        # Moves record no source address, so a replayed move is
+        # indistinguishable from a mistyped old_va hitting an occupied address.
         if old_key is None or old_key not in doc:
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
         if new_key is not None and new_key in doc:
@@ -1149,10 +1144,9 @@ def merge_into_data_binding(
         try:
             ann.size = as_metadata_int(entry["size"])
         except (ValueError, TypeError) as exc:
-            # Leaving ann.size at 0 makes every later size comparison read the
-            # extent as genuinely unknown, and the coverage grid renders a
-            # zero-width cell for it.  Same guard as
-            # rebrew.metadata.functions.apply_metadata_entry: name the entry and the value.
+            # ann.size 0 would read as unknown extent everywhere and render a
+            # zero-width coverage cell. Same guard as
+            # rebrew.metadata.functions.apply_metadata_entry: name entry and value.
             logger.warning(
                 "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
                 "leaving the annotation's own size",
@@ -1180,11 +1174,11 @@ def merge_into_data_binding(
     return ann
 
 
-#: Fields a stored data verdict was measured against.  ``size``, ``type`` and
+#: Fields a stored data verdict was measured against. ``size``, ``type`` and
 #: ``section`` bound the bytes; ``storage_kind``, ``backing`` and
-#: ``link_symbol`` decide where those bytes are placed (an alias follows its
-#: backing object, a span its section, a named symbol its link map entry).
-#: A label, note or edit stamp does not change either, so it stays out.
+#: ``link_symbol`` place them (an alias follows its backing object, a span its
+#: section, a named symbol its link map entry). Labels, notes and edit stamps
+#: change neither.
 _DEFINITION_HASH_FIELDS: tuple[str, ...] = (
     "size",
     "type",

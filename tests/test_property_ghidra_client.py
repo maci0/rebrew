@@ -352,10 +352,9 @@ class TestModelConstructors:
     def test_tool_result_skips_non_object_content(self, content: list[Any]) -> None:
         result = McpToolResult.from_dict({"content": content, "isError": True})
         assert result.isError is True
-        # A content entry that is not an object is dropped, not a crash: the
-        # result is still a list the caller can index.  Pin the kept items
-        # exactly: a from_dict keeping one empty stub per dict entry would
-        # pass isinstance/length checks while losing the tool text.
+        # A non-object content entry is dropped, not a crash; the result
+        # stays an indexable list. Pin kept items exactly: empty stubs per
+        # dict entry would pass isinstance/length checks yet lose the text.
         expected = [
             McpToolContent(type=str(d.get("type") or ""), text=str(d.get("text") or ""))
             for d in content
@@ -376,9 +375,8 @@ class TestModelConstructors:
         content = McpToolContent.from_dict(payload)
         assert content.type == str(payload.get("type") or "")
         assert content.text == str(payload.get("text") or "")
-        # A present JSON null is an absent field, not the literal text
-        # "None": a tool result whose text is null must not be decoded as
-        # the four-character payload ``null``-as-string.
+        # A JSON null is an absent field: null text must not decode as
+        # "None" or the string ``null``.
         assert content.type != "None"
         assert content.text != "None"
 

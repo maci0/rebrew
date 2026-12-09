@@ -1,4 +1,4 @@
-"""Tests for rebrew.compiler.cache — CompileCache, key builder, module-level registry."""
+"""Tests for rebrew.compiler.cache: CompileCache, key builder, module-level registry."""
 
 import hashlib
 import math
@@ -383,7 +383,7 @@ class TestCompileCacheKey:
 
     def test_legacy_encoded_source_does_not_crash(self) -> None:
         """A cp1252/shift_jis source (decoded with surrogateescape, as
-        read_compile_source does) must hash losslessly — the strict utf-8
+        read_compile_source does) must hash losslessly; the strict utf-8
         encode previously raised UnicodeEncodeError, which compile_and_compare
         mislabeled as COMPILE_ERROR, making legacy-encoded sources
         permanently untestable."""
@@ -401,7 +401,7 @@ class TestCompileCacheKey:
         assert k1 != k2
 
     def test_last_wins_flags_keep_order(self) -> None:
-        """/O1 /O2 and /O2 /O1 compile differently (the last wins) — order
+        """/O1 /O2 and /O2 /O1 compile differently (the last wins), so order
         within an option group must still separate the keys."""
         k1 = compile_cache_key("src", "f.c", ["/O1", "/O2"], ["/inc"], "wine CL")
         k2 = compile_cache_key("src", "f.c", ["/O2", "/O1"], ["/inc"], "wine CL")
@@ -446,7 +446,7 @@ class TestCompileCacheKey:
         assert k1 != k2
 
     def test_include_dir_flag_order_preserved(self) -> None:
-        """/I flags set the include search order — never canonicalized."""
+        """/I flags set the include search order; never canonicalized."""
         k1 = compile_cache_key("src", "f.c", ["/Iinc1", "/Iinc2"], ["/inc"], "wine CL")
         k2 = compile_cache_key("src", "f.c", ["/Iinc2", "/Iinc1"], ["/inc"], "wine CL")
         assert k1 != k2
@@ -464,8 +464,7 @@ class TestCompileCacheKey:
     def test_schema_version_in_key(self, monkeypatch) -> None:
         k1 = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")
         assert isinstance(k1, str)
-        # Changing the schema version must produce a different cache key,
-        # proving the version is incorporated into the hash.
+        # A schema version change must change the cache key.
         import rebrew.compiler.cache as cc_mod
 
         monkeypatch.setattr(cc_mod, "CACHE_SCHEMA_VERSION", CACHE_SCHEMA_VERSION + 1)
@@ -491,7 +490,7 @@ class TestIncludeFingerprint:
     def test_header_edit_visible_without_cache_clear(self, tmp_path: Path) -> None:
         """Content edits must change the digest mid-process without cache_clear.
 
-        The path list is memoized, but each call re-stats listed headers — a
+        The path list is memoized, but each call re-stats listed headers: a
         size/mtime change on an existing header must invalidate compile keys
         that fall back to whole-directory fingerprints.
         """
@@ -1523,7 +1522,7 @@ class TestHeaderDependencyHash:
 
     def test_missing_include_no_crash(self) -> None:
         """An include that resolves nowhere (CRT headers live inside the
-        immutable toolchain image) is left untracked — no crash, stable key."""
+        immutable toolchain image) is left untracked: no crash, stable key."""
         src = "#include <nonexistent.h>\nint f(void){return 1;}\n"
         k1 = compile_cache_key(src, "f.c", ["/O2"], ["/nope"], "wine CL")
         k2 = compile_cache_key(src, "f.c", ["/O2"], ["/nope"], "wine CL")
@@ -1546,7 +1545,7 @@ class TestHeaderDependencyHash:
         assert k1 != k2
 
     def test_nonliteral_include_falls_back_to_dir_fingerprint(self, tmp_path: Path) -> None:
-        """#include MACRO cannot be resolved statically — fall back to the
+        """#include MACRO cannot be resolved statically; fall back to the
         conservative whole-directory fingerprint (any header edit invalidates)."""
         inc = tmp_path / "inc"
         inc.mkdir()
@@ -2565,7 +2564,7 @@ class TestNoPickleDisk:
             raw.set("evil", _Boom())
 
         cache = CompileCache(cache_dir)
-        # Must not raise RuntimeError('pwned') — NoPickleDisk refuses MODE_PICKLE.
+        # Must not raise RuntimeError('pwned'); NoPickleDisk refuses MODE_PICKLE.
         assert cache.get("evil") is None
         assert cache.misses == 1
         # Honest bytes entries still work in the same store.

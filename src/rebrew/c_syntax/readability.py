@@ -132,8 +132,8 @@ def findings(
         raw = path.read_bytes()
         sites = pointer_cast_literals(raw.decode("utf-8", errors="surrogateescape"))
         counts = Counter((site.function, site.value) for site in sites)
-        # One newline-offset scan answers every site's line; recounting the
-        # prefix per site was O(file x sites).
+        # One newline-offset scan serves every site; per-site prefix recounts
+        # cost O(file x sites).
         newline_offsets = [i for i, byte in enumerate(raw) if byte == 10]
         casts = []
         for site in sites:

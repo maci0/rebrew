@@ -25,38 +25,38 @@ mkdir -p original && cp <path-to-binary> original/
 rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 ```
 
-Skip the copy when the binary already sits in `original/`. `init` defaults
-to `program.exe` under `--binary` and prompts under the wizard, so keep
-`--binary <filename>` and `--no-wizard` for a noninteractive run; without
-them the scaffold can name a missing binary or block on prompts. Prefer
-`rebrew intake` (rebrew-intake) when the binary is not yet placed: it
-copies it, discovers functions, and scaffolds in one step.
+Skip the copy if the binary is already in `original/`. Without `--binary`,
+`init` defaults to `program.exe`, and the wizard prompts; keep
+`--binary <filename>` and `--no-wizard` for a noninteractive run, or the
+scaffold can name a missing binary or block on prompts. If the binary is not
+yet placed, prefer `rebrew intake` (rebrew-intake): it copies it, discovers
+functions, and scaffolds in one step.
 
-- Use a bare binary stem for an explicit target (`server.dll` → `server`).
-  The name becomes a path component, so omit path separators.
-- Noninteractive `init` defaults to `main`. Pass `--target` to use a different
-  name or select an existing configured target key.
-- The wizard suggests a lowercase ASCII stem when possible. `intake` defaults
+- Use a bare binary stem for an explicit target (`server.dll` → `server`);
+  the name becomes a path component, so omit path separators.
+- Noninteractive `init` defaults to `main`; pass `--target` for another name
+  or an existing configured target key.
+- The wizard suggests a lowercase ASCII stem when possible; `intake` defaults
   to the original stem (`My-Game.dll` → `My-Game`).
-- The target name determines the default paths `layout/<name>/` and `src/<name>/`.
+- The target name sets the default paths `layout/<name>/` and `src/<name>/`.
 
 Target namespaces use `[targets.<name>].module`. Source comments can anchor
-addresses. Function and data kinds and state belong in metadata.
+addresses; function and data kinds and state belong in metadata.
 
 For splat YAML, `rebrew source import-splat <config>` plans names, layout, and
-dedicated metadata. Only `--apply` writes. `--force` replaces conflicting metadata.
+dedicated metadata; only `--apply` writes, and `--force` replaces conflicting metadata.
 
 ## Profile selection
 
-`--guess-compiler` detects from the binary using DIE, PDB, PE metadata, and other
+`--guess-compiler` detects from the binary via DIE, PDB, PE metadata, and other
 heuristics. Override with `--toolchain <profile>` when:
 
-- The binary is a rebuild or repack whose headers lie (guess follows the
-  headers, not the codegen).
-- You already know the exact toolchain (matching SP-level profile matters:
-  `msvc-6.0-sp6` vs `msvc-6.0` selects different compiler binaries, CRTs
-  and headers, even where measured codegen is identical).
-- 16-bit DOS/NE binaries where the heuristic picks the wrong family: use
+- The binary is a rebuild or repack whose headers lie (guess follows headers,
+  not codegen).
+- You know the exact toolchain (SP level matters: `msvc-6.0-sp6` vs
+  `msvc-6.0` selects different compiler binaries, CRTs and headers, even where
+  measured codegen is identical).
+- The heuristic picks the wrong family for 16-bit DOS/NE binaries: use
   `watcom-2.0-win16` for Open Watcom 2.0 wcc, `msvc-1.52` for MSVC 1.52
   (16-bit DOSBox), `borland-3.1` for Turbo C++ 3.1. List shipped profiles
   with `rebrew toolchain list`.
@@ -71,28 +71,27 @@ rebrew init --target <name> --binary <filename> --toolchain <profile> --no-wizar
 rebrew doctor
 ```
 
-Run it after scaffolding and address required failures relevant to the task.
-Optional FLIRT, Ghidra, and BinSync warnings can be left for later. For a
-missing compiler image, pull the profile or build it from the
-recompile-toolchains checkout.
+Run it after scaffolding and fix required failures relevant to the task;
+optional FLIRT, Ghidra, and BinSync warnings can wait. For a missing compiler
+image, pull the profile or build it from the recompile-toolchains checkout.
 
 ## Scaffold drift check
 
 `rebrew init` renders AGENTS.md, PRINCIPLES.md, and `.agents/skills/` with any
-`REBREW_SKILLS_DIR` overlay. `rebrew init --check` reports scaffold drift and
-exits 1 when it finds differences. `rebrew init --refresh-agents` renders for
-`[project].default_target` and its compiler override. With no default, it accepts
-a sole declared target. Keep local rules in AGENTS.md below
+`REBREW_SKILLS_DIR` overlay. `rebrew init --check` reports scaffold drift,
+exiting 1 on differences. `rebrew init --refresh-agents` renders for
+`[project].default_target` and its compiler override, or a sole declared
+target when no default is set. Keep local rules in AGENTS.md below
 `<!-- rebrew: project rules below, kept by --refresh-agents -->`.
 
 ## Global organization
 
 Keep game and CRT externs in separate headers (one canonical header per
 subsystem, one CRT header); headers allocate no storage. Ownership rules:
-`rebrew-data-analysis`. Preserve an existing curated split when refreshing
+`rebrew-data-analysis`. Keep an existing curated split when refreshing
 scaffolds or generating headers.
 
 ## Handoff
 
-Report the target name and profile. For discovery and initial triage, use
+Report the target name and profile; discovery and initial triage go to
 `rebrew-intake`.

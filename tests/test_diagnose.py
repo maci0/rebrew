@@ -1,4 +1,4 @@
-"""Tests for `rebrew diagnose` — the compile-config resolution trace.
+"""Tests for `rebrew diagnose`, the compile-config resolution trace.
 
 Walks the declared-dependency chain (per-function metadata → nearest
 rebrew-libraries.toml → project defaults) for a source file and validates the
@@ -16,7 +16,7 @@ from rebrew.diagnose import _warnings_for, diagnose_source
 
 
 def _cfg(tmp_path: Path, **over: object) -> SimpleNamespace:
-    """A minimal project config (SimpleNamespace — diagnose reads via getattr)."""
+    """A minimal project config (SimpleNamespace; diagnose reads via getattr)."""
     base: dict[str, object] = {
         "root": tmp_path,
         "metadata_dir": tmp_path,
@@ -185,7 +185,7 @@ class TestDeclaredResolutionValidation:
         assert fn["warnings"] == []
 
     def test_second_preset_contradiction_warned(self) -> None:
-        """Every declared preset is validated — a contradiction in
+        """Every declared preset is validated: a contradiction in
         presets[1] must warn even when presets[0] is consistent."""
         steps = [
             {"source": "function", "toolchain": "", "cflags": ""},

@@ -1,22 +1,20 @@
 # CLI surface review
 
-> Archived review record. Its route counts and "current" passes describe the
-> 2026-10-03 baseline and the 2026-10-14 usability pass, not the CLI today.
-> The decision is [ADR 028](../adr/028-cli-domains-and-explicit-operations.md);
-> [CLI.md](../CLI.md) documents the current commands.
+> Archived. Route counts and "current" passes describe the 2026-10-03 baseline
+> and 2026-10-14 usability pass, not today's CLI. Decision:
+> [ADR 028](../adr/028-cli-domains-and-explicit-operations.md); current
+> commands: [CLI.md](../CLI.md).
 
-Review the complete CLI for simpler discovery, consistent options, and clear
-operation boundaries. The 2026-10-03 baseline had **103 top-level
-entries, 150 routes including the root and groups, and 139 distinct callbacks**.
-All 150 help and 150 version invocations returned exit 0. Third-party extension APIs remain
-subject to the existing [component registration contract](../CLI.md#component-registration-plugins).
+Reviews the CLI for discovery, option consistency, and operation boundaries.
+2026-10-03 baseline: **103 top-level entries, 150 routes including root and
+groups, 139 distinct callbacks**; all 150 help and 150 version invocations
+exited 0. Third-party extensions stay under the
+[component registration contract](../CLI.md#component-registration-plugins).
 
-The 2026-10-14 pass recorded **33 root entries and 225 surfaces**, including the root,
-32 groups, and 195 distinct callbacks. The earlier organization pass produced
-196 routes; the original route disposition below records that historical pass.
-The accepted organization is [ADR 028](../adr/028-cli-domains-and-explicit-operations.md).
-See [CLI.md](../CLI.md) for current commands and [CLI_MIGRATION.md](../CLI_MIGRATION.md)
-for the historical old-to-new routes.
+2026-10-14 pass: **33 root entries, 225 surfaces** (root, 32 groups, 195
+distinct callbacks). The earlier organization pass produced 196 routes,
+recorded in the route disposition below.
+[CLI_MIGRATION.md](../CLI_MIGRATION.md) maps historical old routes to new.
 
 - [October 14 usability pass](#current-usability-pass-2026-10-14)
 - [Review method and limits](#review-method-and-limits)
@@ -28,32 +26,31 @@ for the historical old-to-new routes.
 
 ## Current usability pass (2026-10-14)
 
-Every mounted surface is rendered at 60, 80, and 120 columns, including nested
-operations and protocol adapters. `tests/test_cli_surfaces.py` repeats that
-inventory from an empty directory: help must succeed without project state,
-fit the terminal, include examples, and create no files. Source review checks
+Every mounted surface, including nested operations and protocol adapters, is
+rendered at 60, 80, and 120 columns. `tests/test_cli_surfaces.py` repeats the
+inventory from an empty directory: help succeeds without project state, fits
+the terminal, includes examples, and creates no files. Source review checks
 option semantics, write/preview descriptions, examples, and parent summaries.
-Help probes do not execute compilers, remote services, uploads, or real project
-mutations; focused owner tests cover changed behavior.
+Help probes run no compilers, remote services, uploads, or project mutations;
+focused owner tests cover changed behavior.
 
-The pass corrects removed inline-marker instructions and obsolete mode flags,
-repairs malformed examples, explains metadata writes, and shortens the longest
-help pages. Parent lists and command pages share the same command description. Project,
-output, and global options have separate panels; existing command-specific
-panels remain intact. `--verbose` is shown as a repeatable logging flag with no
-value argument. `-h` and `--help` work at every depth.
-Example headings use bold styling, command lines fit within 76 columns, and
-explanatory comments move above commands when needed. Callback paragraphs flow
-at the terminal width; unavailable-command summaries match the live first
-paragraph. Dedicated contracts check these properties across every surface.
+The pass removes inline-marker instructions and obsolete mode flags, repairs
+malformed examples, explains metadata writes, and shortens the longest help
+pages. Parent lists and command pages share one description. Project, output,
+and global options get separate panels; command-specific panels stay.
+`--verbose` shows as a repeatable logging flag without a value. `-h`/`--help`
+work at every depth. Example headings are bold, command lines fit 76 columns,
+and explanatory comments sit above commands when needed. Callback paragraphs
+flow at terminal width; unavailable-command summaries match the live first
+paragraph. Dedicated contracts check these across every surface.
 
-Coverage reads use canonical project inputs by default. Explicit portable exports
-use `coverage export --output`; `coverage import-history` preserves old exported
-transitions in canonical metadata. Live dashboard reads and refreshes generate no
-coverage documents. The old `coverage build` route and its inert `--force` and
-`--regen` options are removed.
+Coverage reads use canonical project inputs by default. Portable exports use
+`coverage export --output`; `coverage import-history` preserves old exported
+transitions in canonical metadata. Live dashboard reads and refreshes write no
+coverage documents. `coverage build` and its inert `--force`/`--regen` are
+removed.
 
-October 14 inventory by root entry (counts include each entry's own landing page):
+October 14 inventory by root entry (counts include the entry's landing page):
 
 | Entry | Surfaces | Groups |
 |---|---:|---:|
@@ -91,70 +88,70 @@ October 14 inventory by root entry (counts include each entry's own landing page
 | `rebrew dev` | 2 | 1 |
 | `rebrew export` | 6 | 1 |
 
-The root adds one surface and one group to those counts.
+The root adds one surface and one group to these counts.
 
-The current reference gives every non-root surface its own section, with
-argument and option tables reconciled to the composed command tree. Shared
-version, logging, and help options are documented once. Nested scopes use one
-Commands list; root discovery retains workflow and domain panels.
+The reference gives every non-root surface its own section, with argument and
+option tables reconciled to the composed tree. Shared version, logging, and
+help options are documented once. Nested scopes use one Commands list; root
+discovery keeps workflow and domain panels.
 
-The reviewed changes remove options that never reached their owner, make write
-activation explicit (`--apply`), separate an output path from an activation
-flag (`types recover --output`), and preserve requested artifacts with JSON
-output. Assembly and extraction previews report plans before creating files or
-metadata. Structured watch output is rejected instead of mixing multiple
-formats. `coverage serve --print-url` explicitly selects a URL probe, and
-`--json` alone cannot start one.
-Assembly batches exclude their resolved output subtree from inputs and reject
-destinations equal to or above configured source roots before writes or probes,
-keeping repeated runs stable.
+The changes remove options that never reached their owner, make write
+activation explicit (`--apply`), separate output paths from activation flags
+(`types recover --output`), and keep requested artifacts under JSON output.
+Assembly and extraction previews report plans before creating files or
+metadata. Structured watch output is rejected rather than mixing formats.
+`coverage serve --print-url` explicitly selects a URL probe; `--json` alone
+cannot start one. Assembly batches exclude their resolved output subtree from
+inputs and reject destinations equal to or above configured source roots before
+writes or probes, so reruns stay stable.
 
-Two apparent inconsistencies retain distinct behavior:
+Two apparent inconsistencies keep distinct behavior:
 
 - `sync` exchanges local BinSync fields and offers live Ghidra operations,
-  including `pull --create-functions`. `binsync push/pull` manages Git
-  collaboration by default; raw `export/import` keeps explicit Git controls.
-  These effects are separate under ADR 028; the routes remain available.
-- `--fix-sizes` uses different evidence by operation. `test` requires all common
-  bytes to match before adopting the compiled size; `verify` uses the binary's
+  including `pull --create-functions`. `binsync push/pull` manage Git
+  collaboration by default; raw `export/import` keep explicit Git controls.
+  ADR 028 keeps these effects separate; all routes remain.
+- `--fix-sizes` evidence differs by operation: `test` requires all common bytes
+  to match before adopting the compiled size; `verify` uses the binary's
   extent; `coverage catalog` uses canonical registry sizes with confirmation.
-  Each command documents its evidence and writes through its metadata owner.
+  Each documents its evidence and writes through its metadata owner.
 
 Function and data identity, comments, provenance, and state live in dedicated
-canonical stores (functions format 3; data format 2). Generated C includes ADDRESS anchors bound to the next definition or
-declaration, one per target. Anchors are optional in manually maintained source. No legacy block parser, old schema,
-or inline-state migration reader remains. BinSync comment exchange reads and
+canonical stores (functions format 3; data format 2). Generated C includes
+ADDRESS anchors bound to the next definition or declaration, one per target;
+hand-maintained source may omit them. No legacy block parser, old schema, or
+inline-state migration reader remains. BinSync comment exchange reads and
 writes dedicated metadata only.
 
-Packaged skills, templates, and current command documentation use the same
-names and constraints. All 46 discovered project roots receive the generated
-guidance through `init --refresh-agents`, followed by `init --check`; custom
-project rule tails and native sources are checked separately from generated
-files. These refreshes do not invoke metadata writers or reversing commands.
+Packaged skills, templates, and command docs share names and constraints. All
+46 discovered project roots get generated guidance via
+`init --refresh-agents`, then `init --check`; custom rule tails and native
+sources are checked separately from generated files. Refreshes invoke no
+metadata writers or reversing commands.
 
-Current guidance gates pass 81 tests across skill synchronization, rendering,
-documentation hygiene, and command validation. Four help-copy contracts pass;
-1,669 command/flag combinations validate against the live tree. The final
-project pass checks all 46 roots with zero scaffold drift and zero writes on a
-repeat refresh. Its before/after hashes preserve 19,486 native source files,
-185 configuration/metadata stores, and both customized AGENTS tails. Existing
-Rebrew/Recoverage environments and configured dependency paths resolve to the
-canonical checkouts. Historical project receipts remain historical.
+Guidance gates pass 81 tests (skill sync, rendering, doc hygiene, command
+validation). Four help-copy contracts pass; 1,669 command/flag combinations
+validate against the live tree. The final pass checks all 46 roots: zero
+scaffold drift, zero writes on repeat refresh. Before/after hashes preserve
+19,486 native source files, 185 configuration/metadata stores, and both
+customized AGENTS tails. Existing Rebrew/Recoverage environments and
+configured dependency paths resolve to the canonical checkouts. Historical
+project receipts remain historical.
 
 ## Review method and limits
 
-Enumerated the composed Typer/Click command tree recursively, inspected each
-route's arguments, options, defaults, help, callback signature, and routing calls,
-and traced the overlapping/mode-heavy operations through their source owners.
-Callback identity was checked after unwrapping the shared global-option wrapper.
-This matters: filenames/line numbers on a wrapper are not reliable evidence that
-two commands share an implementation.
+Recursively enumerated the composed Typer/Click tree, inspected each route's
+arguments, options, defaults, help, callback signature, and routing calls, and
+traced overlapping/mode-heavy operations to their source owners. Callback
+identity was checked after unwrapping the shared global-option wrapper, since
+a wrapper's filename/line number does not show that two commands share an
+implementation.
 
-The review evaluates the public surface and logical structure. Help success does
-not prove compilation, remote services, mutation safety, or the output of every
-command against a real project. No project mutation, upload, Git push, image
-build, or toolchain download was run to collect the inventory. Existing focused
-CLI and owner tests provide the behavioral evidence described below.
+The review covers the public surface and logical structure. Help success does
+not prove compilation, remote services, mutation safety, or every command's
+output on a real project. Collecting the inventory ran no project mutation,
+upload, Git push, image build, or toolchain download. Focused CLI and owner
+tests supply the behavioral evidence below.
 
 ## Priority changes
 
@@ -171,18 +168,18 @@ CLI and owner tests provide the behavioral evidence described below.
 | 2 | decompile/recover-structs use --decompiler; skeleton uses --decomp-backend. | Choose one backend-option spelling in a documented breaking release. | Default backends differ intentionally; a spelling cleanup must not silently change those defaults. |
 | 3 | refactor scans Python files but requires a reversing-project config. | Move it to a contributor-only surface or remove it if there is no project-facing use. | It is not a C-source refactoring operation; do not rename it as though it were. |
 
-Implemented in this review: qualifier sweeps now offer **--jobs/-j**, and the
-shared option contract checks include **group callbacks and nested commands**.
-The old enumeration omitted orphans' default action and types' default check.
-Cross-target imports now reject negative --limit values, and batch extraction
-rejects negative COUNT/--start before creating output artifacts. Zero keeps
-its existing meaning; these checks use the shared non-negative validator.
+Implemented here: qualifier sweeps offer **--jobs/-j**; shared option contract
+checks include **group callbacks and nested commands** (the old enumeration
+missed orphans' default action and types' default check). Cross-target imports
+reject negative --limit, and batch extraction rejects negative COUNT/--start
+before creating artifacts, both via the shared non-negative validator. Zero
+keeps its existing meaning.
 
 ## Implemented organization
 
 Keep init, intake, doctor, status, todo, recommend, skeleton, decompile, lint,
-test, verify, diff, and prove directly discoverable. Existing small groups such
-as cache, skills, blocker, toolchain, and cfg are already coherent.
+test, verify, diff, and prove directly discoverable. Small groups (cache,
+skills, blocker, toolchain, cfg) are already coherent.
 
 | Family | Responsibility | Deliberate separation |
 |---|---|---|
@@ -198,49 +195,49 @@ as cache, skills, blocker, toolchain, and cfg are already coherent.
 | export | C context/symbol artifacts, objdiff configuration, decomp.me upload | Local artifact generation versus remote emission; upload provenance is retained. |
 | binsync | Raw state artifacts and Git-aware synchronization | Export/import versus push/pull; neither preview nor failure advances reconciliation baselines. |
 
-Do not create a generic dispatcher, new plugin framework, or aliases for every
-old spelling. Reuse the existing component and Typer composition mechanisms.
-Any adopted renames are breaking changes: update commands, skills, examples,
-generators, tests, and migration notes together.
+No generic dispatcher, new plugin framework, or aliases for old spellings;
+reuse the component and Typer composition mechanisms. Adopted renames are
+breaking: update commands, skills, examples, generators, tests, and migration
+notes together.
 
 ## Option and behavior contracts
 
-- Keep --json before --target in callback signatures, with the shared target
-  option and documented all-target behavior. Global version/verbosity flags
-  should work at every depth; raw build argv after -- remains raw argv.
-- Keep --output/-o for a destination path and --jobs/-j for parallelism.
-  Specify whether an output is a file or directory. Unify --out-dir only after
-  checking how each command uses the destination; it is not an input filter.
-- Prefer a common --limit for displayed/imported result caps when renaming a
-  family, but retain --depth for graph traversal. State each command's zero
-  behavior explicitly: zero-as-unlimited is not the same as zero rows.
-- Standardize whole-binary overrides separately from raw-byte inputs.
-  asm --bin and test --target-bin are raw blobs; they should not be relabeled
-  as interchangeable original executable paths.
+- --json before --target in callback signatures, with the shared target option
+  and documented all-target behavior. Global version/verbosity flags should work
+  at every depth; build argv after -- stays raw.
+- --output/-o is a destination path, --jobs/-j parallelism. State whether an
+  output is a file or directory. Unify --out-dir only after checking each
+  command's use of the destination; it is not an input filter.
+- When renaming a family, prefer a common --limit for displayed/imported result
+  caps, but keep --depth for graph traversal. State each command's zero
+  behavior: zero-as-unlimited differs from zero rows.
+- Standardize whole-binary overrides separately from raw-byte inputs: asm --bin
+  and test --target-bin are raw blobs and should not be relabeled as
+  interchangeable original executable paths.
 - Standardize source/function reference selection through existing helpers
-  where possible. VA selection in a multi-function C file differs from a
-  standalone VA in a binary and from a data allocation identity.
-- Use --toolchain for one compiler profile and a plural, explicitly scoped
-  selector for a profile search: `match toolchains --toolchains` selects
-  profiles. The conflicting sweep aliases are removed.
-- Keep explicit preview semantics. import-splat and toolchain update already
-  preview by default, whereas source transformations generally require
-  --dry-run for preview. Name a writing action instead of assuming every
-  command must adopt the same default or another confirmation prompt.
+  where possible. A VA in a multi-function C file differs from a standalone
+  binary VA and from a data allocation identity.
+- --toolchain selects one compiler profile; profile searches use a plural,
+  explicitly scoped selector (`match toolchains --toolchains`). The conflicting
+  sweep aliases are removed.
+- Keep explicit preview semantics: import-splat and toolchain update preview by
+  default; source transformations generally need --dry-run. Name a writing
+  action rather than forcing one default or another confirmation prompt on
+  every command.
 - Preserve exit 0/1/2/130/141 and JSON/stdout separation. Read-only inspection
-  does not manufacture STATUS; only byte-comparison owners record byte status.
-  prove's semantic evidence remains separate from an EXACT/RELOC byte match.
-- Keep test for immediate compile/comparison, verify for incremental/CI gates,
-  and prove for semantic equivalence. Document that test --all reuses verify's
-  engine but forces recompilation. Their different behavior is useful.
+  never manufactures STATUS; only byte-comparison owners record byte status.
+  prove's semantic evidence stays separate from an EXACT/RELOC byte match.
+- Keep test (immediate compile/comparison), verify (incremental/CI gates), and
+  prove (semantic equivalence) distinct. Document that test --all reuses
+  verify's engine but forces recompilation.
 - Prefer shared compilation and selection below the CLI for probe/diff/drift/
   gap/near analysis; a single enormous command need not share code.
 
 ## Complete route review
 
-Every route in the baseline runtime tree appears once below. The dispositions
-record the implemented paths, without compatibility aliases. Groups without a callback are
-still reviewed as discovery/ownership boundaries.
+Every baseline runtime route appears once below; dispositions record the
+implemented paths, without compatibility aliases. Callback-less groups are
+reviewed as discovery/ownership boundaries.
 
 | Baseline route (after `rebrew`) | Implemented disposition | Reason / preserved distinction | Source owner |
 |---|---|---|---|
@@ -400,64 +397,61 @@ still reviewed as discovery/ownership boundaries.
 [ADR 028](../adr/028-cli-domains-and-explicit-operations.md) records the accepted
 layout. The migration reuses the component registry and implementation owners;
 old routes and mode flags are removed without aliases. The CLI reference,
-packaged and rendered skills, project templates, generated CMake/objdiff callers,
-plugin guidance, and operation tests use the current routes.
+packaged and rendered skills, project templates, generated CMake/objdiff
+callers, plugin guidance, and operation tests use current routes.
 
-The organization-pass gate exercised all **196 help and version routes**, checked
-global options and example flags at every depth, and tested metadata writers, earned STATUS,
-Git reconciliation, and compiler argument forwarding through their owners.
-Ruff, mypy, import-cycle and layering checks cover the changed repository.
-On 2026-10-03, the full Rebrew suite passed **10,835 tests**, with **32 skips**
-chiefly for unavailable toolchain trees or Docker images. The full run used an
-isolated snapshot so concurrent checkout edits could not change the source
-during collection or execution. A further **373 focused tests** passed against
-the live checkout's subsequent source/cache changes, including the coverage
-document contract; the quality checks also passed on that checkout.
-The documentation validator resolves nested commands from the composed runtime
-tree and checks the options cited in current guides and skills: **1,625 unique
-command/option combinations** pass. A separate documentation gate requires
-every nested built-in route to appear in the CLI reference.
+The organization-pass gate exercised all **196 help and version routes**,
+checked global options and example flags at every depth, and tested metadata
+writers, earned STATUS, Git reconciliation, and compiler argument forwarding
+through their owners. Ruff, mypy, import-cycle, and layering checks cover the
+changed repository. On 2026-10-03 the full suite passed **10,835 tests** with
+**32 skips** (chiefly unavailable toolchain trees or Docker images), run on an
+isolated snapshot so concurrent checkout edits could not alter source during
+collection or execution. A further **373 focused tests**, including the
+coverage document contract, and the quality checks passed on the live
+checkout's later source/cache changes. The documentation validator resolves
+nested commands from the composed runtime tree and checks options cited in
+guides and skills: **1,625 unique command/option combinations** pass. A
+separate gate requires every nested built-in route in the CLI reference.
 
-The wheel and source distribution build successfully; rebuilding from the source
-distribution reproduces all **259 wheel files byte for byte**. All **196 help and
-version routes** also pass from the wheel installed in an isolated environment,
-including the new signature setup, runner setup, and library source binding
-operations. The October 4 follow-up also checks required arguments in help
-examples, exact option names in command-table descriptions, and preview
-semantics. Compiler flag/profile sweeps expose only supported execution options;
-batch and LLM request previews retain `--dry-run`.
+Wheel and sdist build; rebuilding from the sdist reproduces all **259 wheel
+files byte for byte**. All **196 help and version routes** pass from the wheel
+in an isolated environment, including the new signature setup, runner setup,
+and library source binding operations. The October 4 follow-up also checks
+required arguments in help examples, exact option names in command-table
+descriptions, and preview semantics. Compiler flag/profile sweeps expose only
+supported execution options; batch and LLM request previews keep `--dry-run`.
 
-All **45 discovered sibling Rebrew workspaces** were refreshed using the public
-scaffold commands and checked for drift. Four existing generated toolchain files
-were regenerated, and both Guild CMake build directories were configured with
-the new compiler-driver paths. Durable metadata was unchanged by those refresh
-operations.
+All **45 discovered sibling Rebrew workspaces** were refreshed with the public
+scaffold commands and checked for drift. Four generated toolchain files were
+regenerated, and both Guild CMake build directories were configured with the
+new compiler-driver paths. Durable metadata was unchanged.
 
 Recoverage consumes the same coverage schema and direct Rebrew Python APIs.
 Its backend suite, frontend type and lint checks, and ten browser interactions
-run against the changed checkout and regenerated assets. A separate integration
-check regenerates a coverage document twice through Rebrew, then serves the
-result through both dashboards and the function/data APIs. The backend suite
-passes **2,254 tests** with two platform-specific skips; all **10 browser tests** pass.
-Read-only HTTP checks also serve both dashboards and the stats, functions, and
-data APIs for all **three real Guild targets**. Positive and negative server
-smoke checks and the compressed-page budget pass. These checks were repeated
-after the follow-up documentation and help corrections.
+run against the changed checkout and regenerated assets. An integration check
+regenerates a coverage document twice through Rebrew, then serves it through
+both dashboards and the function/data APIs. Backend: **2,254 tests** pass with
+two platform-specific skips; all **10 browser tests** pass. Read-only HTTP
+checks serve both dashboards and the stats, functions, and data APIs for all
+**three real Guild targets**. Positive and negative server smoke checks and the
+compressed-page budget pass. All were repeated after the follow-up
+documentation and help corrections.
 
-Reportal now imports the same TOML documents through the shared reader rather
-than removed SQLite workspace helpers. Its regeneration uses the public writer,
-all target documents are checked before import writes, and its fixtures cover
-malformed input, configured directories and repeated imports. A real binary
+Reportal imports the same TOML documents through the shared reader instead of
+removed SQLite workspace helpers. Regeneration uses the public writer, all
+target documents are checked before import writes, and fixtures cover
+malformed input, configured directories, and repeated imports. A real binary
 fixture generates coverage, imports twice without duplicates, and serves its
-functions through the Reportal API. Contributor, CI and container dependency
-pins agree with the supported Rebrew release.
+functions through the Reportal API. Contributor, CI, and container dependency
+pins match the supported Rebrew release.
 
-Reportal's full `make check` passes **10,528 tests** with **92.95% coverage**,
-including its packaging and browser smoke checks. The final UI audit covers
-**116 route renders** with zero violations. Its focused compatibility and
-regression checks also pass **387 tests** against the current checkout.
+Reportal's full `make check` passes **10,528 tests** at **92.95% coverage**,
+including packaging and browser smoke checks. The final UI audit covers
+**116 route renders** with zero violations. Focused compatibility and
+regression checks pass **387 tests** against the current checkout.
 
-Commands for repeating the checks:
+Commands to repeat the checks:
 
 ```bash
 make test
@@ -473,11 +467,11 @@ uv run --frozen python tools/validate_skill_commands.py --docs
 
 In the sibling Recoverage checkout, run `make test`, `make test-browser`,
 `make lint format-check type-check`, `make web-lint typecheck-web`, and
-`make smoke smoke-fail payload-budget`. Rebuild edited frontend sources with
-`make web-build` before these checks.
+`make smoke smoke-fail payload-budget`; first rebuild edited frontend sources
+with `make web-build`.
 
-In the sibling Reportal checkout, run `make check` for its complete validation.
+In the sibling Reportal checkout, `make check` runs full validation.
 
-For a consumer workspace, follow [the migration guide](../CLI_MIGRATION.md) to
+Consumer workspaces follow [the migration guide](../CLI_MIGRATION.md) to
 refresh agents and skills and regenerate any CMake or objdiff configuration.
 Default mutation policies, earned STATUS, and coverage schema remain unchanged.

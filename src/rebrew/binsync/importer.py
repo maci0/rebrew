@@ -86,15 +86,13 @@ lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
 
-#: BinSync state is written by collaborators.  A prototype is one declarator
-#: line, so a body, statement end, comment, preprocessor, or control character
-#: in it is refused before it is spliced into a ``.c`` file or PROTOTYPE.
+#: Collaborator-written prototypes are one declarator line: a body, statement
+#: end, comment, preprocessor, or control character is refused before splicing
+#: into a ``.c`` file or PROTOTYPE.
 _UNSAFE_PROTOTYPE_RE = re.compile(r"[{};#\x00-\x08\x0a-\x1f\x7f]|/\*|\*/|//")
 
-#: A field ``type`` value a synthesized struct member may carry.  BinSync
-#: state is collaborator-written, and the value is interpolated straight
-#: into the header body, so a member declared ``int; int evil(`` would
-#: otherwise compile as the next build's code.
+#: Allowed ``type`` of a synthesized struct member. The collaborator-written
+#: value is interpolated into the header, so ``int; int evil(`` would compile.
 _C_TYPE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_ ]*\*?\Z")
 
 app = typer.Typer(
@@ -684,9 +682,8 @@ def import_state(
     aliases = type_aliases(cfg, local_records=before_sync)
     settled_prototypes: set[int] = set()
 
-    # Also collect scan for module routing of globals that have no direct annotation
-    # (DATA entries are in local_by_va; unannotated externs are not — but those
-    # can't be imported meaningfully anyway)
+    # Globals route by module via local_by_va (DATA entries); unannotated
+    # externs are absent and cannot be imported meaningfully.
 
     proposed: list[dict[str, str]] = []  # for dry-run / json
     skipped_details: list[dict[str, str]] = []  # skipped edits with their reason
@@ -702,19 +699,17 @@ def import_state(
     applied_notes = 0
     skipped = 0
     touched_vas: list[int] = []
-    # Functions a stub is (or, under dry_run, would be) created for: the only
-    # VAs `sync pull --create-functions` may create in Ghidra.
+    # VAs given a stub (or would be, under dry_run): the only ones
+    # `sync pull --create-functions` may create in Ghidra.
     created_vas: list[int] = []
     stub_statuses: list[dict[str, Any]] = []
     stub_field_updates: list[dict[str, Any]] = []
     stub_identities: list[dict[str, Any]] = []
 
-    # Read the function store once for the per-VA loop below: a get_entry per
-    # VA re-reads and re-hashes the whole store on every call (the doc cache
-    # validates its fingerprint by content digest). No loop read depends on a
-    # write made earlier in the same loop (stub/note writes are queued for
-    # after it; the one set_fields write is for the VA just read), so this
-    # snapshot stays valid for every read below.
+    # One store snapshot for the loop: get_entry per VA re-reads and re-hashes
+    # the whole store (doc cache validates by content digest). It stays valid:
+    # stub/note writes are queued until after the loop, and the one set_fields
+    # write targets the VA just read.
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
@@ -736,9 +731,7 @@ def import_state(
             skipped += 1
             continue
 
-        # If no local function at this VA, distinguish catalog-known vs
-        # truly unknown.  Catalog-known + BinSync-known can become stubs;
-        # unknown is just skipped.
+        # No local function: a catalog-known VA can become a stub; unknown is skipped.
         if local is None:
             if va in catalog_sizes and is_meaningful(bs_name) and bs_name.strip():
                 if create_missing:
@@ -761,17 +754,14 @@ def import_state(
                         size_hint = catalog_sizes.get(va, 0)
                         out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
                         if out_path.exists():
-                            # Not this VA's annotation (that case is repaired
-                            # below, once the scanner has seen the marker).
-                            # A different file at the stub's path is the user's.
+                            # A file at the stub's path is the user's (this VA's
+                            # own unfinished stub is repaired below).
                             skipped += 1
                             continue
                         from rebrew.utils import atomic_write_text as _awt
 
-                        # Pure C. Identity, STATUS, and NOTE land in
-                        # rebrew-functions.toml after the loop. A failed
-                        # metadata write leaves the new source for the next
-                        # import, which repairs a stub whose STATUS is missing.
+                        # Pure C; identity, STATUS, NOTE go to rebrew-functions.toml
+                        # after the loop. If that fails, the next import repairs it.
                         _awt(out_path, stub, encoding="utf-8")
                         _queue_stub(
                             stub_identities,
@@ -805,10 +795,8 @@ def import_state(
             skipped += 1
             continue
 
-        # A previous --create-missing wrote this exact stub and died before
-        # STATUS.  The marker makes it a local function, so the create path
-        # above will not run again; finish the metadata instead of leaving
-        # the function unstamped forever.
+        # A prior --create-missing wrote this exact stub but died before STATUS;
+        # the create path will not rerun, so finish the metadata here.
         if create_missing and not dry_run:
             out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
             try:
@@ -842,15 +830,12 @@ def import_state(
         local_proto = strip_body(raw_proto) if raw_proto else ""
         local_filepath = getattr(local, "filepath", "")
 
-        # Resolve BinSync name to a local symbol form (strip cdecl prefix for comparison)
-        # BinSync names are typically "_foo" (cdecl) — local symbol is also "_foo"
+        # Strip the cdecl "_" prefix both sides typically carry, for comparison.
         bs_stripped = strip_cdecl_prefix(bs_name)
 
-        # A remote prototype that names the local types differently
-        # (LPVOID for void *, other parameter names, an explicit __cdecl) or
-        # only Ghidra's size placeholders (undefined4) is not an edit to
-        # apply: the source keeps its spelling, and the baseline settles on
-        # the remote text so the field stops reading as an incoming change.
+        # An equivalent remote spelling (LPVOID for void *, other parameter
+        # names, explicit __cdecl) or Ghidra placeholders (undefined4) is no
+        # edit: source keeps its text, the baseline settles on the remote one.
         if (
             bs_proto
             and local_proto
@@ -863,12 +848,9 @@ def import_state(
             settled_prototypes.add(va)
             bs_proto = ""
 
-        # Prototype import (independent of name; whitespace-normalized compare).
-        # A differing local prototype is a conflict like a differing name:
-        # --accept-binsync overwrites, --accept-local keeps local, otherwise
-        # reported and skipped.  Empty local applies cleanly either way.
-        # A conflict or a failed apply skips this step only: the note and name
-        # below are independent of it.
+        # Prototype (whitespace-normalized). A differing nonempty local one is a
+        # conflict: --accept-binsync overwrites, --accept-local keeps, else
+        # reported and skipped. A conflict or failure skips only this step.
         proto_differs = bool(bs_proto) and normalize_prototype(bs_proto) != normalize_prototype(
             local_proto
         )
@@ -949,16 +931,12 @@ def import_state(
         if not bs_name or not is_meaningful(bs_name):
             continue
 
-        # If local already has same meaningful name (ignoring _ prefix), skip.
-        # fold_ident as well: the state file is written on one machine and read
-        # on another, so the same symbol arrives NFC from Windows and NFD from
-        # a macOS volume.  A byte comparison calls that a rename conflict and
-        # --accept-binsync rewrites every occurrence to the other spelling.
+        # Same name (ignoring _ prefix, fold_ident): the symbol may arrive NFC
+        # from Windows and NFD from macOS; bytewise it would read as a rename.
         if same_function_name(bs_name, local_name):
             continue
 
-        # If local is generic and BinSync is meaningful → safe to apply.
-        # Both meaningful and different → conflict, applied only with --accept-binsync.
+        # Generic local: safe. Both meaningful: conflict, needs --accept-binsync.
         safe_rename = not is_meaningful(local_name) or (va, "name") in remote_changes
         if not safe_rename:
             conflicts.append(
@@ -1059,16 +1037,13 @@ def import_state(
             update_statuses_batch(cfg.metadata_dir, stub_statuses)
 
     # --- Global names, types and sizes ---
-    # Compared against the same local projection the baseline uses, so a
-    # global whose shared fields already agree is not rewritten (no new
-    # stamps, no origins) and a repeated pull is a no-op.
+    # Compared against the baseline's local projection: agreeing globals are not
+    # rewritten (no stamps, no origins), so a repeated pull is a no-op.
     from rebrew.metadata.data import load_data_metadata
 
-    # One snapshot for the per-global loop: a get_data_entry per VA re-reads
-    # and re-hashes the whole data store on every call (same doc-cache
-    # digest validation as the function store). Global writes below are
-    # queued for after the loop, and a rename touches only its own VA's row,
-    # so no read here depends on an earlier loop write.
+    # One snapshot for the loop (get_data_entry re-hashes the whole store per
+    # call). Writes are queued until after it, and a rename touches only its
+    # own VA's row, so the snapshot stays valid.
     data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     local_global_keys = keys_by_va(before_sync, "global")
     for va, bs_entry in sorted(globals_by_va.items()):

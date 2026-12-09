@@ -12,9 +12,8 @@ import pytest
 def test_startup_freeze_is_one_shot(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second call must not freeze the command's own allocations too.
 
-    Frozen objects are never rescanned by a full collection, which is the
-    point: the typer/rich/registry graph is live for the whole process. The
-    counter is the gate, not a duration.
+    Full collections never rescan frozen objects; the typer/rich/registry
+    graph lives for the whole process. The gate is the counter, not a duration.
     """
     from rebrew.app import main as cli_main
 

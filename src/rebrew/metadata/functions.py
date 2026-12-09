@@ -76,9 +76,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# In-memory cache for load_metadata() — avoids re-parsing the same TOML file
-# hundreds of times during batch operations (verify, status, merge).
-# Keyed by resolved Path; invalidated by a stat-fingerprint change or explicit clear.
+# In-memory cache for load_metadata(), so batch operations (verify, status,
+# merge) do not re-parse the same TOML. Keyed by resolved Path; invalidated by
+# stat-fingerprint change or explicit clear.
 # ---------------------------------------------------------------------------
 
 _metadata_cache: MetadataDocCache = {}
@@ -97,8 +97,8 @@ def clear_metadata_cache() -> None:
 # Constants
 # ---------------------------------------------------------------------------
 
-# Canonical TOML key order when writing an entry; unlisted fields follow, in
-# insertion order.  Mirrors ``metadata.data._CANONICAL_ORDER``.
+# Canonical TOML entry key order; unlisted fields follow in insertion order.
+# Mirrors ``metadata.data._CANONICAL_ORDER``.
 _CANONICAL_ORDER = [
     "size",
     "cflags",
@@ -119,7 +119,7 @@ _CANONICAL_ORDER = [
     "updated_at",
 ]
 
-# Fields that live in the metadata — routing table used by update/delete helpers.
+# Metadata fields: routing table for the update/delete helpers.
 METADATA_FIELDS: frozenset[str]
 
 
@@ -185,9 +185,8 @@ __all__ = [
 def resolve_metadata_dir(directory: Path | str | Any) -> Path:
     """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
     if isinstance(directory, Path):
-        # Every source scan hands an already-resolved path here, once per file
-        # and then once per store read.  Probing two attributes and rebuilding
-        # the Path cost more than the rest of the function.
+        # Source scans pass resolved paths here per file and per store read;
+        # probing two attributes and rebuilding the Path cost more than the rest.
         p = directory
     elif hasattr(directory, "metadata_dir"):
         return Path(getattr(directory, "metadata_dir"))  # noqa: B009
@@ -259,12 +258,12 @@ def load_metadata(
 
     """
     dir_path = resolve_metadata_dir(directory)
-    # Resolve so cache keys are stable across relative/absolute call sites.
-    # Memoized per directory spelling: a whole-tree scan calls load_metadata
-    # once per source file (metadata.bindings._annotations_from_metadata) plus
-    # once per annotating command, and the resolve itself walks every path component
-    # with an lstat.  A symlink re-pointed mid-process is the only way the
-    # answer changes, and the doc cache re-stats the file on every read.
+    # Resolve for stable cache keys across relative/absolute call sites.
+    # Memoized per directory spelling: a tree scan calls load_metadata per
+    # source file (metadata.bindings._annotations_from_metadata) plus per
+    # annotating command, and resolve lstats every component. Only a
+    # mid-process symlink retarget changes the answer, and the doc cache
+    # re-stats the file on every read.
     path = resolved_store_path(dir_path, METADATA_FILENAME)
     return load_metadata_doc(
         path,
@@ -435,9 +434,8 @@ SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-# ``SYNC_FIELD_RULES`` is the live table plugins/tests mutate; caching its
-# flattening at import pins origins validation to import-time rules and
-# races concurrent mutation. Derive per call from the current table.
+# ``SYNC_FIELD_RULES`` is mutated live by plugins/tests; caching its flattening
+# at import would pin import-time rules and race mutation. Derive per call.
 def _origin_fields() -> frozenset[str]:
     return frozenset(name for rules in SYNC_FIELD_RULES.values() for name in rules)
 
@@ -452,8 +450,8 @@ _VERIF_COUNT_FIELDS: tuple[str, ...] = (
 _VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
 _VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
-# Fast-path for already-canonical UTC ISO-8601 timestamps (days 01..28 never
-# depend on month length or leap years; days 29..31 fall through to parse_stamp).
+# Fast path for canonical UTC ISO-8601 stamps (days 01..28 are valid in every
+# month; days 29..31 fall through to parse_stamp).
 _UTC_ISO_FAST_RE = re.compile(
     r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
 )
@@ -520,10 +518,9 @@ def validate_provenance_table(key: str, value: Any) -> Any:
         if "measured_at" in value:
             measured_at = value["measured_at"]
             if not (isinstance(measured_at, str) and _UTC_ISO_FAST_RE.match(measured_at)):
-                # A zone-less or offset spelling names a different instant (or
-                # none) to every reader that compares stamps as text, so only an
-                # aware stamp survives the write boundary, normalized to UTC
-                # like status_history changed_at.
+                # Readers compare stamps as text, where a zone-less or offset
+                # spelling names another instant (or none): store only aware
+                # stamps, normalized to UTC like status_history changed_at.
                 stamp = parse_stamp(str(measured_at), field="verification measured_at")
                 value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
     return value
@@ -566,8 +563,8 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
     Pass ``validate_only=True`` for read-only linters that discard the return
     value and do not need deep copies or history normalization.
     """
-    # Fast-path already-canonical lowercase keys; otherwise casefold so
-    # non-ASCII spellings (``ſtatus`` -> ``status``) still fold.
+    # Fast path for canonical lowercase keys; else casefold so non-ASCII
+    # spellings (``ſtatus`` -> ``status``) fold.
     if key not in _METADATA_FIELDS_LOWER:
         key = key.casefold()
         if key not in _METADATA_FIELDS_LOWER:
@@ -617,13 +614,11 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
             raise ValueError(f"status must be str, got {type(value).__name__}")
         if value == "" or value in KNOWN_STATUSES:
             return value
-        # Persisted STATUS is canonical: upper-case, alias-folded, and in
-        # KNOWN_STATUSES — same gate update_statuses_batch applies to
-        # new_status and validate_data_field applies to data rows.  Without
-        # it a generic writer could persist 'exact', 'NEAR_MATCH', or a
-        # never-persisted INTERNAL_ERROR/NOT_RUN that lint E004 then rejects
-        # and consumers switching on the exact string silently miss.
-        # Empty stays allowed: it means "no classification yet".
+        # Persisted STATUS is upper-case, alias-folded and in KNOWN_STATUSES
+        # (the gate update_statuses_batch and validate_data_field apply), so
+        # no writer persists 'exact', 'NEAR_MATCH' or a never-persisted
+        # INTERNAL_ERROR/NOT_RUN that lint E004 rejects and exact-string
+        # consumers miss. Empty means "no classification yet".
         canonical = workspace_canonical_status(value)
         if canonical and canonical not in KNOWN_STATUSES:
             raise ValueError(
@@ -631,11 +626,10 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
             )
         return canonical
     if key == "blocker_delta":
-        # A byte delta is a magnitude (``rebrew blocker set --delta`` refuses
-        # a negative for the same reason): a stored negative renders as a
-        # ``-5B diff`` quick-win in batch/todo and only clamps to 0 in
-        # coverage, so refuse it here like ``size`` — bool included, since
-        # ``True`` is an ``int`` that would store as a 1-byte delta.
+        # A byte delta is a magnitude (as ``rebrew blocker set --delta``
+        # enforces): a negative renders as a ``-5B diff`` quick-win in
+        # batch/todo and clamps to 0 only in coverage. Refuse it like
+        # ``size``, bool included (``True`` would store as a 1-byte delta).
         if isinstance(value, bool):
             raise ValueError(f"blocker_delta must be an int, got {value!r}")
         if isinstance(value, int):
@@ -658,9 +652,8 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
             raise ValueError(f"updated_at must be str, got {type(value).__name__}")
         if not value.strip():
             return value
-        # The provenance pair stamps an aware UTC instant; a zone-less or
-        # non-UTC spelling written directly would sort and display as a
-        # different instant than the one it names.
+        # The provenance pair needs an aware UTC instant; zone-less or
+        # non-UTC spellings would sort and display as another instant.
         stamp = parse_stamp(value, field="updated_at")
         return stamp.astimezone(UTC).isoformat()
     want = METADATA_FIELD_TYPES.get(key)
@@ -683,11 +676,10 @@ def _ensure_entry_table(
         if key_index is not None:
             key_index[(norm_module, va)] = toml_key
     elif not isinstance(doc_dict[toml_key], dict):
-        # Same predicate the loader uses to skip unusable entries, and the
-        # guard ``set_data_field`` applies to ``rebrew-data.toml``: a scalar
-        # (or AoT) at the key cannot hold fields, and indexing it raises a
-        # bare TypeError out of the CLI.  Failing loud beats corrupting or
-        # silently discarding whatever is there.
+        # Same predicate as the loader's unusable-entry skip and
+        # ``set_data_field``'s guard: a scalar (or AoT) cannot hold fields
+        # and indexing it raises a bare TypeError from the CLI. Fail loud
+        # rather than corrupt or discard it.
         raise ValueError(
             f"metadata entry {toml_key!r} is not a table "
             f"({type(doc_dict[toml_key]).__name__}); repair or remove it first"
@@ -724,8 +716,8 @@ def _set_field(
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         _, entry = _ensure_entry_table(doc, module, va)
 
-        # Same-value short-circuit (mirrors set_fields / update_statuses_batch):
-        # a retry that re-sets the stored value must not rewrite the TOML.
+        # Same-value short-circuit (as set_fields / update_statuses_batch): a
+        # retry must not rewrite the TOML.
         safe = toml_safe(value)
         if isinstance(entry, dict) and entry.get(key) == safe:
             return
@@ -738,13 +730,11 @@ def _set_field(
         pop_metadata_doc_cache(_metadata_cache, path)
 
 
-#: Provenance tags the writers stamp into `UPDATED_BY`.  One name per tool that
-#: writes a canonical store: a free-form string would make "who changed this"
-#: answerable only by grepping the writers, and a typo indistinguishable from a
-#: new tool.  ``rebrew lint`` reports a tag outside this set (W031), and the
-#: writers reject one at the write, so a tool cannot stamp a store its own lint
-#: then reports against.  ``tests/test_provenance_tags.py`` pins the set
-#: against the writers that actually stamp a tag.
+#: Provenance tags writers stamp into `UPDATED_BY`, one per tool writing a
+#: canonical store (free-form strings would need grepping and make typos look
+#: like new tools). ``rebrew lint`` reports others (W031) and writers reject
+#: them, so no tool stamps what its own lint flags.
+#: ``tests/test_provenance_tags.py`` pins the set against the stamping writers.
 PROVENANCE_TAGS: frozenset[str] = frozenset(
     {
         "binsync-import",
@@ -907,10 +897,10 @@ def set_fields_batch(
 #: Kept outside :data:`METADATA_FIELDS`; explicit identity writers own them.
 FUNCTION_IDENTITY_FIELDS: tuple[str, ...] = ("file", "symbol", "name", "kind")
 
-#: Every key a hand-written ``rebrew-functions.toml`` entry may carry, upper
-#: case.  The reader reports anything else as unread rather than dropping it
-#: (see :func:`rebrew.metadata.document.parse_metadata_doc`): a typo'd ``CFLAGSS`` would
-#: otherwise compile the function with flags nobody declared.
+#: Every upper-case key a hand-written ``rebrew-functions.toml`` entry may
+#: carry. The reader reports others as unread instead of dropping them
+#: (:func:`rebrew.metadata.document.parse_metadata_doc`), else a typo'd
+#: ``CFLAGSS`` would compile with undeclared flags.
 _KNOWN_METADATA_FIELDS: frozenset[str] = METADATA_FIELDS | {
     f.upper() for f in FUNCTION_IDENTITY_FIELDS
 }
@@ -918,9 +908,8 @@ _KNOWN_METADATA_FIELDS: frozenset[str] = METADATA_FIELDS | {
 
 # History is comparison-owned evidence, deliberately absent from generic setters.
 _HISTORY_RETENTION = 10000
-#: Same (old, new, updated_by) triple inside this window is one logical
-#: transition replayed by a retry/flap, not two events. Outside it a genuine
-#: return to an earlier status is a new event.
+#: The same (old, new, updated_by) triple within this window is one transition
+#: replayed by a retry/flap; outside it, a return to an earlier status is new.
 _HISTORY_REPLAY_WINDOW_SECONDS = 300
 
 
@@ -994,17 +983,15 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
     if not isinstance(old, list):
         raise ValueError("status_history must be an array")
     events = [_history_event(row) for row in [*old, *new]]
-    # Exact dedup first, then replay-window dedup: a transition repeated with
-    # a fresh wall-clock stamp (crash-retry / flap back-and-forth) is the same
-    # logical event, not a second one. Keep the earliest stamp so the merged
-    # row is stable across replays.
+    # Exact dedup, then replay-window dedup: a transition repeated with a
+    # fresh stamp (crash-retry / flap) is one event. Keep the earliest stamp
+    # so the merged row is stable across replays.
     unique: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
     for row in events:
         key = tuple(sorted(row.items()))
         if key not in unique:
             unique[key] = row
-    # Reuse the dedup keys as the tiebreak instead of recomputing
-    # tuple(sorted(row.items())) per comparison.
+    # Dedup keys double as tiebreak; no tuple(sorted(row.items())) per compare.
     deduped = [
         row
         for _key, row in sorted(unique.items(), key=lambda item: (item[1]["changed_at"], item[0]))
@@ -1196,16 +1183,16 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
         return rel_str if rel_str.isascii() else unicodedata.normalize("NFC", rel_str)
     rel = Path(os.path.relpath(filepath, metadata_dir))
     if rel.parts[:1] == ("..",):
-        # resolved_path memoizes the per-row resolves a batch listing pays
-        # for every source outside the metadata root.
+        # resolved_path memoizes per-row resolves for sources outside the
+        # metadata root.
         resolved = Path(
             os.path.relpath(resolved_path(Path(filepath)), resolved_path(Path(metadata_dir)))
         )
         if resolved.parts[:1] != ("..",):
             res_str = resolved.as_posix()
             return res_str if res_str.isascii() else unicodedata.normalize("NFC", res_str)
-    # NFC: an NFD filename from a decomposing volume must equal the NFC
-    # spelling validate_identity_file stores; see stored_file_matches.
+    # NFC: NFD names from a decomposing volume must equal the stored NFC
+    # spelling (validate_identity_file; see stored_file_matches).
     rel_str = rel.as_posix()
     return rel_str if rel_str.isascii() else unicodedata.normalize("NFC", rel_str)
 
@@ -1532,10 +1519,9 @@ def remove_field(directory: Path | str | Any, va: int, key: str, module: str) ->
 # ---------------------------------------------------------------------------
 
 
-#: Canonical STATUS spelling: every persisted/compared status is upper-case.
-#: Normalize store values so the dashboard and promotion policy use the same spelling.
-#: The alias map itself is owned by :mod:`rebrew.workspace.status` so the
-#: writer, the status overlay and the catalog grid share one definition.
+#: Canonical STATUS spelling: every persisted/compared status is upper-case,
+#: so the dashboard and promotion policy agree. :mod:`rebrew.workspace.status`
+#: owns the alias map, shared by the writer, status overlay and catalog grid.
 canonical_status = workspace_canonical_status
 
 
@@ -1569,16 +1555,15 @@ def should_promote_status(current_status: str, new_status: str) -> bool:
     if is_status_parked(current):
         return False
     if current == "STUB" and new in STUB_PLACEHOLDER_STATUSES:
-        # A documented STUB (typically blocker-documented) must not be
-        # demoted by a placeholder size-mismatch or a missing-size
-        # evaluation — that would erase the user's classification.
+        # A size-mismatch or missing-size evaluation must not demote a
+        # documented (typically blocker-documented) STUB, erasing the user's
+        # classification.
         return False
     if current in EARNED_STATUSES and new in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
-        # A compile/extract error, a deleted source, an unaddressable VA or a
-        # removed SIZE says the tool could not compare, not that the match
-        # stopped holding.  Keep the earned status.  This predicate stays
-        # quiet: verify reports the tooling failure once for the run, and a
-        # later successful compare writes the real verdict.
+        # A compile/extract error, deleted source, unaddressable VA or removed
+        # SIZE means no comparison ran, not a lost match: keep the earned
+        # status. Stay quiet; verify reports the failure once per run and a
+        # later compare writes the real verdict.
         return False
     return current != new
 
@@ -1710,8 +1695,8 @@ def update_statuses_batch(
             new_status = canonical_status(str(u["new_status"]))
             if not new_status:
                 raise ValueError(f"STATUS update for {module!r} resolved to an empty STATUS: {u!r}")
-            # Refuse to persist a STATUS the vocabulary does not know.  Without
-            # this, verify/test/lint could write a typo that lint E004 then rejects.
+            # Refuse unknown STATUS values, else verify/test/lint could write a
+            # typo lint E004 rejects.
             if new_status not in KNOWN_STATUSES:
                 raise ValueError(
                     f"unknown STATUS {new_status!r} (expected one of {sorted(KNOWN_STATUSES)})"
@@ -1758,8 +1743,8 @@ def update_statuses_batch(
                 and entry.get("kind") == "STUB"
                 and "kind" not in (u.get("identity") or {})
             ):
-                # A function an earned status describes is no longer a stub: left as STUB the row trips lint E017
-                # and reads as unreconstructed to status and todo. A kind the same update names is kept.
+                # An earned status ends a stub: STUB would trip lint E017 and read
+                # as unreconstructed in status/todo. A kind named in the same update is kept.
                 entry["kind"] = "FUNCTION"
                 row_changed = True
             if status_change:
@@ -1908,9 +1893,8 @@ def apply_metadata_entry(
             try:
                 ann.size = as_metadata_int(raw_size)
             except (ValueError, TypeError) as exc:
-                # Leaving ann.size at 0 makes every later size comparison read the
-                # extent as genuinely unknown, and the run classifies the function
-                # MISSING_SIZE with nothing saying a value was dropped.
+                # ann.size 0 would read as unknown extent and classify the
+                # function MISSING_SIZE without saying a value was dropped.
                 logger.warning(
                     "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
                     "leaving the annotation's own size",
@@ -1947,8 +1931,8 @@ def apply_metadata_entry(
             try:
                 ann.blocker_delta = as_metadata_int(raw)
             except (ValueError, TypeError) as exc:
-                # Dropping the delta unrecorded makes prove classify the function
-                # as undocumented, with nothing in the run saying a value was lost.
+                # A silently dropped delta makes prove classify the function
+                # undocumented without saying a value was lost.
                 logger.warning(
                     "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
                     "the annotation carries no delta",
@@ -1971,8 +1955,8 @@ def apply_metadata_entry(
         analysis = entry["analysis"]
         ann.note = analysis if type(analysis) is str else str(analysis)
 
-    # METADATA_FIELD_TYPES admits str | int | bool; str() keeps the value comparable
-    # to the raw entry, and the SKIP check reads the falsy spellings itself.
+    # METADATA_FIELD_TYPES admits str | int | bool; str() keeps it comparable to
+    # the raw entry, and the SKIP check reads falsy spellings itself.
     skip = entry.get("skip")
     if skip is not None or "skip" in entry:
         ann.skip = skip if type(skip) is str else str(skip)
@@ -2055,12 +2039,11 @@ def as_metadata_int(value: Any) -> int:
 # Per-library toolchain/flags overrides (rebrew-libraries.toml)
 # ---------------------------------------------------------------------------
 #
-# A library is a source-directory subtree whose functions were all built with
-# the same compiler + flags (the normal case — one codebase, one toolchain).
-# Declaring a ``rebrew-libraries.toml`` at the library root applies to every
-# function under it, instead of tagging each function's rebrew-functions.toml.
-# Discovery is walk-up (nearest ancestor file wins), unlike the function
-# metadata which lives only at cfg.metadata_dir.
+# A library is a source subtree built with one compiler + flags (the normal
+# case). A ``rebrew-libraries.toml`` at its root applies to every function
+# under it, instead of tagging each rebrew-functions.toml entry. Discovery
+# walks up (nearest ancestor wins), unlike function metadata, which lives only
+# at cfg.metadata_dir.
 
 
 #: See the section note above; discovery walks up from the function's directory.
@@ -2086,13 +2069,11 @@ class LibraryOverride:
     presets: tuple[str, ...] = ()  # preset names that filled empty fields
 
 
-#: Known shipped-library build settings.  ``library = "<name>"`` in a
-#: rebrew-libraries.toml fills the *missing* fields from this table — rebrew
-#: knows what the shipped runtimes were built with (the standard MSVC /MT
-#: vs /MD shapes, the 16-bit models, Borland/Watcom defaults), so users
-#: declare ``library = "msvcrt-static"`` instead of handwriting flags.
-#: This is the packaged base; ``rebrew.library_presets`` entry-point
-#: providers extend/override it per name (see :func:`all_library_presets`).
+#: Known shipped-runtime build settings (MSVC /MT vs /MD, 16-bit models,
+#: Borland/Watcom defaults). ``library = "<name>"`` in rebrew-libraries.toml
+#: fills the *missing* fields, so users write ``library = "msvcrt-static"``
+#: instead of flags. Packaged base; ``rebrew.library_presets`` entry-point
+#: providers extend/override per name (:func:`all_library_presets`).
 LIBRARY_PRESETS: dict[str, dict[str, str]] = {
     # MSVC shipped CRT: libc.lib (static single-thread), libcmt.lib (static
     # multi-thread = /MT), msvcrt.lib (dynamic = /MD) — the classic /O2 /Gd
@@ -2103,11 +2084,10 @@ LIBRARY_PRESETS: dict[str, dict[str, str]] = {
     "watcom-runtime": {"toolchain": "watcom-2.0-win32", "cflags": "-ot"},
 }
 
-#: setuptools entry-point group whose members register library presets.  A
-#: member is a zero-arg callable returning ``dict[name, {toolchain, cflags}]``
-#: — e.g. a toolchain plugin declaring "this shipped library is built with
-#: my compiler".  Presets are tuning data: a provider may override a
-#: packaged name (the plugin's knowledge wins).
+#: Entry-point group registering library presets: zero-arg callables returning
+#: ``dict[name, {toolchain, cflags}]`` (e.g. a toolchain plugin naming the
+#: compiler a shipped library used). Presets are tuning data; a provider may
+#: override a packaged name.
 LIBRARY_PRESET_ENTRY_POINT_GROUP = "rebrew.library_presets"
 
 
@@ -2138,17 +2118,15 @@ def _merged_library_presets() -> dict[str, dict[str, str]]:
 
 _LIBRARY_PRESETS_ALL: dict[str, dict[str, str]] = _merged_library_presets()
 
-#: Held across the re-discovery and the rebind of :data:`_LIBRARY_PRESETS_ALL`.
-#: ``verify --jobs N`` resolves library overrides from worker threads through
-#: :func:`all_library_presets`, :func:`validate_library_document`, and
-#: :func:`apply_library_presets`, so a concurrent refresh must publish the new
-#: snapshot in one section rather than rebind the global under them.
+#: Held across re-discovery and rebind of :data:`_LIBRARY_PRESETS_ALL`:
+#: ``verify --jobs N`` workers read it via :func:`all_library_presets`,
+#: :func:`validate_library_document` and :func:`apply_library_presets`, so a
+#: refresh publishes the snapshot in one section.
 _LIBRARY_PRESETS_LOCK = threading.Lock()
 
-#: Bumped on every :func:`refresh_library_presets` rebind.  Derived-state
-#: memos that read the preset table (the library-override memo in
-#: :mod:`rebrew.compiler.overrides`) carry this in their key, so a refresh
-#: cannot leave them serving the previous generation's toolchain/cflags.
+#: Bumped on every :func:`refresh_library_presets` rebind. Memos derived from
+#: the preset table (:mod:`rebrew.compiler.overrides` library-override memo)
+#: key on it, so a refresh cannot leave them serving stale toolchain/cflags.
 _LIBRARY_PRESETS_GENERATION = 0
 
 
@@ -2173,9 +2151,8 @@ def refresh_library_presets() -> dict[str, dict[str, str]]:
     startup without a restart."""
     global _LIBRARY_PRESETS_ALL, _LIBRARY_PRESETS_GENERATION
 
-    # Discovery imports plugin modules, so it runs outside the lock: a plugin
-    # whose body calls back into all_library_presets would otherwise wait on
-    # this non-reentrant lock forever.
+    # Discovery imports plugins outside the lock: one calling back into
+    # all_library_presets would deadlock on this non-reentrant lock.
     merged = _merged_library_presets()
     with _LIBRARY_PRESETS_LOCK:
         _LIBRARY_PRESETS_ALL = merged
@@ -2189,21 +2166,18 @@ def all_library_presets() -> dict[str, dict[str, str]]:
         return {name: dict(fields) for name, fields in _LIBRARY_PRESETS_ALL.items()}
 
 
-#: Process-level memo for :func:`parse_library_metadata`, keyed by file path.
-#: Entries hold ``(MetadataDocFingerprint, parsed_dict)`` so a repeated
-#: resolution skips the read+parse while any input stat changes (mtime,
-#: change time, size, or inode).  Cleared
-#: wholesale when full — library files per project are few.
-#: Guarded: ``rebrew verify --jobs N`` resolves overrides from worker threads and
-#: the clear-then-store eviction is a multi-step mutation on a shared dict.
+#: Process memo for :func:`parse_library_metadata`, by file path:
+#: ``(MetadataDocFingerprint, parsed_dict)``, so repeats skip read+parse until
+#: an input stat (mtime, ctime, size, inode) changes. Cleared wholesale when
+#: full (few library files per project). Locked: ``rebrew verify --jobs N``
+#: workers resolve overrides and clear-then-store eviction is multi-step.
 _LIBRARY_META_CACHE: dict[str, tuple[MetadataDocFingerprint, dict[str, Any]]] = {}
 _LIBRARY_META_CACHE_MAX = 64
 _LIBRARY_CACHE_LOCK = threading.Lock()
 
 
-#: Keys a ``rebrew-libraries.toml`` may declare.  ``rebrew library set``
-#: writes exactly these; anything else is a typo that would otherwise be
-#: dropped silently and the library would compile with project defaults.
+#: Keys a ``rebrew-libraries.toml`` may declare (exactly what ``rebrew library
+#: set`` writes). Others are typos that would silently compile with defaults.
 LIBRARY_OVERRIDE_KEYS = frozenset({"toolchain", "cflags", "library"})
 
 
@@ -2292,8 +2266,8 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         if len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
             _LIBRARY_META_CACHE.clear()
         _LIBRARY_META_CACHE[key] = (fp, raw)
-    # Deep copy: a shallow ``dict()`` shares nested values (unknown keys are
-    # retained unvalidated) with the memoized document.
+    # Deep copy: a shallow ``dict()`` shares nested values (including
+    # unvalidated unknown keys) with the memo.
     result: dict[str, Any] = clone_plain(raw)
     return result
 
@@ -2351,15 +2325,13 @@ _LibraryWatch = tuple[str, _LibraryStat]
 
 
 #: ``(start spelling, root spelling)`` -> watched directory stats, the
-#: caller's own lstat, and the fingerprint.  SourceBinding is not the key:
-#: every function under one directory asks the same question, and the walk
-#: is pathlib resolution.  A hit re-stats those directories and the file.
-#: A new ``rebrew-libraries.toml`` bumps a parent directory; an in-place
-#: edit bumps the file.  Either misses.  Inside the racily-clean window
-#: (``utils.is_racy_stat``) a newly created fragment leaves its directory's
-#: stat unchanged, so the hit is never trusted there — the caller re-walks
-#: instead.  ``clear_library_override_cache`` drops the map after a tool
-#: write that can land in the same timestamp.
+#: caller's lstat, and the fingerprint. Not keyed by SourceBinding: every
+#: function in a directory asks the same pathlib walk. A hit re-stats those
+#: directories and the file; a new ``rebrew-libraries.toml`` (parent dir) or
+#: in-place edit (file) misses. In the racily-clean window
+#: (``utils.is_racy_stat``) a new fragment leaves its directory stat
+#: unchanged, so the caller re-walks. ``clear_library_override_cache`` drops
+#: the map after a tool write that can share the timestamp.
 _LIBRARY_FP_MEMO: OrderedDict[
     tuple[str, str],
     tuple[
@@ -2454,11 +2426,11 @@ def _library_watch_unchanged(
 
 
 #: ``(start spelling, root spelling)`` -> (library-document token, fingerprint)
-#: for database-backed stores, where every walk step is a query.  The token
-#: lists each library document's path and content digest (plus the replication
-#: journal's stat), so any write that adds, removes or edits one misses, as
-#: does a replaced database holding other text under the same revisions, and
-#: the caller's own lstat, so a symlink retarget misses as in the TOML memo.
+#: for database stores, where each walk step is a query. The token lists every
+#: library document's path and content digest, the replication journal's stat
+#: and the caller's lstat, so adds, removes, edits, a replaced database with
+#: other text under the same revisions, and symlink retargets all miss.
+
 _LIBRARY_DB_MEMO: OrderedDict[
     tuple[str, str], tuple[tuple[object, ...], tuple[str, MetadataDocFingerprint] | None]
 ] = OrderedDict()

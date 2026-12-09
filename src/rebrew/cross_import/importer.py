@@ -37,8 +37,7 @@ __all__ = [
     "verify_import",
 ]
 
-#: Function starts in the destination are aligned to this many bytes; the gap
-#: before the next start is linker padding.
+#: Destination function start alignment; the gap before the next start is linker padding.
 _FUNCTION_ALIGNMENT = 16
 
 
@@ -52,14 +51,12 @@ def _merged_entry_body_size(
 ) -> int | None:
     """Compiled size when the destination inventory entry merges functions.
 
-    Discovery joins adjacent functions when the boundary is only ``ret`` plus
-    alignment padding, so the entry's size covers the next function too and a
-    true twin verifies as ``SIZE_MISMATCH`` (guild-rebrew GOLD 0x5510f0: entry
-    1056 bytes, function 62).  The compiled body is the whole function when it
-    is shorter than the entry, every byte of it matches (relocations masked),
-    and the destination bytes from its end to the next
-    :data:`_FUNCTION_ALIGNMENT` boundary are all padding (none when the end is
-    already aligned).  Returns that size, or ``None`` for any other result.
+    Discovery joins functions separated only by ``ret`` plus alignment padding,
+    so a true twin verifies as ``SIZE_MISMATCH`` (guild-rebrew GOLD 0x5510f0:
+    entry 1056 bytes, function 62). Returns the compiled size when it is
+    shorter than the entry, every byte matches (relocations masked), and the
+    destination bytes up to the next :data:`_FUNCTION_ALIGNMENT` boundary are
+    padding (none if already aligned); else ``None``.
     """
     from rebrew.formats.binary_loader import PADDING_BYTES, extract_bytes_at_va, load_binary
 
@@ -233,21 +230,17 @@ def promote_to_shared(
 ) -> dict[str, Any]:
     """Move a per-target source into ``src/shared`` preserving relative path.
 
-    The shared tree only works when the file actually lives under the shared
-    root. A file left in the source target's own tree is invisible to other
-    targets' scans. This moves ``<reversed_dir>/<src_file>`` to
-    ``<shared_dir>/<src_file>`` (creating parent dirs), refusing when the
-    shared dir is disabled, the source is missing, or the destination already
-    exists with different bytes. ``(module, va)`` keys stay put. Rows whose
-    ``file`` named the old path are retargeted at the shared path, in both
-    metadata stores.
+    Other targets' scans see only files under the shared root. Moves
+    ``<reversed_dir>/<src_file>`` to ``<shared_dir>/<src_file>`` (creating
+    parents), refusing when the shared dir is disabled, the source is missing,
+    or the destination exists with different bytes. ``(module, va)`` keys stay;
+    rows whose ``file`` named the old path are retargeted in both metadata stores.
 
-    Returns a result dict with ``action`` ``promoted`` / ``would-promote`` /
-    ``already-shared`` / ``error`` and the shared-relative ``filepath``. A source
-    already under the shared root is a successful no-op, so replaying the
-    promotion cannot move it into a nested shared tree or overwrite itself. If
-    the move landed but its metadata update did not, the replay finishes that
-    update instead of leaving rows pointed at the vanished per-target path.
+    Returns a dict with ``action`` ``promoted`` / ``would-promote`` /
+    ``already-shared`` / ``error`` and the shared-relative ``filepath``. A
+    source already shared is a successful no-op (no nested tree or
+    self-overwrite); a replay after the move but before the metadata update
+    finishes that update.
     """
     shared_root = getattr(cfg_src, "shared_dir", None)
     if shared_root is None:
@@ -265,8 +258,7 @@ def promote_to_shared(
         and shared_candidate is not None
         and shared_candidate.is_file()
     ):
-        # The original relative name still resolves after a completed move.
-        # Accept the shared copy so a retry can finish an interrupted retarget.
+        # After a completed move, accept the shared copy so a retry can finish the retarget.
         src_path = shared_candidate
     if src_path is None:
         return {
@@ -312,10 +304,8 @@ def promote_to_shared(
             except OSError:
                 interrupted_copy = False
             if interrupted_copy:
-                # A cross-filesystem move copies before unlinking its source.
-                # If it stopped between those steps, equal bytes prove the
-                # destination is that copy, so finish the move instead of
-                # refusing every later retry as a conflict.
+                # A cross-filesystem move interrupted between copy and unlink:
+                # equal bytes prove the copy, so finish instead of refusing.
                 try:
                     src_path.unlink()
                 except OSError as exc:
@@ -369,9 +359,8 @@ def retarget_moved_identity(cfg: Any, old_path: Path, new_path: Path) -> None:
     """Point function and data rows from *old_path* at *new_path*.
 
     Identity is the row's ``file``, not a binding that travels with the bytes.
-    A path the store refuses (absolute, or a ``..`` segment) is left as it
-    was. Publication errors propagate so a replay can retry the unfinished
-    retarget after the move.
+    Paths the store refuses (absolute, ``..``) are left unchanged. Publication
+    errors propagate so a replay can retry.
     """
     meta = getattr(cfg, "metadata_dir", None)
     if meta is None:
@@ -424,10 +413,9 @@ def _import_result(
 ) -> dict[str, Any]:
     """Per-function import result row for the CLI/JSON report.
 
-    Unresolved relocation operands are listed under ``unresolved_relocations``:
-    the compare masks them without proof, and for an import they usually name a
-    callee or global by the source target's spelling, which the destination does
-    not define.
+    ``unresolved_relocations`` lists relocation operands the compare masked
+    without proof; in an import they usually name a callee or global by a
+    source-target spelling the destination does not define.
     """
     unresolved = _unresolved_operands(relocation_bindings)
     return {
@@ -497,23 +485,22 @@ def import_shared_function(
 ) -> dict[str, Any]:
     """Import by recording a destination row for the SHARED source file.
 
-    Unlike :func:`import_function` (which copies the source into the
-    destination's ``reversed_dir``), this keeps one file (in the shared dir
-    when the source already lives there, else in the source target's own
-    tree). The function is compiled and verified against the destination
-    binary through the standard verify flow. A match records
-    ``MODULE.0xVA`` in the destination store, preserving existing bindings and
-    their state. The destination metadata records the source's flags. The source directory
-    is not added as an include path: the file stays in its own tree.
+    Unlike :func:`import_function` (which copies into the destination's
+    ``reversed_dir``), keeps one file (shared dir if already there, else the
+    source target's tree). Compiled and verified against the destination
+    binary through the standard verify flow; a match records ``MODULE.0xVA``
+    in the destination store, preserving existing bindings and state. The
+    destination metadata records the source's flags but no include path (the
+    file stays in its own tree).
 
-    The import is verified before STATUS promotion exactly like the copy
-    path: a mismatch reports ``imported-unverified``, never a false match.
+    Like the copy path, a mismatch reports ``imported-unverified``, never a
+    false match.
 
-    When *dst_file* names the destination's existing stub for *dst_va* (a
-    different file than the shared target), a matched import retires it only
-    when no other target, function or data owner remains. Otherwise only the
-    superseded inline claim is blanked, preserving line numbers and the other
-    owners. An unverified import leaves the stub in place.
+    When *dst_file* is the destination's existing stub for *dst_va* (not the
+    shared file), a matched import retires it only if no other target,
+    function or data owner remains; else only the superseded inline claim is
+    blanked, preserving line numbers and other owners. An unverified import
+    leaves the stub.
     """
     shared_root = getattr(cfg_src, "shared_dir", None)
     shared_path = contained_path(shared_root, src_file) if shared_root is not None else None
@@ -575,9 +562,8 @@ def import_shared_function(
         elif (module, dst_va) in claims:
             dst_elsewhere = True
     needs_move = dst_elsewhere and has_src
-    # A VA that is not already in this file, and whose binding is not already
-    # on the source body, is a new claim. A failed new claim must not write
-    # STATUS: the file text no longer changes, so that is not the signal.
+    # A VA neither in this file nor bound on the source body is a new claim; a
+    # failed one must not write STATUS (the file text no longer signals it).
     new_claim = not superseded and not already_on_source
 
     from rebrew.metadata.functions import get_entry
@@ -595,8 +581,7 @@ def import_shared_function(
     from rebrew.metadata.binding_history import retired_binding
 
     if retired_binding(prior):
-        # Refuse before verifying or writing anything: the identity write
-        # would refuse it later, after the size write had already landed.
+        # Refuse up front; the identity write would refuse after the size write landed.
         raise ValueError("retired source bindings require an explicit reviewed rebind")
     if prior.get("symbol") and prior["symbol"] != symbol:
         needs_move = True
@@ -626,20 +611,15 @@ def import_shared_function(
     from rebrew.metadata.functions import remove_field, update_field
 
     src_flags = source_flags(cfg_src, target_path, src_va)
-    # No source-dir /I here (unlike the copy path): the shared file moves
-    # WITH its tree under src/shared, so relative #include chains resolve
-    # against its own directory already (compiler/compile.py always adds src_parent).
-    # Recording an absolute ``/I<parent>`` would bake one machine's checkout
-    # path into the metadata and break the file on promote or clone —
-    # exactly the guild-rebrew GOLDTL.0x004c75e0 case.
+    # No source-dir /I (unlike the copy path): relative #includes resolve from
+    # the file's own directory (compiler/compile.py adds src_parent). An absolute
+    # ``/I<parent>`` bakes one checkout path into metadata and breaks on
+    # promote or clone (guild-rebrew GOLDTL.0x004c75e0).
     cflags = src_flags.strip()
-    # Record flags only when they differ from what the destination would use
-    # anyway: an inherited value written per function is lint W029 noise and
-    # one more thing to keep in sync (guild-rebrew imported 25
-    # functions and 25 W029 rows appeared).
+    # Record flags only when they differ from the inherited value; otherwise
+    # each row is lint W029 noise (guild-rebrew: 25 imports, 25 W029 rows).
     inherited = str(getattr(cfg_dst, "cflags", "") or "").strip()
-    # The verify filepath resolves against the destination's reversed_dir —
-    # a shared file becomes ``../shared/f.c`` via the standard helper.
+    # Relative to the destination's reversed_dir (a shared file is ``../shared/f.c``).
     rel_dst = rel_display_path(target_path, cfg_dst.reversed_dir)
     entry = SourceBinding(
         va=dst_va,
@@ -693,9 +673,8 @@ def import_shared_function(
             message=_unresolved_message(result.message, unresolved),
             relocation_bindings=result.relocation_bindings,
         )
-    # A failed new claim, and a failed move of an existing claim onto a
-    # different body, must not promote STATUS. An existing claim that is
-    # already on the source body still records the verify result.
+    # A failed new claim or failed move must not promote STATUS; an existing
+    # claim on the source body still records the verify result.
     reject = (not result.matched) and (new_claim or needs_move)
     action = "imported-shared" if result.matched else "imported-unverified"
     message = result.message
@@ -788,19 +767,15 @@ def import_function(
 ) -> dict[str, Any]:
     """Import the matched source function *src_file* into the destination.
 
-    Writes pure C to the destination's reversed_dir (*dst_file* if given,
-    else the source's own relative path) and records the destination
-    ``MODULE.0xVA`` row, then compiles and
-    verifies it against the destination binary and promotes STATUS via the
-    standard verify flow (``verify_entry`` + ``apply_status_updates``).  When
-    the file already holds the destination's own definition, a copy that fails
-    verification is rolled back (``skipped-unverified``) and a verified one
-    leaves the replaced text in ``.rebrew/source-backups/``.  The
-    destination metadata records the flags the copy needs, which include the
-    source's directory so its relative ``#include``s still resolve.
+    Writes pure C to the destination's reversed_dir (*dst_file*, else the
+    source's relative path), records the ``MODULE.0xVA`` row, compiles,
+    verifies and promotes STATUS via ``verify_entry`` +
+    ``apply_status_updates``. Over the destination's own definition, a failing
+    copy is rolled back (``skipped-unverified``) and a verified one leaves the
+    replaced text in ``.rebrew/source-backups/``. Recorded flags include the
+    source's directory so relative ``#include``s resolve.
 
-    With *dry_run* nothing is written or verified; the result carries the
-    planned action.
+    *dry_run* writes and verifies nothing; the result carries the planned action.
 
     Returns a per-function result dict for the CLI/JSON report.
     """
@@ -868,10 +843,8 @@ def import_function(
         source_syntax=getattr(cfg_src, "address_comments", None),
     )
     if dst_file is None:
-        # Keep the source's path relative to its own reversed_dir: it gives
-        # one destination file per source file (two imports out of one
-        # multi-function source no longer collide on the bare name) and keeps
-        # the directory depth the copy's relative #includes assume.
+        # Keep the source's relative path: one destination file per source
+        # file (no bare-name collisions) at the depth its relative #includes assume.
         dst_file = src_file if not Path(src_file).is_absolute() else src_path.name
     dst_path = contained_path(source_roots(cfg_dst), dst_file)
     rel_dst = str(Path(dst_file))
@@ -889,15 +862,12 @@ def import_function(
 
     expected = coordinated_inputs(cfg_dst.metadata_dir, [dst_path]) if not dry_run else {}
 
-    # Refuse to clobber.  The copy path writes ONE extracted function over
-    # whatever the destination path holds, so it is only safe when that file
-    # holds exactly the destination's own single block and nothing else.  In
-    # the unified tree (``shared_dir``) the destination path is usually the
-    # SOURCE file itself, holding this function's SERVER block plus every
-    # co-resident function: a whole-file write there deletes them all and
-    # duplicates the body (C2084).  Those cases need ``--shared``, which moves
-    # the binding onto the body already in the file.  Checked before the
-    # dry-run return so the preview lists it.
+    # Refuse to clobber: the copy writes ONE function over the whole file, safe
+    # only when it holds just the destination's own block. In a unified tree
+    # (``shared_dir``) it is usually the SOURCE file with co-resident
+    # functions, which a write would delete while duplicating the body
+    # (C2084); use ``--shared``. Checked before the dry-run return so the
+    # preview lists it.
     dst_encoding = src_encoding
     replaced: str | None = None
     if dst_path.exists():
@@ -1009,21 +979,16 @@ def import_function(
     if apply_status_updates_fn is None:
         raise ValueError("apply_status_updates_fn is required")
 
-    # Verify against the destination binary through the shared flow, then
-    # promote STATUS exactly like `rebrew verify` would.  A wrong match
-    # compiles to bytes that don't compare → NEAR_MATCHING/STUB.  A new file
-    # stays but is not promoted as matched; a copy over the destination's own
-    # source is rolled back.
+    # Verify and promote STATUS like `rebrew verify` (a wrong match becomes
+    # NEAR_MATCHING/STUB). A failing new file stays unpromoted; a failing copy
+    # over the destination's own source is rolled back.
     from rebrew.metadata.bindings import SourceBinding
     from rebrew.metadata.functions import update_field
 
-    # The copy compiles where the source did, so it needs the source's flags
-    # and, because the destination tree does not carry the source's headers,
-    # the source's own directory on the include path: MSVC resolves
-    # `#include "../../Units/Error/error.h"` against it.  Without this the copy
-    # fails with C1083 and is recorded without the source's effective CFLAGS.
-    # The absolute path is a known portability wart (breaks on clone/move) —
-    # the shared path avoids it because the file itself moves with its headers.
+    # The copy needs the source's flags and its directory on the include path
+    # (MSVC resolves `#include "../../Units/Error/error.h"` against it), else
+    # C1083 and no effective CFLAGS. The absolute path breaks on clone/move;
+    # the shared path avoids that.
     src_flags = source_flags(cfg_src, src_path, src_va)
     include = "-I" if cfg_dst.posix_style else "/I"
     cflags = f"{src_flags} {include}{src_path.parent}".strip()
@@ -1084,8 +1049,8 @@ def import_function(
             if replaced is not None:
                 from rebrew.utils import SOURCE_BACKUP_DIRNAME, source_backup
 
-                # Taken once the copy is kept, so a rollback leaves no pre-image; until the
-                # transaction ends it holds the original staged aside.
+                # Taken once the copy is kept (a rollback leaves no pre-image);
+                # the original stays staged aside until the transaction ends.
                 with source_backup(
                     dst_path,
                     replaced,
@@ -1175,8 +1140,8 @@ def symbol_for_va(
 def source_flags(cfg_src: ProjectConfig, src_path: Path, src_va: int) -> str:
     """The source entry's effective flags: stored CFLAGS, else preset, else default.
 
-    The copy must compile with the flags its source build used — a MSVCRT
-    source built at ``/O1`` would not compare under the destination's ``/O2``.
+    The copy needs its source build's flags: MSVCRT built at ``/O1`` will not
+    compare under the destination's ``/O2``.
     """
     from rebrew.compiler.overrides import resolve_cflags
     from rebrew.metadata.bindings import read_source_bindings

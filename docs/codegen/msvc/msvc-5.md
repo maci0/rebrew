@@ -1,13 +1,13 @@
 # MSVC 5.0: codegen patterns
 
-MSVC 5.0 (1997, CL 11.00.7022, also used by SP1–SP3) starts the
-reciprocal-division pattern in these probes. The unsigned division tail shifts
-`eax` after `mov eax,edx`.
+MSVC 5.0 (1997, CL 11.00.7022, also SP1–SP3) starts reciprocal
+division in these probes; the unsigned tail shifts `eax` after
+`mov eax,edx`.
 
 **Profiles:** `msvc-5.0`, `msvc-5.0-sp1`, `msvc-5.0-sp2`, `msvc-5.0-sp3`; linker
-5.0/5.10/5.12.  VC 5.0-era linkers write a Rich header with C1 build 0
-in the Win2K binaries (linker 5.12, `C1/C2 build 0`). Use the linker
-version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.0–4.2 linkers write no Rich header at all.
+5.0/5.10/5.12.  In the Win2K binaries, VC 5.0-era linkers (5.12) write a
+Rich header with `C1/C2 build 0`; without a C1 build, identify the 5.x
+family by linker version.  VC 2.0–4.2 linkers write no Rich header.
 
 ## Prologue & frame pointer
 
@@ -20,15 +20,14 @@ version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.
 
 ## Register conventions
 
-- Callee-saved registers are `ebx/esi/edi`. In the Guild example, the
-  Europa 1400 server player-init loop caches 1000 in `ebx`
-  (`mov ebx,imm32` then `mov [mem],ebx`). The VC 6.0 comparison keeps
-  immediate stores. See [TOOLCHAIN.md](../../TOOLCHAIN.md) and
-  [RULES.md](../RULES.md) B9 for the scope of that observation.
-- Zero-tests now use `test reg,reg` (`85 d2`): the `cmp reg,zeroreg`
-  idiom of 2.0/4.x is gone.
-- Unsigned char sum: `mov dl,[mem]; add eax,edx` (the `mov dl` + `add`
-  pattern VC 5.0/6.0 share); VC 7.0+ switches to `movzx`.
+- Callee-saved: `ebx/esi/edi`. In the Guild example (Europa 1400
+  server player-init loop), 1000 is cached in `ebx` (`mov ebx,imm32`
+  then `mov [mem],ebx`); the VC 6.0 comparison keeps immediate stores.
+  Scope: [TOOLCHAIN.md](../../TOOLCHAIN.md), [RULES.md](../RULES.md) B9.
+- Zero-tests use `test reg,reg` (`85 d2`), replacing 2.0/4.x's
+  `cmp reg,zeroreg`.
+- Unsigned char sum: `mov dl,[mem]; add eax,edx` (shared with 6.0);
+  VC 7.0+ use `movzx`.
 
 ## Integer division
 
@@ -37,11 +36,11 @@ version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.
   (`f7 64 24 04`) · `mov eax,edx` · `shr eax,1`.
 - Full verified constant set: `x/3u` → `0xAAAAAAAB`, `x/7u` →
   `0x24924925`, `x/10u` → `0xCCCCCCCD`, `x/100u` → `0x51EB851F`, signed
-  `x/7` → `0x92492493`, signed `x/10` → `0x66666667`. In the signed `/10`
-  probe, the compiler moves `edx` to `eax`, shifts `eax` arithmetically,
-  then uses `ecx` for the sign correction.
-- In these unsigned probes, VC 5.0/6.0 shift `eax` after `mov eax,edx`.
-  VC 7.0 shifts `edx` before the move.
+  `x/7` → `0x92492493`, signed `x/10` → `0x66666667`. Signed `/10`
+  moves `edx` to `eax`, shifts `eax` arithmetically, then sign-corrects
+  via `ecx`.
+- Unsigned probes: VC 5.0/6.0 shift `eax` after `mov eax,edx`; VC 7.0
+  shifts `edx` before the move.
 
 ## FPU / SSE
 
@@ -52,8 +51,8 @@ version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.
   `−1.0, 1.0, 2.0, 0.5, −3.0`: VC 6.0+ stores the positive constants
   and emits `fadd` (`dc 05`)/`fmul` (`dc 0d`) instead.  (VC 2.0/4.x use
   `fld1` (`d9 e8`) for `+1.0`; VC 6.0+ use `fadd [const]`.)
-  The marker is the subtraction encoding of an addition together with
-  the negated constant. `dc 25` alone also occurs in ordinary subtraction.
+  The marker is an addition encoded as subtraction with the negated
+  constant; `dc 25` alone also occurs in ordinary subtraction.
 
 ## Loops / String ops / Padding / Switch
 
@@ -86,30 +85,28 @@ version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.
   (probe2 + the probe3 13-divisor table), incl. every VC 6.0 SP level.
 - **`shl eax,1` for `x*10`**: `x*10` → `lea eax,[eax+eax*4]; shl
   eax,1` (`8d 04 80 d1 e0`) in VC 5.0–7.1; VC 2.0/4.x and 8.0+ (and
-  GCC) use `add eax,eax` (`03 c0`) instead.  Verified in probe4
-  (`m10`).  Shared by 5.0–7.1, not 5.0/6.0-only.
+  GCC) use `add eax,eax` (`03 c0`).  Verified in probe4 (`m10`).
 - **`repe cmpsb` for fixed-size memcmp**: `memcmp(a,b,8/16/32)`
   compiles to `repe cmpsb` (`f3 a6`) + sbb adjustment in VC 2.0–7.1
   (confirmed in the real VC 6.0 binary rt63: 1 hit); VC 8.0+ unroll
-  the dword compares, and GCC/Watcom/Borland call `memcmp`.  Shared
-  by 2.0–7.1.
-- The Guild constant-hoist observation spans VC 4.x/5.0 (RULES.md B9).  Distinguish 5.0 from 6.0 via the FP encoding above, the
-  linker (5.x) or the Rich header (VC 6.0+ has one, C1 builds
-  8168…9782).
+  the dword compares; GCC/Watcom/Borland call `memcmp`.
+- The Guild constant-hoist observation spans VC 4.x/5.0 (RULES.md B9).
+  Distinguish 5.0 from 6.0 by the FP encoding above, the linker (5.x),
+  or the Rich header (VC 6.0+: C1 builds 8168…9782).
 
 ## Version deltas
 
 - From VC 4.x: magic division replaces real `div`; `xor edx,edx` replaces
   `sub edx,edx`; `test reg,reg` replaces `cmp reg,zeroreg`.
-- To VC 6.0: later probes record differences, including caller code for small static helpers (Probe12). Both versions keep the calls. The Rich header and linker version provide
-  separate identity evidence.
+- To VC 6.0: later probes differ, including small-static-helper
+  caller code (Probe12; both keep the calls). Rich header and linker
+  version are separate identity evidence.
 
 ## Probe12: static-helper inlining: verified negative
 
-VC 5.0 and 6.0 both retain the helper calls in `f1`, `f2` and `fl`
-at `/O1` and `/O2`. The caller bodies can differ: at `/O2`, VC 5.0
-emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
-52. VC 7.0 inlines the helper in all three shapes at both settings.
+VC 5.0 and 6.0 keep the helper calls in `f1`, `f2`, `fl` at `/O1` and
+`/O2`, but caller bodies differ: at `/O2`, `f2`/`fl` are 34/41 bytes in
+VC 5.0, 31/52 in VC 6.0. VC 7.0 inlines all three at both settings.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -121,8 +118,7 @@ emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
   (`25 ff 00 00 00` / `81 e1 ff 00 00 00`)** at /O2: the 5.0/6.0
   form, unique among the probed toolchains (2.0/4.x: xor+mov, 7.0+:
   movzx); /O1 uses movzx like everything else.
-- **SP spot-check**: VC 5.0 SP1–SP3 byte-identical to the 5.0 RTM
-  on every probe13 function.
+- **SP spot-check**: 5.0 SP1–SP3 byte-identical to RTM on probe13.
 
 ## Probe14: 64-bit helpers + statement idioms: verified
 
@@ -137,8 +133,7 @@ emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
   by every MSVC version; no other probed toolchain uses rep-movs here.
 - **zero-compare era**: `a == 0` = load + `test` + `setz` at /O2
   (5.0–7.1 form; 8.0+ compares in memory against the zero register).
-- **SP spot-check**: 5.0 SP1–SP3 also byte-identical at /O1 on the
-  probe14 set.
+- **SP spot-check**: 5.0 SP1–SP3 also byte-identical at /O1 on probe14.
 
 ## Probe15: setcc + address forms: verified
 
@@ -157,11 +152,11 @@ emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
 - **64-bit division calls the helper with a register-load + 4-push**:
   `i64 / i64` = `mov eax,[esp+0x10]; mov ecx,[esp+0xc]; mov
   edx,[esp+8]; push eax; mov eax,[esp+8]; push ecx; push edx; push
-  eax; call __alldiv` (the divisor and dividend staged hi-first):
-  the 5.0–10.0 form, identical across div/udiv/rem/urem (the target
-  differs: `__alldiv`/`__aulldiv`/`__allrem`/`__aullrem`).  At /O1
-  every version (including 5.0) uses the compact 4× memory-push
-  (`ff 74 24 10` ×4) instead.
+  eax; call __alldiv` (divisor and dividend staged hi-first): the
+  5.0–10.0 form, identical across div/udiv/rem/urem except the target
+  (`__alldiv`/`__aulldiv`/`__allrem`/`__aullrem`).  At /O1 every
+  version (5.0 included) uses the compact 4× memory-push
+  (`ff 74 24 10` ×4).
 - **C++ `new` = call + `add esp,4`**: `new int[n]` = `lea ecx,
   [eax*4]; push ecx; call <operator new>; add esp,4`; `new int` =
   `push 4; call; add esp,4`; `delete` = call + `add esp,4`/`pop ecx`
@@ -230,7 +225,7 @@ emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
 
 ## Verification
 
-Probe at `/O1`/`/O2` via `rebrew/msvc:5.0-win32`
+`/O1`/`/O2` via `rebrew/msvc:5.0-win32`
 (`msvc500_{O1,O2}.obj`); probe2 (`msvc500_O2.obj`; division tails, FP
 constants) disassembled and diffed against every other version; smoke
 `msvc-5.0-sp1/sp2/sp3/t.obj`; corpus:

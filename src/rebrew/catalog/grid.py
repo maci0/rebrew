@@ -107,10 +107,10 @@ def _walk_extent(
     return max(0, min(claimed, held)), False
 
 
-# Highest-priority status group per VA (first matching group wins).
-# Only EXACT/RELOC are byte-identical; PROVEN (semantically equivalent,
-# bytes differ) has its own bucket below them.  Legacy alias spellings
-# (e.g. NEAR_MATCH for NEAR_MATCHING) are accepted via STATUS_ALIASES.
+# Highest-priority status group per VA (first match wins).  Only EXACT/RELOC
+# are byte-identical; PROVEN (equivalent, bytes differ) has its own bucket
+# below them.  STATUS_ALIASES accepts legacy spellings (NEAR_MATCH for
+# NEAR_MATCHING).
 _STATUS_PRIORITY = (
     ("EXACT",),
     ("RELOC",),
@@ -249,11 +249,10 @@ def _find_ghidra_data_label(
         return None
     starts, info, prefix_max_end = _label_index
     idx = bisect.bisect_right(starts, va) - 1
-    # A shorter label nested in a longer one must not hide the outer tail, so
-    # the back-scan stays — but the prefix max bounds it.  A VA past every
-    # earlier extent (before the first label, or in a hole) rejects at once
-    # instead of walking the whole index, which the cell walk and the
-    # absorption loop each do once per gap and per function end.
+    # The back-scan stays so a nested shorter label cannot hide the outer
+    # tail; the prefix max bounds it.  A VA past every earlier extent (before
+    # the first label, or in a hole) rejects at once instead of walking the
+    # index, which the cell walk and absorption loop do per gap and function end.
     while idx >= 0:
         if prefix_max_end[idx] <= va:
             return None
@@ -356,7 +355,7 @@ def build_coverage_data(
         except (OSError, KeyError, ValueError) as exc:
             _bin_info = None
             # A degraded catalog (no sections/hashes/thunks) must not look
-            # identical to a good one — surface the load failure.
+            # identical to a good one: surface the load failure.
             log.warning(
                 "Failed to load binary %s; sections/hashes/thunks omitted: %s", bin_path, exc
             )
@@ -383,7 +382,7 @@ def build_coverage_data(
             data_entries = load_data_metadata(metadata_dir, deepcopy=False)
         except OSError as exc:
             # A degraded grid (every global back to "no status") must not be
-            # written as if it were the real one — say so, the way the binary
+            # written as if it were the real one: say so, the way the binary
             # load above does.
             log.warning(
                 "Failed to load data metadata from %s; global STATUS omitted: %s", metadata_dir, exc
@@ -489,11 +488,9 @@ def build_coverage_data(
         if sec_result is not None:
             sec_name, file_off, text_off = sec_result
 
-        # Fallback if not found in any section.  A VA outside every section has
-        # no meaningful file offsets: emitting negative values would violate
-        # the retired SQLite schema's CHECK constraints (aborting the whole
-        # rebuild) and slicing the binary from a negative index reads from the
-        # file END.  Skip it.
+        # Skip a VA outside every section: it has no file offset, and a
+        # negative one would violate the retired SQLite schema's CHECK
+        # constraints (aborting the rebuild) and slice from the file END.
         if not found_in_section:
             if _bin_info is None:
                 layout_omitted += 1
@@ -508,10 +505,9 @@ def build_coverage_data(
         if not canonical_size:
             canonical_size = funcs_by_va[va]["size"] if va in funcs_by_va else e["size"]
         elif e["status"] in MATCHED_STATUSES and e["size"] > canonical_size:
-            # A matched annotation's size was measured by `rebrew test` against
-            # the binary; a sweep size that a jump-table split truncated
-            # (srv_LogWinsockError: 40 of 768) must not shorten the cell, or
-            # the case bodies fall through to gap cells as "none".
+            # A matched annotation's size is measured by `rebrew test`; a sweep
+            # size truncated by a jump-table split (srv_LogWinsockError: 40 of
+            # 768) must not shorten the cell, or case bodies become "none" gaps.
             canonical_size = e["size"]
 
         # Skip entries with no resolvable size (e.g. library header markers
@@ -598,11 +594,10 @@ def build_coverage_data(
             for va, gdata in globals_dict.items():
                 off = va - sec_va
                 # A zero-length declaration (`extern char g_pad[0];` ->
-                # estimate_type_size 0) would emit a zero-length cell: `e == off`
-                # never advances the segment loop below, so the grid build spun
-                # forever appending empty segments.  No byte evidence, no item.
-                # The converted int is what gets stored: a numeric string would
-                # otherwise pass the guard and reach the cell arithmetic below.
+                # estimate_type_size 0) has no byte evidence, so no item: `e ==
+                # off` never advances the segment loop, spinning forever.
+                # Store the converted int so a numeric string cannot pass the
+                # guard into the cell arithmetic.
                 # try_parse_int: bare int() truncates 12.9->12 and OverflowErrors on inf.
                 size = try_parse_int(gdata.get("size", 4)) or 0
                 if size <= 0:
@@ -611,9 +606,9 @@ def build_coverage_data(
                     items_by_off[off] = {
                         "size": size,
                         # rebrew-data.toml verdict (DRIFT/VERIFIED/UNCHECKED).
-                        # Absent status is UNCHECKED — never EXACT: that made
-                        # never-verified globals count as exactMatches in the
-                        # retired writer's per-section stats.
+                        # Absent is UNCHECKED, never EXACT (which counted
+                        # never-verified globals as exactMatches in the retired
+                        # writer's per-section stats).
                         "status": str(gdata.get("status") or DATA_STATUS_UNCHECKED),
                         "name": gdata["name"],
                     }  # Estimated from the declaration type (pointer-sized default)
@@ -627,13 +622,11 @@ def build_coverage_data(
         # Repopulated from scratch in each absorption round below.
         func_end_to_name: dict[int, str] = {}
 
-        # All function starts in this section: the annotated items above plus
-        # unannotated registry functions (from the disassembler's function
-        # list / ghidra).  Absorption must stop at a real function's start
-        # even when it has no .c annotation yet — otherwise the predecessor's
-        # span silently swallows un-reversed functions and the coverage
-        # document hides them (reported: `time` 220B inflated to 282B, two list
-        # functions invisible).
+        # All function starts in this section: annotated items plus unannotated
+        # registry functions (disassembler list / ghidra).  Absorption stops at
+        # every real start, annotated or not, or the predecessor swallows
+        # un-reversed functions and the coverage document hides them (reported:
+        # `time` 220B inflated to 282B, two list functions invisible).
         boundary_starts = list(item_starts)
         embedded_starts = (
             sorted(va - sec_va for va in embedded_labels) if sec_name == ".text" else []
@@ -643,22 +636,20 @@ def build_coverage_data(
             for va in registry:
                 reg_off = va - sec_va
                 # Include every known function start, even when the canonical
-                # size is unresolved (0) — a start the disassembler/ghidra
+                # size is unresolved (0): a start the disassembler/ghidra
                 # detected is a real boundary regardless of its size.
                 if 0 <= reg_off < sec_size:
                     boundary_starts.append(reg_off)
         boundary_starts.extend(va - sec_va for va in import_thunks if 0 <= va - sec_va < sec_size)
         boundary_starts = sorted(set(boundary_starts))
 
-        # Iteratively absorb jump tables and out-of-line code into parent functions.
-        # Each round only absorbs bytes strictly between a function end and the
-        # next start, so ends never move past starts and the loop terminates
-        # once every gap is settled.
+        # Iteratively absorb jump tables and out-of-line code into parents. Each
+        # round absorbs only bytes strictly between an end and the next start,
+        # so ends never pass starts and the loop ends once gaps settle.
         if sec_name == ".text" and text_data is not None:
-            # Build end -> (parent_name, parent_off) once and process only
-            # endpoints that actually grow.  Because boundary_starts never
-            # changes, absorbing bytes at one function's tail cannot alter any
-            # other function's gap.
+            # Build end -> (parent_name, parent_off) once; process only growing
+            # endpoints.  boundary_starts is fixed, so one tail's absorption
+            # cannot alter another function's gap.
             end_to_parent: dict[int, tuple[str, int]] = {}
             for item_off, item_data in items_by_off.items():
                 end_off = item_off + item_data["size"]
@@ -674,12 +665,11 @@ def build_coverage_data(
                     if parent_info is None:
                         continue
                     parent_name, parent_off = parent_info
-                    # Find next function start after this end (O(log n) via
-                    # bisect).  Uses ALL known starts (incl. unannotated
-                    # registry functions) so absorption never crosses one.
-                    # bisect_left so an end exactly touching the next function's
-                    # start yields an empty gap instead of skipping past it (which
-                    # would re-absorb the next function's body on later rounds).
+                    # Next start after this end (bisect, O(log n)) over ALL
+                    # known starts (incl. unannotated registry functions), so
+                    # absorption never crosses one.  bisect_left: an end
+                    # touching the next start yields an empty gap rather than
+                    # skipping it and re-absorbing that body later.
                     bis_idx = bisect.bisect_left(boundary_starts, func_end_off)
                     next_func_off = (
                         boundary_starts[bis_idx] if bis_idx < len(boundary_starts) else sec_size
@@ -693,7 +683,7 @@ def build_coverage_data(
 
                     absorb_size = 0
 
-                    # trim_trailing_padding is a byte scan — compute once per
+                    # trim_trailing_padding is a byte scan: compute once per
                     # gap and reuse (was recomputed up to 4x on the same slice).
                     pad_len = trim_trailing_padding(gap_bytes)
 
@@ -722,12 +712,11 @@ def build_coverage_data(
                     ):
                         absorb_size = pad_len
 
-                    # Catch-all: small non-padding gaps that follow a function
-                    # and weren't detected as separate functions by any tool,
-                    # typically out-of-line epilogues or switch index tables.  A
-                    # gap that opens with padding follows a function the compiler
-                    # ended: what comes after the padding is not its code (Win2k
-                    # notepad's `xor eax, eax; ret` and `ret` functions).
+                    # Catch-all: small non-padding gaps after a function that no
+                    # tool split out, typically out-of-line epilogues or switch
+                    # index tables.  A gap opening with padding follows an ended
+                    # function; what follows is not its code (Win2k notepad's
+                    # `xor eax, eax; ret` and `ret` functions).
                     if (
                         absorb_size == 0
                         and len(gap_bytes) <= _MAX_TAIL_ABSORB
@@ -855,10 +844,9 @@ def build_coverage_data(
         sec_data["unitBytes"] = unit_bytes
         sec_data["columns"] = columns
 
-    # Data globals whose VA falls outside every section are silently dropped
-    # by the placement loop above — the catalog then looks complete while the
-    # global is missing from the coverage document.  Surface it (R4: data VAs not
-    # cross-checked against section ranges).
+    # The placement loop drops data globals outside every section, so the
+    # catalog looks complete while the coverage document lacks them.  Surface
+    # them (R4: data VAs not cross-checked against section ranges).
     if globals_dict:
         sec_ranges = sorted(
             (sec_data["va"], sec_data["va"] + sec_data["size"])
@@ -943,10 +931,9 @@ def build_coverage_data(
         },
         "summary": {
             "totalFunctions": emitted_fn_count,
-            # Only byte-identical EXACT/RELOC functions are matched.  The
-            # old len(fn_vas) - stub_count formula counted COMPILE_ERROR,
-            # SIZE_MISMATCH and MISSING_* functions as "matched", inflating
-            # the headline coverage stat for every broken/error entry.
+            # Only byte-identical EXACT/RELOC count as matched; the old
+            # len(fn_vas) - stub_count formula also counted COMPILE_ERROR,
+            # SIZE_MISMATCH and MISSING_*, inflating headline coverage.
             "matchedFunctions": emitted_matched,
             "exactMatches": exact_count,
             "relocMatches": reloc_count,

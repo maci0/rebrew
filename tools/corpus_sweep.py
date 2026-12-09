@@ -1,12 +1,12 @@
 """corpus_sweep.py — run the full read-only toolchain across every corpus project.
 
-Discovers ``*-rebrew`` projects under a corpus root and runs the same
-read-only ``--json`` commands a human gap-hunt would, failing loudly on any
-non-clean result.  Each failing project is a queue item: fix the toolchain
-bug, add a regression test, re-run the sweep until it is green.
+Runs the read-only ``--json`` commands of a human gap-hunt in every
+``*-rebrew`` project under a corpus root, failing loudly on any non-clean
+result. Each failing project is a queue item: fix the toolchain bug, add a
+regression test, re-run until green.
 
-Commands per project. Doctor can launch a compiler smoke test through Wine
-when a host toolchain uses it.
+Commands per project (doctor may run a compiler smoke test through Wine when
+a host toolchain uses it):
 
     rebrew doctor --json               # toolchain/config health (exit 0 allows warnings)
     rebrew binary analyze --json       # dossier (must be pure JSON, exit 0)
@@ -14,8 +14,8 @@ when a host toolchain uses it.
     rebrew status --json
     rebrew lint --json
 
-Exit 0 when every project passes every command; 1 otherwise.  A project whose
-``rebrew-project.toml`` is missing is skipped (not a failure).
+Exit 0 when every project passes every command, else 1. A project without
+``rebrew-project.toml`` is skipped, not failed.
 
 Usage:
 
@@ -62,11 +62,10 @@ def discover_projects(root: Path) -> list[Path]:
 def is_skipped(project: Path) -> bool:
     """True when the project's AGENTS.md marks it deliberately skipped.
 
-    The corpus sweep must not fail a project that was intaked, documented,
-    and explicitly skipped (e.g. an InstallShield installer stub) or blocked
-    on toolchain grounds, such as a Delphi or Watcom binary that needs an
-    unsupported compiler version. The project records why its toolchain or
-    alignment prevents matching.
+    Such a project was intaked, documented, and explicitly skipped (e.g. an
+    InstallShield installer stub) or blocked on toolchain grounds (e.g. a
+    Delphi or Watcom binary needing an unsupported compiler version), and
+    records why its toolchain or alignment prevents matching.
     """
     agents = project / "AGENTS.md"
     if not agents.is_file():
@@ -86,16 +85,14 @@ def is_skipped(project: Path) -> bool:
 def check_project(rebrew: str, project: Path) -> list[tuple[str, int, str]]:
     """Run every read-only command in *project*; return (cmd, exit, stdout).
 
-    A command that crashes, exits non-zero, or emits non-JSON stdout is a
-    failure.  ``doctor`` with warnings still exits 0 — only real failures
-    count (doctor's contract: FAIL → non-zero, WARN → zero).
+    A crash, non-zero exit, or non-JSON stdout fails. ``doctor`` exits
+    non-zero on FAIL, zero on WARN.
     """
     results: list[tuple[str, int, str]] = []
     for cmd in _COMMANDS:
         try:
-            # run_process_group, not subprocess.run: a 300s timeout must take
-            # the child's whole process group with it, or a `rebrew` that
-            # spawned a compiler leaves that compiler orphaned per project.
+            # run_process_group: a 300s timeout must kill the whole group, or a
+            # compiler spawned by `rebrew` is orphaned per project.
             proc = run_process_group(
                 [rebrew, *cmd.split()],
                 cwd=str(project),

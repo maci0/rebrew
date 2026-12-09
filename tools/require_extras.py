@@ -4,16 +4,16 @@ Run from the project root, using the selected environment::
 
     uv run --frozen --managed-python --python 3.15.2 --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
 
-The probe checks import availability without loading the packages. It reports
-the first incomplete dependency set and how to install it. Use ``--context test``
-for test-specific guidance and ``--soft`` to warn without failing a focused run.
-The default context is ``ty``.
+Checks import availability without loading packages and reports the first
+incomplete dependency set with install instructions. ``--context test`` gives
+test-specific guidance (default context ``ty``); ``--soft`` warns without
+failing a focused run.
 
-``UV_PROJECT_ENVIRONMENT`` selects the environment (default ``.venv``).
-Relative paths resolve from the project root. Make checks that the directory
-exists before invoking uv so a prerequisite check cannot create an environment.
-``RESEMBL_DIR`` supplies the sibling checkout path for the diagnostic and
-defaults to ``../resembl``.
+``UV_PROJECT_ENVIRONMENT`` selects the environment (default ``.venv``;
+relative paths from the project root). Make checks the directory exists
+before invoking uv, so this check cannot create an environment.
+``RESEMBL_DIR`` is the sibling checkout path for the diagnostic (default
+``../resembl``).
 """
 
 from __future__ import annotations
@@ -25,8 +25,7 @@ lazy import sys
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-# `uv`'s name for the project virtualenv, which is also the directory
-# ``make doctor`` must not create just by reporting on the environment.
+# uv's project virtualenv, which ``make doctor`` must not create by reporting on it.
 VENV_DIRNAME = ".venv"
 
 CONTEXTS = ("ty", "test")
@@ -43,10 +42,8 @@ class _Group(NamedTuple):
     contexts: tuple[str, ...] = CONTEXTS
 
 
-# Checked in order: the `prove` extra first, so a venv missing both is told
-# about the larger dependency tree first. The `binsync` extra is last: its
-# tests gate whole files on declib (``pytest.importorskip``), so without it
-# they collect nothing and the suite stays green.
+# In order: `prove` first (the larger tree). `binsync` last: its test files
+# importorskip declib, so without it they collect nothing and stay green.
 _GROUPS: tuple[_Group, ...] = (
     _Group(
         # angr 10 bundles Claripy; probing its dotted name would import angr.
@@ -111,9 +108,8 @@ _DEFAULT_RESEMBL_DIR = "../resembl"
 def _satisfied(modules: Sequence[str]) -> bool:
     """True when every module resolves in this interpreter.
 
-    ``find_spec`` rather than ``import``: ty only needs the package to
-    resolve, and importing angr costs seconds the caller would rather not pay
-    on every ``make types``.
+    ``find_spec``, not ``import``: ty needs only resolution, and importing
+    angr costs seconds on every ``make types``.
     """
     return all(importlib.util.find_spec(name) is not None for name in modules)
 
@@ -155,19 +151,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     level = "SKIPPED-extras" if soft else "ERROR"
     rc = 0 if soft else 1
 
-    # Without the sibling checkout the suggested full sync (`make setup`:
-    # `--all-extras --group similarity --group m2c`) cannot succeed: the similarity
-    # group resolves the `../resembl` path dep. A default-groups sync
-    # needs no sibling, but it also installs neither group this probe
-    # checks, so name the clone before the fix in every failure branch.
+    # Without the sibling checkout, `make setup`'s full sync (`--all-extras
+    # --group similarity --group m2c`) fails on the `../resembl` path dep, and
+    # a default sync installs neither probed group, so failures name the clone first.
     sibling_missing = not (Path(resembl_dir) / "pyproject.toml").is_file()
     clone_hint = (
         f"sibling resembl checkout missing at {resembl_dir}; "
         "run 'make clone-resembl' first (or 'make setup', which checks it), then the sync below."
     )
 
-    # A direct invocation can use an interpreter with angr installed even
-    # when the selected project environment is missing.
+    # A direct run may use an interpreter with angr even without the project env.
     venv = _venv_dir()
     if not venv.is_dir():
         print(f"{level}: {venv} does not exist, so no optional group is installed.")

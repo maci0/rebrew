@@ -36,9 +36,9 @@ CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Perform
 
 _GLUED_HEADING = re.compile(r"^### (" + "|".join(CHANGELOG_GROUPS) + r")- (.*)$")
 
-# Dev-only trees MANIFEST.in must keep out of the sdist.  ``test_prunes_dev_trees``
-# checks the manifest text; ``test_built_sdist_omits_dev_trees_and_egg_info_residue``
-# checks the archive those lines are supposed to produce.
+# Dev-only trees MANIFEST.in keeps out of the sdist: ``test_prunes_dev_trees``
+# checks the manifest text, ``test_built_sdist_omits_dev_trees_and_egg_info_residue``
+# the built archive.
 _PRUNED_DEV_TREES = (
     "tests",
     "docs",
@@ -281,8 +281,8 @@ class TestPackagingMetadata:
         import subprocess
 
         proc = subprocess.run(
-            # Only tags on this history: a maintenance branch carries the
-            # release line it was cut from, not another branch's later tags.
+            # Only tags on this history: a maintenance branch carries its own
+            # release line, not another branch's later tags.
             ["git", "tag", "--merged", "HEAD", "-l", "v*"],
             cwd=ROOT,
             check=False,
@@ -297,9 +297,8 @@ class TestPackagingMetadata:
             pytest.skip("not a git checkout (source archive)")
         tags = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
         if not tags:
-            # CI's test job sets fetch-tags: true on actions/checkout so this
-            # contract actually runs on every PR.  Skipping only for shallow
-            # local clones that never fetched tags.
+            # CI's test job sets fetch-tags: true so this runs on every PR;
+            # skip only shallow local clones without tags.
             if os.environ.get("GITHUB_ACTIONS"):
                 pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
             pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
@@ -476,9 +475,8 @@ class TestPackagingMetadata:
         unreleased_lines = {
             _norm_changelog_line(line) for line in unreleased.splitlines() if line.strip()
         }
-        # A "Never tagged" correction blockquote added after the tag (it
-        # annotates, never describes code the tag lacks) is not a grown
-        # release note; every other added line in a tagged section fails.
+        # A post-tag "Never tagged" blockquote annotates, not a grown release
+        # note; any other line added to a tagged section fails.
         tagged_versions = {
             line.strip().lstrip("v")
             for line in subprocess.run(
@@ -502,8 +500,8 @@ class TestPackagingMetadata:
         for version in headings:
             tagged = tagged_sections.get(version)
             current = current_sections.get(version)
-            # A section the changelog declares never tagged is not a release,
-            # even where a local-only tag still names its cut.
+            # A section declared never tagged is no release, even if a
+            # local-only tag names its cut.
             if current is not None and "\n> Never tagged" in "\n" + current.lstrip():
                 continue
             assert tagged is not None and current is not None
@@ -2146,7 +2144,7 @@ class TestSdistManifest:
             names = tf.getnames()
         assert not any("/services/jobs/" in name for name in names)
         egg_files = [n for n in names if ".egg-info/" in n or n.endswith(".egg-info")]
-        # Directory entry + SOURCES.txt only — no duplicated metadata files.
+        # Directory entry + SOURCES.txt only, no duplicated metadata files.
         bad = [
             n for n in egg_files if not n.endswith(".egg-info") and not n.endswith("SOURCES.txt")
         ]
@@ -2166,7 +2164,7 @@ class TestSdistManifest:
         residue = [n for n in names if n.endswith((".pyc", ".pyo")) or "__pycache__/" in n]
         assert residue == [], f"sdist ships bytecode: {residue[:10]}"
         # setuptools force-writes an empty egg_info stub into the sdist after
-        # MANIFEST processing (same class as SOURCES.txt) — accept only that
+        # MANIFEST processing (same class as SOURCES.txt); accept only that
         # harmless form, never a real setuptools config.
         setup_cfgs = [n for n in names if n.endswith(("/setup.cfg", "setup.cfg"))]
         if setup_cfgs:
@@ -2204,7 +2202,7 @@ class TestSdistManifest:
                 hashlib.sha256(shipped).hexdigest()
                 == hashlib.sha256((ROOT / record).read_bytes()).hexdigest()
             ), record
-        # Normalization must ensure all files have mode 0644 (no spurious executable bits).
+        # Normalization gives every file mode 0644 (no executable bits).
         from tools.normalize_sdist import normalize
 
         normalize(sdist, 0)
@@ -2278,7 +2276,7 @@ class TestSdistManifest:
         # Nothing beyond the source tree may ride along.  setuptools copies
         # whatever a stale build/lib still holds into the wheel (install_lib
         # copy_tree), so a renamed/deleted module ships in the wheel while
-        # the sdist — which never reads build/ — drops it, and the wheel and
+        # the sdist (which never reads build/) drops it, and the wheel and
         # sdist silently diverge.  ``make build`` removes build/ first; this
         # pins the same invariant for every other build entry point.
         shipped = {n for n in names if n.startswith("rebrew/")}

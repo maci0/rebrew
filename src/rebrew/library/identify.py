@@ -123,7 +123,7 @@ _CRT_PREFIXES = (
     "log",
 )
 
-#: Provenance rank — CRT source match beats a FLIRT name beats an import thunk.
+#: Provenance rank: CRT source match beats a FLIRT name beats an import thunk.
 _KIND_RANK = {"crt": 3, "flirt": 2, "import": 1}
 
 
@@ -453,7 +453,7 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
         console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {exc}")
         return []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
-    # parsed definition) — the two tools write the same key for the same match.
+    # parsed definition): the two tools write the same key for the same match.
     from rebrew.library.crt_match import source_ref
 
     out: list[LibCandidate] = [

@@ -4,9 +4,9 @@ Use only for manual flag selection or to weigh a blocker against further GA.
 
 ## Read the codegen before sweeping
 
-These observations came from an MSVC6 C++ project. Use the patterns to choose
-a first experiment with `/O2` or `/O1`, then check the result against native
-evidence before changing flags, types, or calling conventions.
+Observed on an MSVC6 C++ project. Use them to pick a first `/O2` or `/O1`
+experiment, then check the result against native evidence before changing
+flags, types, or calling conventions.
 
 - `mov eax, [mem]` + `push eax` (or first global load into ECX/EDX instead of EAX) → **/O2-style** in the tested build.
 - `push dword ptr [mem]`, `inc word ptr [mem]` (direct memory inc) → **/O1**.
@@ -18,21 +18,21 @@ evidence before changing flags, types, or calling conventions.
 - Imports must be `__declspec(dllimport)` (declspec FIRST for MSVC6) or the compiler emits `e8` instead of `ff 15 [IAT]`, shifting later branch offsets by one.
 - `__int64` returns use EDX:EAX. For a virtual call with a pushed argument and no `add esp,4`, check callee stack cleanup and the rest of the calling convention before choosing `__stdcall`.
 - **Post-decrement loops**: `mov r1, r2; dec r2; test r1; jcc` is `while (x-- > 0)`: put the decrement IN the condition. `jne` after the test means `while (m-- != 0)`; a `je` guard means `if (n != 0)`.
-- **`movsx reg, byte ptr [mem]`** when passing a char shows sign extension. Inspect the callee before choosing an `int` or `char` parameter.
+- **`movsx reg, byte ptr [mem]`** passing a char shows sign extension; inspect the callee before choosing an `int` or `char` parameter.
 - **`test ax, imm16` / `and al, imm8` on a 32-bit field**: MSVC6 mask-size optimization; try `unsigned short` field types before giving up.
 - **Param-slot spills**: `mov [esp+X], al` then reload + `and eax, 0xff`: parameter reassignment or MSVC reusing a dead param slot for an out-local.
 
-For direct-memory increments such as `inc word ptr [abs]`, try a named global.
-A raw address cast can generate a load, increment, and store. Compare the object
-with `rebrew test` and verify the raw link when checking for linked EXACT.
+For direct-memory increments such as `inc word ptr [abs]`, try a named global;
+a raw address cast can generate load, increment, store. Compare the object with
+`rebrew test`, and verify the raw link for linked EXACT.
 
 When the manual flag guess lands within a few bytes, remaining diffs are usually expression shape (member in a local vs re-read global, control-flow placement); iterate those before the GA.
 
 ## Patterns that resisted the tested C forms
 
-These observations came from MSVC6 x86 targets, including `smygb.exe` and
-`e2e_32.exe`. Use them to guide experiments and document a blocker when the
-tested forms still differ from the reference.
+Observed on MSVC6 x86 targets, including `smygb.exe` and `e2e_32.exe`. Use them
+to guide experiments, and document a blocker when the tested forms still differ
+from the reference.
 
 - CRT assembly: `strlen`/`strcpy` word-at-a-time (`0x7efefeff`), `strrchr` (repne scasb + `std`), `_chkstk` probe loop, `_aulldiv`/`_aullrem`. MSVC6 *calls* the library from C, so inline forms are asm.
 - SEH prologues (`push -1; push handler; …; mov reg, fs:[0]`) and RtlUnwind helpers: compiler-generated.
@@ -41,9 +41,8 @@ tested forms still differ from the reference.
 - `memset` intrinsic expansion variant: build-specific.
 - Register-scheduling class: first-global load register, callee-saved cache vs stack reload, `movzx` vs `xor;mov al`, `and`-before-`sar` ordering, branch layout, frame elimination. Try 2–3 C formulations, then document.
 
-If the function has no source, generate a STUB with `rebrew skeleton 0x<VA>`,
-which records SIZE in metadata. Record the observed blocker with
-`rebrew blocker set 0x<VA> "<class note>"`.
+Without source, generate a STUB with `rebrew skeleton 0x<VA>` (records SIZE in
+metadata), then record the blocker with `rebrew blocker set 0x<VA> "<class note>"`.
 
 ## GA scoring (lower = better)
 
@@ -66,5 +65,5 @@ The Guild's `gm_GetEntityTableEntry` (MSVC 6.0 SP5 Processor Pack) unchanged
 but altered 12 other functions in the Guild translation unit.
 
 Compile the baseline twice. Try declarations in scratch with the same compiler
-and flags. Recompile a winner from scratch and check sibling bodies and
-relocations before adopting it.
+and flags. Before adopting a winner, recompile it from scratch and check
+sibling bodies and relocations.

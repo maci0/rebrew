@@ -1,8 +1,8 @@
 # MSVC 7.0: codegen patterns
 
-MSVC 7.0 (VS .NET 2002, CL 13.00.9466).  First compiler to emit
-**`lea esp,[esp]` loop-alignment nops inside function bodies**. Unsigned
-reciprocal division shifts `edx` before moving the result to `eax`.
+MSVC 7.0 (VS .NET 2002, CL 13.00.9466). First to emit **`lea esp,[esp]`
+loop-alignment nops inside function bodies**; unsigned reciprocal division
+shifts `edx` before moving the result to `eax`.
 
 **Profiles:** `msvc-7.0`, `msvc-7.0-rtm`, `msvc-7.0-sp1`; Rich builds 9466 (RTM), 9955
 (SP1); linker 7.0.
@@ -38,12 +38,10 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Loops
 
-- **`lea esp,[esp]` (`8d 64 24 00`) as loop-alignment nop inside
-  function bodies**: verified in `bigstack` and `csum` (2–3 per
-  optimized probe function).  Zero occurrences in VC 2.0–6.0 probes;
-  this is the clean "VC 7.0+ codegen" marker (the 7.0 probe's nop
-  register is `esp`; VC 9.0 uses `lea ebx,[ebx]` in places; the
-  alignment-nop *register* varies by version).
+- **`lea esp,[esp]` (`8d 64 24 00`) loop-alignment nop inside function
+  bodies**: 2–3 per optimized function in `bigstack` and `csum`; zero in
+  VC 2.0–6.0 probes. The clean "VC 7.0+" marker; the nop *register*
+  varies by version (`esp` here, `lea ebx,[ebx]` in places in VC 9.0).
 - `dec/jnz` induction, `rep stosd` memset inlining: unchanged.
 
 ## String ops
@@ -52,9 +50,9 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Padding & nops
 
-- Adds the intra-body `8d 64 24 00`; still uses `90`/`8b ff`/`8d 74 26
-  00`-style inter-function padding.  `mov edi,edi` (`8b ff`) as a 2-byte
-  pad appears in 7.0+ objects too, not a 7.0-exclusive marker.
+- Adds intra-body `8d 64 24 00`; inter-function padding stays `90`/`8b
+  ff`/`8d 74 26 00`. The 2-byte `mov edi,edi` (`8b ff`) pad also appears
+  after 7.0, so it is not a 7.0 marker.
 
 ## Stack probes
 
@@ -71,8 +69,8 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## 100% unique to this version
 
-- **None proven per minor** (7.0 vs 7.1 remain codegen-indistinguishable
-  in probe1 and probe2; same object sizes, same nops, same tails).
+- **None proven per minor** (7.0 and 7.1 match in probe1/probe2: object
+  sizes, nops, tails).
 - **Shared with 7.1+ (era markers, first appearance in 7.0):**
   - `lea esp,[esp]` (`8d 64 24 00`) loop-alignment nops inside function
     bodies; zero in every VC ≤6.0 probe;
@@ -126,51 +124,43 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Service packs
 
-- **VC 7.0 SP1 has 32 differing rows with RTM counterparts in the current
-  corpus.** The early-probe differences described here are not the complete
-  set; VC 8.0 SP1 also differs on probe17 `_alloc_flags`. See the
+- **VC 7.0 SP1 differs from RTM in 32 corpus rows** (the early-probe
+  differences below are a subset; VC 8.0 SP1 also differs on probe17
+  `_alloc_flags`). See the
   [current corpus comparison](../README.md#machine-readable-corpus-codegen_corpusjson).
 
-- The `==`/`!=` FP
-  family is structurally different: `fcmp2` (`a==b`), `fc5`
-  (`a!=0.0`), `fc8` (`a!=b`), `fc9` (`a==0.0`) all switch from the
-  two-load `fucompp` (`da e9`) to the single memory-operand
+- `==`/`!=` FP (`fcmp2` `a==b`, `fc5` `a!=0.0`, `fc8` `a!=b`, `fc9`
+  `a==0.0`) switch from two-load `fucompp` (`da e9`) to memory-operand
   `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes shorter).
-- The FP-loop
-  functions `fs1`/`fs2`/`fs3`/`ff1` and the char-array `cb16` differ
-  in register allocation (edx↔ecx swaps, same sizes): scheduling
-  fixes.
-- The stack-probe functions
-  `sp1024`…`sp8192` differ in scheduling/layout.
-- The FP-libcall
-  marshalling `_fl`/`_cl` in probe10 differs.
-- **Probe14's `_s64_ret` (64-byte struct return) differs in stack
-  offsets (`[esp+0x48]` vs `[esp+0x50]`, same size).**
-- The corpus also records differences in probe18 `_scan_recipe`, the two
-  probe22 constant-memset functions, probe23 `_div24`/`_div60`, four
-  probe29 functions and five probe30 functions. These bring the 18
-  differences through probe14 to 32. The matched `/O1` rows are identical.
-- The fucompp style is shared by 7.1 (RTM+SP1) and 10.0 (RTM+SP1);
-  the fcomp style by 2.0–6.0, 8.0 and 9.0, so the RTM↔SP1 flip is a
-  genuine SP-level fingerprint: `da e9` = 7.0 RTM, `dc 5c 24 0c` =
-  7.0 SP1.
+- FP loops `fs1`/`fs2`/`fs3`/`ff1` and char-array `cb16`: register
+  allocation (edx↔ecx swaps, same sizes).
+- Stack-probe functions `sp1024`…`sp8192`: scheduling/layout.
+- Probe10 FP-libcall marshalling `_fl`/`_cl`.
+- **Probe14 `_s64_ret` (64-byte struct return): stack offsets
+  (`[esp+0x48]` vs `[esp+0x50]`, same size).**
+- Also probe18 `_scan_recipe`, both probe22 constant-memset functions,
+  probe23 `_div24`/`_div60`, four probe29 and five probe30 functions,
+  taking the 18 differences through probe14 to 32. Matched `/O1` rows are
+  identical.
+- fucompp is shared by 7.1 and 10.0 (RTM+SP1), fcomp by 2.0–6.0, 8.0 and
+  9.0, so the flip is a genuine SP fingerprint: `da e9` = 7.0 RTM,
+  `dc 5c 24 0c` = 7.0 SP1.
 
 ## Version deltas
 
-- From VC 6.0: `lea esp,[esp]` loop-alignment nops appear. Unsigned division
-  shifts move to `edx` before `mov eax,edx`. Unsigned char loads use `movzx`.
-  `rep stosd` inlining and the `/O1` and `/O2` wrapper patterns stay the same.
+- From VC 6.0: `lea esp,[esp]` loop-alignment nops; unsigned division
+  shifts `edx` before `mov eax,edx`; `movzx` unsigned char loads. `rep
+  stosd` inlining and `/O1`/`/O2` wrappers unchanged.
 - To VC 7.1: nothing verified in codegen.
 
 ## Probe13: string intrinsics: verified
 
 - **strlen is inlined as a manual scan loop** at /O2: `lea edx,[eax+1];
   mov cl,[eax]; inc eax; test cl,cl; jnz; sub eax,edx`
-  (`8d 50 01 8a 08 40 84 c9 75 f9 2b c2`): the 7.0+ form; the
-  `repne scasb` intrinsic ends at 6.0.
-- **memcmp(8B) keeps `repe cmpsb` (`f3 a6`)** at /O2: 7.0/7.1 are
-  the LAST versions with the rep-string form (8.0+ switch to a
-  dword-compare loop).
+  (`8d 50 01 8a 08 40 84 c9 75 f9 2b c2`), the 7.0+ form; `repne scasb`
+  ends at 6.0.
+- **memcmp(8B) keeps `repe cmpsb` (`f3 a6`)** at /O2: 7.0/7.1 are the
+  last rep-string versions (8.0+ use a dword-compare loop).
 
 ## Probe14: statement idioms: verified
 

@@ -1,4 +1,4 @@
-"""compiler/temp_dirs.py — scratch directories that survive a hard-killed run.
+"""compiler/temp_dirs.py: scratch directories that survive a hard-killed run.
 
 Compile sandboxes prefer the user cache, then the editable checkout's cache,
 then the system temp directory. DOSBox callers require a non-RAM filesystem.
@@ -201,12 +201,11 @@ def sweep_stale_temp_dirs(
     # Forward NTP steps can age live sandboxes past age_s. Backward steps
     # understate age and can future-date touched. Require wall-clock age
     # beyond age_s plus the plausible step and reject future newest mtimes.
-    # The tolerance must cover the steps hosts actually take: a manual
-    # ``date`` set or a VM snapshot resume routinely steps 2h+ (past a
-    # timezone/DST-sized jump), and a live run idle 23h into a 24h batch
-    # swept under a 2h step loses its workdir mid-compile. Half the
-    # threshold, capped at 12h and floored at 1h, covers that step while
-    # an abandoned dir is still reclaimed promptly at small thresholds.
+    # A manual ``date`` set or VM snapshot resume often steps 2h+ (past a
+    # timezone/DST-sized jump), so a live run idle 23h into a 24h batch could
+    # lose its workdir mid-compile under a 2h step. Half the threshold,
+    # clamped to [1h, 12h], covers that while still reclaiming abandoned dirs
+    # promptly at small thresholds.
     _CLOCK_STEP_TOLERANCE_S = min(max(age_s / 2, 3600.0), 12 * 3600.0)
     removed: list[Path] = []
     try:
@@ -214,9 +213,8 @@ def sweep_stale_temp_dirs(
         # so an unsorted walk makes the same tree sweep to a different list.
         entries = sorted(base.iterdir())
     except OSError as exc:
-        # The sweep did not happen: returning [] here would let
-        # ``_sweep_base_once`` claim the base swept for this process, so a
-        # transient unreadable base (or one not yet created) would never be
+        # Returning [] would let ``_sweep_base_once`` mark the base swept, so a
+        # transiently unreadable (or not yet created) base would never be
         # retried and its abandoned sandboxes would accumulate silently.
         raise OSError(f"stale temp-dir sweep could not list {base}: {exc}") from exc
     for entry in entries:
@@ -249,11 +247,10 @@ def sweep_stale_temp_dirs(
                         directory.chmod(mode_uid.st_mode | 0o700)
             remove_tree(entry)
         except OSError as exc:
-            # Busy mount, or a peer that recreated it: leave it for the next
-            # run rather than failing the compile that asked for a temp dir.
-            # At WARNING, not DEBUG: a sandbox that can never be removed
-            # (permission, busy mount) otherwise fills the cache base with
-            # multi-GB stragglers and no run ever says why.
+            # Busy mount or a peer recreated it: leave it for the next run
+            # instead of failing the compile. WARNING, not DEBUG: an
+            # unremovable sandbox otherwise fills the cache base with
+            # multi-GB stragglers silently.
             logging.getLogger(__name__).warning(
                 "could not sweep stale temp dir %s (leaving for next run): %s", entry, exc
             )
@@ -278,11 +275,9 @@ def _sweep_base_once(base: Path) -> None:
         try:
             sweep_stale_temp_dirs(base)
         except OSError as exc:
-            # A sweep failure must not fail the compile that triggered it, and
-            # the base stays unclaimed so a later compile retries it.  At
-            # WARNING, not DEBUG: until a retry succeeds the base keeps every
-            # abandoned sandbox it accumulated, which is exactly the growth
-            # the once-per-process sweep exists to bound.
+            # A sweep failure must not fail the compile; the base stays
+            # unclaimed so a later compile retries. WARNING, not DEBUG: until
+            # then the base keeps growing, which the sweep exists to bound.
             logging.getLogger(__name__).warning(
                 "stale temp-dir sweep of %s failed (will retry): %s", base, exc
             )
@@ -309,7 +304,7 @@ def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:
 
     *require_real_disk* additionally rejects a candidate sitting on tmpfs or
     ramfs, for the callers that mount the dir into DOSBox (see
-    :mod:`rebrew.compiler.dosbox`) — preference order alone does not enforce it, since
+    :mod:`rebrew.compiler.dosbox`); preference order alone does not enforce it, since
     ``XDG_CACHE_HOME`` and the system temp dir are both commonly tmpfs.  The
     error names the constraint instead of handing back a dir DOSBox cannot
     drive, which fails much later and much less legibly.

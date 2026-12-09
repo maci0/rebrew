@@ -67,8 +67,7 @@ class TestStats:
         r = runner.invoke(cache_cli.app, ["stats", "--json"])
         assert r.exit_code == 0
         payload = cli_payload(r)
-        # The absent path carries the same key set as the present one, so a
-        # consumer indexes one shape either way.
+        # Absent and present paths carry the same keys.
         assert payload == {
             "exists": False,
             "backend": "diskcache",
@@ -171,8 +170,8 @@ class TestStats:
         r = runner.invoke(cache_cli.app, ["stats"])
         assert r.exit_code == 0
         assert stats_called == [True]
-        # Every field the fake reports has to reach the rendered table; the
-        # call assertion above alone would pass with an empty body.
+        # Every faked field must reach the table; the call assertion alone
+        # passes an empty body.
         assert "diskcache" in r.output
         assert "Entries:" in r.output
         assert "1.5 MiB" in r.output
@@ -213,9 +212,8 @@ class TestClear:
         r = runner.invoke(cache_cli.app, ["clear", "--json"])
         assert r.exit_code == 0
         payload = cli_payload(r)
-        # cache_dir / backend are the same fields the clearing path prints,
-        # so a consumer reads one shape whether or not there was anything to
-        # clear.
+        # Same cache_dir / backend fields as the clearing path: one shape
+        # whether or not anything was cleared.
         assert payload == {
             "cleared": 0,
             "cache_dir": str(tmp_path / ".rebrew" / "compile_cache"),

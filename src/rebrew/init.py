@@ -131,15 +131,14 @@ def _require_packaged_asset(path: Path) -> Path:
     return path
 
 
-# Records which files rebrew rendered into a project's .agents/skills, and the
-# digest of the bytes it wrote, so a later refresh can drop a file the packaged
-# tree no longer ships instead of leaving a stale skill on disk forever.
+# Records each file rebrew rendered into .agents/skills with its digest, so a
+# refresh can drop files the packaged tree no longer ships.
 _SCAFFOLD_MANIFEST = ".agents/skills/.rebrew-scaffold.json"
 
 
 def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
     """Warn when a high-confidence compiler-family detection contradicts the
-    chosen profile — a Zig-built DLL with an ``msvc-6.0`` profile can never
+    chosen profile: a Zig-built DLL with an ``msvc-6.0`` profile can never
     byte-match, so say so at init instead of after the first verify."""
     family = getattr(tc, "family", "") or ""
     expected = profile_families().get(profile)
@@ -161,7 +160,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     """Warn when the chosen compiler profile contradicts the detected binary.
 
     The config is still written with the detected format/arch (so doctor's
-    alignment check sees the truth), but the user is told up front — a
+    alignment check sees the truth), but the user is told up front: a
     16-bit binary with a 32-bit profile would otherwise fail doctor
     immediately after init.  The 16-bit profile set is derived from the
     registry-merged defaults so newly added 16-bit profiles (borland-3.1,
@@ -179,7 +178,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
             f"{'/'.join(sorted(_bitness_16))} for byte matching (or document "
             "functions as blockers)"
         )
-        # Console is stderr — the --json stdout payload stays pure JSON.
+        # Console is stderr, the --json stdout payload stays pure JSON.
         console.print(f"[yellow]warning:[/yellow] {msg}")
     elif arch and arch != "x86_16" and profile in _bitness_16:
         msg = (
@@ -260,12 +259,10 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
     return found
 
 
-#: Packaged skill bytes, read once per process: ``agent_skill_files`` runs
-#: on every lint scaffold check and every refresh, and the packaged tree
-#: (23 files, ~244K) does not change under a running process.  User
-#: ``REBREW_SKILLS_DIR`` overlays are still read fresh on every call, so an
-#: edited community skill is picked up without a restart.  Guarded by a
-#: lock because lint may check targets concurrently.
+#: Packaged skill bytes, read once per process (``agent_skill_files`` runs on
+#: every lint scaffold check and refresh; the 23-file, ~244K tree is static).
+#: ``REBREW_SKILLS_DIR`` overlays are read fresh each call, so edits apply
+#: without a restart. Locked because lint may check targets concurrently.
 _PACKAGED_SKILL_CACHE_LOCK = threading.Lock()
 _PACKAGED_SKILL_CACHE: dict[str, bytes] | None = None
 
@@ -291,7 +288,7 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
 
     Packaged skills first, then user/community skills from
     ``REBREW_SKILLS_DIR`` (a user skill with the same name overrides the
-    packaged one — the same overlay semantics ``rebrew skills list`` serves),
+    packaged one, the same overlay semantics ``rebrew skills list`` serves),
     then the ``<target>`` substitution over ``.md`` files.  One source of truth
     for the initial copy and a later refresh/check."""
     files: dict[str, bytes] = _packaged_skill_files()
@@ -308,9 +305,9 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
             skill_md = skill_dir / "SKILL.md"
             if skill_md.is_symlink() or not skill_md.is_file():
                 continue
-            # Merge by canonical skill name (frontmatter name or dir name) —
-            # the same key `rebrew skills list` uses, so a user skill named
-            # "rebrew-workflow" overrides the packaged one in place.
+            # Merge by canonical name (frontmatter or dir name, as in
+            # `rebrew skills list`): a user "rebrew-workflow" replaces the
+            # packaged one.
             fm = parse_frontmatter(read_skill_md(skill_md))
             name = safe_skill_name(fm.get("name") or skill_dir.name)
             if not name:
@@ -345,9 +342,8 @@ def _load_scaffold_manifest(cwd: Path) -> dict[str, str]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        # An existing-but-unreadable manifest is not "nothing owned": the
-        # refresh below leaves every file in place, so a corrupt manifest
-        # silently disables pruning of files rebrew no longer ships.
+        # An unreadable manifest is not "nothing owned": the refresh keeps
+        # every file, so corruption silently disables pruning.
         logger.warning("scaffold manifest %s unreadable (%s); nothing pruned", manifest, exc)
         return {}
     files = data.get("files") if isinstance(data, dict) else None
@@ -432,9 +428,8 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
     refused = 0
     rendered: dict[str, bytes] = {}
     for rel, data in files.items():
-        # User/community overlays (REBREW_SKILLS_DIR) feed this map: refuse
-        # absolute paths and ``..`` components so a hostile skill tree cannot
-        # write outside ``.agents/skills``.
+        # REBREW_SKILLS_DIR overlays feed this map: refuse absolute paths and
+        # ``..`` so a hostile tree cannot write outside ``.agents/skills``.
         rel_path = Path(rel)
         if rel_path.is_absolute() or ".." in rel_path.parts:
             console.print(f"[yellow]warning:[/yellow] skipping unsafe skill path {rel!r}")
@@ -446,10 +441,9 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
             refused += 1
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
-        # Skip a byte-equal file, so a re-run leaves the skill tree's mtimes
-        # alone instead of reporting a regeneration that did not happen.
-        # Atomic + durable: a crash mid-write must not truncate the skill the
-        # on-disk manifest (atomic) still claims rebrew owns.
+        # Skip byte-equal files so reruns keep mtimes and report no false
+        # regeneration. Atomic + durable: a crash must not truncate a skill
+        # the manifest still claims.
         if not out.is_file() or out.read_bytes() != data:
             atomic_write_bytes(out, data)
             written += 1
@@ -565,11 +559,9 @@ def _link_toolchain(
     try:
         target.symlink_to(source, target_is_directory=True)
     except OSError as exc:
-        # exFAT/FAT32 volumes, some CIFS and NFS mounts, and Windows without
-        # Developer Mode have no symlink(2).  A traceback here reads as a
-        # rebrew bug; the profile's compiler.command is about to be written
-        # pointing at toolchain/<rel>, so a link that cannot exist must fail
-        # loud and say which constraint it hit.
+        # exFAT/FAT32, some CIFS/NFS mounts and Windows without Developer Mode
+        # lack symlink(2). compiler.command will point at toolchain/<rel>, so
+        # fail loud naming the constraint, not with a traceback.
         error_exit(
             f"cannot symlink toolchain/{rel} -> {source}: {exc}. "
             "The project filesystem has no symlink support "
@@ -632,7 +624,7 @@ def _wizard_param_explicit(ctx: typer.Context, param_name: str) -> bool:
     """True when *param_name* came from the CLI (not the option default)."""
     try:
         src = ctx.get_parameter_source(param_name)
-    except Exception:  # param unknown to the context — assume explicit
+    except Exception:  # param unknown to the context: assume explicit
         logger.debug(
             "parameter source unreadable for %r; assuming explicit", param_name, exc_info=True
         )
@@ -666,9 +658,7 @@ def _prompt_target_name(binary_name: str, target_name: str) -> str:
         try:
             return validate_target_name(answer)
         except ConfigError as exc:
-            # Keep the correction beside the field that needs it. Waiting until
-            # main() validates makes the user answer every later question before
-            # learning the project cannot be created.
+            # Correct at the field, not after every later question in main().
             console.print(str(exc), style=RICH_STYLES["yellow"], markup=False)
             console.print(
                 "Use a single name without path separators.",
@@ -718,9 +708,8 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
             cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     labels = [p.relative_to(cwd).as_posix() if p.is_relative_to(cwd) else str(p) for p in found]
-    # Enter must take the choice the list calls the default. When the preset
-    # binary is itself listed, it is that choice; otherwise the first listed
-    # binary is, and the preset is reachable only through `m`.
+    # Enter takes the listed default: the preset binary if listed, else the
+    # first listed one (the preset then only via `m`).
     default_index = next((i for i, p in enumerate(found, 1) if p.name == binary_name), 1)
     console.print("[bold]Select the target binary:[/bold]")
     for i, label in enumerate(labels, 1):
@@ -739,7 +728,7 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
 def _suggested_profile(cwd: Path, binary_name: str) -> tuple[str | None, str]:
     """Detect the toolchain of the chosen binary and suggest a profile.
 
-    Returns ``(suggestion, summary)`` — ``summary`` is a one-line detection
+    Returns ``(suggestion, summary)``; ``summary`` is a one-line detection
     report (family/hint/format/arch) printed by the caller; empty when the
     binary is missing or detection failed (best-effort)."""
     from rebrew.toolchain_detect import detect_toolchain
@@ -774,19 +763,19 @@ def _run_wizard(
 ) -> tuple[str, str, str, bool]:
     """Interactive onboarding: binary, profile, target name, completions.
 
-    Resolves only the four wizard-covered inputs — every parameter passed
+    Resolves only the four wizard-covered inputs; every parameter passed
     explicitly on the command line keeps its value.  Aborting at the final
     confirmation exits without writing anything.  Ctrl+C at any prompt echoes
     the same nothing-written recovery as declining there, then the interrupt
     propagates to the shared 130 report."""
     if ctx is None:
-        # Direct Python call: no parameter-source information — treat every
+        # Direct Python call: no parameter-source information, treat every
         # value as user-provided and return the inputs unchanged.
         return target_name, binary_name, compiler_profile, write_completion_scripts
     covered = ("binary_name", "compiler_profile", "target_name", "write_completion_scripts")
     needed = [p for p in covered if not _wizard_param_explicit(ctx, p)]
     if not needed:
-        # Fully flagged: nothing to ask — zero prompts even on a TTY.
+        # Fully flagged: nothing to ask, zero prompts even on a TTY.
         return target_name, binary_name, compiler_profile, write_completion_scripts
 
     console.print("[bold]rebrew init — onboarding wizard[/] (pass --no-wizard to skip)")
@@ -801,10 +790,9 @@ def _run_wizard(
     try:
         return _wizard_questions(ctx, cwd, needed, answers)
     except (KeyboardInterrupt, EOFError) as exc:
-        # Ctrl+C (or Ctrl+D) at a prompt is the same abort as declining the
-        # summary: nothing was written, and the collected answers would let a
-        # re-run reproduce the same project. Say so before re-raising to the
-        # shared interrupted report, which names no next step of its own.
+        # Ctrl+C/Ctrl+D aborts like declining the summary: nothing written,
+        # and the answers let a rerun reproduce it. Say so before re-raising
+        # to the shared interrupted report, which names no next step.
         console.print(
             "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
             + shlex.join(
@@ -822,9 +810,8 @@ def _run_wizard(
                 + (["--write-completions"] if answers["write_completion_scripts"] else [])
             )
         )
-        # EOF arrives as EOFError from Rich; click converts it to Abort and
-        # exits 1, the mismatch code. SystemExit bypasses that handler, so
-        # Ctrl+D reports 130 like Ctrl+C.
+        # Rich raises EOFError, which click turns into Abort (exit 1, the
+        # mismatch code); SystemExit bypasses it so Ctrl+D exits 130.
         if isinstance(exc, EOFError):
             raise SystemExit(EXIT_INTERRUPTED) from None
         raise
@@ -933,7 +920,7 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     """Report the compiler profile's docker image state (wizard runs only).
 
     Missing image → print the exact build command and offer to run it
-    (streamed output; failure/wibo/docker errors only warn — never crash
+    (streamed output; failure/wibo/docker errors only warn, never crash
     init).  Native PATH toolchains have no image, so nothing to build."""
     from rebrew.compiler.toolchain import TOOLCHAINS, ToolchainError, image_present
 
@@ -1128,11 +1115,9 @@ def _refresh_agents(
         if path.is_file() and path.read_bytes() == data_bytes:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Resolve first: an in-project symlink stays a symlink and its target
-        # receives the bytes (external links were refused above). The atomic
-        # write then fsyncs and replaces in place, so a crash cannot leave a
-        # truncated AGENTS.md/PRINCIPLES.md beside a manifest claiming the
-        # new bytes landed.
+        # Resolve first so an in-project symlink's target gets the bytes
+        # (external links were refused above). The atomic, fsynced write means
+        # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
         atomic_write_bytes(path.resolve(), data_bytes)
         written += 1
     kept = _prune_stale_scaffold(cwd, stale)
@@ -1321,9 +1306,8 @@ def main(
     cwd = Path.cwd()
     toml_path = cwd / "rebrew-project.toml"
 
-    # Direct Python calls to main() (unit-test convention) leak
-    # typer.OptionInfo for omitted params — a documented typer quirk (see
-    # docs/DEVELOPMENT.md).  Normalize to the declared default.
+    # Direct main() calls (unit tests) leak typer.OptionInfo for omitted
+    # params (docs/DEVELOPMENT.md); normalize to the declared default.
     toolchain_dir = option_default(toolchain_dir, None)
     binary_name = option_default(binary_name, "program.exe")
     compiler_profile = option_default(compiler_profile, "msvc-6.0")
@@ -1337,9 +1321,8 @@ def main(
     refresh_agents = option_default(refresh_agents, False)
     check = option_default(check, False)
 
-    # Accept both "original/bench.exe" and "bench.exe" — the config already
-    # prefixes binary = "original/<name>", so a user-supplied original/
-    # must not produce "original/original/bench.exe".
+    # Accept "original/bench.exe" or "bench.exe": the config already prefixes
+    # "original/", so avoid "original/original/bench.exe".
     binary_name = binary_name.replace("\\", "/")
     if binary_name.lower().startswith("original/"):
         binary_name = binary_name[len("original/") :]
@@ -1349,10 +1332,8 @@ def main(
         return
 
     if toml_path.exists():
-        # Convergent rerun: a second ``init`` in an initialized directory is
-        # a no-op success, so setup scripts and retries can re-run it.
-        # A foreign or unparseable file still refuses rather than silently
-        # claiming someone else's project.
+        # A rerun in an initialized directory succeeds as a no-op; a foreign
+        # or unparseable file still refuses.
         try:
             existing_toml = read_project_toml(toml_path)
         except Exception as exc:
@@ -1406,9 +1387,8 @@ def main(
             )
         return
 
-    # Interactive onboarding wizard: TTY-only, off under --json/--no-input/--no-wizard.
-    # Only parameters NOT passed explicitly on the CLI are prompted; direct
-    # Python calls (ctx=None) take the non-interactive path unchanged.
+    # Onboarding wizard: TTY-only, off under --json/--no-input/--no-wizard. It
+    # prompts only for params not passed; direct calls (ctx=None) skip it.
     wizard = wizard and not no_input_requested()
     wizard_ran = False
     if _wizard_active(wizard, json_output, ctx):
@@ -1417,11 +1397,8 @@ def main(
         )
         wizard_ran = True
     elif wizard and not json_output and not stdin_is_tty():
-        # The wizard is on by default, so a run whose stdin is a pipe or /dev/null
-        # skips the questions the help promised.  Name the reason and the way
-        # past it rather than leaving the reader to guess why nothing was asked.
-        # Gated on `wizard` so `--no-wizard` stays silent: telling someone who
-        # turned the wizard off how to turn it back on is noise.
+        # The default-on wizard skips on piped stdin: say why and how to
+        # proceed. Silent under `--no-wizard`.
         console.print(
             "[yellow]note:[/yellow] skipping the onboarding wizard: stdin is not a "
             "terminal. Pass the answers as flags, or run rebrew init on a terminal."
@@ -1434,10 +1411,9 @@ def main(
     except ConfigError as exc:
         error_exit(str(exc), json_mode=json_output)
 
-    # --guess-compiler: auto-select the profile from the target binary
-    # (must already be in place under original/).  Runs before the profile
-    # defaults are looked up so the guessed profile drives the whole
-    # config generation.
+    # --guess-compiler: pick the profile from the binary (already under
+    # original/) before profile defaults are looked up, so it drives the
+    # whole config.
     binary_path = cwd / "original" / binary_name
     if guess_compiler:
         if not binary_path.exists():
@@ -1481,40 +1457,35 @@ def main(
     profile = defaults[compiler_profile]
     if compiler_profile in ("msvc-6.0", "msvc-7.0"):
         # Defaults point at toolchain/msvc/6.0-win32/source/VC98 or the
-        # vendored Vc7/ tree. Avoid broken paths on compile-only mirrors
-        # (6.0-sp6-win32 / 6.0-sp3-win32): write the best present layout,
-        # checking project tools/ before Rebrew's vendored tree.
+        # vendored Vc7/ tree; compile-only mirrors (6.0-sp6-win32 /
+        # 6.0-sp3-win32) lack them, so write the best present layout,
+        # project tools/ before Rebrew's vendored tree.
         from rebrew.compiler.toolchain import resolve_msvc_toolchain
 
         layout = resolve_msvc_toolchain(cwd, compiler_profile)
         if layout is not None:
             cmd, inc, lib = layout
             profile = {**profile, "command": cmd, "includes": inc, "libs": lib}
-    # Docker-only execution: every toolchain compiles through its docker
-    # image, so the legacy host wine command/runner are inert — write an
-    # empty command so fresh projects are docker-native (no stale
-    # "wine toolchain/..." line that doctor/verify might misread).  A
-    # plugin toolchain registered without an image keeps its command.
+    # Docker-only: host wine command/runner are inert, so write an empty
+    # command (no stale "wine toolchain/..." for doctor/verify to misread).
+    # A plugin toolchain without an image keeps its command.
     normalized = _docker_only(profile, compiler_profile)
     if normalized is not profile:
-        # wibo is a host-wine alternative — obsolete under docker-only
+        # wibo is a host-wine alternative, obsolete under docker-only
         # execution; ignore --install-wibo for image-backed profiles.
         install_wibo = False
     profile = normalized
     runner = "tools/wibo" if install_wibo else profile["runner"]
     compiler_command = profile["command"]
     if install_wibo and compiler_command.startswith("wine "):
-        # wibo runs the CL.EXE directly — drop the wine prefix so
-        # resolve_cl_command's runner stripping sees cmd_parts[0] == runner
-        # (otherwise the config mixes "tools/wibo" with a "wine" command
-        # and every compile fails with a bogus argv).
+        # wibo runs CL.EXE directly: drop the wine prefix so
+        # resolve_cl_command sees cmd_parts[0] == runner (mixing "tools/wibo"
+        # with "wine" gives every compile a bogus argv).
         compiler_command = compiler_command.removeprefix("wine ")
 
-    # Auto-detect the binary's format/arch when it is already in place
-    # (original/<name>) — otherwise the profile's hardcoded defaults (pe /
-    # x86_32) silently mislabel NE 16-bit targets (skifree16 got
-    # "pe, x86_32" while its binary is NE 16-bit).  The detected values
-    # override the profile defaults for both the config and AGENTS.md.
+    # Detect format/arch from original/<name> when present; the profile's
+    # pe / x86_32 defaults mislabel NE 16-bit targets (skifree16). Detected
+    # values override them in both the config and AGENTS.md.
     binary_format = profile.get("format", "pe")
     target_arch = profile.get("arch", "x86_32")
     binary_path = cwd / "original" / binary_name
@@ -1523,14 +1494,12 @@ def main(
         if detected is not None:
             binary_format, target_arch = detected
 
-    # Warn when the detected format/arch contradicts the chosen profile —
-    # e.g. a 16-bit NE binary with a 32-bit msvc-6.0 profile (doctor will flag
-    # it as a misalignment; surface it here instead of after the fact).
+    # Warn now when detection contradicts the profile (16-bit NE with 32-bit
+    # msvc-6.0), not later via doctor.
     warn_profile_mismatch(compiler_profile, binary_format, target_arch)
 
-    # Compiler-family alignment: a high-confidence detection that contradicts
-    # the profile (Zig-built DLL with msvc-6.0) can never byte-match — warn at
-    # init, not after the first verify.  Also used below for CRT linkage.
+    # A high-confidence family contradicting the profile (Zig DLL with
+    # msvc-6.0) can never byte-match: warn at init. Reused for CRT linkage.
     tc = None
     if binary_path.exists():
         try:
@@ -1546,11 +1515,8 @@ def main(
                 exc_info=True,
             )
 
-    # Auto-detect CRT linkage when the binary is already in place: a dynamic
-    # CRT (msvcrt.dll import) requires /MD rather than the /MT default.
-    # Compiling libc-calling functions with the wrong linkage breaks
-    # byte-matching at every CRT call site (e.g. memcpy becomes a rel32
-    # call instead of an IAT call).
+    # Detect CRT linkage: a msvcrt.dll import needs /MD, not the /MT default;
+    # wrong linkage breaks every CRT call site (memcpy as rel32, not IAT).
     base_cflags = profile.get("base_cflags", "/nologo /c /MT")
     cflags = profile.get("cflags", "/O2 /Gd")
     if tc is not None and compiler_profile.startswith("msvc"):
@@ -1560,9 +1526,8 @@ def main(
                 f"[cyan]CRT linkage:[/cyan] {tc.crt} "
                 f"({tc.crt_linkage}) — base_cflags={tc.base_cflags}"
             )
-        # Optimization fingerprint: /O1 vs /O2 change wrapper codegen, so
-        # seed the project default from the binary instead of assuming /O2.
-        # A "mixed" verdict is left at the default (per-function sweeps).
+        # /O1 vs /O2 changes wrapper codegen: seed the default from the
+        # binary. "mixed" keeps the default (per-function sweeps).
         if tc.opt_level in ("/O1", "/O2") and tc.opt_level != (cflags.split() or [""])[0]:
             console.print(
                 f"[cyan]Optimization:[/cyan] fingerprint shows {tc.opt_level} — "
@@ -1636,7 +1601,7 @@ def main(
     console.print(f"[green]Created bin/{target_name}/[/]")
 
     # Discovery inventory is written by intake/discover as
-    # src/<target>/function_structure.json — no functions.txt scaffold.
+    # src/<target>/function_structure.json, no functions.txt scaffold.
 
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
@@ -1653,9 +1618,9 @@ def main(
     principles_src = _require_packaged_asset(_PRINCIPLES_SRC)
     principles_dest = cwd / "PRINCIPLES.md"
     if not principles_dest.exists():
-        # Packaged SELinux labels must not follow files onto shared project volumes:
-        # copy bytes + mode only, atomically, so a killed init cannot leave a
-        # truncated PRINCIPLES.md that the exists-guard above then preserves.
+        # Copy bytes + mode only (no packaged SELinux labels on shared volumes),
+        # atomically, so a killed init leaves no truncated PRINCIPLES.md for
+        # the exists-guard to preserve.
         atomic_write_bytes(
             principles_dest,
             principles_src.read_bytes(),
@@ -1680,16 +1645,13 @@ def main(
         for p in completion_paths:
             console.print(f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)")
 
-    # The TOML is the "already initialized" guard, so it lands only after
-    # every step that can fail (wibo download, toolchain link, completion
-    # render): a failed init leaves no TOML and a rerun finishes the job.  The
-    # steps before it all converge on rerun.  Anything fallible placed after
-    # this write strands the project half-initialized with no way to finish
-    # it, because the guard turns the next run into "already exists".
+    # The TOML is the "already initialized" guard, so it is written after
+    # every fallible step (wibo download, toolchain link, completion render),
+    # all of which converge on rerun. Nothing fallible may follow it, or a
+    # half-initialized project can never be finished.
     if toolchain_dir is not None and compiler_profile in ("msvc-6.0", "msvc-7.0"):
-        # The link may have just created a better layout than the pre-write
-        # resolution saw (e.g. a master toolchain/msvc/6.0-win32) — re-resolve
-        # and point the content being written at it.
+        # The link may have created a better layout (e.g. a master
+        # toolchain/msvc/6.0-win32): re-resolve and point the content at it.
         from rebrew.compiler.toolchain import resolve_msvc_toolchain
 
         layout = resolve_msvc_toolchain(cwd, compiler_profile)

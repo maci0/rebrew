@@ -209,10 +209,9 @@ class TestJsonRequested:
         from rebrew.cli import _json_requested
 
         assert _json_requested(["rebrew", "test", "f.c", "--json"])
-        # --json takes no value: click rejects --json=<anything> before the
-        # command runs, so no spelling of it may select JSON error output.
-        # Counting only --json=true made that one rejected spelling report
-        # as JSON while --json=false/--json=1 reported the same error as text.
+        # --json takes no value; click rejects --json=<anything> before the
+        # command runs, so no such spelling may select JSON error output
+        # (accepting only --json=true made the same error print two ways).
         assert not _json_requested(["rebrew", "test", "--json=true"])
         assert not _json_requested(["rebrew", "test", "--json=false"])
         assert not _json_requested(["rebrew", "test", "--json=1"])

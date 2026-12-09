@@ -1,4 +1,4 @@
-"""Tests for ``rebrew.binary.asm`` — disasm, NASM conversion, inline C, batch extraction."""
+"""Tests for ``rebrew.binary.asm``: disasm, NASM conversion, inline C, batch extraction."""
 
 from pathlib import Path
 from shutil import which
@@ -20,7 +20,7 @@ from rebrew.binary.asm import (
 # push ebp; mov ebp, esp; sub esp, 8; mov eax, 1; leave; ret
 _CODE = bytes.fromhex("558bec83ec08b801000000c9c3")
 
-# Real nasm on PATH — same host dep CI installs.  Without it, round-trip
+# Real nasm on PATH: same host dep CI installs.  Without it, round-trip
 # helpers return soft failures that look like product bugs (nasm_ok == 0).
 requires_nasm = pytest.mark.skipif(
     which("nasm") is None,
@@ -88,7 +88,7 @@ class TestDisassembleToNasm:
         # (0x8bec) is the one db fallback; the other five emit as NASM.
         assert stats["nasm_ok"] == 5
         assert stats["db_fallbacks"] == 1
-        # Every instruction is accounted for as NASM or a db fallback —
+        # Every instruction is accounted for as NASM or a db fallback:
         # a dropped instruction (neither emitted) passes the >= check.
         assert stats["nasm_ok"] + stats["db_fallbacks"] == stats["total_instructions"]
         assert "bits 32" in src
@@ -112,7 +112,7 @@ class TestGenerateInlineC:
         assert "ADDRESS:" in out
         assert "__declspec(naked) void my_func(void)" in out
         assert "__asm {" in out
-        # Raw-byte emission — byte-exact by construction, no MASM syntax.
+        # Raw-byte emission: byte-exact by construction, no MASM syntax.
         assert "_emit 0x55" in out
         assert "_emit 0x90" in out
         # Mnemonics survive as comments.
@@ -408,7 +408,7 @@ class TestBatchExtractNasm:
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: _CODE)
         out_dir = tmp_path / "nasm"
         result = batch_extract_nasm(cfg, out_dir, verify_flag=True)  # type: ignore[arg-type]
-        # Multi-function sources share a stem — output names carry the VA.
+        # Multi-function sources share a stem: output names carry the VA.
         out_file = out_dir / "f.c.00001000.asm"
         assert out_file.exists()
         assert result["total"] == 1
@@ -570,7 +570,7 @@ class TestHexModeTruncation:
 
 class TestStaleSizeWarning:
     """A stale function-list size truncates the dump mid-instruction and
-    breaks calling-convention inference — `rebrew binary asm show` must warn and extend
+    breaks calling-convention inference: `rebrew binary asm show` must warn and extend
     (default size) or warn only (explicit --size)."""
 
     _PROJECT_TOML = """\

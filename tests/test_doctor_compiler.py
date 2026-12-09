@@ -193,9 +193,8 @@ class TestCompilerAvailability:
         def _run(*a, **k):
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        # The smoke test runs through rebrew.utils.run_process_group (it kills
-        # the whole process group on timeout), not subprocess.run: patch the
-        # seam the check actually calls, or the real wine runs.
+        # The smoke test calls rebrew.utils.run_process_group (kills the process
+        # group on timeout), not subprocess.run; patch it or real wine runs.
         monkeypatch.setattr("rebrew.utils.run_process_group", _run)
         result = check_compiler(_cfg(compiler_command=f"wine {cl}", root=Path("/tmp/proj")))
         assert result.status == OK
@@ -331,7 +330,7 @@ class TestCheckCompilerMore:
             _cfg(compiler_command="wine tools/CL.EXE", root=Path("/opt/msvc-4.2"))
         )
         # The hint must match the PINNED ToolchainSource (archaic-msvc/msvc420),
-        # not the older itsmattkc mirror — vendor reproduces the vendored tree.
+        # not the older itsmattkc mirror: vendor reproduces the vendored tree.
         assert "archaic-msvc/msvc420" in result.fix
         assert "itsmattkc" not in result.fix
 
@@ -549,10 +548,8 @@ class TestCheckOptionalTools:
     ) -> None:
         from rebrew.doctor import CheckResult, check_optional_tools, run_doctor
 
-        # Previously this called run_doctor with a missing config and asserted
-        # `any(...) or report.target == "x"`. Config-missing early-return sets
-        # target to "x", so the assert always passed without checking that
-        # Optional tools was registered. Drive a full run with a fake config.
+        # A missing config returns early with target "x", which skips Optional
+        # tools registration; drive a full run with a fake config.
         cfg = SimpleNamespace(
             root=tmp_path,
             target_name="SERVER",
@@ -576,7 +573,7 @@ class TestCheckOptionalTools:
         def _noop(*_a: object, **_k: object) -> CheckResult:
             return CheckResult(name="noop", status=OK, message="ok")
 
-        # Keep other checks cheap; we only care that optional tools is appended.
+        # Stub other checks; only the optional tools append matters.
         for name in (
             "check_target_binary",
             "check_arch_format",
@@ -625,8 +622,8 @@ class TestCheckToolchainAlignment:
         from rebrew.doctor import check_toolchain_alignment
         from rebrew.toolchain_detect import ToolchainInfo
 
-        # A genuine mismatch — a MinGW-built binary with the msvc-6.0 profile
-        # configured — is a hard failure (a compiler exists but is wrong).
+        # A MinGW-built binary with the msvc-6.0 profile configured is a hard
+        # failure (a compiler exists but is wrong).
         monkeypatch.setattr(
             "rebrew.toolchain_detect.detect_toolchain",
             lambda *a, **k: ToolchainInfo(family="mingw", confidence="high", version_hint="GCC 8"),

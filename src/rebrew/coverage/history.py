@@ -63,9 +63,8 @@ def main(
         if target is not None and target not in documents:
             raise ValueError(f"{target}: no readable coverage snapshot")
         for problem in unreadable:
-            # A skipped snapshot is a lost history row for that target, so it
-            # stays on the warning stream whether or not the caller asked for
-            # JSON (the JSON document itself stays the successful imports).
+            # A skipped snapshot loses history rows, so warn even in JSON mode
+            # (the JSON document lists only successful imports).
             logger.warning("coverage import-history: skipping %s", problem)
         prepared = []
         for name, snapshot in documents.items():

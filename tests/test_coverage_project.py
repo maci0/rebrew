@@ -172,9 +172,8 @@ class TestLiveProjectCoverage:
             == 0
         )
         adjacency = site / "adjacency.txt"
-        # The bound node survives with UNKNOWN (no verdict); the forged
-        # node is filtered out. Pinning existence + content keeps this
-        # from passing vacuously if the file stops being written.
+        # The bound node stays UNKNOWN (no verdict); the forged node is
+        # dropped. Existence + content keep this from passing vacuously.
         assert adjacency.exists()
         empty_text = adjacency.read_text()
         assert "foo [UNKNOWN] 0x00401000" in empty_text
@@ -251,9 +250,9 @@ class TestLiveProjectCoverage:
     def test_trusted_report_accounts_library_code_apart(self, tmp_path: Path) -> None:
         """Library rows leave the original code's totals; only a trusted verdict verifies one.
 
-        The project's LIBRARY classification says which code is library, never
-        that it matched: a library row without a trusted verdict is library, not
-        verified, with its bytes, whatever STATUS the project wrote.
+        LIBRARY classification says what is library, never that it matched:
+        without a trusted verdict the row and its bytes stay library, not
+        verified, whatever STATUS the project wrote.
         """
         from rebrew.config import load_config
         from rebrew.coverage.report import generate_decomp_dev_report
@@ -361,9 +360,8 @@ class TestLiveProjectCoverage:
             patch.setattr(coverage_project, "_inputs", change_config)
             with pytest.raises(ProjectCoverageError, match="configuration changed"):
                 load_project_coverage(tmp_path, refresh=True)
-        # The failed refresh must not leave the stale poll cache serving
-        # ``first``: a fresh object with the same snapshot/failures but
-        # versions reflecting the appended newline (one byte larger).
+        # A failed refresh must not keep serving stale ``first``: expect a new
+        # object, same snapshot/failures, versions one byte larger (newline).
         rebuilt = load_project_coverage(tmp_path)
         assert rebuilt is not first
         assert rebuilt.snapshots == first.snapshots
@@ -409,8 +407,8 @@ class TestLiveProjectCoverage:
     ) -> None:
         """A target name is project-controlled: a failure's key reached `bootstrap()` raw (D-engines8-051).
 
-        Every string of the payload is walked, keys included, so a member added
-        outside the scrub fails here whichever branch built it.
+        Every payload string, keys included, is walked, so an unscrubbed member
+        fails here whatever branch built it.
         """
         from rebrew.coverage.dashboard import Dashboard
         from rebrew.utils import _BIDI_FORMAT_CHARS

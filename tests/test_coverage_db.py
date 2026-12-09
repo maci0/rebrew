@@ -1,7 +1,6 @@
-"""Tests for the catalog normalizers that :mod:`rebrew.coverage.toml`
-imports from :mod:`rebrew.coverage.db`.
-
-The clamps keep the retired SQLite writer's signed integer bounds.
+"""Tests for the :mod:`rebrew.coverage.db` catalog normalizers used by
+:mod:`rebrew.coverage.toml`. Clamps keep the retired SQLite writer's signed
+integer bounds.
 """
 
 import json
@@ -40,9 +39,9 @@ class TestParseInt:
         assert parse_int(2**63 - 1) == 2**63 - 1
 
     def test_rejects_underscore_and_non_ascii_digit_spellings(self) -> None:
-        """``int(str, 0)`` reads ``1_0`` as ten and any Unicode decimal digit
-        as its value; the other integer parsers in this codebase refuse both,
-        so a catalog string spelling is one meaning everywhere."""
+        """``int(str, 0)`` reads ``1_0`` and Unicode decimal digits; the other
+        integer parsers here refuse both, so catalog strings mean one thing
+        everywhere."""
         assert parse_int("1_0", default=7) == 7
         assert parse_int("0x1_0", default=7) == 7
         assert parse_int("١٢", default=7) == 7
@@ -88,8 +87,8 @@ class TestClampUnitInterval:
         assert clamp_unit_interval("-inf") is None
 
     def test_rejects_underscore_and_non_ascii_digit_spellings(self) -> None:
-        """``float()`` reads ``1_0`` as ten and any Unicode decimal digit as
-        its value; as with the integer parsers both spellings are refused."""
+        """``float()`` reads ``1_0`` and Unicode decimal digits; refused, as
+        in the integer parsers."""
         assert clamp_unit_interval("1_0") is None
         assert clamp_unit_interval("١٢") is None
 
@@ -107,7 +106,7 @@ class TestClampUnitInterval:
 
 class TestClampVerifySimilarity:
     def test_scales_percent_scores(self) -> None:
-        """Verify writes 0–100; the stored column is 0–1 — 85.5 must not become 1.0."""
+        """Verify writes 0–100; the stored column is 0–1; 85.5 must not become 1.0."""
         assert _clamp_verify_similarity(85.5) == pytest.approx(0.855)
         assert _clamp_verify_similarity(100.0) == 1.0
         assert _clamp_verify_similarity(50) == 0.5
@@ -136,9 +135,9 @@ class TestNormalizeCellRow:
         assert row[5] == "exact"
 
     def test_unknown_state_warns(self, caplog: pytest.LogCaptureFixture) -> None:
-        """An out-of-set cell state (hand-edited JSON typo) must warn and be
-        coerced to ``unknown``: the written document holds the state verbatim,
-        so storing the typo would paint a bucket no reader has a name for."""
+        """An out-of-set cell state (hand-edited JSON typo) warns and becomes
+        ``unknown``: the document stores states verbatim, and a typo would
+        paint a bucket no reader names."""
         with caplog.at_level(logging.WARNING):
             row = normalize_cell_row("T", ".text", {"state": "excat"})
         assert row[5] == "unknown"
@@ -146,9 +145,9 @@ class TestNormalizeCellRow:
 
     @pytest.mark.parametrize("state", ["extract_error", "invalid_va"])
     def test_persisted_function_statuses_are_known(self, state: str) -> None:
-        """grid.py lowercases an annotation STATUS into a cell state, so every
-        ``KNOWN_STATUSES`` value (incl. EXTRACT_ERROR / INVALID_VA) must pass
-        the sanitizer rather than being coerced to ``unknown``."""
+        """grid.py lowercases STATUS into a cell state, so every
+        ``KNOWN_STATUSES`` value (incl. EXTRACT_ERROR / INVALID_VA) passes the
+        sanitizer, not coerced to ``unknown``."""
         row = normalize_cell_row("T", ".text", {"state": state})
         assert row[5] == state
 
@@ -159,9 +158,8 @@ class TestNormalizeCellRow:
     def test_state_spelling_normalized(
         self, spelling: str, expected: str, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """A differently-cased state names a state the store already holds.
-        Left as-is it counted as neither its own bucket nor a known gap state:
-        every reader compares lower-case literals."""
+        """A differently-cased state is a known state; readers compare
+        lower-case literals, so unfolded it counted in no bucket."""
         with caplog.at_level(logging.WARNING):
             row = normalize_cell_row("T", ".text", {"state": spelling})
         assert row[5] == expected
@@ -183,9 +181,8 @@ class TestNormalizeCellRow:
         assert row[8] == "f"
 
     def test_dedupe_keeps_last_and_warns(self, caplog: pytest.LogCaptureFixture) -> None:
-        """Two cells sharing a start after the clamp must not both be written:
-        the document's row order is what a reader walks, and the pair would
-        report one span twice."""
+        """Two cells sharing a start after the clamp are not both written:
+        readers walk row order and would report the span twice."""
         first = normalize_cell_row("T", ".text", {"start": -1, "end": 8, "state": "none"})
         second = normalize_cell_row(
             "T", ".text", {"start": 0, "end": 8, "state": "exact", "functions": ["f"]}
@@ -207,9 +204,8 @@ class TestNormalizeCellRow:
 def test_normalized_cells_are_the_documents_row_shape() -> None:
     """The helper's row and the file's cell table are one shape read both ways.
 
-    ``rebrew.coverage.toml._CELL_COLUMNS`` names this tuple less its leading target,
-    so a column added here without it there is the drift that module exists to
-    prevent.  Pinned here because this is where the row is built.
+    ``rebrew.coverage.toml._CELL_COLUMNS`` names this tuple minus its leading
+    target; pinned here, where the row is built, so columns cannot drift.
     """
     from rebrew.coverage.toml import _CELL_COLUMNS
 

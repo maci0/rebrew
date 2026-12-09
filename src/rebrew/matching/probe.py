@@ -134,7 +134,7 @@ def main(
     n = size_val
     cb = obj_bytes[:n]
     # Strict: both sides relocate or neither does and bytes agree.
-    # Generous (matched-reloc): either side's reloc suffices — historical.
+    # Generous (matched-reloc): either side's reloc suffices; historical.
     _, strict_count, _, valid, _ = smart_reloc_compare(
         cb,
         ref_raw[: len(cb)],

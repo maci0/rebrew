@@ -172,7 +172,7 @@ def test_parse_obj_relocs_full_unknown_symbol_returns_empty(tmp_path: Path) -> N
 
 
 # ---------------------------------------------------------------------------
-# OMF objects (Open Watcom wcc386) — converted to COFF via vendored objconv
+# OMF objects (Open Watcom wcc386), converted to COFF via vendored objconv
 # ---------------------------------------------------------------------------
 
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -374,18 +374,15 @@ def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
 
     monkeypatch.setattr(omf16_mod, "parse_obj_omf16", _no_code)
     omf = _FIXTURES / "tg_msvc16_far.obj"
-    # The objconv path either converts (fixed build → code) or raises /
-    # returns None (stock build) — either way it must not raise a bare
-    # AttributeError from the fall-through restructure.
+    # objconv converts (fixed build: code) or raises/returns None (stock
+    # build); never a bare AttributeError from the fall-through.
     try:
         code, relocs, records = parse_obj_symbol_and_relocs(omf, "_callg")
     except ValueError, OSError:
         return  # stock objconv: conversion failed loudly — acceptable
-    # Accept exactly the two documented outcomes; any other shape (code
-    # without relocs, wrong bytes, records for a code-less result) fails.
-    # The old `if code is None: assert relocs is None / else: ...` passed
-    # vacuously when code was None and relocs was None even if records
-    # claimed entries, and never checked records in the success branch.
+    # Exactly the two documented outcomes; any other shape (code without
+    # relocs, wrong bytes, records for a code-less result) fails, including
+    # records in both branches.
     if code is None:
         assert relocs is None, "fall-through must not return code-less relocs"
         assert records == [], records
@@ -421,7 +418,7 @@ def test_omf_to_coff_failed_conversion_raises(monkeypatch, tmp_path: Path) -> No
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — object file symbol and relocation parsing
+# Hypothesis fuzz: object file symbol and relocation parsing
 # ---------------------------------------------------------------------------
 
 

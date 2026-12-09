@@ -21,7 +21,7 @@ def _fn(va: int, size: int, name: str, hist: dict[str, int], calls=0, branches=0
 MOV_RET = {"mov": 2, "ret": 1}
 XOR_RET = {"xor": 1, "ret": 1}
 PUSH_POP = {"push": 2, "pop": 2, "ret": 1}
-# Fully disjoint from MOV_RET/XOR_RET (no shared mnemonics) — a clean non-match.
+# Fully disjoint from MOV_RET/XOR_RET (no shared mnemonics): a clean non-match.
 _SYSENTER = {"sysenter": 1, "loop": 1}
 
 
@@ -112,7 +112,7 @@ class TestScoreMatrix:
         the final 6-decimal score by 1e-6 on a large share of inputs. The
         cross-import gates (``min_score``, tie/gap) read these scores, so
         the batch form must stay within the stated rounding quantum of the
-        scalar form — a drift past 1e-6 (a changed weight, a dropped
+        scalar form: a drift past 1e-6 (a changed weight, a dropped
         agreement term) would silently move matches across the gate.
         """
         import random
@@ -201,7 +201,7 @@ class TestAggregateSimilarity:
         assert r["functions_a"] == 1 and r["functions_b"] == 1
 
     def test_byte_weighted_overall(self) -> None:
-        # f1 (100B) matches g1 exactly; f2 (10B) is fully disjoint from g2 —
+        # f1 (100B) matches g1 exactly; f2 (10B) is fully disjoint from g2:
         # the byte-weighted score must be dominated by the big match.
         a = [_fn(0x1000, 100, "f1", MOV_RET, calls=1), _fn(0x1100, 10, "f2", XOR_RET)]
         b = [_fn(0x2000, 100, "g1", MOV_RET, calls=1), _fn(0x2100, 10, "g2", _SYSENTER)]
@@ -275,7 +275,7 @@ class TestAggregateSimilarity:
 
     def test_low_score_floors_not_rounds_to_bucket_edge(self) -> None:
         # A 94.98 score (calls 749/1000) landed in the "85 - 95" bucket
-        # with overall 94.9, but the low row rounded it to 95.0 — the
+        # with overall 94.9, but the low row rounded it to 95.0: the
         # ">= 95" edge beside it (near-identical).
         a = [_fn(0x1000, 100, "f1", MOV_RET, calls=749, branches=1000)]
         b = [_fn(0x2000, 100, "g1", MOV_RET, calls=1000, branches=1000)]
@@ -518,7 +518,7 @@ class TestAggregateSimilarity:
         dropped mnemonic, transposed matrix) changes scores gated at
         ``--min-score``.  Compared lane-for-lane against a scalar cosine
         plus the two count ratios, on random and edge inputs (empty and
-        disjoint histograms, zero counts) — not only through the final
+        disjoint histograms, zero counts): not only through the final
         rounded aggregate.
         """
         import math
@@ -642,7 +642,7 @@ class TestAggregateSimilarity:
         matrix.  A row split at the block boundary (``_SCORE_BLOCK_CELLS //
         len(b)`` rows) must still pick the same best B function and the
         same best score, lane for lane, as ``argmax`` over the full
-        ``score_matrix`` — including ties (``argmax`` keeps the first) and
+        ``score_matrix``, including ties (``argmax`` keeps the first) and
         an empty first row (cosine 0 everywhere, count points only).  The odd row count
         (fewer rows than bands, plus a short last batch) catches a band
         that starts a row late.  The block count is asserted so the test

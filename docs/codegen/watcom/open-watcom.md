@@ -15,12 +15,12 @@ Verified with **wcc386 `-otexan`** and the `tg_watcom.o` fixture.
 
 - **No frame pointer in leaf functions**: the prologue is the
   register-save block, no `push ebp`.
-- **Saves caller-saved registers in the prologue**: the unique
-  Watcom trait: whatever the body clobbers gets pushed up front,
-  including **`push ecx; push edx` (`51 52`)** and `push ebx` (`53`);
-  MSVC/Borland/GCC never save ECX/EDX (caller-saved in their
-  ABIs).  `div` helper: `push ecx; push edx; mov ecx,3; xor edx,edx;
-  div ecx; pop edx; pop ecx`.
+- **Saves caller-saved registers in the prologue** (unique Watcom
+  trait): everything the body clobbers is pushed up front, including
+  **`push ecx; push edx` (`51 52`)** and `push ebx` (`53`);
+  MSVC/Borland/GCC never save ECX/EDX (caller-saved in their ABIs).
+  `div` helper: `push ecx; push edx; mov ecx,3; xor edx,edx; div ecx;
+  pop edx; pop ecx`.
 
 ## Argument passing & register convention
 
@@ -28,17 +28,16 @@ Verified with **wcc386 `-otexan`** and the `tg_watcom.o` fixture.
   `ebx/ecx`), not on the stack; `loop_const_store` starts
   `push ebx; push ecx; mov ebx,eax; mov ecx,edx`.
 - **`ret N` callee cleanup for FP-arg functions**: `double fdiv(double)` ends `ret 8` (`c2 08 00`),
-  `float fmul3(float)` ends `ret 4` (`c2 04 00`); the callee pops
-  its own args, where MSVC cdecl emits plain `ret` and leaves cleanup
-  to the caller. Delphi 1.0 also uses callee cleanup for FP args.
+  `float fmul3(float)` ends `ret 4` (`c2 04 00`); MSVC cdecl emits plain
+  `ret` and leaves cleanup to the caller. Delphi 1.0 also uses callee
+  cleanup for FP args.
 
 ## Integer division
 
 - **Real `div`/`idiv` even at `-otexan`**: `push ecx; push edx; mov
-  ecx,3; xor edx,edx; div ecx` for `x/3u`.  Verified across the full
-  13-divisor probe3 table (`u2`…`u100000`, `s2`…`s100000`, big
-  constants): **no magic constants at any tested optimization
-  level**.
+  ecx,3; xor edx,edx; div ecx` for `x/3u`. Across the full 13-divisor
+  probe3 table (`u2`…`u100000`, `s2`…`s100000`, big constants): **no
+  magic constants at any tested optimization level**.
 
 ## 64-bit arithmetic
 
@@ -67,28 +66,25 @@ Verified with **wcc386 `-otexan`** and the `tg_watcom.o` fixture.
 
 ## Padding
 
-- **`ALIGN 8` between functions**: Watcom aligns function
-  boundaries to 8 bytes.
+- **`ALIGN 8` between functions**: function boundaries align to 8 bytes.
 
 ## 16-bit `wcc`
 
 - Same convention traits at 16-bit width (register args in
   `ax/dx/bx/cx`, `ret N` cleanup, `__CHK` probing); 8086 instruction
-  set; OMF objects.  Probe12 (native `wcc` 2.0) verified two 16-bit
-  specifics:
-  - **Switch dispatch** (an 8-case `switch` compiles to `cmp ax,7;
-    ja; mov bx,ax; shl bx,1; jmp word ptr cs:[bx]` + `dw` entries)
-    the `shl bx,1` (`d1 e3`) scaling, shared with TC (MSVC 1.52 alone
-    uses `add ax,ax; xchg bx,ax`).  Verified in `sw16`.
-  - **Division**: real `xor dx,dx; div bx` (unsigned) / `cwd; idiv
-    bx` (signed), and **no reciprocal-magic for constant divisors**
-    (`a/7` loads `mov bx,7; cwd; idiv bx`): mirroring the 32-bit
-    wcc386 no-magic behavior.  Verified in `div16`.
+  set; OMF objects. Probe12 (native `wcc` 2.0) verified:
+  - **Switch dispatch**: an 8-case `switch` compiles to `cmp ax,7; ja;
+    mov bx,ax; shl bx,1; jmp word ptr cs:[bx]` + `dw` entries; the `shl
+    bx,1` (`d1 e3`) scaling is shared with TC (only MSVC 1.52 uses `add
+    ax,ax; xchg bx,ax`). Verified in `sw16`.
+  - **Division**: real `xor dx,dx; div bx` (unsigned) / `cwd; idiv bx`
+    (signed), **no reciprocal magic for constant divisors** (`a/7` =
+    `mov bx,7; cwd; idiv bx`), as in 32-bit wcc386. Verified in `div16`.
 
 ## 100% unique to this version (family level)
 
-- **`push ecx; push edx` prologue saves** (`51 52`): verified:
-  absent in every MSVC/Borland/GCC object probed.
+- **`push ecx; push edx` prologue saves** (`51 52`): absent in every
+  probed MSVC/Borland/GCC object.
 - **`__CHK` stack probe**: verified in the OMF fixture.
 - **`__I8M`/`__I8D`/`__I8LS` 64-bit helpers**: verified in probe3.
 - **`__CHP` FP-conversion helper** (`(int)a` compiles to `fld; call
@@ -97,48 +93,43 @@ Verified with **wcc386 `-otexan`** and the `tg_watcom.o` fixture.
   `cvttsd2si` (VC 11.0).  Verified in probe4 (`d2i_`).
 - **`-otexan` ≡ `-oneatx`** (verified negative: identical probe3
   output under both optimization strategies).
-- **16-bit `wcc` probed** (first data): `u3_` → `push bx; push dx;
-  div bx; ret`; the register-save-before-div pattern (saving the
-  clobbered caller-saved regs) at 16-bit width, same family trait as
-  wcc386's `push ecx; push edx`; real division, no magic constants.
-- Not unique per Open Watcom *minor* (1.0 vs 2.0): only 2.0 was
-  probed; commercial 10.x/11.0 results are listed below.
+- **16-bit `wcc`**: `u3_` → `push bx; push dx; div bx; ret`, the
+  save-clobbered-caller-saved-before-div trait of wcc386's `push ecx;
+  push edx` at 16-bit width; real division, no magic constants.
+- Not unique per Open Watcom *minor* (1.0 vs 2.0): only 2.0 was probed;
+  commercial 10.x/11.0 results are below.
 
 ## Version deltas
 
-- Open Watcom 1.0 and commercial 9.x are unverified. Commercial
-  10.x/11.0 results are in the commercial Watcom section below;
-  family traits above are 2.0-verified.
+- Open Watcom 1.0 and commercial 9.x are unverified. Family traits above
+  are 2.0-verified; commercial 10.x/11.0 results are in the commercial
+  Watcom section below.
 
 ## Probe12: 16-bit switch: verified
 
-The 16-bit `wcc` dispatches the 8-case probe12 `sw8` switch via
-`cmp ax,7; ja; mov bx,ax; shl bx,1; jmp word ptr cs:[bx]` + `dw`
-entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
-(not MSVC 1.52's `add ax,ax; xchg bx,ax`).  Verified in probe12
-(`out12/watcom-2.0-win16/sw16.obj`, native `wcc`).
+16-bit `wcc` dispatches the 8-case `sw8` switch via `cmp ax,7; ja; mov
+bx,ax; shl bx,1; jmp word ptr cs:[bx]` + `dw` entries: `shl bx,1` (`d1
+e3`) scaling as in TC, not MSVC 1.52's `add ax,ax; xchg bx,ax`. Verified
+in `out12/watcom-2.0-win16/sw16.obj` (native `wcc`).
 
 ## Probe13: char signedness + struct return: verified
 
 - **default-unsigned `char`**: `c_cmp` (`char a < 0 ? 1 : 0`)
-  compiles to `xor eax,eax; ret` at -otexan: the comparison is
-  provably false.  Verified in wcc386 (32-bit) AND wcc16 (`xor ax,ax;
-  ret`).  MSVC, GCC, bcc32 and TC all treat `char` as signed here:
-  the constant fold is a clean Watcom discriminator.
-- **8-byte struct returns via a `movsd` pair**: `s8_make` copies the
-  struct to the sret pointer with `a5 a5` (2× movsd) after building
-  it in registers; 16-byte structs use `a5 a5 a5 a5`.  MSVC 5.0+
-  return 8-byte structs in EAX:EDX and bcc32 / MSVC 2.0/4.x
-  round-trip the stack; the movsd-pair copy is Watcom-exclusive here
-  (the 16B movsd×4 form is shared with MSVC 5.0/6.0 at /O1).
+  folds to `xor eax,eax; ret` at -otexan (provably false), in wcc386 and
+  wcc16 (`xor ax,ax; ret`). MSVC, GCC, bcc32 and TC treat `char` as
+  signed here, so the fold is a clean Watcom discriminator.
+- **8-byte struct returns via a `movsd` pair**: `s8_make` builds the
+  struct in registers, then copies it to the sret pointer with `a5 a5`;
+  16-byte structs use `a5 a5 a5 a5`. MSVC 5.0+ return 8-byte structs in
+  EAX:EDX; bcc32 and MSVC 2.0/4.x round-trip the stack. The movsd pair is
+  Watcom-exclusive (the 16B ×4 form is shared with MSVC 5.0/6.0 at /O1).
 - **strlen/memcmp are libcalls** (tail-jump `e9`), never inlined.
 
 ## Probe14: statement idioms: verified
 
 - **64-bit shifts call `__I8LS` with the count in EBX** (`bb 04 00 00
-  00 31 c9 e8`): the 5.0/6.0 MSVC tail-call takes the count in ECX,
-  7.0+/GCC/bcc32 inline `shld`: Watcom's EBX-count helper call is
-  its own convention.
+  00 31 c9 e8`), Watcom's own convention (MSVC 5.0/6.0 tail-call with
+  the count in ECX; 7.0+/GCC/bcc32 inline `shld`).
 - **64-byte memcpy is a libcall** (`bb 40 00 00 00 e8`): never
   `rep movsd`.
 - **`g_counter++` round-trips EAX** (`a1 … 40 … a3`) like MSVC;
@@ -163,13 +154,11 @@ entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
 
 ## Probe16: 64-bit division + C++: verified
 
-- **64-bit division calls `__I8D`** (the documented helper): the
-  probe16 i64 functions follow the earlier `__I8*` family record;
-  the call form differs from MSVC's 4-push `__alldiv` convention.
-- **wpp386 rejected the probe16.cpp class+`new` syntax**
-  (`E1009: Expecting ';' but found 'int'` at the virtual member
-  declaration) under the image's flags: C++-mode probe16 is a
-  documented negative for Watcom.
+- **64-bit division calls `__I8D`** (the documented helper), following the `__I8*` family
+  record; the call form differs from MSVC's 4-push `__alldiv`.
+- **wpp386 rejected probe16.cpp's class+`new` syntax** (`E1009:
+  Expecting ';' but found 'int'` at the virtual member declaration)
+  under the image's flags: C++ probe16 is a documented Watcom negative.
 
 ## Probe17: conventions + allocator behaviors
 
@@ -177,9 +166,8 @@ entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
 
 ## Probe22: guild-rule verification (round 19)
 
-For Open Watcom Probes 22–28, the 16-bit compiler built the probes.
-The 32-bit objects resisted symbol listing and were retained as raw
-code. Probe22 needed `-I<watcom>/h` for the 16-bit build. See RULES.md E14.
+Open Watcom Probes 22–28 were built with the 16-bit compiler; the 32-bit
+objects resisted symbol listing and were kept as raw code. Probe22 needed `-I<watcom>/h` for the 16-bit build. See RULES.md E14.
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
@@ -196,10 +184,9 @@ the corresponding shape comparisons.
 
 ## Probe26-r: commercial Watcom 10.5 (fleet-gap round)
 
-The commercial Watcom line (decomp.me fleet tarballs, run via wibo;
-decomp.me's own runner) is folded: `out26/wcc{10.0a,10.5,10.5a,10.6,
-11.0}.obj` → **35 corpus rows** under `watcom/<ver>` / `-otexan`.
-Key findings:
+The commercial Watcom line (decomp.me fleet tarballs, run via wibo,
+decomp.me's runner) is folded: `out26/wcc{10.0a,10.5,10.5a,10.6,
+11.0}.obj` → **35 corpus rows** under `watcom/<ver>` / `-otexan`:
 
 - **A2 resolved**: wcc386 has NO `__fastcall` keyword; the 4-register
   convention is `#pragma aux parm [eax] [edx] [ebx] [ecx]`; the
@@ -210,20 +197,17 @@ Key findings:
   the `idiv` divisor loads into **ecx** (`b9 0a … f7 f9`) where 10.x
   uses **ebx** (`bb 0a … f7 fb`), and `idx7` swaps the register roles;
   the 11.0 ecx-divisor is a within-line discriminator (RULES.md A2).
-- Division by 10 uses hardware division, as in 16-bit wcc. The 10.x
-  rows use `cdq; idiv ebx` for signed values and `xor edx,edx; div ebx`
-  for unsigned values.
-- The commercial 32-bit FP probes use callee stack cleanup
-  (`ret 0x10` for two doubles), a convention shared with Open Watcom 2.0.
-- **Cross-toolchain comparison**: 34 of the 35 commercial Watcom rows
-  have no exact byte match outside the commercial set. The sole outside
-  match is the ECX-divisor `udiv10_` row from 11.0 with Open Watcom 2.0,
-  which descends from the commercial 11.0 line.
+- Division by 10 uses hardware division, as in 16-bit wcc: 10.x rows use
+  `cdq; idiv ebx` (signed) and `xor edx,edx; div ebx` (unsigned).
+- Commercial 32-bit FP probes use callee stack cleanup (`ret 0x10` for
+  two doubles), shared with Open Watcom 2.0.
+- **Cross-toolchain comparison**: 34 of 35 rows have no exact byte match
+  outside the commercial set; the exception is 11.0's ECX-divisor
+  `udiv10_`, matching Open Watcom 2.0 (descended from commercial 11.0).
 - cdecl args load into eax/edx (`add eax,edx`, `imul eax,edx`).
 - `idx7` uses the lea-×8−1 trick (shared with the MSVC family).
-- 16-bit `wcc.exe` is a launcher stub referencing a missing
-  `binw/wcc.exe` in this tarball (recorded; the 16-bit line needs the
-  other release tarballs).
+- 16-bit `wcc.exe` here is a launcher stub referencing a missing
+  `binw/wcc.exe`; the 16-bit line needs the other release tarballs.
 
 ## Probe29: round-29 markers (Watcom 2.0, 32-bit + 16-bit)
 

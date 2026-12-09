@@ -318,15 +318,14 @@ _BUILTIN_MUTATIONS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Registry assembly — packaged mutations + entry-point mutations
+# Registry assembly: packaged mutations + entry-point mutations
 # ---------------------------------------------------------------------------
 
-#: setuptools entry-point group whose members register extra GA mutations.
-#: A member is ``module:attr`` naming a callable with the mutator signature
-#: ``(source: str, rng: random.Random) -> str | None`` (see the ``mut_*``
-#: operators).  Discovered mutations join ``ALL_MUTATIONS`` alongside the
-#: packaged ones; a duplicate name is skipped with a warning and the packaged
-#: operator kept (the GA must never pick between two operators of one name).
+#: Entry-point group registering extra GA mutations: ``module:attr`` naming a
+#: callable ``(source: str, rng: random.Random) -> str | None`` (like the
+#: ``mut_*`` operators). Discovered mutations join ``ALL_MUTATIONS``; a
+#: duplicate name is skipped with a warning, keeping the packaged operator (the
+#: GA must never pick between two operators of one name).
 MUTATION_ENTRY_POINT_GROUP = "rebrew.mutations"
 
 
@@ -353,9 +352,9 @@ def _merge_entry_point_mutations() -> list[Callable[..., str | None]]:
 
 
 ALL_MUTATIONS = _merge_entry_point_mutations()
-#: Pairs each ``ALL_MUTATIONS`` rebind with its weight-memo clear, so a GA
-#: thread in :func:`mutate_code` never reads weights built for another list
-#: (``rng.choices`` raises on a length mismatch).
+#: Pairs each ``ALL_MUTATIONS`` rebind with its weight-memo clear so a GA
+#: thread in :func:`mutate_code` never reads weights for another list
+#: (``rng.choices`` raises on length mismatch).
 _MUTATIONS_LOCK = threading.Lock()
 
 
@@ -374,12 +373,11 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
     return list(merged)
 
 
-# Only the PACKAGED operators are re-exported: their names are module
-# attributes of mutator.py, so `from .mutator import *` can bind them.
-# A plugin mutation (via rebrew.mutations) lives in the plugin's module,
-# not here — it joins ALL_MUTATIONS but must not leak into __all__.
-# Base list is string literals so mypy can resolve `import *` re-exports;
-# extend() adds operator names without a starred expression (PLE0604).
+# Re-export only PACKAGED operators (module attributes here, so
+# `from .mutator import *` binds them). Plugin mutations (rebrew.mutations)
+# live in the plugin's module: they join ALL_MUTATIONS, never __all__.
+# String-literal base list lets mypy resolve `import *` re-exports; extend()
+# avoids a starred expression (PLE0604).
 __all__ = [
     "ALL_MUTATIONS",
     "MUTATION_ATTEMPTS",
@@ -413,9 +411,9 @@ def _mutation_weight_list(
     import itertools
 
     mapping = dict(weights_items)
-    # ``rng.choices`` rejects a non-finite total and negative weights
-    # poison the cumulative walk: a NaN/inf/negative configured weight
-    # reads as 0.0 (never drawn), like the all-zero fallback below.
+    # ``rng.choices`` rejects a non-finite total; negative weights poison the
+    # cumulative walk. NaN/inf/negative weights read as 0.0 (never drawn),
+    # like the all-zero fallback below.
     weights = [
         w if _finite_positive_weight(w) else 0.0
         for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in ALL_MUTATIONS)
@@ -472,13 +470,11 @@ def mutate_code(
     """
     preamble, body = split_preamble_body(source)
 
-    # The GA's target range is full-source byte offsets (the preamble is
-    # measured in bytes too, not characters), but mutations query
-    # the preamble-stripped body: convert once here so every mutation's
-    # cursor sees body coordinates (converting inside cursor is impossible —
-    # it never sees the source text).  Saved and restored around the loop;
-    # leaving a narrowed range set would silently scope later mutations of
-    # other sources (e.g. crossover, which never passes through here).
+    # The GA target range is in full-source bytes (preamble included, in
+    # bytes), but mutations query the preamble-stripped body: convert once
+    # here, since cursor never sees the source text. Saved and restored around
+    # the loop; a leftover narrowed range would silently scope later
+    # mutations of other sources (e.g. crossover, which bypasses this).
     body_offset = len(encode_source(preamble)) + 1 if preamble else 0
     saved_range = get_target_range()
     if saved_range is not None:
@@ -503,8 +499,7 @@ def mutate_code(
             try:
                 new_body = mut_func(body, rng)
             except Exception as exc:
-                # A plugin mutation is an optional registration: one that
-                # raises is a failed attempt, not a GA abort.
+                # A raising plugin mutation is a failed attempt, not a GA abort.
                 with _MUTATIONS_LOCK:
                     first_failure = mutation_name not in _FAILED_MUTATIONS
                     if first_failure:
@@ -518,9 +513,8 @@ def mutate_code(
                     )
                 continue
             if new_body and new_body != body:
-                # The separator belongs to the split, not to the source: a
-                # source with no preamble line rejoins without it, matching
-                # body_offset above.
+                # The separator belongs to the split: no preamble means no
+                # separator, matching body_offset above.
                 new_source = preamble + "\n" + new_body if preamble else new_body
                 if quick_validate(new_source):
                     if track_mutation:

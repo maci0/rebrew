@@ -1,8 +1,8 @@
-"""Idempotency sweeps — running a CLI with --dry-run twice must yield
-byte-identical output and leave the filesystem untouched.
+"""Idempotency sweeps: two --dry-run runs of a CLI yield byte-identical output
+and leave the filesystem untouched.
 
-Catches nondeterminism (dict ordering, timestamps, unordered iteration)
-in dry-run reporting paths across the file-level and listing CLIs.
+Catches nondeterminism (dict ordering, timestamps, unordered iteration) in
+dry-run reports of the file-level and listing CLIs.
 """
 
 from types import SimpleNamespace

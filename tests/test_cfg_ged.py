@@ -9,12 +9,12 @@ import pytest
 from rebrew.binary import cfg_ged
 from rebrew.binary.cfg_ged import build_cfg, build_cfg_view, cfg_similarity
 
-# cmp eax,1; je +7; mov eax,1; jmp +5 (onto the ret); mov eax,2; ret — 4 blocks, 4 edges
+# cmp eax,1; je +7; mov eax,1; jmp +5 (onto the ret); mov eax,2; ret: 4 blocks, 4 edges
 IFELSE = bytes.fromhex("83 f8 01 74 07 b8 01 00 00 00 eb 05 b8 02 00 00 00 c3")
-# mov ecx,4; dec ecx; jne -3; ret  — loop with a back-edge; the jne target
+# mov ecx,4; dec ecx; jne -3; ret: loop with a back-edge; the jne target
 # (dec ecx) starts its own block
 LOOP = bytes.fromhex("b9 04 00 00 00 49 75 fd c3")
-# mov eax,1; add eax,1; ret  — straight-line flow, 1 block
+# mov eax,1; add eax,1; ret: straight-line flow, 1 block
 STRAIGHT = bytes.fromhex("b8 01 00 00 00 83 c0 01 c3")
 
 #: zlib 1.1.3's ``inflate`` as MSVC 6 compiled it into guild-rebrew's
@@ -544,7 +544,7 @@ class TestCfgSimilarity:
 
     def test_register_swap_preserves_structure(self) -> None:
         # Same structure with different registers (mov eax vs mov ecx in the
-        # ifelse bodies) — the CFG shape must still score high.
+        # ifelse bodies): the CFG shape must still score high.
         variant = bytes.fromhex("83 f8 01 74 07 b9 01 00 00 00 eb 05 b9 02 00 00 00 c3")
         r = cfg_similarity(IFELSE, variant, 0x1000)
         assert r["overall"] == 100.0  # mnemonics identical → node match; edges identical
@@ -631,8 +631,8 @@ class TestCfgSimilarity:
 
         # Random multi-block graphs (vector branch, >16 blocks/side) whose
         # blocks repeat mnemonics: near-tie cosines are where a reassociated
-        # dot (pre-normalised rows through BLAS) flipped the greedy match —
-        # and with it the edge map — by 1 ulp. Hand-picked shapes above tie
+        # dot (pre-normalised rows through BLAS) flipped the greedy match,
+        # and with it the edge map, by 1 ulp. Hand-picked shapes above tie
         # exactly, so they never exercised that boundary.
         import random
 

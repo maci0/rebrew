@@ -264,7 +264,7 @@ def run_cached_cl(
                         replay = (saved.stdout, saved.stderr)
         except (OSError, ValueError, KeyError, TypeError, binascii.Error) as exc:
             # Corrupt cache record: fall through to a live compile, but say
-            # so — a silent pass makes "cache hit, wrong object" and "cache
+            # so: a silent pass makes "cache hit, wrong object" and "cache
             # corrupt, recompiled" indistinguishable in the build log.
             log.warning(
                 "cmake object cache record for %s ignored (%s); compiling live",
@@ -315,7 +315,7 @@ def run_cached_cl(
         except (OSError, ValueError, UnicodeError) as exc:
             # Cache write is best-effort (run succeeded), but a persistent
             # failure (read-only cache dir) silently disables caching for
-            # every later compile — log it so the operator can tell
+            # every later compile; log it so the operator can tell
             # "no cache hits" from "cache unwritable".
             log.warning("cmake object cache write skipped for %s: %s", output, exc)
     return rc

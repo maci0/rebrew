@@ -1,18 +1,18 @@
 # Cordis composition in Rebrew
 
-Use these concepts, contracts, and recipes to write components, extend CLI
-composition, or manage plugin lifetimes. The [tutorial](CORDIS_TUTORIAL.md) covers
-activation, dependency withdrawal, replacement, and disposal. [ADR 014](adr/014-component-composition.md)
-records why the CLI uses this design.
+Concepts, contracts, and recipes for writing components, extending CLI
+composition, and managing plugin lifetimes. The [tutorial](CORDIS_TUTORIAL.md)
+covers activation, dependency withdrawal, replacement, and disposal;
+[ADR 014](adr/014-component-composition.md) records why the CLI uses this design.
 
-Rebrew implements a synchronous Python composition runtime in
-[`rebrew.app.plugin`](../src/rebrew/app/plugin.py), following
+[`rebrew.app.plugin`](../src/rebrew/app/plugin.py) is a synchronous Python
+composition runtime following
 [A Programming Paradigm for Spatiotemporal Composability](https://arxiv.org/abs/2608.25512).
-It shares the context, dependency, and inverse discipline with DeepSeek Harness.
-It has its own API and lifetime boundaries.
+It shares DeepSeek Harness's context, dependency, and inverse discipline, with
+its own API and lifetime boundaries.
 
-For a first component, start with the [runnable tutorial](CORDIS_TUTORIAL.md#run-the-example).
-For a CLI extension, follow [Add a CLI plugin](#add-a-cli-plugin).
+First component: the [runnable tutorial](CORDIS_TUTORIAL.md#run-the-example).
+CLI extension: [Add a CLI plugin](#add-a-cli-plugin).
 
 - [Five concepts](#five-concepts)
 - [Dependencies and provisions](#declare-dependencies-and-provisions)
@@ -35,45 +35,44 @@ For a CLI extension, follow [Add a CLI plugin](#add-a-cli-plugin).
 | Scope | A `CoeffectScope` groups registrations and reacts to service changes. Each registration owns the effects of its current activation. |
 
 The host provides ambient services and retains the context and scope. A
-component declares what it uses and publishes, then installs its effects inside
+component declares what it uses and publishes, and installs its effects in
 `apply()`. Service availability determines activation order.
 
 ## Declare dependencies and provisions
 
-Both declarations are tuples of nonempty, unique string keys. A component
-with no dependencies declares `needs = ()`; one publishing nothing declares
-`provides = ()`. A single key needs a trailing comma: `("cli",)`.
+Both are tuples of nonempty, unique string keys: `needs = ()` for no
+dependencies, `provides = ()` for no publications. A single key needs a
+trailing comma: `("cli",)`.
 
 `needs` gates activation. A missing key leaves the registration inactive;
-`apply()` has not run, so it owns no activation effects. When the missing
-service appears, the scope tries activation. Dependency cycles with no
-available provider remain inactive; the runtime supplies no fallback binding.
+`apply()` has not run, so it owns no activation effects. When the service
+appears, the scope tries activation. Dependency cycles with no available
+provider stay inactive; the runtime supplies no fallback binding.
 
-`provides` reserves ownership at registration, including while inactive. A
-second provider cannot claim the reserved key. Successful activation must
-install every declared provision. A partial provider is unavailable to other
-consumers until activation succeeds. To change declarations, retire the
-registration and add a replacement; mutating the object's fields does not
-revise the registered declarations.
+`provides` reserves ownership at registration, even while inactive; a second
+provider cannot claim a reserved key. Successful activation must install every
+declared provision, and a partial provider stays unavailable to consumers until
+activation succeeds. To change declarations, retire the registration and add a
+replacement; mutating the object's fields does not revise registered
+declarations.
 
-The context passed to `apply()` is an activation view. It permits reads of
-declared dependencies and its own provisions, plus dependencies committed by
-enclosing component contexts. A parent's own provision must be declared in
-the child's `needs`; this gates child activation until the parent commits and
-orders child teardown before the binding is withdrawn. Nesting may introduce
-that child's own declared dependencies. Calling `has()` on an undeclared key also raises
-`ComponentError`; it is not an escape hatch for optional injection.
+The context passed to `apply()` is an activation view. It reads declared
+dependencies, its own provisions, and dependencies committed by enclosing
+component contexts. A child must declare a parent's own provision in `needs`;
+this gates child activation until the parent commits and orders child teardown
+before the binding is withdrawn. Nesting may add the child's own declared
+dependencies. `has()` on an undeclared key also raises `ComponentError`; it is
+no escape hatch for optional injection.
 
-Dependency bindings are committed at activation. These are references to the
-original service objects, not deep copies or immutable value snapshots.
-Disposers can still resolve them throughout teardown. Afterwards the
-activation view expires, and its service reads and effect installation fail.
-A reactivated component receives a new view.
+Dependency bindings are committed at activation as references to the original
+service objects, not deep copies or immutable snapshots. Disposers can resolve
+them throughout teardown; afterwards the view expires and its service reads and
+effect installation fail. A reactivated component receives a new view.
 
-Service values use the contracts agreed by their producers and consumers.
-The generic context returns `Any`; declaration checks do not establish the
-Python type or commutativity of a custom service. Use a protocol or concrete
-type in component code and validate external values at their boundary.
+Service values follow the contracts their producers and consumers agree. The
+generic context returns `Any`; declaration checks establish neither the Python
+type nor the commutativity of a custom service. Use a protocol or concrete type
+in component code and validate external values at their boundary.
 
 ## Lifecycle and ownership
 
@@ -92,91 +91,85 @@ stateDiagram-v2
     Removed --> [*]
 ```
 
-This is the public lifecycle; these state names are explanatory, rather than
-an enum exposed by the Python API. `unresolved()` reports registrations
-without an active activation.
+The state names explain the public lifecycle; the Python API exposes no such
+enum. `unresolved()` reports registrations without an active activation.
 
-Withdrawing a dependency deactivates its consumers transitively, across
-scopes and forks. Every consumer finishes teardown before any inverse of
-its provider runs, while its committed dependencies remain readable. A
-provider entering teardown makes all its provisions unavailable to new
-activations immediately. Within an activation, inverses run in reverse
-installation order and are consumed at most once.
+Withdrawing a dependency deactivates its consumers transitively, across scopes
+and forks. Every consumer finishes teardown, with committed dependencies still
+readable, before any provider inverse runs. A provider entering teardown makes
+all its provisions unavailable to new activations immediately. Within an
+activation, inverses run in reverse installation order, each at most once.
 
-Dependency loss retains a component's registration and provision reservations:
-it can activate again when its dependencies return. Successful retirement removes the
-registration and releases its reservations after cleanup. Failed cleanup
-retains diagnostic entries and reservations and fences the scope (see
-[Failure behavior](#failure-behavior)). Use
-`scope.remove(component)` for replacement. Withdrawing any component-owned
-provision also retires that whole provider, including its other provisions.
-Host-owned bindings are withdrawn individually.
+Dependency loss keeps a component's registration and provision reservations,
+so it can reactivate when dependencies return. Successful retirement removes
+the registration and releases its reservations after cleanup. Failed cleanup
+keeps diagnostic entries and reservations and fences the scope (see
+[Failure behavior](#failure-behavior)). Use `scope.remove(component)` for
+replacement. Withdrawing any component-owned provision retires the whole
+provider, including its other provisions; host-owned bindings are withdrawn
+individually.
 
-A fork and a scope created inside an activation are owned effects. They end
-with that activation. Successful scope close removes its registrations; disposing a
-host context also closes its child contexts and scopes. Repeated successful
-cleanup is idempotent; a failed scope reports its latched error. Host disposal drains children and scopes before the remaining
-host inverses, even when an ordinary host effect was recorded later. This
-keeps host resources available during child cleanup. The remaining host
-inverses run in reverse order; there is no single LIFO order across the whole
-context tree. Inside `apply()`, record a resource's cleanup before creating
-children that use it, so activation LIFO ends those children first.
+Forks and scopes created inside an activation are owned effects and end with
+it. Successful scope close removes its registrations; disposing a host context
+also closes its child contexts and scopes. Repeated successful cleanup is
+idempotent; a failed scope reports its latched error. Host disposal drains
+children and scopes before the remaining host inverses, even ordinary host effects recorded
+later, so host resources stay available during child cleanup. Remaining host
+inverses run in reverse order; no single LIFO order spans the context tree.
+Inside `apply()`, record a resource's cleanup before creating children that use
+it, so activation LIFO ends those children first.
 
-A fork follows its parent for service lookup and notifications;
-it cannot shadow a binding in its ancestor chain. `fork()` does not implement
-the paper's isolation or interception operations.
+A fork follows its parent for service lookup and notifications and cannot
+shadow a binding in its ancestor chain. `fork()` does not implement the paper's
+isolation or interception operations.
 
 ## Failure behavior
 
-An activation that raises, including cancellation, attempts its recorded
-inverses. Successful rollback removes the registration, so an unrelated
-service change cannot retry it. The current update still processes healthy
-siblings before reporting the failure. Fix the cause and re-register
-explicitly. Failed rollback follows the cleanup failure rules below.
+An activation that raises, including on cancellation, attempts its recorded
+inverses. Successful rollback removes the registration, so an unrelated service
+change cannot retry it; the current update still processes healthy siblings
+before reporting the failure. Fix the cause and re-register explicitly. Failed
+rollback follows the cleanup failure rules below.
 
 The synchronous runtime finishes a teardown before reacting to table changes
-made by its inverses. For example, providing a new service from cleanup does
-not start another activation until the current consumer's cleanup has finished.
-Changes still settle before the outer lifecycle operation returns, including
-when an inverse fails.
+its inverses make: providing a service from cleanup starts no activation until
+the current consumer's cleanup finishes. Changes still settle before the outer
+lifecycle operation returns, even when an inverse fails.
 
 A cleanup callback must not synchronously retire its own registration, close
-its enclosing scope or context, or withdraw a provider it is still using.
-Those circular requests raise `ComponentError` before changing ownership;
-remaining inverses still run. Request the enclosing operation after the
-current lifecycle call returns. Closing an already closing or closed scope
-remains a no-op, as does disposing the current unloading activation view.
-Cleanup can close its own nested scopes and forks normally.
-It can also retire independent siblings. Those removals do not skip the
-remaining registrations during scope close or dependency withdrawal;
-their inverses still run once, before provider cleanup.
-Likewise, retiring a provider or disposing a host while a consumer's `apply()`
-is running cannot invalidate that consumer's binding; the circular request
-raises `ComponentError`. Perform host lifecycle changes between synchronous
-activation calls.
+its enclosing scope or context, or withdraw a provider it still uses. Those
+circular requests raise `ComponentError` before changing ownership; remaining
+inverses still run. Request the enclosing operation after the current lifecycle
+call returns. Closing a closing or closed scope is a no-op, as is disposing the
+current unloading activation view. Cleanup can close its own nested scopes and
+forks normally and retire independent siblings; those removals skip no
+remaining registrations during scope close or dependency withdrawal, and their
+inverses still run once, before provider cleanup. Likewise, retiring a provider
+or disposing a host while a consumer's `apply()` runs cannot invalidate that
+consumer's binding; the circular request raises `ComponentError`. Make host
+lifecycle changes between synchronous activation calls.
 
 `activate(components, ctx)` rolls back its startup group if registration or
-activation fails. Successful rollback closes the scope and tears down any
-active siblings. A cleanup failure fences the scope. For incremental
-registration in a long-lived host, retain a `CoeffectScope` and call `add()`.
+activation fails; successful rollback closes the scope and tears down active
+siblings, and a cleanup failure fences the scope. For incremental registration
+in a long-lived host, retain a `CoeffectScope` and call `add()`.
 
-Within the current activation, cleanup attempts remaining inverses even
-when one raises. Scope traversal stops before subsequent registrations
-after a cleanup failure; that scope refuses further managed lifecycle
-changes and retains diagnostic entries and reservations. A single failure
-is re-raised; multiple failures form a `BaseExceptionGroup` (an
-`ExceptionGroup` when all members are ordinary exceptions). If activation
-and rollback both fail, both errors survive. A failing inverse is consumed,
-so repeated disposal does not retry it. The runtime cannot guarantee that
-an inverse that raised restored its external resource.
+Within the current activation, cleanup attempts remaining inverses even when
+one raises. After a cleanup failure, scope traversal stops before later
+registrations; the scope refuses further managed lifecycle changes and keeps
+diagnostic entries and reservations. One failure is re-raised; several form a
+`BaseExceptionGroup` (an `ExceptionGroup` when all are ordinary exceptions). If
+activation and rollback both fail, both errors survive. A failing inverse is
+consumed, so repeated disposal does not retry it. The runtime cannot guarantee
+that an inverse that raised restored its external resource.
 
-Register cleanup immediately after acquisition. Work performed before its
-inverse is recorded remains the component author's responsibility. Module
-import side effects also lie outside the activation's tracked accumulator.
+Register cleanup immediately after acquisition; work done before the inverse is
+recorded is the component author's responsibility. Module import side effects
+also lie outside the activation's tracked accumulator.
 
 ## Public runtime API
 
-The implementation lives in [`app/plugin.py`](../src/rebrew/app/plugin.py). The tutorial
+Implementation: [`app/plugin.py`](../src/rebrew/app/plugin.py). The tutorial
 exercises the public API directly; [`test_plugin.py`](../tests/test_plugin.py)
 covers lifecycle, committed views, confinement, and failure behavior.
 
@@ -198,14 +191,14 @@ covers lifecycle, committed views, confinement, and failure behavior.
 | `scope.close() -> None` | Retire registrations and drain cleanup. Success is idempotent; cleanup failure fences the scope and repeated close reports `ComponentError` without retrying inverses. |
 | `activate(components, ctx) -> CoeffectScope` | Register a startup group and settle dependencies. See [failure behavior](#failure-behavior) for rollback. |
 
-Retain the component object when removal matters. Registering the same object
-twice creates two registrations; `remove()` retires one. Each activation view's
+Retain the component object when removal matters. Registering one object
+twice creates two registrations; `remove()` retires one. An activation view's
 `dispose()` targets its own registration.
 
 ### CLI composition helpers
 
-These exports support hosts and CLI adapters; ordinary service components
-need only the runtime API above.
+For hosts and CLI adapters; ordinary service components need only the
+runtime API above.
 
 | Export | Contract |
 |---|---|
@@ -220,17 +213,16 @@ need only the runtime API above.
 | `make_stub_app(module, error, console)` | Return a Typer group using that unavailable-command fallback. |
 
 Import or shape errors in `CliComponent.apply()` mount an `[unavailable]`
-stub. This is an active adapter with an owned stub registration, rather than
-a failed service activation awaiting repair. Restart after fixing the package;
-registry refresh alone does not remount the CLI.
+stub: an active adapter owning a stub registration, not a failed service
+activation awaiting repair. Restart after fixing the package; registry refresh
+alone does not remount the CLI.
 
 ## Recipes
 
 ### Add a CLI plugin
 
-Ordinary command authors use `CliComponent` through package entry points;
-they need not implement a custom service component. A package can
-publish a callable named `hello` as follows:
+Command authors use `CliComponent` through package entry points, with no
+custom service component. A package publishes a callable named `hello`:
 
 ```toml
 [project.entry-points."rebrew.commands"]
@@ -252,22 +244,21 @@ def main(name: str = typer.Option("world", "--name")) -> None:
     console.print(f"Hello, {name}!")
 ```
 
-Install that package in the Python environment running Rebrew. On the next
-process start, its entry point becomes a command on the umbrella app.
-`CliComponent` declares `cli` and `console`, publishes no services, and tracks
-the exact Typer registration it adds. It can unmount without resetting
-other commands. The full registration shapes and conflict policy live in
-[CLI plugins](CLI.md#component-registration-plugins); the internal contributor
-checklist lives in [Adding a command](ADDING_A_COMMAND.md).
+Install the package in Rebrew's Python environment; on the next process start
+its entry point becomes an umbrella-app command. `CliComponent` declares `cli`
+and `console`, publishes no services, and tracks the exact Typer registration
+it adds, so it can unmount without resetting other commands. Registration
+shapes and conflict policy: [CLI plugins](CLI.md#component-registration-plugins);
+internal contributor checklist: [Adding a command](ADDING_A_COMMAND.md).
 
 ### Own a resource
 
 Create the example directory with `mkdir -p .scratch`.
 
 After opening a file, creating a temporary directory, or acquiring a handle,
-record its cleanup on the activation view before doing more work. For a
-temporary report directory, save this example as `.scratch/rebrew_cordis_resource.py`.
-From a contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), run:
+record its cleanup on the activation view before further work. For a temporary
+report directory, save this as `.scratch/rebrew_cordis_resource.py` and, from a
+contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), run:
 
 ```bash
 uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_resource.py
@@ -304,38 +295,36 @@ finally:
     host.dispose()
 ```
 
-Successful execution reaches the assertions and exits without output.
-The binding is removed before the directory's cleanup
-runs, and consumers drain before either provider inverse. Closing a resource
-with a `with` block inside `apply()` instead would end it before consumers use
-the service. [`test_cordis_docs.py`](../tests/test_cordis_docs.py) runs this
-recipe alongside the CLI recipe; verify both with
+It passes the assertions and exits silently. The binding is removed before
+the directory's cleanup runs, and consumers drain before either provider
+inverse. A `with` block inside `apply()` would instead end the resource before
+consumers use the service. [`test_cordis_docs.py`](../tests/test_cordis_docs.py)
+runs this recipe and the CLI recipe; verify with
 `make test-one T=tests/test_cordis_docs.py`.
 
 ### Register on a shared service
 
-An inverse removes the exact contribution this activation added. The
-tutorial's command book uses callable identity to remove its `hello` entry
-while preserving another entry. For a list, remove the original object by
-identity. Clearing the service or restoring a whole old snapshot would erase
-sibling contributions installed afterwards.
+An inverse removes exactly the contribution its activation added. The
+tutorial's command book removes its `hello` entry by callable identity,
+preserving other entries; for a list, remove the original object by identity.
+Clearing the service or restoring an old snapshot would erase sibling
+contributions installed later.
 
 ### Compose children or optional capabilities
 
 Call `activate(children, ctx)` inside `apply()` to own a nested scope; use
-`ctx.fork()` when its child lifetime needs a separate context. Child components
-declare their own dependencies and provisions. To add behavior only when a
-service exists, register a separate component whose `needs` names that
-service. Probing an undeclared service in `apply()` violates declared access.
+`ctx.fork()` when the child lifetime needs a separate context. Children declare
+their own dependencies and provisions. For behavior only when a service exists,
+register a separate component whose `needs` names it; probing an undeclared
+service in `apply()` violates declared access.
 
 ### Refresh a registry
 
 Entry-point registries and `CoeffectScope` have different lifetimes. Registry
-refresh republishes provider tables for future readers; it does not reload
-Python modules or remount the CLI. Snapshot ownership, generation consistency,
-and provider-removal rules live in
-[Registry snapshots](DEVELOPMENT.md#registry-snapshots). The entry-point
-catalog remains in the [CLI reference](CLI.md#component-registration-plugins).
+refresh republishes provider tables for future readers; it neither reloads
+Python modules nor remounts the CLI. Snapshot ownership, generation
+consistency, provider removal: [Registry snapshots](DEVELOPMENT.md#registry-snapshots).
+Entry-point catalog: [CLI reference](CLI.md#component-registration-plugins).
 
 ## Troubleshooting
 
@@ -362,41 +351,41 @@ catalog remains in the [CLI reference](CLI.md#component-registration-plugins).
 | Failure recovery (§4.4) | Recorded inverses roll back partial activation. See [failure behavior](#failure-behavior) for re-registration, sibling processing, and startup rollback. |
 | Replacement at integration boundaries | Registry refresh removes retired contributions and restores packaged defaults. Discovery captures a provider generation. Cache identity includes its factory. Registry, discovery, cache, and client shutdown regression tests cover these contracts. |
 
-These tests do not prove Theorem 80. Confluence requires correct inverses and
+These tests do not prove Theorem 80: confluence requires correct inverses and
 independent or commutative operations on shared services. Python plugins are
-trusted code: context checks constrain the public API, rather than arbitrary
-imports, captured objects, or external mutations. Components still have to
-honor service types and ownership.
+trusted code; context checks constrain the public API, not arbitrary imports,
+captured objects, or external mutations. Components must still honor service
+types and ownership.
 
 Lifecycle calls run synchronously on the host thread. Rejecting a native
-coroutine closes it to suppress an unawaited-coroutine warning. Rejecting a
+coroutine closes it to suppress an unawaited-coroutine warning; rejecting a
 foreign awaitable may leave already-started work running.
 
-See [failure behavior](#failure-behavior) for inverse ordering and scope
-failure. Rollback covers registered inverses. Unmanaged resources, external
-tasks, and state changed before recording an inverse may survive. Raw
-contexts, new scopes, and out-of-band handles are trusted boundaries.
+Inverse ordering and scope failure: [failure behavior](#failure-behavior).
+Rollback covers registered inverses only; unmanaged resources, external tasks,
+and state changed before an inverse was recorded may survive. Raw contexts, new
+scopes, and out-of-band handles are trusted boundaries.
 
-Isolation realms, service interception, typed event dispatch, asynchronous fibers,
-YAML loaders, configuration reconciliation, and hot module replacement are outside its API.
-The CLI composes on first access of `rebrew.app.main.app` and retains its context and
-scope in `_COMPOSED` for process lifetime; a run of one built-in command mounts that
-command alone ([CLI composition](CLI.md)). Incremental scope operations do not imply
-that the umbrella command surface supports hot reload.
+Isolation realms, service interception, typed event dispatch, asynchronous
+fibers, YAML loaders, configuration reconciliation, and hot module replacement
+are outside the API. The CLI composes on first access of `rebrew.app.main.app`
+and keeps its context and scope in `_COMPOSED` for the process lifetime; a run
+of one built-in command mounts only that command ([CLI composition](CLI.md)).
+Incremental scope operations do not make the umbrella command surface
+hot-reloadable.
 
 Source and metadata edits, compiler artifacts, and network submissions are
-command results (§6.1), rather than reversible component acquisitions. They
-retain their explicit transaction and idempotence contracts. Shared compile
-caches and HTTP clients are process-owned resources with shutdown cleanup;
-removing a CLI component does not close them.
+command results (§6.1), not reversible component acquisitions, and keep their
+explicit transaction and idempotence contracts. Shared compile caches and HTTP
+clients are process-owned resources with shutdown cleanup; removing a CLI
+component does not close them.
 
 ## Coming from DeepSeek Harness
 
 DeepSeek Harness provides a [primer](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-primer.md),
 a [hands-on tutorial](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/index.md),
-and a [framework API reference](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-api/inherited.md).
-Use those for the harness's TypeScript APIs. The equivalent Rebrew entry points
-are:
+and a [framework API reference](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-api/inherited.md)
+for the harness's TypeScript APIs. Rebrew equivalents:
 
 | Harness concept | Rebrew API |
 |---|---|

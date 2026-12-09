@@ -224,10 +224,9 @@ def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
     goto_pos = ret_node.start_byte
     result = b_source[:goto_pos] + b"goto ret_false;" + b_source[ret_node.end_byte :]
 
-    # Anchor the label to a FALSE-returning statement AFTER the goto.  A
-    # raw-text regex can match inside string literals/comments (leaving the
-    # goto referencing a missing label (compile error)) or land
-    # before an arbitrary later `return 1;` (wrong value on the error path).
+    # Anchor the label to a FALSE-returning statement AFTER the goto. A raw
+    # regex can match inside literals/comments (missing label: compile error)
+    # or before a later `return 1;` (wrong error-path value).
     label_pos = None
     tree2 = parse_c_ast(result)
     cursor2 = query_cursor(QUERY_RETURN_FALSE)
@@ -241,9 +240,8 @@ def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
     if label_pos is not None:
         result = result[:label_pos] + b"ret_false:\n" + result[label_pos:]
     else:
-        # Fallback: append before the enclosing function's closing brace —
-        # C labels are function-scoped, so a bare rfind("}") could land in a
-        # sibling function.
+        # Fallback: before the enclosing function's closing brace (labels are
+        # function-scoped; a bare rfind("}") could hit a sibling function).
         fn = tree2.root_node.descendant_for_byte_range(goto_pos, goto_pos)
         while fn is not None and fn.type != "function_definition":
             fn = fn.parent
@@ -293,9 +291,8 @@ def mut_swap_if_else(s: str, rng: random.Random) -> str | None:
 
         negated_cond = b"!(" + cond_inner + b")"
 
-        # Brace both arms: a bare `else if` without its own trailing else
-        # would re-bind the final else to the inner if (dangling else),
-        # flipping branch outcomes.
+        # Brace both arms: a bare `else if` lacking its own else re-binds the
+        # final else to the inner if (dangling else), flipping outcomes.
         return b"if (" + negated_cond + b") " + brace_block(alt) + b" else " + brace_block(cons)
 
     return decode_changed(apply_query_once(b_source, QUERY_IF_ELSE, _repl, rng), s)
@@ -846,9 +843,8 @@ def _literal_requires_constant_expression(lit: ts.Node) -> bool:
         if parent.type in _REQUIRES_CONSTANT_EXPR:
             return True
         if parent.type == "declaration":
-            # `static` is a keyword token in some grammar revisions and a
-            # `storage_class_specifier` node in others; match the text either
-            # way.
+            # `static` is a keyword token or a `storage_class_specifier` node
+            # depending on grammar revision; match the text.
             for child in parent.children:
                 if child.text == b"static" or child.type == "storage_class_specifier":
                     return True
@@ -1073,9 +1069,9 @@ def mut_toggle_calling_convention(s: str, rng: random.Random) -> str | None:
     if res is not None:
         return decode_source(res)
 
-    # No existing convention — insert one after the return type.  The query
-    # captures the TYPE node as `expr` (see QUERY_NO_CALL_CONV): splicing the
-    # whole function_definition destroyed the body.
+    # No convention: insert one after the return type. The query captures the
+    # TYPE node as `expr` (see QUERY_NO_CALL_CONV); splicing the whole
+    # function_definition destroyed the body.
     def _repl_insert(captures: dict[str, ts.Node]) -> bytes:
         t = cap_bytes(b_source, captures, "expr")
         conv = rng.choice([b"__cdecl", b"__stdcall"])
@@ -1203,19 +1199,15 @@ def split_preamble_body(source: str) -> tuple[str, str]:
         if not in_body:
             if RE_FUNC_PRAGMA.match(line):
                 # Function-level pragmas (optimize/intrinsic/function/
-                # check_stack) belong WITH the function, not the file
-                # preamble: pragma mutations must see and toggle them, and a
-                # removed pragma must not linger in the preamble.
+                # check_stack) go WITH the function: pragma mutations must
+                # toggle them, and a removed one must not linger in preamble.
                 in_body = True
                 body.append(line)
             elif _RE_FUNC_START.match(line) and ("{" in line or ";" not in line):
-                # A ;-terminated match with no brace is a prototype
-                # (declaration), not a definition — treating it as the body
-                # start stranded every include/typedef below it in the body,
-                # so mutating the real function dropped the preamble's
-                # declarations on the floor.  A brace marks a definition;
-                # neither mark means a multi-line signature (old behavior:
-                # body starts here).
+                # ;-terminated without a brace is a prototype, not a body
+                # start (else includes/typedefs below land in the body and
+                # mutation drops them). A brace marks a definition; neither
+                # means a multi-line signature: body starts here.
                 in_body = True
                 body.append(line)
             else:
@@ -1296,9 +1288,8 @@ def quick_validate(source: str) -> bool:
         if not _quick_validate_ast_checks(source):
             return False
     except Exception as exc:
-        # Parse failure: fall back to the whole-source scan.  A duplicate
-        # check scoped per function needs the AST; without it, identical
-        # labels in sibling functions would reject everything.
+        # Parse failure: whole-source scan. Per-function duplicate checks need
+        # the AST; without it, identical sibling labels reject everything.
         logging.getLogger(__name__).debug("quick_validate AST failed, regex fallback: %s", exc)
         seen: set[str] = set()
         for m in _RE_VALIDATE_LABEL.finditer(source):
@@ -1442,9 +1433,9 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
     lines1 = split_source_lines(p1_body)
     lines2 = split_source_lines(p2_body)
     blocks = LCSseq.opcodes(lines1, lines2).as_matching_blocks()
-    # (0, 0) and (len1, len2) reproduce a parent.  Matching blocks are strictly
-    # increasing and non-adjacent, so counting valid cut indices per block lets
-    # us sample one uniform cut in O(#blocks) without materializing O(N) tuples.
+    # (0, 0) and (len1, len2) reproduce a parent. Matching blocks are strictly
+    # increasing and non-adjacent, so counting valid cuts per block samples one
+    # uniform cut in O(#blocks) without materializing O(N) tuples.
     n1, n2 = len(lines1), len(lines2)
     ranges: list[tuple[int, int, int, int]] = []
     total = 0
@@ -1676,9 +1667,8 @@ def mut_hoist_return(s: str, rng: random.Random) -> str | None:
     if not body_stmts or body_stmts[-1] != stmt:
         return None
 
-    # Word-boundary check: the old `b"ret" in b_source` matched inside
-    # "return", so ret_var was always "retval" — and it was never declared,
-    # so every candidate failed to compile (dead mutator).
+    # Word boundary: `b"ret" in b_source` matched "return", forcing an
+    # undeclared "retval" so every candidate failed to compile.
     ret_var = b"retval"
     if _RE_HAS_RETVAL.search(b_source):
         return None
@@ -1696,11 +1686,10 @@ def mut_hoist_return(s: str, rng: random.Random) -> str | None:
     replacement = ret_var + b" = " + val + b";\n    goto end;"
     result = out[:s_start] + replacement + out[s_end:]
 
-    # The label must close the SAME function.  ``result.rfind(b"}")`` landed on
-    # the file's last brace (a sibling function or struct further down),
-    # leaving this function's ``goto end;`` dangling (compile error).  ``parent``
-    # is the validated enclosing body, so its closing brace is the right anchor;
-    # shift it by the hoisted declaration and the replacement's length delta.
+    # The label must close the SAME function: ``result.rfind(b"}")`` hit the
+    # file's last brace (sibling function/struct), dangling ``goto end;``.
+    # Anchor on ``parent`` (validated enclosing body)'s closing brace, shifted
+    # by the hoisted declaration and the replacement's length delta.
     brace_pos = parent.end_byte + offset - 1 + (len(replacement) - (s_end - s_start))
     result = result[:brace_pos] + b"\nend:\n    return " + ret_var + b";\n" + result[brace_pos:]
 
@@ -1901,9 +1890,8 @@ def mut_demorgan(s: str, rng: random.Random) -> str | None:
     a = b_source[caps["a"].start_byte : caps["a"].end_byte]
     b = b_source[caps["b"].start_byte : caps["b"].end_byte]
 
-    # Chained !(a && b && c) nests left: @a is (a && b). Negating it bare
-    # splits on precedence (!a && b), changing meaning. Parenthesize a
-    # composite operand so the negation binds to the whole subexpression.
+    # Chained !(a && b && c) nests left: @a is (a && b), and bare negation
+    # yields (!a && b). Parenthesize composite operands.
     if caps["a"].type == "binary_expression":
         a = b"(" + a + b")"
     if caps["b"].type == "binary_expression":

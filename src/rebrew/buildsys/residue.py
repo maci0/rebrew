@@ -60,7 +60,7 @@ def _name_column(name: str) -> str:
     out = name
     while cell_len(out) > _NAME_COLUMN:
         # Trim by grapheme, not code point: dropping one code point at a
-        # time can end the column mid-cluster — a trailing ZWJ or a lone
+        # time can end the column mid-cluster: a trailing ZWJ or a lone
         # emoji base whose width cell_len still counts as the full cluster.
         out = truncate_text(out, len(out) - 1)
     while cell_len(out) < _NAME_COLUMN:

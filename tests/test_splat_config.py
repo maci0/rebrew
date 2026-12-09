@@ -359,9 +359,9 @@ class TestYamlSubsetFuzz:
             mid = len(content) // 3
             del content[mid : mid + cut]
 
-        # tmp_path (auto-cleaned) replaces NamedTemporaryFile(delete=False):
-        # a failure between write and unlink leaked files into /tmp with
-        # mutated splat contents. Non-ValueError still fails as before.
+        # tmp_path (auto-cleaned), not NamedTemporaryFile(delete=False): a failure between
+        # write and unlink leaked mutated splat files into /tmp.
+        # Non-ValueError still fails.
         tmp_yaml = tmp_path / "mutated.yaml"
         tmp_yaml.write_bytes(bytes(content))
         try:

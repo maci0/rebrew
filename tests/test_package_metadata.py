@@ -37,9 +37,8 @@ from stmt_walk import iter_statements
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "rebrew"
 
-# A top-level module resolves to an installed distribution under its
-# normalized (PEP 503) name, which is not always the import name.  Only the
-# pairs that differ are listed; everything else must match its import name.
+# Import names whose normalized (PEP 503) distribution name differs; every
+# other module must match its import name.
 _IMPORT_NAME_TO_DISTRIBUTION = {
     "flirt": "python-flirt",
     "tree_sitter": "tree-sitter",
@@ -47,12 +46,12 @@ _IMPORT_NAME_TO_DISTRIBUTION = {
     "yaml": "pyyaml",
 }
 
-# The same pairs read the other way, for the reverse check: which module name
-# a declared distribution has to appear under to count as used.
+# Reverse map: the module name a declared distribution must appear under to
+# count as used.
 _DISTRIBUTION_TO_IMPORT_NAME = {v: k for k, v in _IMPORT_NAME_TO_DISTRIBUTION.items()}
 
-# Imports exempt from the declaration check below. Each reason names the
-# distribution, extra, or tool environment that supplies the module.
+# Imports exempt from the declaration check, each with the distribution,
+# extra, or tool environment that supplies it.
 _OPTIONAL_IMPORTS = {
     "angr": "prove extra; matching/prove.py raises a clear error without it, "
     "and doctor/ reports it as missing",
@@ -69,21 +68,18 @@ _OPTIONAL_IMPORTS = {
     "TLSH; fingerprints.py probes it and omits the key when absent",
 }
 
-# Helpers that take a module name and import it, so the module name never
-# appears in an `import` statement the scan above can read.  Each literal
-# passed to one of these is a dependency edge the manifest must account for.
-# Matched on the last component of the callee's dotted path, so an attribute
-# call (``importlib.util.find_spec("m2c")``) is read as well as a bare name:
-# decompiler.py reaches m2c only that way.  A new optional-import helper
-# joins this set when it lands.
+# Helpers that import a module by name, hidden from the `import` scan; each
+# literal passed to one is a dependency edge the manifest must account for.
+# Matched on the callee's last dotted component, so attribute calls
+# (``importlib.util.find_spec("m2c")``, decompiler.py's only m2c path) count.
+# New optional-import helpers join this set.
 _DYNAMIC_IMPORT_HELPERS = frozenset(
     {"__import__", "_optional_backend", "find_spec", "import_module"}
 )
 
-# Requirements the wheel METADATA pulls that no module in ``src/rebrew``
-# imports, each present to force a floor onto a transitive edge instead of to
-# be called.  A requirement whose import was dropped belongs here only with the
-# reason it is still installed for the user; a new entry needs that reason.
+# Wheel requirements no ``src/rebrew`` module imports, present only to floor a
+# transitive edge. Every entry (including one whose import was dropped) needs
+# the reason users still get it installed.
 _PIN_ONLY_REQUIREMENTS = {
     "gitpython": "angr pulls it for its own VCS access; the floor carries the "
     "RCE-class advisory fix (3.1.58+) that angr's own range does not",
@@ -91,7 +87,7 @@ _PIN_ONLY_REQUIREMENTS = {
     "fix (3.15+) through httpx's tree, which is left unpinned upstream",
 }
 
-# ``rebrew`` itself is the package under test, not a dependency of itself.
+# ``rebrew`` is the package under test, not its own dependency.
 _LOCAL_IMPORTS = {"rebrew"}
 
 

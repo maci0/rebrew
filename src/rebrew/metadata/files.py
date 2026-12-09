@@ -150,9 +150,8 @@ def metadata_digest(path: Path) -> str | None:
         return None
     if paths == (path,):
         return sha256_file(path)
-    # Same byte stream as metadata_bytes(), folded into the hash one
-    # fragment at a time: a sharded store's joined copy pins every
-    # fragment in memory again just to answer a digest question.
+    # Same byte stream as metadata_bytes(), hashed per fragment so a sharded
+    # store is never joined in memory for a digest.
     digest = hashlib.sha256()
     digest.update(b"rebrew metadata collection\0")
     for member in paths:
@@ -216,9 +215,9 @@ def _delete_record(doc: Any, keys: tuple[str, ...]) -> None:
     for key in keys[:-1]:
         parent = parent[key]
     del parent[keys[-1]]
-    # Keep required schema containers, but remove empty identity containers.
-    # ``depth`` counts key components, not bytes: ``keys[: depth - 1]`` walks
-    # to the container at ``depth`` and ``keys[depth - 1]`` names its child.
+    # Keep required schema containers; remove empty identity containers.
+    # ``depth`` counts key components: ``keys[: depth - 1]`` walks to the
+    # container and ``keys[depth - 1]`` names its child.
     for depth in range(len(keys) - 1, 2 if keys[0] == "source" else 1, -1):
         parent = doc
         for key in keys[: depth - 1]:
@@ -252,11 +251,9 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     The cached parse is never handed out: concurrent readers validating or
     mutating their own copy must not race mutation of the shared cache entry.
     """
-    # Same-size rewrite inside one stat tick shares this fingerprint, and an
-    # aged file's stat cannot tell a rewrite with a restored mtime from the
-    # bytes the cached parse was made from.  Hash the content on every read
-    # so the key always names the bytes.  The hashed bytes are the parsed
-    # bytes: a second read only raced the key against the parse.
+    # A same-size rewrite in one stat tick, or one restoring mtime, keeps the
+    # fingerprint, so hash the content on every read. Hash the parsed bytes:
+    # a second read would race the key against the parse.
     try:
         raw = path.read_bytes()
     except OSError:
@@ -268,9 +265,8 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
         return cast("dict[str, Any]", clone_plain(cached))
     document = _load_member(path, raw)
     retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
-    # ``replace_where`` returns the retained object (ours, or a peer's when a
-    # concurrent parse won).  Hand out a copy either way so the caller can
-    # never mutate the cache entry another thread is validating through.
+    # ``replace_where`` returns ours or a concurrent winner's; copy either
+    # way so callers never mutate an entry another thread validates.
     return cast("dict[str, Any]", clone_plain(retained))
 
 
@@ -349,15 +345,13 @@ def load_metadata_collection(
             if validate is not None:
                 validate(doc)
             return doc
-        # ``_parsed_member`` already returned an owned copy, so validating it
-        # directly lets load_metadata_doc skip a second copy.
+        # ``_parsed_member`` returned an owned copy; validate it directly.
         if validate is not None:
             validate(doc)
         return doc
-    # For split .d/ collections (len(paths) > 1), write_metadata_collection
-    # diffs the merged mapping against original_records and lazily opens only
-    # modified drop-ins via _roundtrip_member; eager tomlkit.parse on every
-    # drop-in is pure waste.
+    # Split .d/ collections: write_metadata_collection diffs against
+    # original_records and opens only modified drop-ins via _roundtrip_member,
+    # so no eager tomlkit.parse here.
     merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
     for member in paths:
@@ -391,11 +385,11 @@ def write_metadata_collection(path: Path, doc: dict[str, Any], description: str)
     if not any(member != path for member in paths):
         atomic_write_locked(path, render(doc))
         return
-    # Load and prepare every file before writing any, so malformed input never
-    # causes a partially applied edit. Writers share the main store's lock.
-    # Ownership and comparison read plain values (one fast parse per member);
-    # only a member this edit changes is opened for round-trip editing, where a
-    # large one is split at its records and re-dumps only the records it touched.
+    # Prepare every file before writing any, so malformed input never leaves a
+    # partial edit. Writers share the main store's lock. Ownership and
+    # comparison use plain values (one fast parse per member); only changed
+    # members open for round-trip editing, large ones split at records and
+    # re-dump only touched records.
     before = {member: member.read_bytes() for member in paths}
     texts = {member: _member_text(member, description) for member in paths}
     plain = {member: _plain_member(member, text, description) for member, text in texts.items()}
@@ -462,9 +456,8 @@ def _publish(rendered: list[tuple[Path, str]], before: dict[Path, bytes]) -> Non
             written.append(member)
             atomic_write_locked(member, content)
     except BaseException as original_error:
-        # Restore every written member even if one restore fails: a failed
-        # restore must not mask the original error or leave later members
-        # half-written.  Collect restore failures and chain them.
+        # Restore every written member even if one restore fails; chain
+        # restore failures so none masks the original error.
         restore_errors: list[BaseException] = []
         for member in reversed(written):
             try:
@@ -639,11 +632,10 @@ def _write_changed_records(path: Path, content: str) -> bool:
             return False
         if any(list(record) != [key] or key in head for key, record in wanted.items()):
             return False
-        # Untouched chunks already came from split_records(texts[member]); if
-        # every changed non-empty chunk begins a standalone table header ('[')
-        # on its own line, the concatenated file is guaranteed to parse to the
-        # exact union of untouched + wanted records without re-parsing the full
-        # 25+ MB document.
+        # Untouched chunks came from split_records(texts[member]); if every
+        # changed non-empty chunk starts with a standalone '[' header line,
+        # the result parses to untouched + wanted records exactly, so skip
+        # re-parsing the 25+ MB document.
         standalone = all(raw.lstrip(" \t\r\n").startswith("[") for raw in changes.values() if raw)
         if not standalone:
             try:
@@ -658,7 +650,7 @@ def _write_changed_records(path: Path, content: str) -> bool:
             ):
                 return False
         rendered.append((member, text))
-    # raw member bytes captured above serve rollback; no second read per member.
+    # Rollback uses the raw bytes captured above.
     _publish(
         rendered,
         {member: raws_bytes[member] for member, _text in rendered if member in texts},
@@ -757,8 +749,8 @@ class TomlStore:
         if not paths:
             return None
         if paths == (self.path,):
-            # newline="": verbatim means verbatim — a CRLF TOML must read back
-            # with its CRs, since callers compare/write it as the stored text.
+            # newline="": a CRLF TOML keeps its CRs; callers compare/write
+            # it as stored text.
             return self.path.read_text(encoding="utf-8", newline="")
         joined = _joined_text([read_toml_text(member) for member in paths])
         if joined is not None:
@@ -862,8 +854,9 @@ class TomlStore:
                     unlink_readonly(member, missing_ok=True)
                     removed.append(member)
             except BaseException as original_error:
-                # Restore every removed member even if one restore fails:
-                # a failed restore must not mask the original error.
+                # Restore every removed member; a failed restore must not
+                # mask the original error.
+
                 restore_errors: list[BaseException] = []
                 for member in removed:
                     try:

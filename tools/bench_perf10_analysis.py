@@ -1,4 +1,4 @@
-"""bench_perf10_analysis.py — load-independent microbenchmarks of two analysis kernels.
+"""bench_perf10_analysis.py: load-independent microbenchmarks of two analysis kernels.
 
 1. ``depgraph_build``: ``rebrew.depgraph.build_graph`` over a synthetic source tree.
 2. ``struct_extract_recover``: ``extract_structs_from_file`` over a synthetic header,
@@ -146,7 +146,7 @@ def bench_depgraph_build() -> dict[str, Any]:
         def reset() -> None:
             # Cold per sample via the shared full clear: parse memos alone
             # leave the anchor cache (and metadata/source-text memos) warm
-            # across repeats — ``build_graph`` binds anchors from them — so
+            # across repeats (``build_graph`` binds anchors from them), so
             # a regression there read flat under the cold claim (measured
             # 92ms with the partial clear vs 117ms with the full one).
             # Refuse a build whose clear is absent: timing warm hits under

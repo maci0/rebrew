@@ -1,4 +1,4 @@
-"""Tests for binary_loader — Mach-O loader, load_binary fmt dispatch, language detection."""
+"""Tests for binary_loader: Mach-O loader, load_binary fmt dispatch, language detection."""
 
 import struct
 from types import SimpleNamespace

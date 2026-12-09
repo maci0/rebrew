@@ -325,14 +325,10 @@ def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     """
     if total <= 0:
         return 0.0
-    # Materialise the in-domain counts first: a negative count, or one
-    # past float range, is not a probability and log2 of it is undefined.
-    # The denominator is the summed counts, not the caller's *total*:
-    # every production lane passes total == sum(counts), so the reduction
-    # stays bit-identical there, while a mismatched total (each count
-    # individually within it, the sum past it) cannot silently read as
-    # constant data. Dividing a huge int past float range raises
-    # OverflowError; such a count is skipped, not crashed on.
+    # Keep in-domain counts only: a negative or past-float-range count has no
+    # log2 probability (dividing it raises OverflowError, so it is skipped).
+    # Denominator is sum(counts), not *total*: bit-identical in production
+    # (total == sum), and a mismatched total cannot read as constant data.
     valid: list[int] = []
     for count in counts:
         try:
@@ -537,10 +533,8 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     if not p.exists():
         raise FileNotFoundError(f"Binary not found: {p}")
 
-    # Parse the PE once for format/arch + imphash + export_hash + rich_header
-    # + section_entropies. A separate detect_format_and_arch call re-parsed
-    # the same file with LIEF only to recover ("pe", arch) from the header
-    # this parse already holds; detect stays for the non-PE formats.
+    # One PE parse serves format/arch, imphash, export_hash, rich_header and
+    # section_entropies; detect_format_and_arch stays for non-PE formats.
     pe = _parse_pe_or_raise(p)
     if pe is not None:
         from rebrew.formats.binary_loader import pe_arch_name

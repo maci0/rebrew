@@ -119,10 +119,8 @@ class TestStatementCandidates:
     def test_rounds_below_one_is_rejected_not_a_silent_no_search(
         self, monkeypatch, tmp_path
     ) -> None:
-        # range(rounds) with rounds<=0 never sweeps: the command would
-        # report the baseline as its final result with 0 moves, as if a
-        # completed sweep had converged. A round count below one is a
-        # usage error, like climb's --passes.
+        # rounds<=0 never sweeps yet would report the baseline as a converged
+        # result; like climb's --passes, it is a usage error.
         import typer
 
         calls: list[int] = []
@@ -285,12 +283,11 @@ class TestWinnerIsIndependentOfThreadOrder:
         assert parallel_payload["moves"] == serial_payload["moves"]
         assert parallel_payload["baseline_matched"] == serial_payload["baseline_matched"]
         assert parallel_payload["best_matched"] == serial_payload["best_matched"]
-        # Round 1 ties a/b at 80: a wins on declaration order. Round 2
-        # qualifies b on top of a and reaches 90. Golden pin: a fault
-        # both runs share (collecting in completion order) still picks
-        # the same wrong winner twice, so equality alone cannot catch
-        # it — the first move must be the earlier declaration (index 1:
-        # unit 0 is the signature, so a is 1 and b is 2).
+        # Round 1 ties a/b at 80; a wins on declaration order. Round 2
+        # qualifies b on top of a and reaches 90. Golden pin: a shared fault
+        # (collecting in completion order) picks the same wrong winner in both
+        # runs, so the first move must be the earlier declaration (index 1;
+        # unit 0 is the signature).
         assert serial_payload["moves"] == [
             {"round": 0, "index": 1, "qualifier": "volatile", "matched": 80.0},
             {"round": 1, "index": 2, "qualifier": "volatile", "matched": 90.0},

@@ -103,7 +103,7 @@ class TestAnalyzeFrame:
         assert f["ret_popping"] == 0
 
     def test_push_pop_net_zero(self) -> None:
-        # push eax; push ecx; pop ecx; pop eax; ret — net frame 0.
+        # push eax; push ecx; pop ecx; pop eax; ret: net frame 0.
         code = bytes.fromhex("50 51 59 58 c3")
         f = analyze_frame(code, 0x1000, 4)
         assert f["frame_size"] == 8  # peak depth, not net
@@ -197,7 +197,7 @@ class TestCompareFrames:
         assert any("ret-popping" in d for d in r["diffs"])
 
     def test_slot_diff_without_fp_skipped(self) -> None:
-        # esp-based sides have no comparable displacement set — no slot diff.
+        # esp-based sides have no comparable displacement set, so no slot diff.
         a = analyze_frame(ESP_FRAME_0X20, 0x1000, 4)
         b = analyze_frame(NOFRAME, 0x1000, 4)
         r = compare_frames(a, b)
@@ -270,7 +270,7 @@ class TestRunStackCmp:
             msvc_env=None,
             cc=None,
         )
-        # run_stack_cmp imports these inside the function — patch the modules
+        # run_stack_cmp imports these inside the function; patch the modules
         # they are imported from.
         monkeypatch.setattr(rebrew.matching.sweep, "resolve_build_params", lambda *a, **k: params)
 

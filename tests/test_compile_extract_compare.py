@@ -3,7 +3,7 @@
 _extract_and_compare is the shared compile→extract→compare pipeline used by
 rebrew test / verify / diff.  These tests exercise the truncation,
 classification and error-labeling logic with a monkeypatched
-parse_obj_symbol_and_relocs — no MSVC/Wine required.
+parse_obj_symbol_and_relocs; no MSVC/Wine needed.
 """
 
 from __future__ import annotations
@@ -189,7 +189,7 @@ class TestExtractAndCompare:
 
     def test_symbol_not_found_is_extract_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A missing symbol after a successful compile is EXTRACT_ERROR, not
-        COMPILE_ERROR — the .obj built fine, the source is not to blame."""
+        COMPILE_ERROR: the .obj built, so the source is not at fault."""
         monkeypatch.setattr(
             "rebrew.compiler.compile.parse_obj_symbol_and_relocs", _stub_parser(None)
         )

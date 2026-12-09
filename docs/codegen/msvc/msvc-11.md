@@ -1,9 +1,8 @@
 # MSVC 11.0: codegen patterns
 
-MSVC 11.0 (VS 2012, CL 17.00.50522).  The newest preserved MSVC; the
-first to emit **SSE2 FP instructions** by default in these probes
-(x86 `/arch:SSE2`). This is one of the
-markers for VC 11.0 in the tested fleet.
+MSVC 11.0 (VS 2012, CL 17.00.50522).  Newest preserved MSVC; first to
+emit **SSE2 FP instructions** by default in these probes (x86
+`/arch:SSE2`), one VC 11.0 marker in the tested fleet.
 
 **Profiles:** `msvc-11.0`; Rich build 50522; linker 11.0.
 
@@ -13,19 +12,18 @@ markers for VC 11.0 in the tested fleet.
   pushes all four callee-saved registers (`push ebp; push esi; push
   edi; push ebx`).
 - `/O1`: some functions keep `push ebp; mov ebp,esp` (4 frame
-  prologues in the /O1 probe); the highest /O1 frame count of any
-  MSVC version probed (VC 6.0–10.0 /O1: 1–2).
+  prologues in the /O1 probe), the most of any probed MSVC
+  (VC 6.0–10.0 /O1: 1–2).
 
 ## FPU / SSE: the 11.0 change
 
 - **SSE2 FP ops appear**: `addsd`/`mulsd`/`divsd` (`f2 0f 58/59/5e`)
   and `addss` (`f3 0f 58`) verified in the /O1 and /O2 probes (1–2
-  occurrences each).  Every earlier MSVC version (2.0–10.0) is pure
-  x87: zero `f2 0f 5x` in the census.
-- x87 is *not* gone: `fldz` (`d9 ee`) and `fld` still appear alongside;
-  VS 2012 defaults x86 to `/arch:SSE2` but keeps x87 for parts of
-  the FP schedule.  "SSE2 FP ops present" is the marker, not "pure
-  SSE2".
+  occurrences each).  MSVC 2.0–10.0 are pure x87 (zero `f2 0f 5x`
+  in the census).
+- x87 remains: `fldz` (`d9 ee`) and `fld` appear alongside; VS 2012
+  defaults x86 to `/arch:SSE2` but keeps x87 for parts of the FP
+  schedule.  The marker is "SSE2 FP ops present", not "pure SSE2".
 
 ## /GS security cookie
 
@@ -58,15 +56,14 @@ markers for VC 11.0 in the tested fleet.
   `cmp dword ptr [esp+4],eax; cmovg/cmovl eax,[esp+4]` (`39 44 24 04 0f
   4f 44 24 04` / `0f 4c`) and `clamp`'s upper bound to `cmp eax,ecx;
   cmovg eax,ecx` (`0f 4f c1`).  **No version before 11.0 emits a
-  conditional move** for these (2.0–10.0 all use branches): verified
-  in probe2. The marker is specific to VC 11.0 in that probe.
+  conditional move** for these (2.0–10.0 branch); verified 11.0-only
+  in probe2.
 - **SSE `movq` for 16/32-byte memcpy**: `memcpy(d,s,16)`/`(,32)`
   compile to `movq xmm0,[s]` (`f3 0f 7e`) + `movq [d],xmm0` (`66 0f
   d6`) pairs by default from VC 11.0; VC 2.0–10.0 use integer mov
   pairs (16 B) / `rep movsd` (32 B).  Verified in probe3 (`c16`/
   `c32`).  **Caveat: VC 8.0–10.0 produce the same SSE forms under
-  `/arch:SSE2`** (probe11); the marker is "11.0 by default", not
-  11.0-only.
+  `/arch:SSE2`** (probe11): "11.0 by default", not 11.0-only.
 - **`xorps`+`movq` 16-byte memset**: `memset(d,0,16)` →
   `xorps xmm0,xmm0` (`0f 57 c0`) + 2× `movq` (`66 0f d6`); 2.0–10.0
   use 4× `mov dword` pairs.  Verified in probe3 (`z16`); same
@@ -82,17 +79,15 @@ markers for VC 11.0 in the tested fleet.
 - **`cvttsd2si` inline for FP→int**: `(int)a` compiles to
   `cvttsd2si eax,[esp+4]` (`f2 0f 2c 44 24 04`, float: `f3 0f 2c`);
   VC 2.0–10.0 emit `fld; jmp __ftol` (a tail-jump to the helper).
-  Verified in probe4 (`d2i`/`f2i`) at both /O1 and /O2.  Caveat: GCC
-  with SSE2 also emits `cvttsd2si`; the marker is 11.0-unique among
-  the MSVC line, not vs GCC.
-- **SSE2 FP handoff** (`a+1.0` compiles to `movsd xmm0,[esp+4]; addsd
-  xmm0,[const]; movsd [esp+4],xmm0; fld [esp+4]; ret`) the FP result
-  is computed in SSE2, then handed to x87 for the return value.  The
-  `f2 0f 10/58/11` + `dd 44 24` handoff shape is verified 11.0-only
-  (2.0–10.0 compute purely in x87).
-- SSE2 FP ops by default (addsd/mulsd/subsd/divsd, `f2 0f 5x`), as in
-  probe1; shared with any `/arch:SSE2` build of an older version, so
-  "unique at default flags", not absolute.
+  Verified in probe4 (`d2i`/`f2i`) at /O1 and /O2.  Caveat: GCC with
+  SSE2 also emits `cvttsd2si`; unique within MSVC only.
+- **SSE2 FP handoff**: `a+1.0` → `movsd xmm0,[esp+4]; addsd
+  xmm0,[const]; movsd [esp+4],xmm0; fld [esp+4]; ret` (computed in
+  SSE2, returned via x87).  The `f2 0f 10/58/11` + `dd 44 24` shape
+  is verified 11.0-only (2.0–10.0 pure x87).
+- SSE2 FP ops by default (addsd/mulsd/subsd/divsd, `f2 0f 5x`; probe1);
+  any `/arch:SSE2` build of an older version shares them, so unique
+  only at default flags.
 
 ## Version deltas
 
@@ -103,8 +98,7 @@ markers for VC 11.0 in the tested fleet.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1, matching
-the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
+Small static helpers inline at /O2 and /O1 (VC 7.0+ era marker).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -120,15 +114,13 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **ternary `a ? 7 : 13` uses `cmov`** (`83 7c 24 04 00 b8 0d 00 00
   00 b9 07 00 00 00 0f 45 c1`, /O1: push/pop constants + `0f 45 c1`);
-  extends the VC 11.0 cmov trait to ternaries; note Zig (LLVM)
-  also emits `cmov` (`0f 44 c1`) for the same expression, so this is
-  an 11.0+LLVM trait, not MSVC-exclusive.
+  extends the 11.0 cmov trait to ternaries; Zig (LLVM) also emits
+  `cmov` (`0f 44 c1`) here, so it is 11.0+LLVM, not MSVC-exclusive.
 - **64-bit `× 7` inlines a `shld`-based decomposition** (`0f a4 c2 03
   c1 e0 03 2b 44 24 04 1b 54 24 08`): VC 10.0/11.0 both inline;
   5.0–9.0 call `__allmul`.
-- **`g_counter++` round-trips EAX even at /O1** (`a1 … 40 … a3`):
-  VC 2.0 and 11.0 keep the EAX round-trip in Probe14 at `/O1`.
-  VC 4.1–10.0 use the memory-form `inc dword ptr [g]` (`ff 05`).
+- **`g_counter++` round-trips EAX even at /O1** (`a1 … 40 … a3`),
+  as does VC 2.0; VC 4.1–10.0 use the memory-form `inc dword ptr [g]` (`ff 05`).
 - **zero-compare**: memory compare against the zero register
   (`33 c0 39 44 24 04 0f 94 c0`), the 8.0+ form.
 - **64-byte memcpy = `rep movsd`**: shared by every MSVC version.
@@ -152,13 +144,12 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **64-bit division = 4× MEMORY-push helper call at /O2**: `push
   dword ptr [esp+0x10]` ×4 + call (`ff 74 24 10 ff 74 24 10 ff 74
-  24 10 ff 74 24 10 e8`): VC 11.0 is the ONLY version using the
-  memory-push form at /O2 (5.0–10.0 register-load + 4-push; every
-  version uses the memory-push at /O1).  The 11.0 push-from-memory
-  trait appears in this i64 division and in vtable-call argument staging.
+  24 10 ff 74 24 10 e8`): 11.0 is the ONLY version using memory-push
+  at /O2 (5.0–10.0 register-load + 4-push; all use memory-push at
+  /O1).  The same push-from-memory trait stages vtable-call args.
 - **C++ `new int[n]` adds a CHECKED array-size multiply**: `mov
-  edx,4; mul edx; seto cl; neg ecx; or ecx,eax` (the overflow-guard
-  before the `operator new[]` call); `new int`/`delete` stay
+  edx,4; mul edx; seto cl; neg ecx; or ecx,eax` (overflow guard
+  before `operator new[]`); `new int`/`delete` stay
   tail-jumps; vtable args are pushed from memory (`push dword ptr
   [esp+8]`).
 
@@ -222,7 +213,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Verification
 
-Probe `/O1`/`/O2` via `rebrew/msvc:11.0-win32` (`msvc1100_{O1,O2}.obj`);
+`/O1`/`/O2` via `rebrew/msvc:11.0-win32` (`msvc1100_{O1,O2}.obj`);
 probe2 (`msvc1100_O2.obj`; `cmov` in `imax/imin/clamp`, SSE2 `addsd`
 handoff in `fadd1`) and probe3 (`msvc1100.obj`; `movq` copies,
 `xorps` memset, z128 libcall, push-memory i64 args) diffed against

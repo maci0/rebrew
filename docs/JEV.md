@@ -6,15 +6,15 @@ guild-rebrew campaign. Complements [PRINCIPLES.md](PRINCIPLES.md) §9–10
 [`llm_seed.py`](../src/rebrew/matching/llm_seed.py), and the guild catalogs in the
 sibling `guild-rebrew` checkout.
 
-These research notes describe unshipped ideas outside the ADR process. Promote an idea to
-[IDEAS-GUILD.md](IDEAS-GUILD.md) / ROADMAP only after the experiment in
-[§6](#6-lazy-experiment-guild-rebrew-only) beats `rebrew todo` on a
-labeled slice. The stage-by-stage map in [§5](#5-end-to-end-decomp-map)
-is the research; §6 is the only thing to run.
+Unshipped ideas, outside the ADR process. Promote one to
+[IDEAS-GUILD.md](IDEAS-GUILD.md) / ROADMAP only after the
+[§6](#6-lazy-experiment-guild-rebrew-only) experiment beats `rebrew todo` on a
+labeled slice. [§5](#5-end-to-end-decomp-map) is the research; §6 is
+the only thing to run.
 
 ## 1. What Jev is
 
-In the September 2026 capture, TypeSafe AI described
+TypeSafe AI (September 2026) describes
 [Jev](https://docs.typesafe.ai/introduction.md) as its first **System One**
 model, a typed decision function.
 
@@ -31,38 +31,36 @@ Three primitives ([docs](https://docs.typesafe.ai/primitives.md)):
 | [Score](https://docs.typesafe.ai/primitives/score.md) | Rate the state on an ordered rubric | `score`, `probabilities`, `confidence` |
 | [Noul](https://docs.typesafe.ai/primitives/noul.md) | Is this statement true? | `noul` in `[0, 1]` |
 
-Many questions share one state and are evaluated independently. Batching
-is cheaper and faster than N sequential calls (TypeSafe documents ~11×
-on a 13-question fan-out). Shared token budget is ~32k tokens
-(~150k characters of English).
+Questions share one state and are evaluated independently. One batch beats
+N sequential calls (TypeSafe documents ~11× on a 13-question fan-out).
+Shared budget: ~32k tokens (~150k characters of English).
 
-Vendor claims, not measured in this repo
+Vendor claims, unmeasured here
 ([announce](https://typesafe.ai/blog/introducing-system-one-models-and-jev),
 [models](https://docs.typesafe.ai/models.md), both read 2026-11-12):
 
-- The announce describes end-to-end latency of about 70–500 ms against
-  seconds–minutes for frontier LLMs. This repo has no timing of its own.
-- The models page lists input at `$0.042 / MTok` (`$42 / BTok`) with output
-  tokens free, for both `jev-1.13` and `jev-1.14`.
-- The models page lists `jev-1.14.0` as current and keeps `jev-1.13.0`.
-  `jev-latest` is an alias and moves. The notes below were written against
-  `jev-1.13.0`; pin that id, or re-check the jaggedness notes against 1.14
-  before switching.
-- HTTP: `POST https://api.typesafe.ai/v1/systemone`. The 2026-09 note of
-  250k tokens/s and 1200 req/min is not on the current models page, which
-  says limits are per organization and a `429` carries `retry-after`.
-  Read the console figure before relying on either number.
+- Latency: ~70–500 ms end to end vs seconds–minutes for frontier LLMs
+  (announce). No local timing.
+- Price: input `$0.042 / MTok` (`$42 / BTok`), output free, for both
+  `jev-1.13` and `jev-1.14`.
+- `jev-1.14.0` is current; `jev-1.13.0` is kept; `jev-latest` is a moving
+  alias. These notes target `jev-1.13.0`: pin it, or re-check the
+  jaggedness notes against 1.14 before switching.
+- HTTP: `POST https://api.typesafe.ai/v1/systemone`. The 2026-09 figures
+  (250k tokens/s, 1200 req/min) are gone from the models page, which says
+  limits are per organization and a `429` carries `retry-after`. Check
+  the console before relying on either.
 - Python: `typesafe-sdk` (`TYPESAFE_API_KEY`,
   [console](https://console.typesafe.ai/)).
-- Text / JSON only. No images, audio, or video.
-- Probabilities are trained for calibration across groups of
-  predictions. That does not make any single answer correct.
-- `confidence` (Choice/Score only) collapses the probability shape so
-  code can threshold. Noul has no `confidence` field.
+- Text / JSON only; no images, audio, or video.
+- Probabilities are calibrated across groups of predictions, not per
+  answer.
+- `confidence` (Choice/Score only) collapses the probabilities into one
+  thresholdable value. Noul has none.
 
-TypeSafe's own pitch that maps here is **harness engineering**: model
-routing, semantic retrieval, LLM error detection, reasoning-trace
-classification; code owns control flow, Jev fills the semantic leftover
+TypeSafe's matching pitch is **harness engineering** (model routing,
+semantic retrieval, LLM error detection, reasoning-trace classification):
+code owns control flow, Jev fills the semantic leftover
 ([use-case map](https://docs.typesafe.ai/concepts/use-case-map.md)).
 
 ## 2. Hard no
@@ -75,19 +73,16 @@ Jev cannot replace anything that must emit C, ASM, or prose:
   tree-sitter-validates them, and injects survivors into the GA.
 - Skeletons, comments, Ghidra names, commit messages.
 
-[PRINCIPLES.md](PRINCIPLES.md) already splits the jobs: the LLM
-produces a semantic C baseline; GA / prove own the remaining bytes.
-Jev cannot do the LLM's job. TypeSafe says this out loud: Jev gives up
-string generation.
+Per [PRINCIPLES.md](PRINCIPLES.md), the LLM produces a semantic C
+baseline and GA / prove own the remaining bytes. Jev cannot do the LLM's
+job: TypeSafe states it gives up string generation.
 
-Do not ask Jev for VAs, structure offsets, or CFLAGS. Those stay in
-the coverage documents / `rebrew-functions.toml`. Do not use it as a chat
-copilot.
+No VAs, structure offsets, or CFLAGS from Jev (they stay in the coverage
+documents / `rebrew-functions.toml`). Not a chat copilot.
 
 **Jaggedness (`jev-1.13`, reviewed 2026-09-17,
 [doc](https://docs.typesafe.ai/model-jaggedness/jev-1.13.md)).**
-These are TypeSafe's own failure modes. They bind the rest of this
-note:
+TypeSafe's own failure modes; they bind the rest of this note:
 
 | # | Mode | Rebrew consequence |
 | - | ---- | ------------------ |
@@ -103,41 +98,40 @@ note:
 | 9 | Generation | Names, C, comments, commit text: generative model, then Jev picks. |
 
 Jev is calibrated and *stable* (consistency cookbook: mean per-question
-σ ≈ 0.010 vs LLMs that flip at temperature 0). Use that for routing.
-Do not use it as a calculator, a disassembler, or a writer.
+σ ≈ 0.010 vs LLMs that flip at temperature 0): use it for routing, not
+as a calculator, disassembler, or writer.
 
 ## 3. Where it actually fits
 
-Rebrew CLI is already typed JSON. `todo`, `diagnose near`, `test`,
-`library match`, `build residue` are deterministic. Jev is useful only when the
+Rebrew CLI already emits typed JSON; `todo`, `diagnose near`, `test`,
+`library match`, `build residue` are deterministic. Jev helps only when the
 next branch is **not** a number: unstructured evidence (blocker prose,
-disasm notes, a 167-entry shape catalog) that a closed enum can still
-name.
+disasm notes, a 167-entry shape catalog) a closed enum can still name.
 
-guild-rebrew already paid for that gap (`docs/workflow-traps.md` in the
-sibling checkout; [IDEAS-GUILD.md](IDEAS-GUILD.md)): inverted briefs,
-residue misread as a cascade cliff, agents sent at walls that were not
-there, stale blockers (round 186: 11 of 19).
+guild-rebrew paid for that gap (sibling `docs/workflow-traps.md`;
+[IDEAS-GUILD.md](IDEAS-GUILD.md)): inverted briefs, residue misread as a
+cascade cliff, agents sent at nonexistent walls, stale blockers (round
+186: 11 of 19).
 
-Do **not** put Jev inside rebrew core. Deterministic classifiers already
-exist. Jev sits *on top of* their JSON, in a guild script or later in
-`reagent`. If it mostly echoes `diagnose near` / `todo`, delete it.
+Do **not** put Jev in rebrew core. It sits *on top of* the deterministic
+classifiers' JSON, in a guild script or later in `reagent`. If it mostly
+echoes `diagnose near` / `todo`, delete it.
 
 ### 3.1 Next-tool Choice
 
 After `rebrew test --no-promote --json` + `rebrew diagnose near --json` + blocker text,
-one Choice names the next command. `reagent` already has this enum:
-`skip` / `ga_only` / `llm_then_ga` / `llm_only` / `flag_sweep_first`.
-Do not re-derive it in markdown.
+one Choice names the next command from `reagent`'s existing enum
+(`skip` / `ga_only` / `llm_then_ga` / `llm_only` / `flag_sweep_first`;
+do not re-derive it in markdown).
 
 State = function JSON (VA, size, STATUS, delta, diagnose near category,
 blocker, SIZE, CFLAGS) + first ~2k of the `.c` header + a
 `rebrew diff --json` summary. Not the binary.
 
-Use the [confidence routing pattern](https://docs.typesafe.ai/patterns/confidence-routing.md)
-with the [experiment threshold and fallback](#6-lazy-experiment-guild-rebrew-only).
+Route with the [confidence routing pattern](https://docs.typesafe.ai/patterns/confidence-routing.md)
+and the [experiment threshold and fallback](#6-lazy-experiment-guild-rebrew-only).
 
-Companion questions in the same call (almost free):
+Near-free companion questions in the same call:
 
 - Noul: would a codegen LLM likely move STATUS?
 - Score: how likely an agent finishes this without a human
@@ -153,48 +147,47 @@ Batch Noul over the NEAR_MATCHING pile:
 - Is the blocker a measured one-liner or a theory?
 - Would this agent brief invert a documented MSVC6 shape?
 
-Cheap enough to run on every NEAR_MATCHING row. The codegen LLM is the
-expensive call; Jev is the prefilter.
+Cheap enough for every NEAR_MATCHING row: Jev prefilters the expensive
+codegen LLM call.
 
 ### 3.3 Skill / intent routing
 
-Packaged skills: `rebrew-init`, `rebrew-workflow`, `rebrew-matching`,
-`rebrew-data-analysis`, `rebrew-ghidra-sync`, `rebrew-intake`. Agents
-pick the wrong one. A Choice on the utterance + `todo --json` head;
-code loads the skill.
+Agents pick the wrong packaged skill (`rebrew-init`, `rebrew-workflow`,
+`rebrew-matching`, `rebrew-data-analysis`, `rebrew-ghidra-sync`,
+`rebrew-intake`). One Choice on the utterance + `todo --json` head; code
+loads the skill.
 
 ### 3.4 Trace / output guardrail
 
-Not "write C". "Did this patch violate C89 / no-asm / no-library / no
-`src/` scratch?" Noul on the diff + `guild-rebrew/goal.md` constraints.
-Fail closed, reject the edit. Same pattern TypeSafe sells as LLM
-guardrails.
+Not "write C" but "did this patch violate C89 / no-asm / no-library / no
+`src/` scratch?": Noul on the diff + `guild-rebrew/goal.md` constraints.
+Fail closed, reject the edit (TypeSafe's LLM-guardrails pattern).
 
 ### 3.5 Rank the pile
 
-[`todo.py`](../src/rebrew/todo/__init__.py) ROI is size / delta / status. Keep
-it. A Score for "agent-solvability" / "needs human" can sort a fan-out
-from unstructured evidence. Do not replace `calculate_roi`.
+Keep [`todo.py`](../src/rebrew/todo/__init__.py) ROI (size / delta / status)
+and `calculate_roi`. An "agent-solvability" / "needs human" Score can sort
+a fan-out from unstructured evidence.
 
 ## 4. Codegen pattern Choice
 
-Same primitive as next-tool. Closed set in, one option out. Jev still
-does not write C: it names **which documented rewrite** to try.
+Same primitive as next-tool: closed set in, one option out. Jev names
+**which documented rewrite** to try; it still writes no C.
 
-[`near_analysis.py`](../src/rebrew/compare/near_analysis.py) already does the first cut
+[`near_analysis.py`](../src/rebrew/compare/near_analysis.py) makes the first cut
 (`register` / `encoding` / `equivalent` / `structural` / `reloc`) and
 maps it to `MUTATION_SUGGESTIONS`. Jev sits one layer up: "this delta
 is *that* MSVC6 shape."
 
-guild-rebrew already has the enum:
+Existing enums:
 
 - guild-rebrew `docs/msvc6-c-shapes.md`: 167 numbered source shapes.
 - guild-rebrew `docs/msvc6-allocator.md`: live-range / GRA findings.
 - rebrew `src/rebrew/agent-skills/rebrew-matching/references/codegen-hints.md`:
   `/O1` vs `/O2`, `volatile`, `dllimport`, loop form.
 
-Do **not** dump 167 shapes or 128 `mut_*` operators into one Choice.
-The distribution goes flat and confidence dies. Hierarchical:
+Do **not** dump 167 shapes or 128 `mut_*` operators into one Choice:
+the distribution flattens and confidence dies. Go hierarchical:
 
 1. **Family Choice** (~8–12): loop form, addressing scale, live-range /
    GRA, volatile / load order, memcpy vs loop, FPU / `_ftol`, flags
@@ -206,14 +199,13 @@ The distribution goes flat and confidence dies. Hierarchical:
 
 State = English `diff --json` hunk summaries (mnemonics as words, not
 hex) + current `.c` outline + the *short* shape blurbs for those
-candidates. **Not** a raw `rebrew binary asm show` listing: jaggedness 2b: Jev
-is weak on assembly and binary; convert in code first. Not the whole
-catalog. Then **code** applies the rewrite or biases GA.
+candidates. **Not** a raw `rebrew binary asm show` listing (jaggedness 2b:
+convert in code first), not the whole catalog. **Code** then applies the
+rewrite or biases GA.
 
-Jev is worth it when `diagnose near` says `structural` / `equivalent` *and*
-a human or agent would otherwise reread 167 shapes. For
-`register` / `encoding` / `reloc`, the existing verdict + mutation table
-is enough: skip Jev.
+Worth it only when `diagnose near` says `structural` / `equivalent` *and*
+someone would otherwise reread 167 shapes. For `register` / `encoding` /
+`reloc`, the verdict + mutation table suffice: skip Jev.
 
 Good at:
 
@@ -233,19 +225,19 @@ Bad at:
 
 ## 5. End-to-end decomp map
 
-Walk the rebrew loop. At each stage: what TypeSafe already demonstrated
-in a cookbook, what rebrew already owns, whether Jev earns a call.
+Per stage of the rebrew loop: what a TypeSafe cookbook demonstrated, what
+rebrew owns, whether Jev earns a call.
 
-Rule of thumb: Jev only where the next branch is a **closed set over
-unstructured evidence**. Bytes, VAs, catalogs, FLIRT, `diagnose near`
-categories: those stay deterministic. Codegen and fresh identifiers
-stay an LLM (Jev only *picks* among that LLM's candidates;
+Rule: Jev only where the next branch is a **closed set over unstructured
+evidence**. Bytes, VAs, catalogs, FLIRT, `diagnose near` categories stay
+deterministic. Codegen and fresh identifiers stay an LLM (Jev only
+*picks* among its candidates;
 [§5.10](#510-naming-and-folders-llm-proposes-jev-picks)). Jev is the
 cheap semantic leftover between them. Extra contracts:
 [§5.11](#511-more-contracts). Shared envelope: [§5.12](#512-shared-envelope).
 
-The TypeSafe examples read for this map (2026-09-18 sitemap, 18
-cookbooks + 4 patterns + smart-home demo + agent skill):
+TypeSafe examples read (2026-09-18 sitemap: 18 cookbooks + 4 patterns +
+smart-home demo + agent skill):
 
 | Cookbook / pattern | Primitive used | Rebrew analogue |
 | ------------------ | -------------- | --------------- |
@@ -273,126 +265,115 @@ cookbooks + 4 patterns + smart-home demo + agent skill):
 
 `rebrew init` → `rebrew doctor` → `rebrew library scan-signatures` →
 `rebrew library crt-match` → `rebrew coverage catalog` → first `rebrew todo`.
-Use `rebrew coverage export --output snapshots/` when you need an offline
-coverage document. Almost all of this is already deterministic
-(`--guess-compiler`, FLIRT, CRT).
+`rebrew coverage export --output snapshots/` writes an offline coverage
+document. Nearly all of this is deterministic (`--guess-compiler`,
+FLIRT, CRT).
 
 **Jev earns a call only on leftovers:**
 
-- **Origin / CU family** (classification + confidence). Options:
-  `GAME`, `MSVCRT`, `ZLIB`, `third_party`, `unknown`. Confident
-  `MSVCRT`/`ZLIB` → skip reversing (`goal.md`: never reverse those).
-  Unsure → report the parent (`GAME` vs `library`) rather than a
-  wrong leaf. Hierarchical classification's codebase tree is the same
-  shape as `rebrew source graph --cu-map`.
-- **FLIRT / `library identify` leftovers.** Byte match already
-  claimed the easy ones. Re-rank a shortlist of remaining names
-  against the function's strings + callers (`rebrew binary function --json`).
-  Entity-alignment Score: merge with a known lib symbol / leave
-  unmatched / curator (human).
-- **Do not** throw the PE at Jev, or a raw listing of it. Family and
-  exact SP are `rebrew toolchain detect --json` (diec → PDB → Rich header
-  → heuristics). Jev is a leftover Choice over
-  `suggested_profiles` when that JSON already disagrees with itself:
+- **Origin / CU family** (classification + confidence): `GAME`,
+  `MSVCRT`, `ZLIB`, `third_party`, `unknown`. Confident `MSVCRT`/`ZLIB`
+  → skip reversing (`goal.md`: never reverse those). Unsure → report the
+  parent (`GAME` vs `library`), not a wrong leaf. Hierarchical classification's codebase
+  tree has the shape of `rebrew source graph --cu-map`.
+- **FLIRT / `library identify` leftovers** (byte match took the easy
+  ones). Re-rank a shortlist of remaining names against the function's
+  strings + callers (`rebrew binary function --json`). Entity-alignment
+  Score: merge with a known lib symbol / leave unmatched / curator (human).
+- **Never** give Jev the PE or a raw listing of it. Family and exact SP
+  come from `rebrew toolchain detect --json` (diec → PDB → Rich header →
+  heuristics); Jev is a leftover Choice over `suggested_profiles`
+  when that JSON disagrees with itself:
   [§5.14](#514-disassembly-as-state).
 
 ### 5.2 Pick work
 
-`rebrew todo --json` already ranks by size / delta / STATUS. Keep it.
-
-Jev on the side, not instead:
+Keep `rebrew todo --json`'s size / delta / STATUS ranking. Jev runs
+beside it:
 
 - **Skill suggestion** (Hermes cookbook: wrong loads 16.8% → 7.3%,
   needless 9.8% → 4.0%). Rank the six packaged skills against the
-  user/agent turn; second call rereads the top three with full
-  `SKILL.md`. Either call may return "none". Rebrew's roster is tiny:
-  this is cheap and stops `rebrew-matching` from eating an intake
-  turn.
+  user/agent turn; a second call rereads the top three with full
+  `SKILL.md`. Either may return "none". The tiny roster makes this cheap,
+  and it stops `rebrew-matching` from eating an intake turn.
 - **Intent routing / function calling.** Utterance + `todo` head →
   Choice of the next CLI (`todo` / `skeleton` / `test` / `diff` /
   `match` / `prove` / `library match` / `data` / `sync`) with Literal
-  flags. Code runs the command. Jev does not invent flags that the
-  CLI does not have.
-- **Composite Score** for "agent-solvability" to sort a fan-out.
-  Weights stay in code. Do not replace `calculate_roi`.
+  flags; code runs it. Jev never invents flags the CLI lacks.
+- **Composite Score** for "agent-solvability" to sort a fan-out;
+  weights in code; `calculate_roi` stays.
 
 ### 5.3 Skeleton / first C (the expensive LLM)
 
 `rebrew skeleton` + `rebrew decompile` / Ghidra / `--seed-llm` write
-C. Jev cannot.
+C; Jev cannot.
 
-**Jev as the SDE-cascade verifier around that LLM:**
+**Jev as SDE-cascade verifier around that LLM:**
 
 1. Cheap/local LLM (or Ghidra) emits a body.
 2. One `system_one` call, Noul battery: C89? undeclared ident?
   invented VA / offset? looks like CRT? contradicts `rebrew binary asm show`
   call skeleton? violates `goal.md` (asm / naked / library)?
-3. Any fire → drop or escalate to a bigger LLM. None fire →
-  `rebrew test`. Schema-valid C that is still wrong is the whole
-  point of that cookbook (their mini extract fit JSON Schema and
-  was fabricated).
+3. Any fire → drop or escalate to a bigger LLM. None → `rebrew test`.
+  The cookbook's point: schema-valid C can still be wrong (their
+  mini extract fit JSON Schema and was fabricated).
 
-**Pre-parsed extraction** for constants: regex/Capstone over the
-disasm for immediates and strings, Jev Choice picks which candidate
-is "the timeout" / "the table count". Code copies the span.
-Never let Jev emit a hex literal.
+**Pre-parsed extraction** for constants: regex/Capstone pulls
+immediates and strings from the disasm, a Jev Choice picks "the
+timeout" / "the table count", code copies the span. Jev never emits a
+hex literal.
 
-**Structure recovery** (autoformat cookbook) is the closest they
-have to "decompile": Noul "does this line continue the previous
-statement?" + Choice of block kind, then **code** renders. Useful
-as a Ghidra-dump cleaner in front of `rebrew source fix`, not as a C
-writer. Words stay from the input.
+**Structure recovery** (autoformat cookbook, their nearest thing to
+"decompile"): Noul "does this line continue the previous statement?" +
+Choice of block kind, then **code** renders. A Ghidra-dump cleaner in
+front of `rebrew source fix`, not a C writer; words come from the input.
 
 ### 5.4 Test / diff / diagnose near (the loop)
 
 `rebrew test` / `diff` / `diagnose near` / `diagnose gap` / `build residue` are
-the source of truth. Do not re-predict `matched` from prose.
+the source of truth; never re-predict `matched` from prose.
 
-Jev after those JSON blobs, only when the byte class is ambiguous
+Jev reads those JSON blobs only when the byte class is ambiguous
 (`structural` / `equivalent`):
 
-- **Next-tool Choice**: [§3.1](#31-next-tool-choice). Same shape as
-  the smart-home demo: speculative questions for GA / prove /
-  flag-sweep / library match in one call; code ignores the irrelevant.
-- **Pattern family Choice**: [§4](#4-codegen-pattern-choice).
-  Hierarchical: family → numbered shape. Semantic-find's "Choice
-  over line ids" is literally "which `msvc6-c-shapes.md` heading
-  explains this delta", with an `exists` Noul for "none of these /
-  ceiling".
-- **Citation check** on the agent brief against the shape /
-  allocator paragraph it cites. This is the inverted-`volatile`
-  trap, productized.
-- **RAG-passage classifier** on whatever context an LLM is about
-  to see: keep the finding, flag a contradiction, drop a
-  prompt-injection-shaped "ignore the catalog". `rebrew similarity function`
-  / `binary function` chunks are the corpus; BM25/`similarity function` is the
-  shortlist; Jev re-ranks (their legal re-rank: top-1 5% → 18%).
-- **Consistency**. Treat origin, blocker or family labels that flip
-  across repeats as low confidence. Use the fallback and version pin
-  in the [routing contract](#512-shared-envelope) and
+- **Next-tool Choice** ([§3.1](#31-next-tool-choice)), smart-home style:
+  speculative GA / prove / flag-sweep / library match questions in one
+  call; code ignores the irrelevant.
+- **Pattern family Choice** ([§4](#4-codegen-pattern-choice)): family →
+  numbered shape. Semantic-find's "Choice over line ids" is "which
+  `msvc6-c-shapes.md` heading explains this delta", plus an `exists`
+  Noul for "none of these / ceiling".
+- **Citation check** of the agent brief against the shape / allocator
+  paragraph it cites: the inverted-`volatile` trap, productized.
+- **RAG-passage classifier** on context an LLM is about to see: keep the
+  finding, flag a contradiction, drop a prompt-injection-shaped "ignore
+  the catalog". Corpus: `rebrew similarity function` / `binary function`
+  chunks; shortlist: BM25/`similarity function`; Jev re-ranks (their
+  legal re-rank: top-1 5% → 18%).
+- **Consistency**: origin, blocker, or family labels that flip across
+  repeats are low confidence. Fallback and version pin: the
+  [routing contract](#512-shared-envelope) and
   [experiment](#6-lazy-experiment-guild-rebrew-only).
 
-Skip Jev when `diagnose near` already says `register` / `encoding` /
-`reloc`. The mutation table and `rebrew prove` own those.
+Skip Jev when `diagnose near` says `register` / `encoding` / `reloc`;
+the mutation table and `rebrew prove` own those.
 
 ### 5.5 Match / GA / prove
 
-GA and angr are search. Jev does not search.
+GA and angr search; Jev does not. Optional prior, not a replacement:
 
-Optional prior, not a replacement:
-
-- Choice of `--mutation-focus register|equivalent|structural`
-  (already a flag). Same family Choice as §4.
-- Noul: "is this a GRA / encoding ceiling?" → `rebrew blocker set`
-  and stop, instead of another 200 generations. guild-rebrew
-  burned rounds here.
-- Do not rank 128 `mut_*` ops. Do not pick CFLAGS (flag-sweep
-  owns that; `diagnose` traces resolution).
+- Choice of `--mutation-focus register|equivalent|structural` (existing
+  flag), same family Choice as §4.
+- Noul "is this a GRA / encoding ceiling?" → `rebrew blocker set` and
+  stop instead of another 200 generations (guild-rebrew burned rounds
+  here).
+- Never rank 128 `mut_*` ops or pick CFLAGS (flag-sweep owns that;
+  `diagnose` traces resolution).
 
 ### 5.6 Data / BSS / types / Ghidra
 
-`rebrew data list`, `build calibrate-bss`, `types recover` are layout math.
-Jev does not invent offsets.
+`rebrew data list`, `build calibrate-bss`, `types recover` are layout
+math; Jev invents no offsets.
 
 Leftovers:
 
@@ -400,30 +381,30 @@ Leftovers:
   (Choice over `rebrew data dispatch` candidates).
 - **Entity alignment** for Ghidra name vs local name vs
   `source import-related` from `server.dll` onto `Europa1400Gold_TL.exe`:
-  merge / leave / curator. Merge is the expensive mistake: three
-  Score levels, no fitted threshold, companion Nouls naming the
-  disagreeing field.
-- **Type-conflict triage** (the `rebrew data list --conflicts` report): Choice of
-  which TU's declaration wins, confidence-gate to a human.
+  merge / leave / curator. Merge is the expensive mistake: three Score
+  levels, no fitted threshold, companion Nouls naming the disagreeing
+  field.
+- **Type-conflict triage** (`rebrew data list --conflicts`): Choice of
+  which TU's declaration wins, confidence-gated to a human.
 
-Sync itself (`rebrew sync push` / `rebrew sync pull`) stays BinSync. Apply a
-chosen name with `rebrew source rename`, never by editing strings. See
-[§5.10](#510-naming-and-folders-llm-proposes-jev-picks).
+Sync (`rebrew sync push` / `rebrew sync pull`) stays BinSync. Apply a
+chosen name with `rebrew source rename`, never by editing strings
+([§5.10](#510-naming-and-folders-llm-proposes-jev-picks)).
 
 ### 5.7 Verify / lint / round-trip / link
 
-`rebrew verify`, `lint`, `build round-trip`, `build residue`, `build postlink` are
-gates. They already fail closed. Jev adding a second opinion on
-"is this EXACT" is duplicate cost.
+`rebrew verify`, `lint`, `build round-trip`, `build residue`, `build postlink`
+are gates that already fail closed; a Jev "is this EXACT" opinion is
+duplicate cost.
 
-The one leftover: **stale-blocker Noul** over the
-NEAR_MATCHING pile before a human reads it (round 186: 11/19
-stale). That is catalog hygiene, not a substitute for `verify`.
+One leftover: a **stale-blocker Noul** over the NEAR_MATCHING pile before
+a human reads it (round 186: 11/19 stale). Catalog hygiene, not a
+`verify` substitute.
 
 ### 5.8 Agent harness (cross-cutting)
 
-This is TypeSafe's "harness engineering" pitch, and the only
-layer that should see Jev on every turn:
+TypeSafe's "harness engineering" pitch; the only layer that should see
+Jev every turn:
 
 | Check | Cookbook | Action |
 | ----- | -------- | ------ |
@@ -434,91 +415,84 @@ layer that should see Jev on every turn:
 | Which catalog paragraphs to inject | RAG passage + re-rank | keep / flag / drop |
 | Stop and document | ceiling Noul | `blocker set`, no more generations |
 
-Speculative fan-out: ask all of those in **one** `system_one` call
-with the function JSON. Code reads the relevant answers. Parallel
-questions cookbook: 13-in-1 was 12.2× cheaper and 10.0× faster
-than 13 calls, answers unchanged.
+Speculative fan-out: ask all of these in **one** `system_one` call with
+the function JSON; code reads the relevant answers (parallel-questions
+cookbook: 13-in-1 was 12.2× cheaper and 10.0× faster than 13 calls,
+answers unchanged).
 
 ### 5.9 What still never fits
 
-Apply the exclusions in [§2](#2-hard-no) throughout this map. For naming,
-use the closed candidate list described in [§5.10](#510-naming-and-folders-llm-proposes-jev-picks).
+[§2](#2-hard-no) exclusions apply throughout; naming uses the closed
+candidate list of [§5.10](#510-naming-and-folders-llm-proposes-jev-picks).
 
-- Autoresearch-style "let an LLM invent new questions, train
-  CatBoost on Jev answers": interesting once there is a labeled
-  NEAR_MATCHING slice, not before. YAGNI until §6 has data.
+- Autoresearch-style "LLM invents questions, CatBoost trains on Jev
+  answers": YAGNI until §6 yields a labeled NEAR_MATCHING slice.
 
 ### 5.10 Naming and folders (LLM proposes, Jev picks)
 
-Jev still cannot emit `gm_AllocSpieler`. Open vocabulary is the
-LLM's job. The SDE-cascade cookbook is the whole pattern: small
-model extracts, Jev verifies / selects, code applies, escalate
-when confidence is low.
+Jev cannot emit `gm_AllocSpieler`; open vocabulary is the LLM's job. The
+SDE-cascade pattern: small model extracts, Jev verifies / selects, code
+applies, low confidence escalates.
 
-guild-rebrew already has the closed sets this needs
-(guild-rebrew `docs/naming_conventions.md`):
+Closed sets already exist (guild-rebrew `docs/naming_conventions.md`):
 
 - **Tree** attested from `__FILE__` / PDB: `DieGildeAddOn/{command,game,loadsave,auxillary}/…`, `Units/{Error,m_alloc,net,vfs}/…`.
 - **Module prefixes**: `cm_ gm_ lb_ ahm_ gv_ sim_ amt_ ls_ plt_ m_ vfs_ srv_`.
 - **Shape**: `prefix_VerbNoun`, German nouns (`Objekt`, `Spieler`, `Aemter`), English verbs. `cm_Chk*` / `cm_Ex*` are a two-phase pair.
 - **CU clusters** from `rebrew source graph --cu-map` (contiguous `.text` + calls). The map does not name files.
 
-A project without `__FILE__` strings has a weaker tree (CU clusters
-only). Do not invent folders; stop at "this cluster is one TU".
+Without `__FILE__` strings the tree is weaker (CU clusters only). Invent
+no folders; stop at "this cluster is one TU".
 
 #### Function / file names
 
-1. **Candidates from evidence, not from the model.** Debug strings,
-   log format strings, PDB, Ghidra labels, already-renamed callees,
-   the prefix table, `rebrew similarity function` siblings. Regex over those
-   spans (pre-parsed extraction). The small LLM may *add* 3–5
-   `prefix_VerbNoun` guesses constrained to attested prefixes and
-   the German/English lexicon in that doc: it does not get a blank
-   page.
-2. **Jev Choice** over that shortlist, plus `none` / `human`.
-   Companion Nouls: does the prefix match the CU's attested module?
-   Does a `cm_ChkX` exist without `cm_ExX` (or the reverse)?
-   Entity-alignment Score if Ghidra and local already disagree:
-   merge / leave / curator. Merge is the expensive mistake.
-3. **Confidence-gate.** High → `rebrew source rename`. Low → leave
-   `FUN_…` / the skeleton name. Classification-with-confidence:
-   if the leaf name is unsure, keep the prefix (`gm_*`) and stop.
-4. **Never** let Jev or the LLM write the identifier into a `.c`
-   file. `rebrew source rename` is the only mutator (xrefs, metadata,
+1. **Candidates from evidence, not the model:** debug strings, log
+   format strings, PDB, Ghidra labels, already-renamed callees, the
+   prefix table, `rebrew similarity function` siblings, regexed
+   (pre-parsed extraction). The small LLM may *add* 3–5
+   `prefix_VerbNoun` guesses limited to attested prefixes and that doc's
+   German/English lexicon; never a blank page.
+2. **Jev Choice** over the shortlist plus `none` / `human`. Companion
+   Nouls: does the prefix match the CU's attested module? Does a
+   `cm_ChkX` exist without `cm_ExX` (or the reverse)? If Ghidra and local
+   disagree, entity-alignment Score: merge / leave / curator (merge is
+   the expensive mistake).
+3. **Confidence-gate.** High → `rebrew source rename`. Low → keep
+   `FUN_…` / the skeleton name. Unsure leaf → keep the prefix (`gm_*`)
+   and stop.
+4. **Never** let Jev or the LLM write the identifier into a `.c` file.
+   `rebrew source rename` is the only mutator (xrefs, metadata,
    filename).
 
 Locals, struct fields, globals: same cascade, smaller lexicon.
 Candidates = debug strings + `rebrew data list` labels + field names
-already used in this CU + Ghidra. Jev picks among those. A
-plausible English local (`playerCount`) that appears in no
-evidence stays `i` / `p` until evidence shows up. German
-attested nouns beat English guesses (`nSpieler` over
-`playerCount` if the CU already uses `Spieler`).
+already in this CU + Ghidra; Jev picks among them. A plausible English
+local (`playerCount`) absent from all evidence stays `i` / `p` until
+evidence appears. Attested German nouns beat English guesses
+(`nSpieler` over `playerCount` if the CU uses `Spieler`).
 
 #### Folder / TU reconstruction
 
-Two layers. Do not mix them.
+Two layers; never mix them.
 
 **Layer A, which functions share a `.c` (deterministic).**
-`rebrew source graph --cu-map` + `rebrew match partitions`. Jev does not
-split or merge TUs; a wrong merge moves every later symbol.
+`rebrew source graph --cu-map` + `rebrew match partitions`. Jev never
+splits or merges TUs; a wrong merge moves every later symbol.
 
 **Layer B: what to call that TU / which attested directory it
-lives in (semantic).** Hierarchical classification's codebase
-tree is this: beam of Choice down
-`D:\Develop\` → `DieGildeAddOn` vs `Units` → `game` vs `command`
-→ `spiel.c` vs `aemter.c`. Options at each node are the attested
-paths plus `unknown`. Low confidence → stop at the parent
-(`game/`, not a guessed `inventory.c`).
+lives in (semantic).** The hierarchical-classification codebase tree:
+beam of Choice down `D:\Develop\` → `DieGildeAddOn` vs `Units` → `game`
+vs `command` → `spiel.c` vs `aemter.c`. Each node offers the attested
+paths plus `unknown`. Low confidence → stop at the parent (`game/`, not
+a guessed `inventory.c`).
 
-Semantic-find over `__FILE__` strings: Choice of which debug
-path this cluster belongs to, plus an `exists` Noul for "no
-string names this TU". Entity-alignment if two clusters both
-want `spiel.c`: merge / leave / curator.
+Semantic-find over `__FILE__` strings: Choice of the debug path this
+cluster belongs to, plus an `exists` Noul for "no string names this
+TU". Two clusters wanting `spiel.c` → entity-alignment: merge / leave /
+curator.
 
-Apply with `rebrew source rename` / a move of the `.c` onto the
-attested relative path. Do not create directories that
-`naming_conventions.md` does not list.
+Apply with `rebrew source rename` / moving the `.c` to the attested
+relative path. Create no directory absent from `naming_conventions.md`.
 
 #### What the small LLM is for
 
@@ -529,33 +503,31 @@ attested relative path. Do not create directories that
 | local-name guesses from a Ghidra dump | pick among spans the dump / `data` already contains | edit via rename / a structured locals field |
 | nothing (no evidence) | `none` / human | leave `FUN_` / `i` |
 
-The LLM never sees a blank "name this function" prompt. Every
-guess is grounded in a retrieved string or an attested prefix.
-That is [PRINCIPLES.md](PRINCIPLES.md) §9 (Use Native Evidence)
-applied to identifiers. Jev is the verifier that the guess is in
-the closed set and fits the CU.
+The LLM never gets a blank "name this function" prompt; every guess is
+grounded in a retrieved string or attested prefix
+([PRINCIPLES.md](PRINCIPLES.md) §9, Use Native Evidence, applied to
+identifiers). Jev verifies the guess is in the closed set and fits the
+CU.
 
-If the small LLM is already Ghidra/`--seed-llm` for the body,
-reuse that call: ask it for a candidate *list* in the same
-response, then one `system_one` over those names. Do not add a
-second LLM just for naming.
+If the small LLM is already Ghidra/`--seed-llm` for the body, reuse that call: ask for
+a candidate *list* in the same response, then one `system_one` over
+those names. No second LLM just for naming.
 
-Skip this cascade when the name is already attested (FLIRT,
-export, PDB, `__FILE__` leaf). Those are facts, not guesses.
+Skip the cascade when the name is attested (FLIRT, export, PDB,
+`__FILE__` leaf): facts, not guesses.
 
 ### 5.11 More contracts
 
-Same three primitives. Each row: closed options, state, action
-the surrounding code takes. None of these emit C or a fresh
-identifier. Skip any row whose answer is already a number from
-`test` / `diagnose near` / FLIRT / `cu-map`.
+Same three primitives. Each row: closed options, state, the code's
+action. None emits C or a fresh identifier. Skip a row whose answer is
+already a number from `test` / `diagnose near` / FLIRT / `cu-map`.
 
 #### Clone / family (intake + start-function)
 
-`rebrew similarity function` ranks functions using mnemonic histograms,
-call/branch counts, and size agreement against a query function.
-That rank is structural, not semantic. Jev re-ranks the top 10
-the way the legal re-rank cookbook re-ranks BM25.
+`rebrew similarity function` ranks functions against a query by mnemonic
+histograms, call/branch counts, and size agreement: structural, not
+semantic. Jev re-ranks the top 10 as the legal re-rank cookbook
+re-ranks BM25.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
@@ -567,9 +539,9 @@ callees, strings). Pairwise, not all-vs-all.
 
 #### Statement order vs spelling (the guild win pattern)
 
-guild-rebrew TODO: every landed residue win in rounds 254–431 was
-a statement/definition **order** change. No spelling change
-landed. Probes that changed spelling were reverted.
+guild-rebrew TODO: every landed residue win in rounds 254–431 was a
+statement/definition **order** change; no spelling change landed, and probes
+that changed spelling were reverted.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
@@ -581,8 +553,8 @@ State = `diff --json` hunk list (block ids, not bytes) + current
 
 #### Wall detector (stop the loop)
 
-codegen-walls.md is a closed list. Ask it *before* another 200
-GA generations or a volatile sweep.
+codegen-walls.md is a closed list; ask *before* another 200 GA
+generations or a volatile sweep.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
@@ -590,8 +562,8 @@ GA generations or a volatile sweep.
 | `epilogue_fold` | Noul: N ref rets vs 1 obj ret, bodies identical | shapes §74 / walls §2: stop |
 
 State = `diagnose near` category + ret-count from `rebrew binary asm show --json` +
-blocker text. Deterministic ret-count first; Jev only when the
-counts are messy.
+blocker text. Deterministic ret-count first; Jev only when counts are
+messy.
 
 #### Shared-type lift (data / types round)
 
@@ -637,10 +609,10 @@ serialized link-test queue.
 
 #### Decompiler backend / seed policy
 
-`rebrew decompile` takes `--decompiler` (default `kuna`; also
-`auto`, `r2ghidra`, `r2dec`, `ghidra`, `m2c`, `angr`). `rebrew match run --seed-llm` is
-optional. Pick the expensive path only when the cheap one is
-hopeless.
+`rebrew decompile --decompiler` defaults to `kuna` (also `auto`,
+`r2ghidra`, `r2dec`, `ghidra`, `m2c`, `angr`); `rebrew match run
+--seed-llm` is optional. Take the expensive path only when the cheap
+one is hopeless.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
@@ -668,13 +640,13 @@ paragraph + `list_agents` file claims:
 | `probe_in_src` | Noul | high → reject; probes go in `.scratch/` |
 | `asks_linktest` | Noul | high → strip that step; agents cannot link-test |
 
-The file-collision Noul is advisory. The deterministic
-`list_agents` diff is the gate.
+The file-collision Noul is advisory; the deterministic `list_agents`
+diff is the gate.
 
 #### Commit / gate readiness
 
-`scripts/gate.sh` is the real gate. Jev as a pre-hook on the
-commit message + named paths, not a replacement.
+`scripts/gate.sh` is the gate; Jev is only a pre-hook on the commit
+message + named paths.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
@@ -705,9 +677,9 @@ unchanged, residue flat).
 | `progress` | Score: `moving` / `flat` / `regressing` | `flat` after a threshold → `blocker set` + human; `regressing` → revert the last unmeasured edit |
 | `solvability` | Score: `human_only` / `agent_with_skill` / `cheap_batch` | same as §3.1; demote the VA on the fan-out |
 
-State = the turn log (CLI names + exit codes + deltas), not the
-C. Consistency cookbook: if this Score flips across repeats,
-treat as `human_only`.
+State = the turn log (CLI names + exit codes + deltas), not the C. A
+Score that flips across repeats means `human_only` (consistency
+cookbook).
 
 #### Cross-target import
 
@@ -719,8 +691,7 @@ treat as `human_only`.
 | `same_function` | Score: `merge` / `leave` / `curator` | `merge` → `rebrew source import-related`; `leave` → independent; curator if calling convention / CU differs |
 | `prefix_ok` | Noul: client prefixes (`ch_ ai_ he_ d2_ …`) used on a server symbol | high → reject the name (goal.md: never reuse client prefixes) |
 
-Entity-alignment cookbook exactly. Merge is the expensive
-mistake.
+Entity-alignment cookbook; a wrong merge is the expensive mistake.
 
 #### Switch / calling-convention leftovers
 
@@ -733,8 +704,8 @@ Only when `rebrew binary switches` / `diagnose stack` did not already label it.
 
 ### 5.12 Shared envelope
 
-One script, four *modes*. Same HTTP call, different question
-packs. Never a rebrew subcommand until §6 wins.
+One script, four *modes*: one HTTP call, different question packs. No
+rebrew subcommand until §6 wins.
 
 ```
 state = {
@@ -778,22 +749,20 @@ todo_command, action_taken)` for Choice routing and retain `noul` for
 Noul answers. Thresholds start conservative (`T_act ≈ 0.7`, `T_yes ≈ 0.8`)
 and only move after the labeled week in §6.
 
-Token budget: keep `state` under ~8k tokens. Truncate `.c`.
-**No raw asm / hex / residue integers as the thing Jev must
-compare** (jaggedness 2 / 2b / 5). Cited docs = the 3–5
-shape/allocator blurbs the RAG-passage classifier already kept,
-not the 167-entry file. Convert counts in code; send named
-buckets (`delta_band: small|medium|ceiling`).
+Token budget: `state` under ~8k tokens; truncate `.c`. **Never ask Jev
+to compare raw asm / hex / residue integers** (jaggedness 2 / 2b / 5).
+Cited docs = the 3–5 shape/allocator blurbs the RAG-passage classifier
+kept, not the 167-entry file. Convert counts in code into named buckets
+(`delta_band: small|medium|ceiling`).
 
-Failure: HTTP 429 → empty answers, follow `todo` (same as
-`llm_seed.py` on 429). Never block the compile loop on Jev
-being down.
+Failure: HTTP 429 → empty answers, follow `todo` (as `llm_seed.py`
+does). Never block the compile loop on Jev being down.
 
-High-stakes actions (`source rename`, `source import-related` merge, `ceiling`
-blocker, lift a shared type): optional second call with a fresh
-`uid` (consistency cookbook). Mean σ on TypeSafe Nouls was
-~0.01; if the two calls disagree on the *choice*, treat as
-human. Do not average Scores to invent a byte count.
+High-stakes actions (`source rename`, `source import-related` merge,
+`ceiling` blocker, shared-type lift): optional second call with a fresh
+`uid` (consistency cookbook). Mean TypeSafe Noul σ was ~0.01; if the two
+calls disagree on the *choice*, treat as human. Never average Scores
+into a byte count.
 
 ### 5.13 Deeper bounds and extra help
 
@@ -803,19 +772,15 @@ This pass *removes* more than it adds.
 
 #### What this pass kills
 
-- Sending `rebrew binary asm show` / hex dumps / opcode listings as Jev
-  state. TypeSafe: high-level language and English beat
-  assembly and binary. `diagnose near` already turned bytes into a
-  category; that category is the input.
-- Asking Jev to count residue, ret-sites, `matched`, immediates,
-  or `sizeof`. Counting is jaggedness 2. Code tallies; Jev
-  judges a *named* candidate.
-- Reconstructing a delta from a Score (interpolation). Threshold
-  only.
-- One Noul that is the negation of another, then summing to 1.
-  Ask each fact one way.
-- Fat state: whole `msvc6-c-shapes.md`, whole function body,
-  whole `diff --json`. Filter in code; 3–5 blurbs.
+- `rebrew binary asm show` / hex dumps / opcode listings as state.
+  TypeSafe: high-level language and English beat assembly and binary.
+  The input is the category `diagnose near` already made from the bytes.
+- Asking Jev to count residue, ret-sites, `matched`, immediates, or
+  `sizeof` (jaggedness 2). Code tallies; Jev judges a *named* candidate.
+- Interpolating a delta from a Score. Threshold only.
+- A Noul that negates another, then summing to 1. Ask each fact one way.
+- Fat state: whole `msvc6-c-shapes.md`, function body, or
+  `diff --json`. Filter in code to 3–5 blurbs.
 
 The statement-order vs spelling Choice in [§5.11](#511-more-contracts)
 still holds if the state is an English outline of top-level
@@ -838,15 +803,13 @@ not a byte count.
 State = two short English *behavior cards*, produced by a small
 LLM from C and from Ghidra/`asm` **in English** ("else stores 0
 into slot[9]"; "reference stores (char)arg8"). Jev never sees
-the listing. Citation-check cookbook. This is the only honest
-way to ask "is this residue a bug" without pretending Jev can
-read x86.
+the listing (citation-check cookbook). This is the only honest way to
+ask "is this residue a bug" without pretending Jev reads x86.
 
 #### Relumea personas → one router
 
-PRD 02 wants Architect / Type Theorist / Linguist / Critic as
-four LLM agents. That is the thing TypeSafe's intent-routing
-cookbook exists to collapse.
+PRD 02 wants Architect / Type Theorist / Linguist / Critic as four LLM
+agents, exactly what TypeSafe's intent-routing cookbook collapses.
 
 | Persona | Already a Jev pack | LLM still needed? |
 | ------- | ------------------ | ----------------- |
@@ -882,10 +845,10 @@ then a child Choice.
 
 #### Nightly catalog map-reduce
 
-TypeSafe's "map-reduce over big data" pitch is the one that
-fits a 6k-function binary. At `$0.042 / MTok`, 400 leftover
-NEAR/STUB rows × ~2k input tokens ≈ 0.8 MTok ≈ **$0.03** plus
-free output. That is cheaper than one codegen-LLM call.
+TypeSafe's "map-reduce over big data" pitch fits a 6k-function binary.
+At `$0.042 / MTok`, 400 leftover NEAR/STUB rows × ~2k input tokens ≈
+0.8 MTok ≈ **$0.03** plus free output, cheaper than one codegen-LLM
+call.
 
 Catalog-mode pack ([§5.12](#512-shared-envelope)) over the pile:
 origin, blocker_stale, lib leftover, `llm_worth_it`,
@@ -938,17 +901,16 @@ bytes.
 
 ### 5.14 Disassembly as state
 
-The API will accept it. `state` is a string, JSON object, or array
-of text. A Capstone/`objdump` listing is text. That is not the
-same as "Jev is good at it."
+The API accepts it: `state` is a string, JSON object, or array of
+text, and a Capstone/`objdump` listing is text. That does not make Jev
+good at it.
 
-TypeSafe jaggedness 2b, quoted in spirit: questions about
-high-level languages outperform questions about low-level
-assembly or binary-encoded instructions. Hex immediates and
-opcode bytes are the color-as-`#rrggbb` case: convert in code,
-ask the judgment.
+TypeSafe jaggedness 2b, in spirit: questions about high-level languages
+beat questions about assembly or binary-encoded instructions. Hex
+immediates and opcode bytes are the color-as-`#rrggbb` case: convert in
+code, ask the judgment.
 
-What "simple" has to mean, or it is a no:
+What "simple" must mean, or it is a no:
 
 | Input | Jev? | Why |
 | ----- | ---- | --- |
@@ -977,12 +939,11 @@ counts the idioms (`push [mem]` vs `mov eax,[mem]; push eax`,
 option list (`/O1`, `/O2`, `/O2 /Oy`, `sp5-pp`, `unknown`)
 given those counts as named buckets. Not the listing.
 
-If you still want to try a snippet: cap it. One prologue + one
-epilogue + one memcpy-shaped loop, **mnemonics as words**, no
-hex, no addresses, no whole `.text`. Treat it as an A/B against
-`detect --json` on a labeled set of binaries. If Jev's Choice
-does not beat `suggested_profiles` + Rich-header pin, delete
-the listing path.
+To try a snippet anyway, cap it: one prologue + one epilogue + one
+memcpy-shaped loop, **mnemonics as words**, no hex, no addresses, no
+whole `.text`. A/B it against `detect --json` on labeled binaries; if
+Jev's Choice does not beat `suggested_profiles` + Rich-header pin,
+delete the listing path.
 
 Default: `rebrew toolchain detect --json` is the compiler ID.
 Jev only when that JSON already disagrees with itself.
@@ -1040,12 +1001,10 @@ One script. No rebrew package change. No new CLI.
    slice of NEAR_MATCHING.
 
 Keep the script only if it catches lib-shaped / stale-blocker /
-"don't LLM this" / inverted-brief cases that `todo` misses. If it
-echoes `diagnose near`, delete it.
-
-Promote a family list into `diagnose near` or a `reagent` pre-router only
-after those labeled wins. Do not add `typesafe-sdk` to rebrew until
-then.
+"don't LLM this" / inverted-brief cases `todo` misses; delete it if it
+echoes `diagnose near`. Promote a family list into `diagnose near` or a
+`reagent` pre-router only after those labeled wins; no `typesafe-sdk` in
+rebrew until then.
 
 Sketch of the questions (criteria text is the contract; keep it in the
 script, not in rebrew):

@@ -42,9 +42,9 @@ def _coerce_str(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
-#: The closed set of grid cell states a data label may carry.  ``loaders``
-#: classifies a label into exactly these two, and ``grid`` switches on them, so
-#: anything else reaching ``GhidraDataLabel.state`` is a cell nothing can draw.
+#: Closed set of grid cell states for a data label: ``loaders`` classifies
+#: into exactly these two and ``grid`` switches on them; any other
+#: ``GhidraDataLabel.state`` is a cell nothing can draw.
 GHIDRA_LABEL_STATES = frozenset({"data", "thunk"})
 
 

@@ -72,7 +72,7 @@ def resolve_function(
     raw = function.strip()
     if va_int is None and _HEX_VA_RE.match(raw):
         va_int = parse_va(raw, json_mode=json_mode)
-        # Bare VA without a file — module comes from config marker.
+        # Bare VA without a file; module comes from config marker.
         module = target_module(cfg)
         if not module:
             error_exit(
@@ -113,9 +113,8 @@ def resolve_function(
         va_int = annos[0].va
         ann = annos[0]
     else:
-        # An explicit --va that matches no annotation falls back to the first
-        # one on purpose: the file's compile settings still apply, but the VA
-        # is the requested target (covers stub files whose annotation VA differs).
+        # An unmatched --va deliberately uses the first annotation's compile
+        # settings with the requested VA (stub files whose annotation VA differs).
         ann = next((cand for cand in annos if cand.va == va_int), annos[0])
 
     if va_int < min_valid_va_for(cfg):

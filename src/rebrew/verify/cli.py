@@ -297,12 +297,10 @@ def verify_entry(
         return _failed_result("MISSING_FILE", f"MISSING_FILE: {cfile}")
 
     if entry.va < min_valid_va_for(cfg):
-        # A VA below the valid floor is an annotation problem (a data-range
-        # VA that slipped past the module filter), NOT a compile failure —
-        # labeling it COMPILE_ERROR showed a bogus "compile error" in the
-        # summary and tripped the CI gate as if the source failed to build.
-        # The floor is arch-aware: 16-bit DOS targets address code from
-        # segment 0 (MZ VAs legitimately start at 0).
+        # A VA below the floor is an annotation problem (a data-range VA past
+        # the module filter), not a compile failure; COMPILE_ERROR would blame
+        # the source in the summary and CI gate. The floor is arch-aware:
+        # 16-bit DOS code starts at segment 0 (MZ VAs may be 0).
         return _failed_result("INVALID_VA", "INVALID_VA: VA too low")
     if entry.size <= 0:
         return _failed_result("MISSING_SIZE", "MISSING_SIZE: No positive size in metadata")
@@ -325,13 +323,11 @@ def verify_entry(
     reference_id = binary_id(cfg)
     target_bytes = extract_raw_bytes(cfg.target_binary, entry.va, entry.size)
     if not target_bytes:
-        # Extraction failure is a binary/tooling problem, not a source
-        # compile problem — EXTRACT_ERROR (same stage label compiler/compile.py uses
-        # for post-compile extraction failures), so the summary and CI gate
-        # don't blame the .c file.  When the function list is available and
-        # the annotation VA is not a function in it, the likeliest cause is a
-        # stale annotation (binary updated since the binding was recorded) —
-        # say so instead of a bare tooling error.
+        # Extraction failure is a binary/tooling problem: EXTRACT_ERROR (the
+        # compiler/compile.py post-compile stage label), so the summary and CI
+        # gate don't blame the .c file. A VA absent from an available function
+        # list most likely means a stale annotation (binary updated since
+        # binding); say so.
         hint = ""
         try:
             from rebrew.catalog.loaders import cached_function_vas
@@ -368,12 +364,10 @@ def verify_entry(
         va=entry.va,
         context_hash=context.sha256 if context is not None else "",
     )
-    # Keep the identity the comparison is about to be measured under, even
-    # when ``comparison_inputs_current`` below discovers that the source
-    # moved during the compile.  The writer uses this to refuse storing a
-    # verdict under a source/header state it never measured.  A batch object
-    # was compiled under the inputs captured before the batch, not the
-    # freshly resolved ones, so those are the identity it is measured against.
+    # Keep the measured identity even if ``comparison_inputs_current`` finds
+    # the source moved during compile; the writer refuses verdicts under an
+    # unmeasured source/header state. A batch object's identity is the inputs
+    # captured before the batch.
     if _precompiled_obj is not None:
         measured_inputs: dict[str, str] = batch_inputs or {}
         entry.verify_snapshot = (
@@ -1144,13 +1138,11 @@ def main(
             "changed context re-compiles them[/dim]"
         )
 
-    # 16-bit NE compare walks per-function objects (OMF via omf16).  That
-    # needs a profile registered with bits=16 whose object extension is
-    # .obj/.o (MSVC 1.x, Borland 2.0/3.1, Watcom wcc, or a plugin that
-    # declares the same).  Delphi 1.0 links a whole NE instead, and each
-    # function compares the same span of that build (compiler.delphi_compare).
-    # A 32/64-bit profile short-circuits, avoiding guaranteed compile
-    # failures for the whole target.
+    # 16-bit NE compare walks per-function OMF objects (omf16): needs a bits=16
+    # profile with .obj/.o objects (MSVC 1.x, Borland 2.0/3.1, Watcom wcc, or a
+    # plugin). Delphi 1.0 links a whole NE and compares each function's span
+    # (compiler.delphi_compare). A 32/64-bit profile short-circuits instead of
+    # failing every compile.
     from rebrew.formats.binary_loader import is_ne
 
     if check_functions and getattr(cfg, "target_binary", None) and is_ne(cfg.target_binary):
@@ -1357,12 +1349,10 @@ def main(
                 f"unplaced, and library archives are not cached: {', '.join(uncached)}. Run "
                 f"`rebrew library inspect <name>` to extract one so its statics can be placed."
             )
-        # A postlinked binary is not evidence.  Where a project's postlink step
-        # copies whole sections from the reference (rebrew's own `data` fixer
-        # does exactly that), every symbol in them matches by construction and
-        # this check grades its own answer key.  A *perfect* score on a section
-        # the build does not yet produce is the tell, so say so rather than
-        # reporting a vacuous pass.
+        # A postlinked binary is not evidence: a postlink step copying whole
+        # reference sections (rebrew's `data` fixer does) matches by
+        # construction. A *perfect* score on a section the build does not yet
+        # produce is the tell; report it, not a vacuous pass.
         _dsec = None
         try:
             from rebrew.formats.binary_loader import load_binary
@@ -2552,12 +2542,10 @@ def scope_entries(
             batch_root = (
                 root_hit if root_hit.is_dir() else (Path(cfg.reversed_dir) / raw_dir).resolve()
             )
-        # Path-aware containment: a raw string prefix also matched sibling
-        # directories (`game_dll_extra` under `game_dll`) and broke on a root
-        # with `..` in it; resolve both sides and compare real paths.
-        # The base resolves once, not once per entry: resolve() stats every
-        # component, so per-entry base resolution was O(entries × depth)
-        # identical syscalls.
+        # Path-aware containment on resolved paths (a string prefix matched
+        # `game_dll_extra` under `game_dll` and broke on `..`). Resolve the base
+        # once: resolve() stats every component, so per-entry resolution cost
+        # O(entries × depth) identical syscalls.
         reversed_root = Path(cfg.reversed_dir).resolve()
         # resolved_path memoizes on lstat identity; bare resolve() re-walks
         # every component per entry.
@@ -2679,14 +2667,11 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
         target_module_name,
         str(metadata_dir) if metadata_dir is not None else None,
         str(getattr(cfg, "root", "")),
-        # The row set also depends on which stored ``library_*.h`` identities
-        # are still present under this target's source root (see
-        # ``library_inventory_bindings``); two targets can share the header
-        # list and metadata store while resolving against different roots.
-        # Compiled-source rows resolve ``file`` against ``root`` /
-        # ``metadata_dir`` too, so both bases belong in the key: two configs
-        # sharing reversed_dir + metadata fingerprint but resolving against
-        # different roots must not share rows.
+        # Rows also depend on which stored ``library_*.h`` identities exist
+        # under this target's source root (``library_inventory_bindings``),
+        # and compiled-source rows resolve ``file`` against ``root`` /
+        # ``metadata_dir``. Key on both bases: configs sharing headers,
+        # reversed_dir and metadata fingerprint but not roots must not share rows.
         str(cfg.reversed_dir),
         tuple((str(h), *_stat_identity(h)) for h in headers),
         metadata_store(metadata_path).fingerprint() if metadata_path else None,
@@ -3229,14 +3214,11 @@ def run_verification(
             e.verify_snapshot["catalog_hash"] = measured_catalog
         return e, result
 
-    # Batch pre-compile (ADR-021): group cache-miss entries by (toolchain,
-    # cflags) and compile each group with one container invocation instead
-    # of one per function.  Entries that can't batch (context-merged units,
-    # recompile backend, exotic arg styles) compile individually inside
-    # verify_entry as before — _batch_objs only carries what the batch
-    # produced.  *batch_dirs* names the lasting dirs this pass created, so a
-    # later pass's cleanup cannot delete them out from under interrupted
-    # workers.
+    # Batch pre-compile (ADR-021): one container invocation per (toolchain,
+    # cflags) group of cache misses. Unbatchable entries (context-merged units,
+    # recompile backend, exotic arg styles) compile in verify_entry;
+    # _batch_objs holds only batch output. *batch_dirs* names this pass's
+    # lasting dirs so a later pass's cleanup spares interrupted workers.
     _batch_objs: dict[int, str] = {}
     batch_images: dict[str, str] = {}
     batch_dirs: list[Path] = []
@@ -3299,12 +3281,9 @@ def run_verification(
                 progress.update(task, advance=cached_count, description="cached")
 
             with interruptible_pool(effective_jobs) as pool:
-                # Bounded submission: submitting every entry up front (verify
-                # batches can be thousands of functions) builds one Future + one
-                # queued task per entry — the exact pattern flag_sweep was
-                # deliberately changed away from (matcher/compiler.py, flag_sweep).  Submit
-                # effective_jobs at a time and refill as each completes, so
-                # memory stays proportional to the worker count, not the corpus.
+                # Bounded submission (as flag_sweep in matcher/compiler.py):
+                # effective_jobs in flight, refilled on completion, so memory
+                # scales with workers, not thousands of queued Futures.
                 futures: dict[concurrent.futures.Future[Any], SourceBinding] = {}
                 entry_iter = iter(entries_to_verify)
                 for _ in range(effective_jobs):
@@ -3410,12 +3389,10 @@ def run_verification(
                         results.append(row)
         workers_stopped = True
     finally:
-        # Batch-published .obj files are no longer needed — drop this pass's
-        # lasting temp dirs so a long-lived process does not accumulate one
-        # per --no-cache run.  Only after the pool drained: an interrupted
-        # run leaves in-flight workers reading those .obj files, so the
-        # atexit sweep is their owner.  Sweep exactly *batch_dirs*: another
-        # pass's dirs may still have interrupted workers reading them.
+        # Drop this pass's batch .obj dirs so long-lived processes don't
+        # accumulate one per --no-cache run. Only once the pool drained (else
+        # the atexit sweep owns them), and only *batch_dirs*: other passes'
+        # interrupted workers may still read theirs.
         if workers_stopped:
             try:
                 from rebrew.compiler.compile import cleanup_batch_obj_dirs
@@ -3685,13 +3662,11 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
             if opens_at(j):
                 return True
             break
-    # And the simplest case of all, which the loop above cannot reach: the
-    # annotation's OWN END opens a function.  A `switch` puts its jump table after
-    # the code's `ret`, so at cm_DispatchProduction the `ret` is at +113 while the
-    # annotation ends at +144 (116 bytes of code, a 28-byte table of .text
-    # addresses) -- 31 bytes earlier than the 16-byte back-scan looks, and the
-    # next function starts exactly at +144 (`8b 44 24 04`).  Testing
-    # the boundary directly costs one comparison and needs no window at all.
+    # Case the loop cannot reach: the annotation's own end opens a function.
+    # A `switch` jump table follows `ret`: at cm_DispatchProduction `ret` is at
+    # +113, the annotation ends at +144 (116 code bytes, 28-byte .text table),
+    # 31 bytes before the 16-byte back-scan, and the next function starts at
+    # +144 (`8b 44 24 04`). One comparison, no window.
     end = start_off + ann_size
     if end + 4 <= len(binary):
         j = end

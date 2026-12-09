@@ -53,17 +53,14 @@ logger = logging.getLogger(__name__)
 _OPS_HANDLER_NAME = "rebrew-ops"
 _PACKAGE_HANDLER_NAME = "rebrew-ops-package"
 
-#: Correlation id per ops request, mirroring the dashboard's ``r<N>``: the
-#: ``X-Request-Id`` header, the access line, and every error line of one
-#: request carry it, so an operator holding a refusal can pivot to the log
-#: lines that explain it.
+#: Correlation id per ops request (like the dashboard's ``r<N>``), carried by
+#: the ``X-Request-Id`` header, the access line, and every error line, so a
+#: refusal leads to the log lines that explain it.
 REQUEST_IDS = itertools.count(1)
-#: Guards minting from :data:`REQUEST_IDS`.  ``itertools.count.next`` is a
-#: read-modify-write, not an atomic increment (the dashboard mints under a
-#: lock for the same reason): without it two handler
-#: threads an attacker can drive in parallel can read the same value and
-#: stamp two requests with one correlation id, so the log lines a refusal
-#: pivots through point at the wrong request.
+#: Guards minting from :data:`REQUEST_IDS`. ``itertools.count.next`` is a
+#: read-modify-write, not atomic (the dashboard also locks): two handler
+#: threads an attacker drives in parallel could stamp two requests with one
+#: id, pointing a refusal at the wrong request's log lines.
 REQUEST_IDS_LOCK = threading.Lock()
 
 
@@ -147,9 +144,8 @@ def attach_server_log_handler() -> Callable[[], None]:
 #: Environment variable holding the bearer token ``serve`` requires.
 TOKEN_ENV = "REBREW_OPS_TOKEN"  # noqa: S105  # a variable name, not a credential
 
-#: Largest request body accepted on either transport.  The biggest request is
-#: ``disassemble_bytes`` carrying base64 code; 16 MiB leaves room for a 1 MiB
-#: function many times over.
+#: Largest request body on either transport. The biggest request,
+#: ``disassemble_bytes`` with base64 code, fits a 1 MiB function many times.
 MAX_REQUEST_BYTES = 16 << 20
 
 #: Largest reply written.  The backend reads at most this much (its
@@ -172,9 +168,9 @@ COMMAND_TIMEOUT_SECONDS = 600
 SEARCH_TIMEOUT_SECONDS = 3600
 
 #: Caps on a retained variant search's ``generations`` and ``population``,
-#: sized to its op's SEARCH_TIMEOUT_SECONDS deadline: the search compiles at
-#: most 100 * 100 candidates, about 1,460 s at the measured 585 ms per compile
-#: and compare (docs/PERFORMANCE.md) over the GA's default 4 parallel jobs.
+#: sized to SEARCH_TIMEOUT_SECONDS: at most 100 * 100 candidates, about
+#: 1,460 s at the measured 585 ms per compile and compare (docs/PERFORMANCE.md)
+#: over the GA's default 4 parallel jobs.
 VARIANT_MAX_GENERATIONS = 100
 VARIANT_MAX_POPULATION = 100
 
@@ -186,14 +182,14 @@ ANALYSE_TIMEOUT_SECONDS = 2 * INTAKE_TIMEOUT_SECONDS
 #: (CHANGELOG 6.40.0).
 IMPORT_TIMEOUT_SECONDS = 600
 
-#: Seconds a caller waits for an op the worker runs in process to its end;
-#: nothing stops it at this bound.  It covers one decompilation: rizin's 300 s
-#: analysis and its 120 s decompile command (``rebrew.decompiler``).
+#: Seconds a caller waits for an in-process worker op to finish; nothing stops
+#: the op at this bound. Covers one decompilation: rizin's 300 s analysis plus
+#: its 120 s decompile command (``rebrew.decompiler``).
 IN_PROCESS_TIMEOUT_SECONDS = 600
 
-#: The ops whose project reads skip a function record whose source's anchor names another
-#: function, and whose reply then names them in ``skipped_records``: each reads the
-#: project's source bindings, in process or in the command it runs.
+#: Ops that read the project's source bindings (in process or via their command)
+#: and so skip a function record whose source anchor names another function,
+#: listing it in the reply's ``skipped_records``.
 SKIPPED_RECORD_OPS = frozenset(
     {
         "rebrew.analyse",
@@ -230,9 +226,9 @@ MAX_CONCURRENCY = 1024
 #: ``rebrew.config.MAX_OPS_DOWNLOAD_BYTES``).
 MAX_DOWNLOAD_BYTES = 16 << 30
 
-#: Accepted HTTP connections allowed to hold a handler thread at once. The call
-#: semaphore bounds engine work, but without a separate admission cap idle or
-#: partial requests could still create one thread and descriptor per connection.
+#: Accepted HTTP connections that may hold a handler thread at once. The call
+#: semaphore bounds engine work only; without this cap, idle or partial requests
+#: would each take a thread and descriptor.
 MAX_CONNECTIONS = 64
 
 #: ``Retry-After`` seconds of the 503 ``serve`` answers when every slot is busy.
@@ -242,10 +238,9 @@ BUSY_RETRY_AFTER_SECONDS = 5
 #: cancels the call once they pass.
 TIMEOUT_HEADER = "X-Rebrew-Timeout"
 
-#: Request header naming one logical call across its retries.  ``serve``
-#: replays the first reply for a repeated key with a byte-identical body
-#: instead of running the op again, so a reply lost after the op committed
-#: cannot bill or write twice.  Optional: no key runs as before.
+#: Optional request header naming one logical call across retries. ``serve``
+#: replays the first reply for a repeated key and byte-identical body instead
+#: of rerunning the op, so a reply lost after commit cannot bill or write twice.
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 #: Seconds a completed ``Idempotency-Key`` reply is retained for replay.
 #: Bounds the dedup ledger; a retry after this window re-runs the op.
@@ -259,9 +254,9 @@ IDEMPOTENCY_MAX_ENTRIES = 1024
 #: worker stops it, so its remote compiles stop retrying in time.
 CHILD_REPORT_SECONDS = 30
 
-#: Ceiling on a ``Retry-After`` wait: a hostile or broken child reply naming
-#: 1e308 seconds would otherwise emit a 309-digit header. One day bounds any
-#: real refusal here (the state window is 30 s, a child report 30 s).
+#: Ceiling on a ``Retry-After`` wait, so a hostile or broken child reply of
+#: 1e308 s cannot emit a 309-digit header. One day bounds any real refusal
+#: (state window 30 s, child report 30 s).
 RETRY_AFTER_MAX_SECONDS = 86_400
 
 #: Seconds between checks for a running call's caller having given up, and
@@ -282,23 +277,22 @@ DISPATCH_PROGRESS_FD_ENV = "RELUMEA_DISPATCH_PROGRESS_FD"
 #: Default of ``--max-download``: the largest binary a ``url`` may name.
 #: It matches the backend's default upload cap (``max_upload_bytes``).
 DEFAULT_MAX_DOWNLOAD_BYTES = 256 << 20
-#: Default of ``--max-jobs``: the parallel jobs and concurrent remote compiles
-#: one call may use, whatever its project's ``[project] jobs`` and
-#: ``[compiler] recompile_concurrency`` ask for.  It is ``rebrew``'s own
-#: default for ``jobs``.
+#: Default ``--max-jobs`` (``rebrew``'s own ``jobs`` default): parallel jobs and
+#: concurrent remote compiles one call may use, whatever the project's
+#: ``[project] jobs`` and ``[compiler] recompile_concurrency`` ask for.
 DEFAULT_WORKER_MAX_JOBS = 4
 
 #: Seconds a ``url`` download may stall connecting or between reads.
 DOWNLOAD_TIMEOUT_SECONDS = 60
 
-#: Seconds a DNS resolution for a ``url`` host may stall.  ``getaddrinfo``
-#: has no timeout of its own, so without this a hung resolver pins a
-#: worker slot for the kernel timeout and later requests queue behind it.
+#: Seconds a DNS resolution for a ``url`` host may stall. ``getaddrinfo`` has
+#: no timeout, so a hung resolver would pin a worker slot for the kernel
+#: timeout and queue later requests.
 DNS_TIMEOUT_SECONDS = 10
 
-#: Resolver threads that may remain blocked after their request timed out.
-#: Python cannot cancel ``getaddrinfo``; the cap keeps repeated hung lookups
-#: from retaining one daemon thread per URL request.
+#: Resolver threads that may stay blocked after their request timed out.
+#: Python cannot cancel ``getaddrinfo``; the cap stops hung lookups retaining
+#: a daemon thread per URL request.
 DNS_RESOLUTION_LIMIT = 32
 DNS_SLOTS = threading.BoundedSemaphore(DNS_RESOLUTION_LIMIT)
 
@@ -483,10 +477,9 @@ class OpsError(RebrewError):
         super().__init__(detail)
         self.code = code
         self.status = status
-        # The value ends up in a Retry-After header via ``str()``.  Accept a
-        # float wait and ceil it here so no producer needs its own guard:
-        # a non-finite or negative wait (a hostile or broken child reply)
-        # would otherwise raise in the producer or emit an invalid header.
+        # Becomes a Retry-After header via ``str()``. Ceil float waits here so
+        # no producer needs a guard; a non-finite or negative wait (hostile or
+        # broken child reply) would raise or emit an invalid header.
         if (
             isinstance(retry_after, bool)
             or not isinstance(retry_after, (int, float))
@@ -647,9 +640,9 @@ def apply_project_cflags(root: Path, target_name: str, flags: str) -> tuple[int,
     override = (targets.get(target_name) or {}).get("compiler") if targets is not None else None
     if override is not None and "cflags" in override:
         override["cflags"] = text
-    # Atomic: a crash (or a reader on a handler thread) mid-write must never
-    # see a truncated project file — the read-modify-write pairs with the
-    # snapshot's file lock in the caller, the replace itself is crash-safe.
+    # Atomic, so a crash or handler-thread reader never sees a truncated
+    # project file; the caller's snapshot file lock covers the
+    # read-modify-write.
     atomic_write_text(path, tomlkit.dumps(doc), encoding="utf-8")
     return path.stat().st_size, sha256_file(path)
 

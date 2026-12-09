@@ -18,12 +18,11 @@ from rebrew.theme import TOKENS, inline, squeeze_css
 
 FAVICON_PATH = "/favicon.svg"
 SOCIAL_PATH = "/og.svg"
-# Zone-less date-times are UTC.  Held as a raw string so the digit-class
-# escapes are JS escapes, not Python ones, then spliced into the client.
+# Zone-less date-times are UTC. Raw string so the escapes stay JS escapes when spliced into the client.
 ZONELESS_INSTANT_RE = r"/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/"
 
-#: The report's one-line status meanings, in the same canonical order. The
-#: dashboard renders only the tokens present in the selected target's summary.
+#: The report's one-line status meanings in canonical order; the dashboard
+#: renders only tokens present in the selected target's summary.
 STATUS_REFERENCE_JS = json.dumps(
     [
         [status, STATUS_SUMMARIES[status]]
@@ -34,10 +33,9 @@ STATUS_REFERENCE_JS = json.dumps(
     separators=(",", ":"),
 )
 
-#: Dashboard core client source, loaded from ``dashboard_app.mjs`` beside
-#: this module so Biome lints the shipped JS (see ``biome.json`` overrides
-#: for the cross-chunk globals). Placeholders are replaced below and on the
-#: wire copy alike.
+#: Core client source from ``dashboard_app.mjs`` beside this module, so Biome
+#: lints the shipped JS (``biome.json`` overrides cover cross-chunk globals).
+#: Placeholders are replaced here and in the wire copy.
 APP_JS = (
     Path(__file__)
     .with_name("dashboard_app.mjs")
@@ -45,14 +43,11 @@ APP_JS = (
     .replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
 )
 
-#: Reports a client that never reached its top-level statement (transfer
-#: aborted, 5xx from a proxy, a syntax error); without it the shell would sit
-#: on "Loading coverage..." forever with no control that does anything.  The
-#: shell is fully static, so the failed state can only be detected from script.
-#: Inline in the shell (under a ``script-src`` hash, see ``BOOT_GUARD_HASH``).
-#: It runs on ``DOMContentLoaded``, which a deferred client always precedes, so
-#: a client that never reached its first statement is reported the same way an
-#: aborted transfer or a parse error is.
+#: Reports a client that never reached its top-level statement (aborted
+#: transfer, proxy 5xx, syntax error); otherwise the static shell sits on
+#: "Loading coverage..." forever with no working control. Inline in the shell
+#: under a ``script-src`` hash (``BOOT_GUARD_HASH``). Runs on
+#: ``DOMContentLoaded``, which a deferred client always precedes.
 BOOT_GUARD_JS = (
     'document.addEventListener("DOMContentLoaded", () => {\n'
     "  if (globalThis.__rebrewBooted) return;\n"
@@ -67,20 +62,19 @@ BOOT_GUARD_JS = (
     "});"
 )
 
-#: Mark the selected shell card and tab with a ``box-shadow`` ring. A thicker border shifts
-#: subsequent cards and tabs, moving a pointer target on a wrapped strip. Font weight also
-#: signals selection in forced colors (WCAG 1.4.1). Keep rule explanations here: the ``<style>``
-#: block ships on the cold flight.
+#: Rule explanations live here because the ``<style>`` block ships on the cold flight.
+#: The selected card and tab get a ``box-shadow`` ring; a thicker border would shift later
+#: cards and tabs, moving pointer targets on a wrapped strip. Font weight also signals
+#: selection in forced colors (WCAG 1.4.1).
 #:
 #: ``[hidden] { display: none !important }`` overrides flex so hidden filters and tabs stay
-#: outside layout and keyboard order until revealed. To fit this reset in the cold flight, share
-#: ``overflow-wrap: anywhere`` on ``th, td``. It is inert on nowrap ``th``, making a separate
-#: ``td`` rule redundant. Keep both ``.views button.active`` rules: merging them lets the
-#: per-mark ``font-weight`` override inheritance, reducing the selected card's status mark from
-#: 700 to 600.
+#: out of layout and keyboard order. To pay for it, ``overflow-wrap: anywhere`` is shared on
+#: ``th, td`` (inert on nowrap ``th``). Keep both ``.views button.active`` rules: merged, the
+#: per-mark ``font-weight`` overrides inheritance and drops the selected card's mark from 700
+#: to 600.
 #:
-#: At phone width the status reference stacks to one column: two columns squeeze
-#: the meaning beside a long token (SIZE_MISMATCH) into a narrow column.
+#: At phone width the status reference stacks to one column so a long token
+#: (SIZE_MISMATCH) does not squeeze its meaning.
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
@@ -326,9 +320,7 @@ def _squeeze_script_spaces(source: str) -> str:
             index += 1
             continue
         if char in "'\"":
-            # A quote right after ``return``/``typeof`` still opens a string;
-            # only a quote after an operand is a string too, so every quote
-            # outside a regex opens one here.
+            # Outside a regex every quote opens a string, after a keyword or an operand.
             mode = char
         elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
             mode = "regex"
@@ -338,8 +330,7 @@ def _squeeze_script_spaces(source: str) -> str:
                 index += 1
                 continue
             if (prev.isalnum() or prev in "_$") and nxt in "+-*%=<>!&|?:.,":
-                # Not ``/``: after a keyword (``return /re/``) it opens a
-                # regex, and the space is the separation that says so.
+                # Not ``/``: after a keyword (``return /re/``) the space marks a regex.
                 index += 1
                 continue
             if prev in "+-*/%=<>!&|?:." and nxt and (nxt.isalnum() or nxt in "_$'\"/"):
@@ -355,20 +346,13 @@ def _squeeze_script_spaces(source: str) -> str:
 def script_for_wire(source: str) -> str:
     """Drop comments and leading whitespace from a script every cold load downloads.
 
-    The comments document the client for the people editing it. A browser
-    never reads them, and they still cost the compressed body that gates
-    interactivity. A line that is only a comment is removed. For a comment
-    after code, only the trailing ``// ...`` is cut, and only when it sits
-    outside any string: the client contains no ``//`` inside a string
-    literal, and a test pins the wire copy still parses under bun. Leading
-    whitespace is indentation the browser ignores, so each kept line is
-    dedented; that stays safe only while the client has no template
-    literal (a backtick would make leading space part of a string), which
-    is why a backtick refuses the transform instead of silently changing
-    a string's bytes. Spaces next to punctuation go the same way (see
-    ``_squeeze_script_spaces``), and so does the newline after a line
-    ending in ``;``, ``{`` or ``,``: the statement or block already ended
-    there, so ASI never needed it. Newlines elsewhere stay.
+    Comments cost compressed bytes that gate interactivity. Comment-only lines
+    go; a trailing ``// ...`` after code is cut (the client has no ``//`` in a
+    string literal; a test pins that the wire copy parses under bun). Kept
+    lines are dedented, safe only without template literals, so a backtick
+    raises instead of changing a string's bytes. Spaces next to punctuation go
+    (``_squeeze_script_spaces``), as does the newline after a line ending in
+    ``;``, ``{`` or ``,`` (ASI never needs it). Other newlines stay.
     """
     kept: list[str] = []
     for line in source.splitlines():
@@ -376,8 +360,7 @@ def script_for_wire(source: str) -> str:
             continue
         marker = line.find("//")
         dedented = (line[:marker].rstrip() if marker >= 0 else line).lstrip()
-        # Blank separators between functions are source layout only; the
-        # wire copy joins statements with newlines it already carries.
+        # Blank lines are source layout only.
         if dedented:
             kept.append(_squeeze_script_spaces(dedented))
     if chr(96) in "\n".join(kept):
@@ -398,22 +381,20 @@ def script_for_wire(source: str) -> str:
     return wire
 
 
-#: Dashboard lazy-chunk source, loaded from ``dashboard_views.mjs`` beside
-#: this module so Biome lints the shipped JS (see ``biome.json`` overrides
-#: for the cross-chunk globals). Placeholders are replaced below.
+#: Lazy-chunk source from ``dashboard_views.mjs``, linted like ``APP_JS``.
+#: Placeholders are replaced below.
 VIEWS_JS = Path(__file__).with_name("dashboard_views.mjs").read_text(encoding="utf-8")
 
 
-#: The Sections/Globals/History chunk ``/views.js`` sends: the loaders the
-#: Functions first paint never calls, split out so their bytes stay out of
-#: the initial congestion window. Imported on first use; its loaders assign
-#: themselves onto ``globalThis`` for the classic core script to call.
+#: The Sections/Globals/History chunk ``/views.js`` sends: loaders the Functions
+#: first paint never calls, kept out of the initial congestion window. Imported
+#: on first use; its loaders assign themselves onto ``globalThis`` for the
+#: classic core script.
 VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
     .replace("__FAINT_COLOR__", TOKENS["faint"])
-    # Single-quoted family names: the stack's double quotes would end the
-    # double-quoted JS string it rides in.
+    # Single-quote family names: double quotes would end the enclosing JS string.
     .replace(
         "__MONO_STACK__",
         ",".join(
@@ -428,58 +409,48 @@ VIEWS_JS_VERSION = hashlib.sha256(VIEWS_JS_BYTES).hexdigest()[:16]
 VIEWS_JS_ETAG = f'"{VIEWS_JS_VERSION}"'
 VIEWS_JS_URL = f"/views.js?v={VIEWS_JS_VERSION}"
 
-#: What ``/app.js`` sends. ``APP_JS`` keeps the comments the tests and the
-#: bun harness execute against; the wire copy is the same program without
-#: the lines a browser cannot use.
+#: What ``/app.js`` sends. ``APP_JS`` keeps comments for the tests and bun
+#: harness; the wire copy is the same program stripped.
 APP_JS = APP_JS.replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
 APP_JS_WIRE = script_for_wire(APP_JS)
 APP_JS_BYTES = APP_JS_WIRE.encode("utf-8")
 APP_JS_VERSION = hashlib.sha256(APP_JS_BYTES).hexdigest()[:16]
 APP_JS_ETAG = f'"{APP_JS_VERSION}"'
 BOOT_GUARD_JS_BYTES = script_for_wire(BOOT_GUARD_JS).encode("utf-8")
-#: ``script-src`` source expression for the inline guard, so the shell keeps a
-#: strict policy while carrying the guard instead of fetching it.
+#: ``script-src`` expression for the inline guard, keeping a strict policy.
 BOOT_GUARD_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(BOOT_GUARD_JS_BYTES).digest()).decode()
 )
 #: Content-hashed so the shell can cache each client immutable.
 APP_JS_URL = f"/app.js?v={APP_JS_VERSION}"
-#: Every request a cold load makes for the document and its clients, in
-#: document order.  Their wire bytes share one initial congestion window.
+#: Cold-load requests for the document and its clients, in document order;
+#: their wire bytes share one initial congestion window.
 ENTRY_PATHS = ("/", APP_JS_URL)
-#: The mark, served rather than inlined. A percent-encoded data URI is 443 B
-#: of near-incompressible payload in the document that has to fit the initial
-#: congestion window, and a tab icon is not first paint: linked, it costs the
-#: cold flight nothing.
+#: The mark, linked not inlined: a data URI adds 443 B of near-incompressible
+#: payload to the cold flight, and a tab icon is not first paint.
 FAVICON_SVG_BYTES = FAVICON_SVG.encode("utf-8")
 FAVICON_VERSION = hashlib.sha256(FAVICON_SVG_BYTES).hexdigest()[:16]
 FAVICON_ETAG = f'"{FAVICON_VERSION}"'
-#: Carries the same content hash the client does. The browser asks for the
-#: icon on every load, and ``private, no-cache`` made that a revalidation
-#: round trip per page; hashed, it is immutable and fetched once.
-#: The shell marks it ``fetchpriority="low"`` because it is discovered in the
-#: head beside the two entry assets and the preloaded bootstrap, all four on
-#: the one cold connection: an unprioritized icon queues with the resources
-#: that paint and spends its 324 raw bytes and ~600 B of header reserve on
-#: the initial window ahead of them. Precompressed like the entry assets
-#: (324 B raw -> 188 B br / 226 B zstd / 232 B gzip): the immutable URL is
-#: fetched once, so the negotiated-encoding cache variants cost no repeat
-#: transfer, and the first fetch rides the same cold connection smaller.
+#: Content-hashed like the client, so it is immutable and fetched once
+#: (``private, no-cache`` cost a revalidation round trip per page).
+#: ``fetchpriority="low"``: it shares the cold connection with the two entry
+#: assets and preloaded bootstrap, and unprioritized it would spend 324 raw
+#: bytes plus ~600 B header reserve of the initial window ahead of them.
+#: Precompressed (324 B raw -> 188 B br / 226 B zstd / 232 B gzip); fetched
+#: once, so encoding cache variants cost no repeat transfer.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
-#: The share card rides the same content-hashed serving as the mark: a
-#: crawler fetches it once, and a token retune is a new URL. Precompressed
-#: like the mark: 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
+#: Share card, content-hashed and precompressed like the mark (crawlers fetch
+#: once; a token retune is a new URL): 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
 SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
 SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
 SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
 SOCIAL_URL = f"{SOCIAL_PATH}?v={SOCIAL_VERSION}"
 
 
-# The heading carries the same ink title band the report pages open on, bled to
-# the page edge by the negative margin that matches ``body``'s own inset, so the
-# two HTML surfaces read as one tool.  Its padding matches the report header's.
-# The shell links the content-hashed URL, so only that URL is cached immutable.
-# One forced-colors rule suffices: every mark carries the shared ``st`` class.
+# The heading carries the report pages' ink title band and header padding, bled
+# to the page edge by a negative margin matching ``body``'s inset. Only the
+# content-hashed URL the shell links is cached immutable. One forced-colors
+# rule suffices: every mark carries the shared ``st`` class.
 INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", status_text_css("  ")).replace(
     "__STATUS_FORCED__", "    .st { color: CanvasText; font-weight: 700; }"
 )
@@ -490,28 +461,21 @@ INDEX_HTML = (
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", script_for_wire(BOOT_GUARD_JS))
     .replace("__FAVICON__", FAVICON_URL)
-    # Browser chrome rides the ink token like the report head and the
-    # favicon chip: a retune of ``ink`` moves the tab with the title band
-    # instead of leaving a stale literal behind.
+    # Browser chrome follows the ``ink`` token, like the report head and favicon chip.
     .replace("__THEME_COLOR__", TOKENS["ink"])
 )
 _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")
-# Served markup drops the source template's inter-tag line breaks: the shell
-# is one of the two cold-flight entry assets, and every source newline is
-# paid on the wire. Only whitespace between a ``>`` and the next ``<`` goes,
-# never inside text (``0x</span> Rebrew``, the noscript note, control help
-# text), so rendered text and layout are unchanged -- whitespace-only text
-# between block or flex items collapses away either way. The template above
-# keeps its line breaks for the reader; only INDEX_HTML is squeezed.
+# The shell is a cold-flight entry asset, so served markup drops inter-tag line
+# breaks. Only whitespace between ``>`` and the next ``<`` goes, never text
+# (``0x</span> Rebrew``, the noscript note, control help), so rendering is
+# unchanged. The template keeps its line breaks for the reader.
 _BODY_WS_RE = re.compile(r">\s*\n\s*<")
 _first_body_ws = _BODY_WS_RE.search(INDEX_HTML, _style_end)
 assert _first_body_ws is not None  # the template breaks lines after the style
 _body_start = _first_body_ws.start() + 1
-# The head segment outside the style pays the same break tax: its inter-tag
-# newlines sit before _style_start, outside the body squeeze's span, so
-# squeeze them here too. The style segment itself is whitespace-significant
-# (descendant combinators), so it keeps squeeze_css's joined copy.
+# Squeeze the head before _style_start too. The style is whitespace-significant
+# (descendant combinators), so it gets squeeze_css's joined copy instead.
 INDEX_HTML = (
     _BODY_WS_RE.sub("><", INDEX_HTML[:_style_start])
     + squeeze_css(
@@ -530,10 +494,9 @@ CACHE_REVALIDATE = "private, no-cache"
 CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 
 
-#: The entry assets compress at max effort (zstd 19 runs at MB/s), which cost
-#: ~10 ms of import time on every `rebrew` invocation because CLI composition
-#: imports this module for every command.  Build them on the first request that
-#: serves an asset instead; the server is the only caller.
+#: Max-effort compression (zstd 19 runs at MB/s) cost ~10 ms import time on
+#: every `rebrew` command (CLI composition imports this module), so build on
+#: the first serving request; the server is the only caller.
 @cache
 def _precompressed(raw: bytes, encoding: WireEncoding) -> bytes:
     return precompress(raw, encoding) or raw

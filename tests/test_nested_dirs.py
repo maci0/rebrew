@@ -130,9 +130,9 @@ class TestRelDisplayPath:
         assert utils.posix_child(r"C:\other\pool.c", r"C:\proj\src") is None
         assert utils.posix_child("src/game/pool.c", r"C:\proj\src") is None
 
-        # A bare leading separator must not discard the project root.  On
-        # Windows os.path.join did exactly that; the host separator still
-        # replaces the root, because there it is a real absolute path.
+        # A bare leading separator must not discard the project root (Windows
+        # os.path.join did); the host separator still replaces it, being a
+        # real absolute path there.
         monkeypatch.setattr(os, "sep", "\\")
         joined = utils.join_under(r"C:\proj", "/src/game/pool.c")
         assert joined.replace("\\", "/").startswith("C:/proj/") and joined.endswith("pool.c")
@@ -277,8 +277,8 @@ class TestFindNearMissNested:
             status="NEAR_MATCHING",
             blocker="5B diff: off at offsets 0, 1, 2, 3, 4",
         )
-        # Merge blocker_delta via the metadata writer (the file is
-        # write-locked after _make_c's save).
+        # Merge blocker_delta via the metadata writer (file write-locked
+        # after _make_c's save).
         from rebrew.metadata.functions import load_metadata, save_metadata
 
         meta_dir = tmp_path / "game"
@@ -310,10 +310,10 @@ class TestLintNestedDuplicateVA:
         assert r1.passed  # first file should pass
 
         r2 = lint_file(f2, seen_vas=seen_vas)
-        # second file should have E013
+        # second file gets E013
         e013_errors = [msg for _, code, msg in r2.errors if code == "E013"]
         assert len(e013_errors) == 1
-        # The error message should reference the first file's name
+        # The message names the first file
         assert "func_10001000.c" in e013_errors[0]
 
 
@@ -359,7 +359,7 @@ class TestScanDataAnnotationsNested:
         )
         entries = scan_data_annotations(tmp_path)
         assert len(entries) == 1
-        # filepath should be relative, not just filename
+        # filepath is relative, not just the filename
         assert "data.c" in str(entries[0]["filepath"])
 
     def test_mixed_flat_and_nested(self, tmp_path: Path) -> None:

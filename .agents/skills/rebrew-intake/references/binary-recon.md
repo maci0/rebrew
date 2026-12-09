@@ -22,10 +22,10 @@ rebrew binary fingerprints original/<filename>    # fingerprint a specific binar
 ```
 
 Returns streamed digests (md5/sha1/sha256/sha512, SHA-3 family, crc32), imphash,
-export hash, Rich-header hash, and per-section entropy. Cheap build-identity
-checks include `imphash`, `export_hash`, and `rich_header_hash`. `format` and
-`arch` identify the executable format and instruction set. Use
-`rebrew toolchain detect` to assess the compiler family.
+export hash, Rich-header hash, and per-section entropy. `imphash`,
+`export_hash`, and `rich_header_hash` are cheap build-identity checks; `format`
+and `arch` give executable format and instruction set. For the compiler
+family, use `rebrew toolchain detect`.
 
 ## PE metadata
 
@@ -37,7 +37,7 @@ rebrew binary pe original/<filename>         # metadata for a specific binary
 Dumps headers/sections (entropy + `IMAGE_SCN_*`), exports, resources,
 DllCharacteristics mitigations, Authenticode summary, debug directory
 (CodeView PDB path/GUID/age), and Rich header. ELF/Mach-O get shared identity
-fields plus a note that PE-only metadata is unavailable.
+fields and a note that PE-only metadata is unavailable.
 
 ## Strings
 

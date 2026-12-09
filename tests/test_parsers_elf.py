@@ -129,7 +129,7 @@ class TestElfObjParsing:
         obj = _compile(tmp_path)
         code, relocs = parse_obj_symbol_bytes(str(obj), "helper")
         assert code is not None and len(code) > 0
-        # helper makes no calls — no relocations expected.
+        # helper makes no calls, so no relocations expected.
         assert not relocs
 
     def test_caller_has_call_reloc(self, tmp_path: Path) -> None:

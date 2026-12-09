@@ -29,7 +29,7 @@ class TestFindFuncSize:
 
     def test_c3_operand_does_not_end_function(self) -> None:
         # `mov eax, 0xC3` (B8 C3 00 00 00) embeds a C3 byte that is an
-        # immediate, not a ret — the size must run past it to the real ret.
+        # immediate, not a ret; the size must run past it to the real ret.
         assert find_func_size(bytes.fromhex("b8 c3 00 00 00 90 c3"), 0) == 7
 
     def test_modrm_c3_does_not_end_function(self) -> None:
@@ -149,5 +149,5 @@ class TestRiscFunctionSizing:
         assert arch_stride("mips32") == 4
         assert arch_stride("arm32") == 4
         assert arch_stride("sh2") == 2
-        # the family name is not an arch string — it must not select a stride
+        # the family name is not an arch string; it must not select a stride
         assert arch_stride("mips") == 16

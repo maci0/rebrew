@@ -159,15 +159,12 @@ class AddressCommentLayout:
     targets: tuple[AddressCommentTarget, ...]
 
 
-#: Resolved source roots and comment dialects for one parsed document. The
-#: per-file walk otherwise called ``Path.resolve`` on every target root.
-#: One slot per path; the cap drops projects this process stopped reading.
+#: Resolved source roots and comment dialects per parsed document, sparing the
+#: per-file walk a ``Path.resolve`` per target root. One slot per path, capped.
 PROJECT_LAYOUT: dict[Path, tuple[tuple[int, int, int, int, str | None], AddressCommentLayout]] = {}
 PROJECT_CACHE_MAX = 8
-#: Guards both project caches: the hit path pops and reinserts (a touch), and
-#: the store path evicts in a loop, so concurrent readers (verify -j / GA
-#: pools resolving bindings) must not interleave the two steps - a peer
-#: evicting the same key between ``get`` and ``pop`` raised ``KeyError``.
+#: Guards both project caches: concurrent readers (verify -j, GA pools) must
+#: not interleave the hit path's pop-and-reinsert with eviction (``KeyError``).
 _PROJECT_CACHE_LOCK = threading.Lock()
 
 
@@ -186,18 +183,16 @@ def parse_address_comment_format(project: Any, target: Any = None) -> AddressCom
 
 
 #: Parsed ``rebrew-project.toml`` per path, keyed on its stat so an edit is re-read.
-#: Source discovery asks once per file (10,900 files on guild-rebrew).
-#: Each path has one entry, which a changed stat replaces. The cache caps
-#: the number of distinct paths it retains.
+#: Source discovery asks once per file (10,900 on guild-rebrew). One entry per
+#: path, capped.
 PROJECT_TOML: dict[Path, tuple[tuple[int, int, int, int, str | None], dict[str, Any]]] = {}
 
 
 def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> None:
     """Store *value* for *path*, dropping the oldest path past the cap.
 
-    Replacing *path* moves it to the end, so a live project is not the one
-    evicted when a later path fills the map. The whole touch-and-evict is
-    one critical section: an unguarded peer could evict mid-loop.
+    Replacing *path* moves it to the end so a live project is not evicted.
+    Touch-and-evict is one critical section.
     """
     with _PROJECT_CACHE_LOCK:
         cache.pop(path, None)
@@ -219,11 +214,9 @@ def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp
 def project_toml(path: Path) -> dict[str, Any]:
     """Read-only parsed project config; callers must not mutate the result."""
     st = path.stat()
-    # ctime too: a same-length rewrite can keep mtime, size and inode, and a
-    # stale parse would then bind every later source against the old config.
-    # Inside the racily-clean window the stat stamp cannot tell a rewrite
-    # apart, so the stamp also carries a content hash (``metadata_fingerprint``
-    # rule); outside the window the stamp alone decides.
+    # ctime too: a same-length rewrite can keep mtime, size and inode. Inside
+    # the racily-clean window the stamp adds a content hash
+    # (``metadata_fingerprint`` rule).
     stamp: tuple[int, int, int, int, str | None] = (
         st.st_mtime_ns,
         st.st_size,

@@ -65,10 +65,9 @@ def _reset_llm_request_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("rebrew.matching.llm_seed._request_count", 0)
     monkeypatch.setattr("rebrew.matching.llm_seed._spent_tokens", 0)
     monkeypatch.setattr("rebrew.matching.llm_seed._reserved_tokens", 0)
-    # The resolved ceilings llm_config publishes are process-wide too: without
-    # this a test that loaded a config would leave its [llm] budget in force for
-    # every later test, and a test asserting the env-only fallback would read
-    # the previous test's pinned value instead.
+    # llm_config's resolved ceilings are process-wide too; without this a
+    # loaded [llm] budget leaks into later tests, and an env-only fallback
+    # test reads the previous test's pinned value.
     monkeypatch.setattr("rebrew.matching.llm_seed._resolved_max_requests", None)
     monkeypatch.setattr("rebrew.matching.llm_seed._resolved_max_tokens", None)
     monkeypatch.setattr("rebrew.matching.llm_seed._resolved_timeout", None)

@@ -2128,7 +2128,7 @@ class TestCleanupFailureContainment:
 
         assert cleanup_calls == ["bad_disposer"]
 
-        # Scope must be latched and refuse subsequent replacement registration on the same scope
+        # A latched scope refuses later replacement registration
         replacement_started = False
 
         class ReplacementProvider:
@@ -2145,7 +2145,7 @@ class TestCleanupFailureContainment:
 
         assert not replacement_started
 
-        # Repeated close must report failure without rerunning already-consumed inverses
+        # Repeated close must report failure without rerunning consumed inverses
         with pytest.raises(ComponentError, match="cleanup failed"):
             scope.close()
 
@@ -2255,7 +2255,7 @@ class TestCleanupFailureContainment:
         assert "service_a" in ctx._storage()._reservations
         assert any(entry.component is comp_a for entry in scope._entries)
 
-        # Renamed replacement component providing a completely different service must be refused
+        # A renamed replacement providing a different service must be refused
         class CompB:
             needs = ()
             provides = ("service_b",)
@@ -2651,7 +2651,7 @@ class TestCleanupFailureContainment:
 
         assert scope._cleanup_failure is not None
         assert isinstance(scope._cleanup_failure, RuntimeError)
-        # Check that errors are [apply_error, cleanup_error] without duplicating cleanup
+        # Errors are [apply_error, cleanup_error] without duplicating cleanup
         exceptions = exc_info.value.exceptions
         assert len(exceptions) == 2
         assert isinstance(exceptions[0], ValueError)

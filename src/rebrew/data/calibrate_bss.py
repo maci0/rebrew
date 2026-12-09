@@ -82,9 +82,7 @@ def _layout_data_vs(root: Path, target: str | None = None) -> int | None:
             for p in sorted((root / "layout").glob("*/rebrew-layout.toml"))
             if p.parent.name not in targets
         ]
-    # Default target first — scanning every target and returning the first
-    # .data VS silently calibrated against the wrong binary when the project
-    # has several targets.
+    # Default target first; the first scanned .data VS may be the wrong binary's.
     for candidate in targets:
         with contextlib.suppress(ValueError):
             base, _raw_end, section_end = read_layout_geometry(root, candidate)
@@ -183,8 +181,7 @@ def main(
         error_exit("--max-iters must be at least 1", json_mode=json_output)
 
     tail_re = re.compile(rf"{re.escape(symbol)}\[\s*0x([0-9A-Fa-f]+)\s*\]")
-    # Stub is a C source: use the shared detector so a CP1252/Shift-JIS comment
-    # survives the calibrate rewrite (utf-8-only read+write would U+FFFD it).
+    # Shared encoding detection keeps CP1252/Shift-JIS comments intact (UTF-8-only would U+FFFD them).
     stub_text, stub_encoding = read_source_text(stub)
     if not tail_re.search(stub_text):
         error_exit(f"{symbol}[0x..] not found in {stub}", json_mode=json_output)
@@ -207,7 +204,7 @@ def main(
         return
 
     link_cwd, cmd_tpl, target_dir = find_link_cmd(root, target, json_mode=json_output)
-    # CMake names an object <source name>.obj (src/link_stubs.c -> link_stubs.c.obj):
+    # CMake object is <source name>.obj (src/link_stubs.c -> link_stubs.c.obj):
     # rebrew's toolchain sets CMAKE_C_OUTPUT_EXTENSION without the replace flag.
     rel = stub.relative_to(root)
     obj = target_dir / rel.with_name(rel.name + ".obj")
@@ -217,9 +214,8 @@ def main(
             "project first (a stub outside the CMake target is not relinked)",
             json_mode=json_output,
         )
-    # Unpredictable scratch name in the shared temp dir: a fixed
-    # "rebrew-calibrate-bss.dll" would let any local user pre-create/symlink
-    # the path or interfere with a later measurement.
+    # Unpredictable scratch name: a fixed one in the shared temp dir could be
+    # pre-created or symlinked by any local user.
     original_stub = stub_text
     fd, scratch_name = tempfile.mkstemp(prefix="rebrew-calibrate-bss-", suffix=".dll")
     os.close(fd)
@@ -228,11 +224,9 @@ def main(
     try:
         iters: list[dict[str, int]] = []
         for it in range(max_iters):
-            # MSVC-quote the scratch path and parse with safe_shlex_split
-            # (the compile/cflags splits below already do): POSIX
-            # shlex.quote/split ate backslashes in a Windows link.txt
-            # template. shell=True stays refused, so metacharacters in
-            # CMake's link.txt cannot execute.
+            # MSVC-quote and parse with safe_shlex_split like the compile
+            # splits (POSIX shlex ate Windows backslashes). shell=True stays
+            # refused so link.txt metacharacters cannot execute.
             cmd = cmd_tpl.format(out=subprocess.list2cmdline([str(scratch)]), options="")
             try:
                 # Group kill: a wrapper's linker must not outlive a timeout.
@@ -244,8 +238,7 @@ def main(
                     f"raw link timed out after 600s (iter {it}): {cmd}", json_mode=json_output
                 )
             except subprocess.CalledProcessError as exc:
-                # capture_output swallows the linker's stderr — surface it, or the
-                # failure is an opaque traceback with no diagnostic.
+                # Surface the captured linker stderr as the diagnostic.
                 stderr = (
                     exc.stderr.decode("utf-8", errors="replace")[-400:].strip()
                     if exc.stderr
@@ -308,11 +301,8 @@ def main(
                 json_mode=json_output,
             )
     except BaseException:
-        # This runs against the user's real stub source, mutated in place each
-        # iteration.  The restore is what cannot succeed when the run above
-        # failed, so a restore that raises must not replace the failure already
-        # propagating: name the stranded file and the value it was left holding,
-        # then re-raise the original.
+        # The real stub was mutated in place. A failing restore must not mask
+        # the original error: name the stranded file and value, then re-raise.
         try:
             atomic_write_text(stub, original_stub, encoding=stub_encoding)
         except OSError as exc:

@@ -162,9 +162,9 @@ class TestOrphansPrune:
     def test_prune_leaves_prune_snapshot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Mass deletion must be recoverable: prune snapshots the store
-        # before deleting (``.rebrew/prune-snapshots/`` here, so the copy
-        # rides in backup bundles; SQLite gets ``<db>.before-prune``).
+        # Mass deletion must be recoverable: prune snapshots the store first
+        # (``.rebrew/prune-snapshots/`` here, so backup bundles carry it;
+        # SQLite gets ``<db>.before-prune``).
         from rebrew.metadata.functions import get_entry
         from rebrew.orphans import app
 
@@ -289,7 +289,7 @@ class TestKnownSourceWidening:
         payload = cli_payload(res)
         vas = sorted(o["va"] for o in payload["orphans"])
         # 0x2000 lives only in the Ghidra structure cache, 0x3000 only in
-        # dll_exports — both are known functions, not orphans.
+        # dll_exports: both are known functions, not orphans.
         assert "0x2000" not in vas
         assert "0x3000" not in vas
         assert "0x4000" in vas  # truly unknown → orphan
@@ -642,7 +642,7 @@ class TestCorruptInventoryFailClosed:
         (src / FUNCTION_STRUCTURE_JSON).write_text("[{broken", encoding="utf-8")
         res = CliRunner().invoke(app, ["prune"])
         assert res.exit_code != 0
-        # Earned STATUS must survive — prune must not run.
+        # Earned STATUS must survive; prune must not run.
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "EXACT"
 
 

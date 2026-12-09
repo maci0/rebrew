@@ -10,13 +10,12 @@ from __future__ import annotations
 import re
 lazy import random
 
-#: Letters the ``#pragma optimize`` directive accepts (MSVC 6+): a = assume no
-#: aliasing, g = global optimizations, s/t = favor size/speed, y = frame-pointer
-#: omission; the empty string turns everything off (or resets to the /O
-#: baseline with on).
-# ``\r?`` before ``$``: with MULTILINE, ``$`` sits between ``\r`` and ``\n`` on
-# CRLF sources, and ``[ \t]*`` cannot consume the CR — same trap fixed in
-# ``cross_import._MARKER_RE``.  Without it, add/remove pragma ops miss an
+#: ``#pragma optimize`` letters (MSVC 6+): a = assume no aliasing, g = global
+#: optimizations, s/t = favor size/speed, y = frame-pointer omission; empty
+#: turns everything off (or, with on, resets to the /O baseline).
+# ``\r?`` before ``$``: under MULTILINE on CRLF sources ``$`` sits between
+# ``\r`` and ``\n`` and ``[ \t]*`` cannot consume the CR (same trap as
+# ``cross_import._MARKER_RE``). Without it add/remove pragma ops miss an
 # existing wrapper and double-insert or leave stale lines.
 _OPTIMIZE_PRAGMA_RE = re.compile(
     r'^[ \t]*#pragma[ \t]+optimize\(\s*"[agsty]*"\s*,\s*(?:on|off)\s*\)[ \t]*\r?$',
@@ -93,9 +92,9 @@ def mut_remove_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
     return _INTRINSIC_PRAGMA_RE.sub("", s) or None
 
 
-#: The project's identity marker. A directive between this comment and the
-#: definition hides the function from the anchor scan, so pragma mutations must
-#: insert *before* the anchor, not at the top of the file.
+#: The identity marker. A directive between it and the definition hides the
+#: function from the anchor scan, so pragma mutations insert *before* the
+#: anchor, not at file top.
 _ADDRESS_ANCHOR_RE = re.compile(
     r"^(?P<indent>[ \t]*)/\*[ \t]*ADDRESS:[^*]*\*/[ \t]*\r?$",
     re.MULTILINE,

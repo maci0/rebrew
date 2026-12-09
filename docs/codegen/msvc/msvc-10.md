@@ -1,6 +1,6 @@
 # MSVC 10.0: codegen patterns
 
-MSVC 10.0 (VS 2010, CL 16.00.30319; SP1 = 16.00.40219).  The early probe shared many patterns with VC 9.0. Later probes distinguish specific shapes.
+MSVC 10.0 (VS 2010, CL 16.00.30319; SP1 = 16.00.40219).  Early probe shared many patterns with VC 9.0; later probes distinguish specific shapes.
 
 **Profiles:** `msvc-10.0`, `msvc-10.0-sp1`; Rich builds 30319, 40219;
 linker 10.0.
@@ -43,8 +43,8 @@ linker 10.0.
 
 ## 100% unique to this version
 
-The following arithmetic and clamp examples distinguish the later era
-from earlier compilers. VC 10.0 and 11.0 share these examples.
+These arithmetic and clamp examples, shared by VC 10.0 and 11.0,
+distinguish the later era from earlier compilers.
 
 - **Memory-operand `imul` in signed-div magic**: `x/3`, `x/12`, `x/100`
   compile to `imul dword ptr [esp+4]` (`f7 6c 24 04`) with the magic
@@ -56,8 +56,8 @@ from earlier compilers. VC 10.0 and 11.0 share these examples.
   VC 5.0–9.0 emit `test eax,eax; jns; neg eax` (`85 c0 7d 02 f7 d8`).
   Verified in probe2: 10.0 and 11.0 share the cdq form.
 - **`jns` for the `x<0` test** in clamps: `79` where 5.0–9.0 emit
-  `jge` (`7d`); observed in `clamp` (10.0/11.0): micro-scheduling, not
-  claimed as a strong standalone marker.
+  `jge` (`7d`); observed in `clamp` (10.0/11.0); micro-scheduling, not
+  a strong standalone marker.
 - **Service pack:** 10.0 SP1 is codegen-identical to 10.0 RTM (probes
   1–5, /O1 and /O2).  `fcmp2` keeps the `fucompp` style shared with
   7.0 RTM/7.1: the FP-equality style is not a 10.0 marker.
@@ -66,15 +66,14 @@ from earlier compilers. VC 10.0 and 11.0 share these examples.
 
 ## Version deltas
 
-- From VC 9.0: shared early probe patterns, with differences in later probes.
+- From VC 9.0: early probe patterns shared; later probes differ.
 - To VC 11.0: SSE2 FP ops appear (addsd/mulsd/divsd/addss alongside
   x87).
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1, matching
-the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
-(SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
+Small static helpers inline at /O2 and /O1 (VC 7.0+ era marker);
+10.0 SP1 identical to RTM (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -89,17 +88,14 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 ## Probe14: statement idioms: verified
 
 - **64-bit `× 7` inlines a `shld`-based decomposition** (`0f a4 c2 03
-  c0 03 c0 03 c0 2b c1 1b d6`): VC 10.0 drops the `__allmul` helper
-  call (5.0–9.0: `6a 00 6a 07 50 51 e8`) and decomposes the constant
-  multiply inline.
-- **`i64` abs goes branchless**: `99 33 c2 2b ca 1b c2` (cdq/xor/
-  sub) from 10.0 on (the known cdq-abs, extended to the 64-bit
-  form).
+  c0 03 c0 03 c0 2b c1 1b d6`): VC 10.0 drops the `__allmul` call
+  (5.0–9.0: `6a 00 6a 07 50 51 e8`).
+- **`i64` abs is branchless**: `99 33 c2 2b ca 1b c2` (cdq/xor/
+  sub) from 10.0 on (cdq-abs extended to 64-bit).
 - **zero-compare**: `a == 0` = memory compare against the zero
   register (`33 c0 39 44 24 04 0f 94 c0`), the 8.0+ form.
 - **64-byte memcpy = `rep movsd`**: shared by every MSVC version.
-- **SP spot-check**: 10.0 SP1 byte-identical to the 10.0 RTM on the
-  probe14 set.
+- **SP spot-check**: 10.0 SP1 byte-identical to RTM on probe14.
 
 ## Probe15: /GS + address forms: verified
 
@@ -116,14 +112,13 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 ## Probe16: 64-bit division: verified
 
-- **64-bit division = register-load + 4-push helper call**: the
-  5.0–10.0 form (`8b 44 24 10 … 51 52 50 e8`); /O1 uses the compact
-  4× memory-push in every version.  10.0 SP1 byte-identical on the
-  probe16 set.
+- **64-bit division = register-load + 4-push helper call** (5.0–10.0
+  form, `8b 44 24 10 … 51 52 50 e8`); /O1 uses the compact 4×
+  memory-push in every version.  10.0 SP1 byte-identical on probe16.
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**; the most aggressive of any version.  See RULES.md B7.
+- **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**, the most of any version.  See RULES.md B7.
 
 ## Probe22: guild-rule verification (round 19)
 
@@ -175,7 +170,7 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 ## Verification
 
-Probe `/O1`/`/O2` via `rebrew/msvc:10.0-win32`
+`/O1`/`/O2` via `rebrew/msvc:10.0-win32`
 (`msvc1000_{O1,O2}.obj`); probe2 (`msvc1000_O2.obj`; memory-imul div
 magic, cdq-abs, `jns` clamp) diffed against 9.0 and 11.0; smoke
 `msvc-10.0/t.obj`, `msvc-10.0-sp1/t.obj`.

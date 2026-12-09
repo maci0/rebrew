@@ -1,17 +1,15 @@
 """gen_dispatch_schema.py — write what the code declares into the dispatch schema.
 
 ``tests/fixtures/dispatch/rebrew.schema.json`` is the dispatch contract the
-backend mirrors byte for byte (``NOTE.txt``). The generator reads the accepted
-request values and declared reply values into ``enum`` fields. It writes replies
-from :mod:`rebrew.ops.replies` as each operation's ``response`` and marks the
-members in ``WORKSPACE_PATHS`` with the ``workspace-path`` format. It also writes
-the shared refusal body to ``error_response``, codes and statuses to ``errors``,
-and applicable codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
-schema against the checked-in fixture.
+backend mirrors byte for byte (``NOTE.txt``). Writes accepted request and
+declared reply values as ``enum`` fields, :mod:`rebrew.ops.replies` replies as
+each operation's ``response`` (``WORKSPACE_PATHS`` members get the
+``workspace-path`` format), the shared refusal body to ``error_response``,
+codes and statuses to ``errors``, and applicable codes to each operation's
+``errors``. ``tests/test_ops.py`` checks the output against the fixture.
 
-The schema is written the way the backend's generator writes it: two-space
-indent, sorted keys, a final newline.  A frozenset's values are written sorted,
-a tuple's in its own order.
+Formatted like the backend's generator: two-space indent, sorted keys, final
+newline; frozenset values sorted, tuples in order.
 
 Usage:
 
@@ -42,13 +40,12 @@ def _project_root() -> Path:
 SCHEMA = _project_root() / "tests" / "fixtures" / "dispatch" / "rebrew.schema.json"
 WORKER_SCHEMA = _project_root() / "src" / "rebrew" / SCHEMA.name
 
-#: The schema of a reply member naming a path in the engine's workspace
-#: (``rebrew.ops.replies.WORKSPACE_PATHS``), written inline on each: the backend's
-#: renderer inlines every definition and has no ``$ref``.
+#: Schema for a reply member naming an engine workspace path
+#: (``rebrew.ops.replies.WORKSPACE_PATHS``), inlined: the backend's renderer has no ``$ref``.
 WORKSPACE_PATH = {"format": "workspace-path", "type": "string"}
 
-#: Text the backend's renderer (Go types through invopop/jsonschema, every definition
-#: inline) never writes; the schema must equal its rendering, so it holds none of it.
+#: Text the backend's renderer (Go types via invopop/jsonschema, all inline) never
+#: writes; the schema must equal its rendering.
 UNRENDERABLE = ('"$ref"', '"$defs"', '"type": [', '"required": []')
 
 
@@ -65,8 +62,7 @@ def enforced_sets() -> Iterator[tuple[str, tuple[str, ...], Collection[str]]]:
         return ("request", "properties", field)
 
     yield "rebrew.retained_source_operation", request("operation"), OPERATIONS
-    # `kind` is a rename's kind or a data-set's kind; each operation refuses the
-    # other's values, so the schema publishes their union.
+    # `kind` serves rename and data-set, each refusing the other's values; publish the union.
     yield "rebrew.retained_source_operation", request("kind"), {*ops.RENAME_KINDS, *DATA_KINDS}
     yield "rebrew.flag_search", request("tier"), ops.FLAG_SEARCH_TIERS
     yield "rebrew.disassemble", request("format"), ops.DISASM_FORMATS
@@ -233,9 +229,8 @@ def main() -> int:
             )
             return 1
         return 0
-    # newline="": LF bytes must stay LF on every platform; the default
-    # translates "\n" to CRLF on Windows, so a direct script run (outside a
-    # git checkout with eol=lf) would emit different bytes than the check.
+    # newline="": keep LF on Windows, or a direct run outside an eol=lf
+    # checkout emits different bytes than the check.
     WORKER_SCHEMA.write_text(rendered, encoding="utf-8", newline="")
     SCHEMA.write_text(rendered, encoding="utf-8", newline="")
     return 0

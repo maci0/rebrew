@@ -29,9 +29,9 @@ def _switch_pe(table_entries: list[int], bounds: int) -> bytes:
     code += bytes([0xC3])  # default: ret
     for entry in table_entries:
         code += struct.pack("<I", entry)
-    # Pad the code so the section's virtual size covers the handler VAs —
-    # table entries must point into the image to count as cases.  Capped:
-    # out-of-image garbage entries (sparse-table tests) never pad.
+    # Pad so virtual size covers handler VAs (entries must point into the
+    # image to count as cases). Capped: out-of-image garbage entries
+    # (sparse-table tests) never pad.
     pad_to = max([h - TEXT_VA + 1 for h in table_entries if TEXT_VA <= h < TEXT_VA + 0x1000] + [0])
     if len(code) < pad_to:
         code += bytes([0xC3]) * (pad_to - len(code))

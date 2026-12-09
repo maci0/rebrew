@@ -1,27 +1,24 @@
 # Codegen Rules Catalog
 
-**Codegen rules** describe behavior by toolchain and version.  Complements the
-[uniqueness table](README.md#uniqueness-table) (byte markers), the per-toolchain files
+**Codegen rules**: behavior by toolchain and version. Complements the
+[uniqueness table](README.md#uniqueness-table) (byte markers), per-toolchain files
 (verified records), and [codegen_corpus.json](../../src/rebrew/codegen_corpus.json) (machine-readable
-bytes).  Verified rules cite probes and corpus records. Externally documented rules
-cite the source and give their verification status.
+bytes). Verified rules cite probes and corpus records; external rules cite the source and verification status.
 
 ## Status legend
 
 - **V**: verified by rebrew probes (probe N, corpus records).
-- **D**: documented, external source cited; not yet probe-verified here.
-- **V+D**: both verified and documented.
-- **P**: partial / single-case verified, general rule not proven.
+- **D**: external source cited; not probe-verified here.
+- **V+D**: both.
+- **P**: single case verified; general rule unproven.
 
-The [behavior corpus](corpus-behavior.json) covers probes through 28.
-For probes 29 and 30, see the [packaged byte corpus](../../src/rebrew/codegen_corpus.json).
+The [behavior corpus](corpus-behavior.json) covers probes through 28; probes 29 and 30 are in the [packaged byte corpus](../../src/rebrew/codegen_corpus.json).
 
 Sources: [Agner Fog, calling conventions manual](https://www.agner.org/optimize/calling_conventions.pdf)
 (AF), [decomp.me compiler fleet](https://github.com/decompme/compilers)
-(DM), the historical `guild-rebrew/docs/msvc6-allocator.md` (GD; source not
-present in this checkout), decomp.me's per-compiler practice docs (DP).
-Parenthetical finding numbers such as `(F14)` refer to the cited Guild
-findings. Catalog rule IDs occupy the first column.
+(DM), the historical `guild-rebrew/docs/msvc6-allocator.md` (GD; not in this
+checkout), decomp.me's per-compiler practice docs (DP). Parenthetical `(F14)`-style
+numbers are Guild findings; catalog rule IDs are the first column.
 
 ---
 
@@ -42,17 +39,15 @@ findings. Catalog rule IDs occupy the first column.
 | A11 | 32-bit `__fastcall` 4-arg form (probe29cc `fastcall4_`): args in **ecx,edx + 2 stack slots**, callee pops the stack args (`c2 08 00`; ret 8) in EVERY version; the arg-LOAD ORDER fingerprints the version; **2.0 combines the stack args into edx first, then `lea eax,[edx+ecx]`; 4.1/5.0 shuffle via esi** (`8b 44 24 08 56 … 5e`); **6.0/7.0/7.1 `lea eax,[ecx+edx]` first, then register loads of the stack args** (`8b 54 24 04 8b 4c 24 08`); **8.0+ `lea eax,[ecx+edx]` + memory-operand adds** (`03 44 24 04 03 44 24 08`); mingw/zig match the 8.0+ form, bcc32 keeps `ebp` frames.  `__stdcall` 5-arg (`stdcall5_`) → `ret 20` (`c2 14 00`) everywhere; `__cdecl` 4-arg (`cdecl4_`) → plain `ret` with per-version load order (2.0 stack-last-first, 6.0+ chain) | MSVC + gcc/zig/bcc | V (probe29cc) |
 ### Commercial Watcom verification for A2
 
-Round 26 used commercial Watcom 10.5 from the decomp.me fleet. Its 32-bit
-`wcc386` lacks `__fastcall`. The wrapper uses
-`#pragma aux parm [eax] [edx] [ebx] [ecx]` to pass the fourth argument in
-ECX, the four-register pattern discussed in AF table 5. The 16-bit
-`wcc.exe` in that archive is a `binnt/wcc.exe` launcher stub requiring a
-missing `binw/wcc.exe`, so this test covers the 32-bit compiler.
+Round 26 used commercial Watcom 10.5 (decomp.me fleet). Its 32-bit `wcc386`
+lacks `__fastcall`; the wrapper's `#pragma aux parm [eax] [edx] [ebx] [ecx]`
+passes the fourth argument in ECX (AF table 5 four-register pattern). The
+archive's 16-bit `wcc.exe` is a `binnt/wcc.exe` launcher stub needing a missing
+`binw/wcc.exe`, so only the 32-bit compiler was tested.
 
-In round 27, 10.0a, 10.5, 10.5a and 10.6 were byte-identical on the
-probe set. In 11.0, the signed division by 10 uses ECX
-(`b9 0a 00 00 00 … f7 f9`) where 10.x uses EBX
-(`bb 0a … f7 fb`). The register roles also change for `idx7`.
+Round 27: 10.0a, 10.5, 10.5a and 10.6 were byte-identical on the probe set.
+11.0's signed division by 10 uses ECX (`b9 0a 00 00 00 … f7 f9`) where 10.x
+uses EBX (`bb 0a … f7 fb`); `idx7` register roles also change.
 
 ## B. Register allocation & assignment
 
@@ -194,7 +189,7 @@ probe set. In 11.0, the signed division by 10 uses ECX
 | F8 | Loop-shape recipes (MSVC6 table scans): counter init BEFORE the base computation; found-return recomputed from the counter (not the induction pointer); increments in the for-clause (`inc ecx` before `add eax,0x80`); `for (i=N; i!=0; idx=(idx+1)&mask)` → `dec; inc; and; test; jne` | VC 6.0 | D (GD `gm_FindSlotById`, `ahm_InitRandomEntity`) |
 | F9 | Induction-base folding: **probe18 negative for the simple loop**; MSVC strength-reduces the recompute form (both recompute and increment sources compile to the increment shape); the guild doc's fold distinction requires the larger `struct zone_record` scan | VC 6.0 (scan shape) | V+D (probe18 negative + GD) |
 | F10 | Epilogue merging: MSVC6 tail-merges error epilogues into one shared xor block; a reference that INLINES each error epilogue (no xor when eax is already 0 from the test) cannot be reproduced by the merged form; source-shape-sensitive | VC 6.0 | D (GD `amt_SwapOfficeHolders`) |
-| F11 | Dense small-int switch: `cmp eax,N; ja; jmp [eax*4+table]` (`ff 24 85`); UNIFORM across ALL MSVC versions (2.0-11.0); a reliable "MSVC switch" look-for | MSVC | V (probe20 `cmd_dispatch`) |
+| F11 | Dense small-int switch: `cmp eax,N; ja; jmp [eax*4+table]` (`ff 24 85`); UNIFORM across ALL MSVC versions (2.0-11.0); a reliable MSVC-switch marker | MSVC | V (probe20 `cmd_dispatch`) |
 | F12 | Hex-nibble classifier: compare-immediate+add in 5.0-7.1; **lea-adjusted range checks (`8d 48 d0`) from 8.0** | MSVC | V (probe19 `hex_nibble`) |
 | F13 | Dense switch jump table uniform at scale: 8- and 16-case switches use `83 f8 N; ja; ff 24 85` in ALL versions (extends F11) | MSVC | V (probe21 `sw8`/`sw16`) |
 | F14 | VC 11.0 unrolls array-update loops ×4 (`83 fa 04 72 … lea`-based); VC 8.0/9.0 decrement the counter with `83 ea 01` (sub-over-dec) | MSVC | V (probe21 `update_objs`; 8.0 trait 8th confirmation) |
@@ -269,6 +264,6 @@ probe set. In 11.0, the signed division by 10 uses ECX
 ## How to add a rule
 
 1. Prefer **V**: write the trigger probe, compile through the toolchains, verify against every other toolchain's objects, record the corpus rows.
-2. **D** rules come from the cited sources (AF manual, DM fleet, GD doc) and must state their verification status honestly.
-3. Each rule maps to corpus records: query them via `codegen_corpus.json` (see the README corpus section for the query idiom).
-4. Categorize into the table whose dimension matches; add new categories only when the existing ones genuinely don't fit.
+2. **D** rules come from cited sources (AF manual, DM fleet, GD doc) and must state their verification status honestly.
+3. Each rule maps to corpus records, queried via `codegen_corpus.json` (query idiom: README corpus section).
+4. File under the matching table; add a category only when none fits.

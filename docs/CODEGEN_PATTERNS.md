@@ -1,29 +1,28 @@
 # MSVC6 Codegen Patterns
 
-Use these MSVC6 code generation patterns to explain structural byte mismatches
-(`**` lines) in `rebrew diff`.
+MSVC6 codegen patterns that explain structural byte mismatches (`**` lines)
+in `rebrew diff`.
 
-Cross-references: [MATCH_TYPES.md](MATCH_TYPES.md) explains the match status
-categories; [GA_MUTATIONS.md](GA_MUTATIONS.md) lists the mutation operators the GA
-uses to explore these patterns automatically.
-For how each *compiler version* behaves (registers, prologues, division magic,
-padding, probes), including non-MSVC toolchains, see the per-version
-reference in [codegen/](codegen/README.md).
+See also: [MATCH_TYPES.md](MATCH_TYPES.md) (match status categories),
+[GA_MUTATIONS.md](GA_MUTATIONS.md) (GA mutation operators that explore these
+patterns), and the per-*compiler version* reference in
+[codegen/](codegen/README.md) (registers, prologues, division magic, padding,
+probes; non-MSVC toolchains included).
 
 ---
 
 ## C89 Source Rules (MSVC6)
 
-MSVC6 implements C89 with Microsoft extensions enabled by default. Keep source
-within the selected language mode; the rules below preserve C89 compatibility.
+MSVC6 implements C89 with Microsoft extensions on by default. Keep source
+within the selected language mode; these rules keep it C89-compatible.
 
 **Variable declarations:**
-- Declare ALL variables at the top of each block, before any statements
-- No `for(int i=0; ...)`: declare `int i;` separately above the loop
+- Declare ALL variables at the top of each block, before any statement
+- No `for(int i=0; ...)`: declare `int i;` above the loop
 
 **Comments:**
-- Prefer `/* */` for C89 portability. MSVC6 also accepts `//` comments with its
-  default Microsoft extensions; `/Za` rejects them. See the
+- Prefer `/* */` for C89 portability. MSVC6 accepts `//` under its default
+  Microsoft extensions; `/Za` rejects them. See the
   [Visual C++ 6.0 Language Reference](https://ftpmirror.your.org/pub/misc/bitsavers/pdf/microsoft/visual_c%2B%2B/Visual_C%2B%2B_6.0_1999/Visual_C%2B%2B_6.0_Language_Reference_Vol_5_1998.pdf#page=18),
   printed pages 3-4.
 
@@ -69,8 +68,8 @@ int __cdecl my_func(int param_1, char *param_2)
 
 ## Known MSVC6 Codegen Patterns
 
-These patterns affect whether your source produces matching bytes. Check the target
-disassembly with `rebrew binary asm show` or `rebrew diff` to determine which apply.
+Check the target disassembly with `rebrew binary asm show` or `rebrew diff`
+to see which of these apply.
 
 | Pattern | Effect | Solution |
 |---------|--------|----------|
@@ -99,8 +98,8 @@ disassembly with `rebrew binary asm show` or `rebrew diff` to determine which ap
 
 ## Compiler Flag Knobs
 
-When the pattern table doesn't explain the mismatch, try these flag combinations
-with `rebrew match run`:
+When the pattern table doesn't explain a mismatch, try these flags with
+`rebrew match run`:
 
 | Module | CFLAGS | Notes |
 |--------|--------|-------|
@@ -108,8 +107,8 @@ with `rebrew match run`:
 | MSVCRT | `/O1` | Size optimization. Some need `/O1 /Oy-` (frame pointer) or `/O1 /Oi` (intrinsics) |
 | ZLIB | `/O2` | Full optimization (no `/Gd` needed; zlib uses default cdecl) |
 
-MSVC-style profiles default to `[compiler].base_cflags = "/nologo /c /MT"`.
-POSIX profiles default to an empty string. See [compiler configuration](CONFIG.md#compiler-configuration).
+`[compiler].base_cflags` defaults to `"/nologo /c /MT"` for MSVC-style profiles
+and to an empty string for POSIX profiles ([compiler configuration](CONFIG.md#compiler-configuration)).
 
 Common knobs: `/O1` vs `/O2` (size vs speed), `/Gd` (cdecl), `/Oy` vs `/Oy-`
 (frame pointer omission), `/Oi` (intrinsics), `/Gy` (COMDAT).
@@ -118,9 +117,9 @@ Common knobs: `/O1` vs `/O2` (size vs speed), `/Gd` (cdecl), `/Oy` vs `/Oy-`
 
 ## SEH (Structured Exception Handling) Helpers
 
-SEH helper functions in MSVCRT are **not matchable from pure C89 source**. These
-functions manipulate the exception handling frame directly in ways outside
-standard C89. MSVC SEH extensions can generate their own frame setup.
+MSVCRT SEH helpers are **not matchable from pure C89 source**: they manipulate
+the exception handling frame directly, outside standard C89. MSVC SEH extensions can generate their
+own frame setup.
 
 **Identified SEH helpers (example from a typical target binary):**
 
@@ -132,8 +131,8 @@ standard C89. MSVC SEH extensions can generate their own frame setup.
 
 **Why they're unmatchable:**
 
-1. **Frame pointer manipulation**: These functions load `ebp` from a saved value in
-   an exception frame structure, not from the normal stack:
+1. **Frame pointer manipulation**: they load `ebp` from a saved value in an
+   exception frame structure, not the normal stack:
    ```asm
    push ebp
    mov ecx, [esp+8]      ; get frame pointer from parameter
@@ -143,35 +142,33 @@ standard C89. MSVC SEH extensions can generate their own frame setup.
    call __local_unwind2
    ```
 
-2. **Non-standard control flow**: SEH functions use `ret N` (stack-cleaning return)
-   with custom calling conventions that don't match `__cdecl` or `__stdcall`.
+2. **Non-standard control flow**: `ret N` (stack-cleaning return) with custom
+   calling conventions matching neither `__cdecl` nor `__stdcall`.
 
-3. **Exception registration manipulation**: These functions directly modify the Windows
-   exception registration chain (`fs:[0]`), which cannot be done portably in C.
+3. **Exception registration manipulation**: they modify the Windows exception
+   registration chain (`fs:[0]`) directly, which portable C cannot do.
 
-Confirm whether the CRT supplies these helpers before adding game C. Check
-the linked archive when available. See [library matching](CLI.md#rebrew-library-match)
+Before adding game C, check whether the CRT (the linked archive, when
+available) supplies these helpers. See [library matching](CLI.md#rebrew-library-match)
 and [parked functions](MATCH_TYPES.md#skip).
 
-**Verification pattern**: If a function:
+**Verification pattern**: clues to check against the runtime code and calling convention, when a function:
 - Loads `ebp` from `[reg]` or `[reg+offset]` instead of `mov ebp, esp`
 - Uses `ret N` with N > 0 but isn't `__stdcall`
 - References `fs:[0]` or exception-related structures
 - Has `__local_unwind` or `except` in the call graph
 
-These are clues to check against the runtime code and calling convention.
-
-> The todo start-work collectors use `detect_unmatchable` in `naming.py` to
-> skip functions starting with `mov eax, fs:[0]` (`64 A1 00 00 00 00`).
-> Treat this as a heuristic. The VC 2.0 and 4.1 Probe7 `_seh1` rows show
-> the same prefix in C compiled with MSVC SEH extensions.
+> The todo start-work collectors skip functions starting with
+> `mov eax, fs:[0]` (`64 A1 00 00 00 00`) via `detect_unmatchable` in
+> `naming.py`. This is only a heuristic: the VC 2.0 and 4.1 Probe7 `_seh1`
+> rows show the same prefix in C compiled with MSVC SEH extensions.
 
 ---
 
 ## Non-Matchable Functions
 
-> Use `rebrew todo --category start-function` to list new function candidates
-> after the collector applies its heuristics.
+> `rebrew todo --category start-function` lists new function candidates after
+> the collector's heuristics.
 
 - **IAT thunks**: 6-byte `jmp [addr]` stubs, not C code
 - **ASM builtins**: `memset`, `strcmp`, `strstr`, `strchr`, `strlen`, `strncpy`,
@@ -189,10 +186,10 @@ These are clues to check against the runtime code and calling convention.
 | CRT source (extended) | github.com/shihyu/learn_c/tree/master/vc_lib_src/src | Missing CRT files |
 | zlib 1.1.3 | `references/zlib-1.1.3/` | All zlib functions |
 
-`rebrew cfg detect-crt show` recognizes the project layout above. For CRT
-sources kept elsewhere, set the target's
-[`crt_sources`](CONFIG.md#what-the-config-loader-provides) explicitly.
-Use `rebrew library crt-match` to find the reference source:
+`rebrew cfg detect-crt show` recognizes the layout above; for CRT sources
+elsewhere, set the target's
+[`crt_sources`](CONFIG.md#what-the-config-loader-provides). Find the reference
+source with `rebrew library crt-match`:
 
 ```bash
 rebrew library crt-match 0x<VA>

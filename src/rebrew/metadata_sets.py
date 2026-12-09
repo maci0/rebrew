@@ -166,8 +166,8 @@ def describe_metadata(
     try:
         documents = _logical_digests(root, backend)
         if backend != "sqlite":
-            # The SQLite bulk reader already parses every document to validate
-            # the isolated database; do not query and parse each one again.
+            # The SQLite bulk reader already parsed every document to validate
+            # the isolated database.
             for relative in documents:
                 _store(root, backend, relative).read(f"{relative} metadata")
         files = _physical_files(root, backend, documents)

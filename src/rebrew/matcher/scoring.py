@@ -43,30 +43,24 @@ class SimilarityUnavailable(RebrewError, RuntimeError):
 _DEFAULT_CS_ARCH = capstone.CS_ARCH_X86
 _DEFAULT_CS_MODE = capstone.CS_MODE_32
 
-#: ``flag_sensitive`` cuts: a structural ratio under this with a mnemonic
-#: agreement above :data:`_FLAG_SENSITIVE_MNEMONIC` means compiler flags alone
-#: may close the diff.  Decided on the exact counts / raw ratio, not the
-#: 4-decimal stored ratio: the stored value is floored
-#: (:func:`rebrew.utils.floor_places`), never rounded to nearest, so
-#: ``9999/20000`` reads ``0.4999`` (below the cut, matching the sweep
-#: decision) and ``19999/20000`` reads ``0.9999``, never a false ``1.0``
-#: for sequences that differ.  The structural counts are in the record,
-#: so a consumer can recompute that leg exactly.  The mnemonic leg cannot
-#: be recomputed from the record: a raw ratio just above its cut floors
-#: onto it (``0.80004`` is stored as ``0.8``).  The stored ratios are
-#: display only.
+#: ``flag_sensitive`` cuts: structural ratio under this plus mnemonic
+#: agreement above :data:`_FLAG_SENSITIVE_MNEMONIC` means flags alone may
+#: close the diff. Decided on exact counts / raw ratio, not the 4-decimal
+#: stored ratio, which is floored (:func:`rebrew.utils.floor_places`), never
+#: rounded: ``9999/20000`` reads ``0.4999`` (below the cut, like the sweep)
+#: and ``19999/20000`` reads ``0.9999``, never a false ``1.0``. Consumers can
+#: recompute the structural leg from the recorded counts, not the mnemonic
+#: leg (``0.80004`` is stored as ``0.8``). Stored ratios are display only.
 _FLAG_SENSITIVE_STRUCTURAL = Fraction(1, 2)
 _FLAG_SENSITIVE_MNEMONIC = 0.8
 
 
-# Capstone ``Cs`` objects wrap a libcapstone handle whose internal state is
-# mutated on every ``disasm`` call, so a single instance cannot be shared
-# across threads safely.  ``score_candidate`` runs concurrently in
-# ``flag_sweep`` / ``BinaryMatchingGA`` worker pools; the shared per-thread
-# table in ``rebrew.formats.binary_loader.capstone_handle`` keeps the
-# construction-elision win without a second table per layer (and its
-# unbounded growth: this cache previously had no eviction bound).  Other
-# per-function disassembly sites share that table too.
+# Capstone ``Cs`` handles mutate state on every ``disasm``, so one instance is
+# not thread-safe, and ``score_candidate`` runs in ``flag_sweep`` /
+# ``BinaryMatchingGA`` worker pools. The shared per-thread table in
+# ``rebrew.formats.binary_loader.capstone_handle`` (also used by other
+# per-function disassembly sites) skips reconstruction without a second,
+# unbounded per-layer table.
 def get_cs(cs_arch: int, cs_mode: int, *, detail: bool = False) -> capstone.Cs:
     """Return a per-thread cached Capstone disassembler instance."""
     from rebrew.formats.binary_loader import capstone_handle
@@ -75,10 +69,10 @@ def get_cs(cs_arch: int, cs_mode: int, *, detail: bool = False) -> capstone.Cs:
 
 
 # ---------------------------------------------------------------------------
-# Scoring weights — tuned empirically for MSVC6 x86 binary matching.
+# Scoring weights: tuned empirically for MSVC6 x86 binary matching.
 # ---------------------------------------------------------------------------
-# Prologue bytes receive extra weight because matching the function entry
-# point is a strong positive signal (calling convention, stack frame setup).
+# Prologue bytes weigh extra: a matching entry (calling convention, frame
+# setup) is a strong positive signal.
 _PROLOGUE_LEN = 20  # first N bytes weighted as prologue
 _PROLOGUE_WEIGHT = 3.0  # per-byte weight multiplier for prologue region
 _PROLOGUE_BONUS = -100.0  # score reduction (improvement) when first 20 bytes match exactly
@@ -89,12 +83,10 @@ _CONTINUITY_CAP = 20.0  # maximum continuity bonus (points)
 _CONTINUITY_PER_INSN = 0.5  # bonus per instruction in longest matching run
 _CONTINUITY_MIN_RUN = 4  # a run must be LONGER than this to earn the bonus
 
-# Magnitude thresholds for "this constant looks like a relocatable address".
-# Image bases and absolute VAs sit well above these bounds, so an immediate
-# or displacement past them is an address, not a small number the two sides
-# merely spell differently.  The imm32 bound is deliberately far above any
-# image base: at 0x10000000 the operand is unambiguously a VA, and a lower
-# bound would misclassify ordinary large constants.
+# Thresholds above which a constant reads as a relocatable address: image
+# bases and absolute VAs sit well above them. The imm32 bound is deliberately
+# far above any image base (0x10000000 is unambiguously a VA); lower would
+# misclassify ordinary large constants.
 _PUSH_IMM_MIN = 0x10000000  # push imm32 / mov reg,imm32
 _DISP_ABS_MIN = 0x10000  # |disp32| on a memory operand
 
@@ -166,9 +158,8 @@ def _build_invalid_reloc_mask(
 _FF_ABS32_MODRM = frozenset({0x15, 0x25})
 #: ModR/M bytes selecting ``[abs32]`` for mov r32 <-> [abs32] (8B/89), any reg.
 _MOV_ABS32_MODRM = frozenset({0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D})
-#: Single-byte x86-32 opcodes with standard ModR/M(+SIB)+disp32 memory operands.
-#: Handled directly without Capstone detail-mode re-disassembly unless a 0x67
-#: address-size override prefix is present.
+#: Single-byte x86-32 opcodes with ModR/M(+SIB)+disp32 memory operands, handled
+#: without Capstone detail re-disassembly unless a 0x67 prefix is present.
 _STD_MODRM_DISP32_OPS = frozenset(
     {
         0x01,
@@ -218,9 +209,8 @@ def _zero_reloc_common(
     """
     # call rel32 / jmp rel32 / MOV abs32 (A0-A3)
     if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
-        # The field starts after the opcode byte: with a legacy prefix
-        # (66 A1 …) that is not offset 1, and zeroing from 1 also clobbered
-        # the opcode itself.
+        # The field follows the opcode, not offset 1: with a prefix (66 A1 …)
+        # zeroing from 1 clobbered the opcode.
         _zero_u32_at(out, addr, after)
         return True
     # cmp [abs32], imm8 / conditional jmp near (0F 8x rel32)
@@ -277,15 +267,14 @@ def _zero_reloc_fields(insn: capstone.CsInsn, out: bytearray) -> None:
     b = insn.bytes
     opi = _opcode_index(b)
     op0 = insn.opcode[0]
-    # Byte immediately after the (first) opcode byte — ModR/M or 0F secondary.
+    # Byte immediately after the (first) opcode byte: ModR/M or 0F secondary.
     after = opi + 1
     if _zero_reloc_common(addr, size, b, op0, after, out):
         return
 
-    # General fallback: Any instruction with a 32-bit displacement that looks like an address (> _DISP_ABS_MIN)
-    # Handles SIB+disp32, lea reg, [reg*scale + disp32], and other indirect addressing modes.
-    # A 32-bit displacement needs at least 6 bytes (opcode + modrm + disp32), so
-    # smaller instructions skip the detail attribute reads entirely.
+    # Fallback: any disp32 that looks like an address (> _DISP_ABS_MIN), e.g.
+    # SIB+disp32, lea reg, [reg*scale + disp32]. Instructions under 6 bytes
+    # (opcode + modrm + disp32) skip the detail reads.
     if size >= 6 and insn.disp_size == 4 and insn.disp_offset > 0:
         for op in insn.operands:
             if op.type == capstone.x86.X86_OP_MEM:
@@ -404,10 +393,9 @@ def _normalize_and_mnems_x86_32(
     return bytes(out), mnems
 
 
-#: x86 legacy prefixes — skipped to recover the first real opcode byte from
-#: raw instruction bytes (capstone's ``opcode[0]`` skips them too).  LOCK/ICEBP
-#: (F0/F1) belong here as well: `f0 08 …` is `lock or […], dl`, and treating F0
-#: as the opcode dropped the displacement the detail path masks.
+#: x86 legacy prefixes, skipped to find the first real opcode byte (as
+#: capstone's ``opcode[0]`` does). Includes LOCK/ICEBP (F0/F1): `f0 08 …` is
+#: `lock or […], dl`; F0 as opcode dropped the displacement the detail path masks.
 _PREFIX_BYTES: frozenset[int] = frozenset(
     (0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF1, 0xF2, 0xF3)
 )
@@ -484,9 +472,8 @@ def _zero_reloc_fields_raw(
         opi = 0
     op0 = b[opi] if n else 0
     after = opi + 1
-    # _zero_reloc_common inlined verbatim: this is the per-instruction GA
-    # path (thousands of candidates), and a call per instruction cost more
-    # than the branches it guards.  Semantics identical to the helper.
+    # _zero_reloc_common inlined verbatim (same semantics): on this
+    # per-instruction GA path a call cost more than the branches it guards.
     if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
         _zero_u32_at(out, addr, after)
         return
@@ -513,9 +500,8 @@ def _zero_reloc_fields_raw(
         _zero_u32_at(out, addr, after + 1)
         return
 
-    # Standard x86-32 ModR/M(+SIB)+disp32 instructions (e.g. LEA, MOV, ALU) carry
-    # their 32-bit signed displacement at a fixed byte offset, avoiding Capstone
-    # detail-mode ctypes marshaling on the hot path.
+    # ModR/M(+SIB)+disp32 instructions (LEA, MOV, ALU) carry the signed disp32
+    # at a fixed offset; reading it skips Capstone detail-mode marshaling.
     if size >= 6:
         if not has_addr_override and op0 in _STD_MODRM_DISP32_OPS and after < n:
             modrm = b[after]
@@ -535,31 +521,29 @@ def _zero_reloc_fields_raw(
                     _zero_u32_at(out, addr, disp_off)
             return
 
-        # Rare SIB/disp32 fallback — needs detail attributes; re-disassemble just
+        # Rare SIB/disp32 fallback: needs detail attributes; re-disassemble just
         # this instruction and apply the original detail-based logic verbatim.
         if _has_disp32(b):
             for det in md_det.disasm(b, addr):
                 _zero_reloc_fields(det, out)
 
 
-#: ``_register_mask_plan`` entries — the offset the ModR/M mask applies to, or
+#: ``_register_mask_plan`` entries; the offset the ModR/M mask applies to, or
 #: 0 for an instruction with no ModR/M byte.
 _MODRM_OFFSET_MASK = 0xC0
 #: Opcode classes whose register field lives in the opcode byte itself.
 _OPCODE_MASK = 0xF8
 
-#: Verify and flag sweeps change only the candidate but re-mask the target for each comparison.
-#: Cache the mask plan by code bytes: detail-mode disassembly took ~35 % of ``diff_functions``,
-#: with a capstone ctypes marshaling pass per ``CsInsn``. Repeated targets now need only a dict
-#: lookup.
+#: Verify and flag sweeps re-mask the unchanged target per comparison, so the
+#: mask plan is cached by code bytes (detail disassembly with per-``CsInsn``
+#: ctypes marshaling took ~35 % of ``diff_functions``).
 #:
-#: Bound retained bytes as in ``rebrew.verify.hash._SOURCE_MEMO``. Each entry retains its
-#: function body key plus a four-int tuple per instruction. Even 64 entries for large functions pinned
-#: tens of megabytes until ``match batch`` exited.
+#: Retained bytes are bounded as in ``rebrew.verify.hash._SOURCE_MEMO``: each
+#: entry holds its body key plus a four-int tuple per instruction, and even 64
+#: large-function entries pinned tens of megabytes until ``match batch`` exited.
 _REG_MASK_PLAN_MAX_BYTES = 8 * BYTES_PER_MIB
-#: Charged per retained plan entry on top of the code bytes: the four-tuple
-#: plus the int objects capstone allocates for its fields.  An estimate, not a
-#: measurement, but a flat one is enough to bound the heap.
+#: Estimated (not measured) per-entry charge beyond the code bytes: the
+#: four-tuple plus capstone's int objects; flat is enough to bound the heap.
 _REG_MASK_PLAN_TUPLE_BYTES = 96
 _register_mask_plans: OrderedDict[tuple[bytes, int, int], tuple[tuple[int, int, int, int], ...]] = (
     OrderedDict()
@@ -720,10 +704,9 @@ def score_candidate(
     len_diff = abs(len(target_bytes) - len(candidate_bytes))
     min_len = min(len(target_bytes), len(candidate_bytes))
 
-    # Exact-match fast path: identical bytes make every metric zero except the
-    # prologue bonus (target[:N] == candidate[:N] trivially).  Skipping the
-    # candidate disassembly and the numpy compares is a large win in converged
-    # GA populations, where many members are byte-identical copies.
+    # Exact-match fast path: identical bytes zero every metric but the
+    # prologue bonus. Skipping disassembly and numpy compares pays off in
+    # converged GA populations full of byte-identical copies.
     if target_bytes == candidate_bytes:
         prologue_bonus = _PROLOGUE_BONUS if min_len >= _PROLOGUE_LEN else 0.0
         return Score(
@@ -743,22 +726,19 @@ def score_candidate(
     else:
         diff_mask = np.array([], dtype=bool)
 
-    # Relocation mask — a reloc'd call/jmp/ptr displacement is
-    # linker-determined, not source-determined, so its bytes are not a
-    # source-level mismatch.  Built once and applied to BOTH the byte and
-    # reloc scores.  Without the byte_score exclusion every reloc-bearing
-    # candidate sits at a floor of ~N reloc bytes, so the GA/flag-sweep
-    # `exact: score < EXACT_SCORE_THRESHOLD` gate could never accept a RELOC match.
+    # Relocation mask: reloc'd call/jmp/ptr displacements are linker-, not
+    # source-determined. Built once, applied to BOTH byte and reloc scores;
+    # without the byte_score exclusion reloc-bearing candidates floor at ~N
+    # bytes and the GA/flag-sweep `exact: score < EXACT_SCORE_THRESHOLD` gate
+    # never accepts a RELOC match.
     reloc_mask: np.ndarray | None = None
     if reloc_offsets is not None and min_len > 0:
         reloc_mask = np.zeros(min_len, dtype=bool)
-        # Vectorized span marking: every reloc covers [ro, ro + pointer_size),
-        # so build one index array from all offsets at once instead of
-        # slicing per offset in a Python loop.
-        # Negative offsets are ignored everywhere else (a reloc before the
-        # function start).  The `idx >= 0` filter below would otherwise keep the
-        # in-range TAIL of their span (ro=-2, pointer_size=4 → indices
-        # [-2,-1,0,1] → 0,1 survive) and mask bytes no reloc covers.
+        # Vectorized: each reloc covers [ro, ro + pointer_size); build one
+        # index array instead of a per-offset Python loop.
+        # Negative offsets (reloc before function start) are ignored as
+        # elsewhere; `idx >= 0` alone would keep their in-range TAIL (ro=-2,
+        # pointer_size=4 → 0,1 survive) and mask bytes no reloc covers.
         offsets = np.asarray([ro for ro in list(reloc_offsets) if ro >= 0], dtype=np.int64)
         if offsets.size:
             if reloc_widths:
@@ -790,16 +770,14 @@ def score_candidate(
         byte_score = 0.0
         byte_diff_count = 0
 
-    # Penalize missing bytes as full mismatches (weight 1.0 each).
-    # Without this, deleting N bytes saves ~N×1000 in byte_score but only
-    # costs N×3 via len_diff — making deletion 333× cheaper than fixing
-    # wrong bytes.  Adding len_diff here makes deletion cost ~1003 per byte,
-    # on par with having wrong bytes (~1000 per byte).
+    # Missing bytes count as full mismatches (weight 1.0). Otherwise deleting
+    # N bytes saves ~N×1000 in byte_score for N×3 via len_diff (333× cheaper
+    # than fixing); with it deletion costs ~1003/byte vs ~1000 for wrong bytes.
     byte_score += float(len_diff)
 
-    # Explicit fixups account for every differing byte. Inline pointer tables
-    # may decode as unrelated opcodes before linking; that mnemonic noise must
-    # not make the GA or flag sweep reject an otherwise complete RELOC match.
+    # Explicit fixups cover every differing byte. Unlinked inline pointer
+    # tables may decode as unrelated opcodes; that mnemonic noise must not make
+    # the GA or flag sweep reject an otherwise complete RELOC match.
     if reloc_offsets is not None and byte_diff_count == 0 and len_diff == 0:
         prologue_bonus = (
             _PROLOGUE_BONUS
@@ -814,15 +792,13 @@ def score_candidate(
     target_mnems: list[str] | None = None
     if reloc_offsets is not None:
         if min_len > 0 and reloc_mask is not None:
-            # byte_diff (diff_mask & ~reloc_mask) was already counted above —
+            # byte_diff (diff_mask & ~reloc_mask) was already counted above:
             # reuse the count instead of recomputing the boolean AND per candidate.
             reloc_score = float(byte_diff_count)
     else:
-        # Fallback to heuristic normalization — reuse pre-computed target if
-        # available.  The merged detail disasm yields BOTH the normalized
-        # bytes and the mnemonic list, replacing the previous two candidate
-        # disassemblies (detail normalize + plain mnemonics) — and the target
-        # mnemonic list is carried here too, so no second target disasm.
+        # Heuristic normalization fallback, reusing a pre-computed target. One
+        # detail disasm yields normalized bytes AND mnemonics for each side,
+        # so neither candidate nor target is disassembled twice.
         if _pre_norm_target is not None:
             norm_target = _pre_norm_target
             norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
@@ -835,13 +811,10 @@ def score_candidate(
             reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
 
     md = get_cs(cs_arch, cs_mode)
-    # Reuse pre-computed target mnemonics if available (GA hot path); the
-    # candidate mnemonics may already exist from the merged reloc-fallback
-    # disassembly above, and the target mnemonics from the same pass.
-    # ``disasm_lite`` returns (addr, size, mnemonic, op_str) tuples instead of
-    # CsInsn objects — identical output at ~2.7x the speed (no per-instruction
-    # ctypes objects), which matters here: the GA scores thousands of
-    # candidates per run and this disasm dominates the call.
+    # Reuse mnemonics from pre-computed targets (GA hot path) or the reloc
+    # fallback pass above. ``disasm_lite`` yields (addr, size, mnemonic,
+    # op_str) tuples, not CsInsn objects: same output ~2.7x faster, and this
+    # disasm dominates scoring thousands of GA candidates.
     target_mnems = (
         _pre_target_mnems
         if _pre_target_mnems is not None
@@ -860,11 +833,9 @@ def score_candidate(
         total_diffed, longest_run = _mnemonic_edits(target_mnems, cand_mnems)
 
     total_insns = max(len(target_mnems), len(cand_mnems), 1)
-    # NOTE: no coverage multiplier here.  total_diffed already counts every
-    # missing target instruction in the larger side of each alignment gap,
-    # so shortfall is penalized directly.  Multiplying by coverage
-    # min(cand,target)/len(target) made a short candidate's ratio *smaller*
-    # (better) — the opposite of the intended penalty.
+    # No coverage multiplier: total_diffed already counts missing target
+    # instructions (larger side of each gap). Multiplying by
+    # min(cand,target)/len(target) made short candidates score *better*.
 
     # Continuity bonus: reward long matching runs
     continuity_bonus = (
@@ -966,11 +937,9 @@ def diff_functions(
     as_dict = as_dict or summary_only
     md = get_cs(cs_arch, cs_mode)
 
-    # Disassemble at base 0 so instruction addresses equal byte offsets
-    # in the human-readable diff output. Shape discipline: the lists
-    # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows — the row
-    # loop touches no detail attributes, so ctypes materialization of full
-    # CsInsn objects is avoided.
+    # Base 0 so addresses equal byte offsets in the diff output. The lists
+    # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows (no detail
+    # attributes read), avoiding full CsInsn ctypes materialization.
     target_insns = [
         (addr, size, mnem, op, target_bytes[addr : addr + size])
         for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
@@ -1003,11 +972,10 @@ def diff_functions(
         norm_target = target_bytes
         norm_cand = candidate_bytes
 
-    # Inline pointer tables decode into different instruction boundaries when
-    # the object holds unresolved relocations. Once the complete buffers match
-    # outside explicit fixups, use the reference boundaries for both views.
-    # Keep the candidate's raw bytes; a range that cannot decode at that width
-    # is displayed as data rather than inventing a missing instruction tail.
+    # With unresolved relocations, inline pointer tables decode at different
+    # boundaries. Once buffers match outside explicit fixups, both views use
+    # the reference boundaries over the candidate's raw bytes; a range that
+    # cannot decode at that width shows as data, never an invented tail.
     if (
         reloc_offsets is not None
         and norm_target == norm_cand
@@ -1245,7 +1213,7 @@ def structural_similarity(
     reg = s["reg"]
     structural = s["structural"]
 
-    # Mnemonics come from the same pass (summary_only collects them) — no
+    # Mnemonics come from the same pass (summary_only collects them): no
     # second disassembly of either side.
     mnemonic_map = summary.get("mnemonics") or {}
     target_mnems = mnemonic_map.get("target")
@@ -1254,28 +1222,24 @@ def structural_similarity(
         md = get_cs(cs_arch, cs_mode)
         target_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(target_bytes, 0)]
         cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0)]
-    # autojunk=False for the same reason as the fitness walk: a mnemonic stream
-    # over 200 items marks its most common opcodes as junk, and the ratio then
-    # reports the sweep as not mnemonic-compatible when it is.
+    # autojunk=False as in the fitness walk: over 200 items the most common
+    # opcodes become junk, falsely reporting mnemonic incompatibility.
     if target_mnems == cand_mnems:
         mnemonic_ratio = 1.0
     else:
         mnemonic_ratio = Indel.normalized_similarity(target_mnems, cand_mnems)
     structural_ratio = structural / total if total > 0 else 0.0
 
-    # Floored, never rounded to nearest: round(9999/20000, 4) == 0.5 reads
-    # a below-cut structural share as at-cut (contradicting flag_sensitive
-    # below), and round(19999/20000, 4) == 1.0 claims identical mnemonics
-    # for sequences differing in one instruction. Flooring never lifts a
-    # stored ratio above a cut its raw ratio is below, like every other
-    # stored percent in rebrew.
+    # Floored, never rounded (like every stored percent in rebrew):
+    # round(9999/20000, 4) == 0.5 reads a below-cut share as at-cut
+    # (contradicting flag_sensitive), and round(19999/20000, 4) == 1.0 claims
+    # identical mnemonics for a one-instruction difference.
     mnemonic_stored = floor_places(mnemonic_ratio, 4)
     structural_stored = floor_places(structural_ratio, 4)
 
-    # Decide on the exact values, not the stored ratios: a raw ratio just
-    # above a cut floors onto it (0.80004 is stored as 0.8). Structural
-    # compares exact integer counts as a Fraction; the mnemonic leg uses
-    # the raw ratio, matching presence.classify's exact-count rule.
+    # Decide on exact values, not stored ratios (0.80004 is stored as 0.8):
+    # structural compares integer counts as a Fraction, mnemonic the raw
+    # ratio, matching presence.classify's exact-count rule.
     structural_below_cut = total > 0 and Fraction(structural, total) < _FLAG_SENSITIVE_STRUCTURAL
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.
@@ -1334,9 +1298,7 @@ def code_similarity(
     if target_bytes == candidate_bytes:
         return 100.0
     try:
-        # Lazy import: the heavy_db surface of resembl stays unloaded unless
-        # this scoring path actually runs, so plain rebrew uses (and tests
-        # that don't exercise similarity) never pay for it.
+        # Lazy import: resembl's heavy_db loads only when this path runs.
         from rapidfuzz import fuzz
         from resembl.scoring import (
             code_tokenize,
@@ -1355,18 +1317,14 @@ def code_similarity(
     text_a = _nasm_text(target_bytes, md)
     text_b = _nasm_text(candidate_bytes, md)
     if not text_a or not text_b:
-        # One side has no instructions (empty/undecodable), so there is nothing
-        # to compare structurally.  The byte-equality fast path above already
-        # returned for two identical buffers, so reaching here with both sides
-        # empty means the bytes differ: 100.0 would be a perfect score for two
-        # unrelated buffers.
+        # One side has no instructions (empty/undecodable). Identical buffers
+        # returned above, so these bytes differ: 100.0 would be wrong.
         return 0.0
     ma = minhash_from_tokens(code_tokenize(text_a))
     mb = minhash_from_tokens(code_tokenize(text_b))
     jaccard = minhash_jaccard(minhash_pack(ma), minhash_pack(mb))
     ratio = float(fuzz.ratio(text_a, text_b))
-    # Unrounded: the score is persisted (verify cache ``code_similarity``, the
-    # coverage document's ``similarity``), and rounding here lifted 94.96 to
-    # 95.0 before anything downstream ever saw it.  Display formats it
-    # (``Sim %`` is ``:.1f``), the same discipline ``similarity_score`` keeps.
+    # Unrounded: persisted (verify cache ``code_similarity``, coverage
+    # ``similarity``); rounding lifted 94.96 to 95.0. Display formats it
+    # (``Sim %`` is ``:.1f``), as in ``similarity_score``.
     return float(score_hybrid(float(jaccard), ratio, 0.4))

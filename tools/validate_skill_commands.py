@@ -1,13 +1,11 @@
 """validate_skill_commands.py – Validate that rebrew CLI flags referenced in SKILL.md files exist.
 
-Read each packaged ``SKILL.md`` and its ``references/*.md``. Collect Rebrew
-invocations from Bash blocks, inline code, and Mermaid diagrams. In a table
-row that names one command, also check flags in the other cells.
-
-Render ``--help`` in process once per distinct route on the composed command
-tree. Check long options against the registered options for each distinct
-command-and-flag combination in a skill. ``--docs`` includes current guides
-and agent templates.
+Collects Rebrew invocations from Bash blocks, inline code, and Mermaid
+diagrams in each packaged ``SKILL.md`` and ``references/*.md``; in a table row
+naming one command, flags in other cells count too. Renders ``--help`` in
+process once per route on the composed command tree and checks each distinct
+command-and-flag pair against registered long options. ``--docs`` adds current
+guides and agent templates.
 
 Exit codes:
     0 — all flags resolved
@@ -49,8 +47,8 @@ _BASH_BLOCK_RE = re.compile(r"```bash\n(.*?)```", re.DOTALL)
 _INLINE_SPAN_RE = re.compile(r"`(rebrew [^`]+)`")
 _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
 _MERMAID_BLOCK_RE = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
-#: Mermaid node labels, edge labels, and arrows: ``Pick[a<br/>rebrew todo --json]``
-#: splits here so each fragment is a bare command with no diagram punctuation.
+#: Mermaid node/edge labels and arrows; splitting ``Pick[a<br/>rebrew todo --json]``
+#: here leaves bare commands.
 _MERMAID_SEP_RE = re.compile(r"[\[\]{}()|<>]+")
 _MERMAID_CMD_RE = re.compile(r"rebrew [a-z][a-z0-9-]*[^\n]*")
 _FLAG_RE = re.compile(r"(--[a-z][a-z0-9-]+)")
@@ -58,8 +56,8 @@ _FLAG_RE = re.compile(r"(--[a-z][a-z0-9-]+)")
 # Strip terminal styling from help-probe diagnostics.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
-# Exempt universal Typer flags. Validate --json and --target for each route
-# because the earlier blanket exemption hid commands that lacked them.
+# Universal Typer flags. --json and --target are validated per route (a blanket
+# exemption hid commands lacking them).
 _SKIP_FLAGS: frozenset[str] = frozenset(
     {
         "--help",
@@ -71,9 +69,8 @@ _SKIP_FLAGS: frozenset[str] = frozenset(
 def _is_placeholder(word: str) -> bool:
     """True for ``<va>``-style placeholders and ``a/b`` slash alternations.
 
-    Prose writes ``rebrew toolchain list/status/pull/build`` and ``rebrew
-    diff/match/prove/test 0x<va>`` to name several commands at once; neither
-    resolves as a single subcommand.
+    Prose like ``rebrew toolchain list/status/pull/build`` or ``rebrew
+    diff/match/prove/test 0x<va>`` names several commands, not one.
     """
     return any(c in word for c in "<>/{}[]*…") or word == "..."
 
@@ -109,8 +106,8 @@ def _registered_flags(subcommand: str) -> set[str] | None:
 def _parse_command(line: str) -> tuple[str, list[str]] | None:
     """Return ``(subcommand, flags)`` for one ``rebrew …`` invocation, or None.
 
-    Resolve every nested operation (for example ``cfg target add``) before
-    inspecting its flags. For ``rebrew help COMMAND``, check the requested command path.
+    Resolves nested routes (e.g. ``cfg target add``) before flags;
+    ``rebrew help COMMAND`` checks the requested path.
     """
     line = line.split("#", maxsplit=1)[0].strip()
     # After a bare `--` come a wrapped command's arguments, not rebrew options.
@@ -150,10 +147,8 @@ def _parse_command(line: str) -> tuple[str, list[str]] | None:
 def _extract_commands(skill_md: Path) -> list[tuple[str, list[str]]]:
     """Return list of (subcommand, [flags]) from *skill_md*.
 
-    Covers ``bash`` code blocks, ``` `rebrew …` ``` spans in prose, and the
-    command lines inside ```mermaid``` flowcharts.  Skills name commands in
-    prose and in the diagram as often as in code blocks, and the diagram is
-    what an agent reads first, so a block-only check leaves those unvalidated.
+    Covers ``bash`` code blocks, ``` `rebrew …` ``` prose spans, and
+    ```mermaid``` flowchart command lines (which agents read first).
     """
     text = skill_md.read_text(encoding="utf-8")
     lines = [
@@ -161,9 +156,8 @@ def _extract_commands(skill_md: Path) -> list[tuple[str, list[str]]]:
     ]
     # Inline spans wrapping a line break are prose sentences, not invocations.
     lines += [m.group(1) for m in _INLINE_SPAN_RE.finditer(text) if "\n" not in m.group(1)]
-    # Command tables often put options in the description cell rather than
-    # inside the invocation. Validate those too, when the first cell names
-    # exactly one command. Other cells may describe separate alternatives.
+    # Tables often put options in the description cell; validate them when the
+    # first cell names exactly one command (else cells may be alternatives).
     for row in text.splitlines():
         if not row.lstrip().startswith("|"):
             continue
@@ -196,9 +190,8 @@ def _extract_commands(skill_md: Path) -> list[tuple[str, list[str]]]:
 def _run_help(subcommand: str) -> tuple[bool, str]:
     """Render ``rebrew <subcommand> --help`` and return (ok, output).
 
-    Uses the composed command from :func:`_command_tree` (built once) instead of
-    a process per route.  A wide terminal (COLUMNS=200) keeps Rich from
-    truncating flag names.  *subcommand* may be a space-separated route like
+    In process via :func:`_command_tree` (built once). COLUMNS=200 keeps Rich
+    from truncating flag names. *subcommand* may be a route like
     ``cfg target add``.
     """
     from click.testing import CliRunner
@@ -241,7 +234,7 @@ def validate(*, quiet: bool = False, docs: bool = False) -> bool:
         print(f"ERROR: agent-skills dir not found: {_SKILLS_DIR}", file=sys.stderr)
         return False
 
-    # Deduplicate combinations per skill and share help results per route.
+    # Dedupe per skill; share help results per route.
     combos: list[tuple[str, str, tuple[str, ...]]] = []
     for skill_dir in sorted(_SKILLS_DIR.iterdir()):
         if not skill_dir.is_dir():

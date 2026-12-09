@@ -1,23 +1,24 @@
 # Fifty independent hot-path load reviews: 6.6.0
 
-Fifty new reviews measured complete callable paths beyond individual inner-loop checks. Each uses its own deterministic fixture, three load sizes or
-workload shapes, at least five CPU/wall timing samples, output assertions and
-hashes, and a separately instrumented cumulative-time profile. The fixed
-baseline is `c232a833` (the preliminary tuning changes were already applied).
-No production source was edited while collecting these baseline reviews.
+Fifty new reviews measured complete callable paths, not just inner loops. Each
+has its own deterministic fixture, three load sizes or workload shapes, at least
+five CPU/wall timing samples, output assertions and hashes, and a separately
+instrumented cumulative-time profile. Fixed baseline: `c232a833` (preliminary
+tuning changes already applied). No production source changed while collecting
+these baseline reviews.
 
 The [6.6.0 performance review archive](https://github.com/maci0/rebrew/releases/download/v6.6.0/rebrew-6.6.0-performance-review.tar.gz)
-contains `review-01` through `review-50`, each with `benchmark.py`, `results.json`, `profile.txt`, and
-`review.md`, plus required local helpers. It includes raw samples and exact
-fixture/import/cache semantics. Its README explains reproduction. These are
+holds `review-01` through `review-50`, each with `benchmark.py`, `results.json`, `profile.txt`, and
+`review.md` plus required local helpers, raw samples and exact
+fixture/import/cache semantics; its README explains reproduction. These are
 research artifacts, separate from the CI-verified wheel, sdist and provenance.
 
-The table summarizes the largest workload, not all samples. Most fixtures use a
-warm local OS page cache; “cold” means a fresh object/cache/process only where
-specified. Synthetic layouts, compiler surrogates and omitted stages are stated
-in individual reports. Shared-host contention affected some results, so chosen
-production patches were checked again with alternating baseline/candidate runs.
-No component timing is claimed as a whole-command or real-project speedup.
+The table summarizes the largest workload only. Most fixtures use a warm local
+OS page cache; “cold” means a fresh object/cache/process only where specified.
+Individual reports state synthetic layouts, compiler surrogates and omitted
+stages. Shared-host contention affected some results, so chosen production
+patches were rechecked with alternating baseline/candidate runs. No component
+timing is claimed as a whole-command or real-project speedup.
 
 | Review | Hot path | Result | Profile/load finding |
 |---|---|---|---|
@@ -74,9 +75,9 @@ No component timing is claimed as a whole-command or real-project speedup.
 
 ## Production remeasurement
 
-These medians are process CPU milliseconds, measured with full pipeline output
-equality and five to seven alternating baseline/candidate samples. The earlier
-review figures can differ because of fixture details and host contention.
+Medians in process CPU milliseconds, with full pipeline output equality and five
+to seven alternating baseline/candidate samples. Fixture details and host
+contention can make them differ from the review figures.
 
 | Pipeline | Small / medium / large load | Baseline CPU ms | Production CPU ms |
 |---|---|---|---|
@@ -92,27 +93,26 @@ review figures can differ because of fixture details and host contention.
 | Relocation catalog | 100 / 1,000 / 5,000 functions | 3.15 / 46.71 / 314.51 | 3.46 / 38.87 / 208.79 |
 
 Small workloads sometimes regress slightly. Mixed archive delimiters cost about
-0.02–0.72 ms more per two reads in the tested cases, while eliminating the NUL
-quadratic case. Repeated string queries build a token-count index after the
-third ASCII query and add memory proportional to distinct source words. Map and
-identity indexes add memory proportional to input size and are operation-local.
-Dashboard fold caches now retain a bounded set of snapshots to prevent ID reuse.
-Explicit plugin refresh costs about 2.3 ms more in its benchmark because it must
-rediscover metadata; normal discovery caching remains unchanged.
+0.02–0.72 ms more per two reads in the tested cases but remove the NUL quadratic
+case. Repeated string queries build a token-count index after the third ASCII
+query, adding memory proportional to distinct source words. Map and identity
+indexes add operation-local memory proportional to input size. Dashboard fold
+caches keep a bounded set of snapshots to prevent ID reuse. Explicit plugin
+refresh costs about 2.3 ms more in its benchmark because it must rediscover
+metadata; normal discovery caching is unchanged.
 
-The preliminary changes also reduce repeated suffix classification, include
+The preliminary changes also cut repeated suffix classification, include
 scanning, metadata validation, source-tail copying, cache-volume reads, path
 resolution, short-instruction normalization, map filtering, interval accounting,
 sparse string-owner counts, library matching and ASCII search folding. Their
-component experiments are supplementary evidence, not part of this fifty-review
-count.
+component experiments are supplementary evidence outside the fifty-review count.
 
-Full release gates validate the combined changes after integration. Actual
-compiler/image execution, live Ghidra/BinSync writes, cold storage, all possible
-plugins and production-game performance remain outside these synthetic reviews.
+Full release gates validate the combined changes after integration. Outside
+these synthetic reviews: real compiler/image execution, live Ghidra/BinSync
+writes, cold storage, all possible plugins, production-game performance.
 
-NE comparison uses a new combined content helper. The CLI module stops
-re-exporting the separate byte/segment helpers; their canonical
+NE comparison uses a new combined content helper. The CLI module no longer
+re-exports the separate byte/segment helpers; their canonical
 `rebrew.formats.ne_analysis` imports remain. Qualifier patterns now exclude
-invalid empty/already-qualified variants. These import/pattern changes are
-listed as breaking library-surface changes in the minor release notes.
+invalid empty/already-qualified variants. The minor release notes list these
+import/pattern changes as breaking library-surface changes.

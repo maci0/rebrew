@@ -499,7 +499,7 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if code_len < 4:
             continue
 
-        # Only relocations whose owning section is this function's section —
+        # Only relocations whose owning section is this function's section:
         # in ET_REL, reloc addresses are section-relative, so a raw .rela.text
         # offset could collide with an .eh_frame address.
         reloc_offsets: set[int] = set()
@@ -673,7 +673,7 @@ def bytes_to_pat_line(
     #
     # The window stops BEFORE the first relocation in the tail (sigmake
     # behavior): a reloc byte holds a linker-filled address in the binary, so
-    # including it in the CRC would guarantee a mismatch — the matcher CRCs
+    # including it in the CRC would guarantee a mismatch: the matcher CRCs
     # the real bytes, and the object's reloc slot is zeroed.  Truncating the
     # window makes functions with tail relocs (e.g. MSVC6 isalpha,
     # which references __pctype at offset 0x20) matchable at all.
@@ -692,7 +692,7 @@ def bytes_to_pat_line(
 
 # IDA's guidance: a .pat signature without CRC protection needs at least 16
 # non-wildcard lead bytes to be discriminative.  Below that, the sig matches
-# any function sharing the same generic prolog — mass false positives.
+# any function sharing the same generic prolog (mass false positives).
 _MIN_LITERAL_LEAD_BYTES = 16
 
 
@@ -767,7 +767,7 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
                     seen.add(line)
                     if is_weak_signature(line):
                         # Generic-prolog-only sigs would false-positive across
-                        # the whole binary — drop them rather than emit noise.
+                        # the whole binary: drop them rather than emit noise.
                         weak_skipped += 1
                         continue
                     pat_lines.append(line)

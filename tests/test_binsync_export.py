@@ -223,7 +223,7 @@ class TestBinsyncExportPrototype:
         assert result.exit_code == 0
         doc = tomlkit.loads((outdir / "functions" / "10001000.toml").read_text())
         assert "header" in doc
-        # Body should be stripped from [header].type — only the signature
+        # Body should be stripped from [header].type: only the signature
         header_type = cast("dict[str, Any]", doc["header"])["type"]
         assert header_type == "int __cdecl Calc(int x, int y)"
         assert "{" not in header_type
@@ -866,8 +866,8 @@ class TestBinsyncCatalogSync:
         assert not (outdir / "functions" / "10001050.toml").exists(), (
             "a VA inside an annotated function must not be exported"
         )
-        # Existence alone passes if foo/after_func contents are swapped or
-        # the interior VA is exported under a neighbour's file name.
+        # Existence alone passes if foo/after_func contents swap or the
+        # interior VA exports under a neighbour's file name.
         foo = _load_func(outdir / "functions" / "10001000.toml")
         assert (foo.addr, foo.name) == (0x10001000, "foo")
         neighbour = _load_func(outdir / "functions" / "10001100.toml")
@@ -984,7 +984,7 @@ class TestBinsyncCatalogSync:
         outdir = tmp_path / "binsync_out2"
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(app, ["binsync", "export", str(outdir), "--json"])
-        # No annotations, but catalog has a function — should still export (not "No annotations found")
+        # No annotations, catalog has a function: still exports (not "No annotations found")
         assert result.exit_code == 0, result.output
         assert (outdir / "functions" / "10002000.toml").exists()
         # The catalog-only artifact must carry the catalog VA/name, not an
@@ -1205,9 +1205,9 @@ class TestBinaryHashAndSharedTypes:
         assert result.exit_code == 0, result.output
         assert (outdir / "structs" / "Point.toml").exists()
         assert not (outdir / "structs" / "Bad.toml").exists()
-        # The surviving artifact must carry Point's fields, not merely exist:
-        # a handler that swallowed the Bad failure by writing empty structs
-        # for every header would pass the existence checks above.
+        # The surviving artifact must carry Point's fields: a handler writing
+        # empty structs for every header to swallow the Bad failure would pass
+        # the existence checks above.
         from rebrew.binsync.serial import load_artifact
 
         point = load_artifact(outdir / "structs" / "Point.toml", "struct")

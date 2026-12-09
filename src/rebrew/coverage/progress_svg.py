@@ -36,8 +36,8 @@ MAP_COLORS = {
     "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
 
-#: Map states drawn as a square with a hole: EXACT and RELOC differ mostly on
-#: the blue-yellow axis, which a 4px block loses, so RELOC differs in shape too.
+#: Map states drawn as a hollow square: EXACT and RELOC differ mostly on the
+#: blue-yellow axis, which a 4px block loses.
 _HOLLOW = frozenset({"RELOC"})
 
 #: Chrome literals from the shared tokens.
@@ -51,12 +51,10 @@ _RADIUS = TOKENS["radius"][:-2]
 
 
 def _px(token: str) -> int:
-    """A type token as SVG user units (1rem = 16px), so exported figures
-    step on the same scale as the HTML surfaces instead of near-miss sizes.
+    """A type token as SVG user units (1rem = 16px), on the HTML surfaces' scale.
 
-    Exact decimal arithmetic: ``round(float(x) * 16)`` banker's-rounds a
-    half-pixel token (``0.21875rem`` = 3.5px) down to 3, not the 4 the
-    HTML scale's half-up rendering gives.
+    Decimal half-up: ``round(float(x) * 16)`` banker's-rounds ``0.21875rem``
+    (3.5px) to 3, not the HTML's 4.
     """
     from decimal import ROUND_HALF_UP, Decimal
 
@@ -73,15 +71,15 @@ _FONT = TOKENS["mono"].replace('"', "&quot;")
 #: Widest glyph advance among the mono faces ``_FONT`` names, in em: DejaVu
 #: Sans Mono's 1233/2048 (Liberation Mono and Noto Sans Mono measure 0.600).
 _ADVANCE_EM = 1233 / 2048
-#: Footer notes run from the left margin to the right one the date aligns to.
+#: Footer note margins; the date aligns to the right one.
 _NOTE_LEFT, _NOTE_RIGHT = 24, 691
 _NOTE_LEADING = 20
 #: Line step of a target name that wraps.
 _NAME_LEADING = 18
 
 
-#: Panel text runs from x=40 to the bars' right end; a bar label stops this
-#: far short of its right-aligned percentage.
+#: Panel text spans x=40 to the bars' right end; a bar label stops
+#: ``_PERCENT_GAP`` short of its right-aligned percentage.
 _PANEL_LEFT, _PANEL_RIGHT = 40, 675
 _PERCENT_GAP = 12
 
@@ -89,12 +87,9 @@ _PERCENT_GAP = 12
 def _wrap(value: str, size: int, width: float) -> list[str]:
     """*value* wrapped at spaces into lines no wider than *width* at *size*.
 
-    Measured with the widest advance of the named faces, so a line wraps
-    instead of running past its room whichever face renders it.
+    Measured with the widest advance of the named faces, so no face overruns.
     """
-    # ``int()`` truncates a sub-character width to 0, which
-    # ``textwrap.wrap`` refuses; clamp to one char so a long bar
-    # label degrades to one char per line instead of crashing the SVG.
+    # Clamp to one char: ``int()`` truncates a sub-char width to 0, which ``textwrap.wrap`` refuses.
     return textwrap.wrap(value, max(1, int(width / (size * _ADVANCE_EM))))
 
 
@@ -309,9 +304,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> int:
         """Draw one labelled bar with its label at baseline *y*; return how far it grew.
 
-        The label keeps clear of the right-aligned percentage: when
-        ``label · detail`` does not fit beside it, the label and the detail
-        take a line each.
+        When ``label · detail`` does not fit beside the right-aligned
+        percentage, label and detail take a line each.
         """
         if (
             isinstance(count, bool)
@@ -337,9 +331,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         y += grown
         parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="{_TRACK}"/>')
         if total and count:
-            # Floor in integer hundredths so a near-full share rounds
-            # down, not up to the full 635 track (999999/1000000 drew
-            # width="635.00" beside a floored "99.9%" label).
+            # Floor in integer hundredths: 999999/1000000 must not draw the
+            # full 635 track beside a floored "99.9%" label.
             hundredths = 63500 * count // total
             parts.append(
                 f'<rect x="40" y="{y + 9}" width="{hundredths // 100}.{hundredths % 100:02d}" '

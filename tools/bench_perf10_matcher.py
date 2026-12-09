@@ -8,10 +8,10 @@
     the target precomputed, over mutated copies of one x86-32 function (the
     heuristic normalization + mnemonic alignment path of the GA hot loop).
 
-Imports and fixture construction are outside the timed region.  The primary
-clock is ``time.process_time_ns``; ``perf_counter_ns`` is sampled alongside.
-Both results are checked against a SHA-256 of the canonical result, so a
-change that alters output (or an input that degenerates into a no-op) fails.
+Imports and fixture construction are untimed. Primary clock
+``time.process_time_ns``, ``perf_counter_ns`` sampled alongside. Both results
+are checked against a SHA-256 of the canonical result, so changed output or a
+degenerate no-op input fails.
 
 Usage:
 
@@ -80,7 +80,7 @@ X86_ADDR_BASE = 0x10000000
 
 EXPECTED_DIGEST = {
     # Re-pinned 2026-12-08: low-list scores now floor (``floor_pct``) instead
-    # of rounding (e8659e4e8) — a semantics change, not drift. Cross-checked
+    # of rounding (e8659e4e8), a semantics change, not drift. Cross-checked
     # against the independent ``_reference_score`` in ``verify`` below.
     "binary_similarity_aggregate": "ddfbb8f7187426474c80d9ebf0ac9fa65e79f37b02467ff61f44c50e937b0fa2",
     # The shipped scorer aligns mnemonics by LCS. Both versions agree on every byte score.
@@ -354,8 +354,8 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         # first run only). Re-verifying here, outside the window, refuses
         # an emptied timed repeat instead of reading it as a speedup.
         # Pin to the absolute EXPECTED_DIGEST, not ``digest`` (the first
-        # run's): a shortcut returning a canned result on every run --
-        # warm-up included -- made the first run the reference, so the
+        # run's): a shortcut returning a canned result on every run
+        # (warm-up included) made the first run the reference, so the
         # repeats compared equal to the canned shape.
         wl["verify"](result)
         _d = _canonical_digest(result)

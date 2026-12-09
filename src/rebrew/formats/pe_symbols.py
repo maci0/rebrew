@@ -74,9 +74,8 @@ _SLOT_SIZE = 4
 _DELAY_DESCRIPTOR_SIZE = 32
 _DELAY_ATTR_RVA = 0x1
 
-#: Cap on table entries read from one directory.  The ``/guard:cf`` table of a
-#: large system binary reaches tens of thousands of entries; a corrupt count
-#: would otherwise turn one bad dword into an unbounded read.
+#: Cap on entries read from one directory (large system ``/guard:cf`` tables
+#: reach tens of thousands), so a corrupt count cannot force an unbounded read.
 _MAX_TABLE_ENTRIES = 65536
 
 #: Bytes of one import name-table entry in a PE32+ image (``IMAGE_THUNK_DATA64``).
@@ -263,7 +262,7 @@ def _read_delay_imports(image: _Image, directory_rva: int) -> tuple[list[PeImpor
                     return records, notes
                 records.append(record)
     else:
-        # Exhausted the shared table cap without a null terminator — same
+        # Exhausted the shared table cap without a null terminator, same
         # corrupt-count defence _read_rva_array / _iter_name_table use.
         notes.append(
             f"delay-import directory capped at {_MAX_TABLE_ENTRIES} descriptors "

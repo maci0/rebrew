@@ -351,7 +351,7 @@ def main(
 
     if json_output:
         # Report the same table the include uses (emit), including
-        # --sources-file entries that lack annotations — not collect()'s
+        # --sources-file entries that lack annotations, not collect()'s
         # annotated-only map.
         _emit_json(written, emit, problems, notes, cfg.defines, cmake_target)
     elif not dry_run:

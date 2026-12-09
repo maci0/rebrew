@@ -83,10 +83,9 @@ def promote_in_process(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def run(args: Any, root: Path, *unused: Any, **kwargs: Any) -> dict[str, Any]:
         seen.append(list(args))
-        # monkeypatch.chdir restores the cwd even if CliRunner.invoke raises
-        # (a bare os.chdir/finally pair only restores when the block is
-        # entered; an exception before the try would leak the chdir into
-        # every later test in the worker).
+        # monkeypatch.chdir restores the cwd even if CliRunner.invoke raises;
+        # a bare os.chdir/finally leaks the chdir into later worker tests
+        # when an exception precedes the try.
         monkeypatch.chdir(root)
         result = CliRunner().invoke(umbrella, [str(a) for a in args])
         return json.loads(result.stdout)  # type: ignore[no-any-return]

@@ -62,10 +62,9 @@ log = logging.getLogger(__name__)
 #: float noise of the weighted sum, far above the 1 decimal shown in reports.
 _SCORE_NOISE_DECIMALS = 6
 
-#: :func:`_count_agreement` gathers from a table of distinct count pairs only
-#: when the matrix has at least this many cells and each table cell serves at
-#: least ``_COUNT_TABLE_MIN_REUSE`` matrix cells (measured: with mostly distinct
-#: counts the table plus the gather is slower than the direct ratio).
+#: :func:`_count_agreement` gathers from a distinct-pair table only when the
+#: matrix has at least this many cells and each table cell serves at least
+#: ``_COUNT_TABLE_MIN_REUSE`` cells (measured: otherwise the direct ratio is faster).
 _COUNT_TABLE_MIN_CELLS = 10_000
 _COUNT_TABLE_MIN_REUSE = 8
 
@@ -83,9 +82,8 @@ def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
-    # A non-finite side (NaN/inf from a corrupt signature) reads as zero,
-    # matching _ratio: unclamped, nan == 0 is False and nan/1 is NaN (poisoning
-    # the score -- and, via the masked divide below, its JSON output).
+    # Non-finite (corrupt signature) reads as zero, like _ratio; NaN would
+    # poison the score and its JSON output.
     a = np.where(np.isfinite(a), np.maximum(a, 0), 0.0)
     b = np.where(np.isfinite(b), np.maximum(b, 0), 0.0)
     denom = np.maximum(a, b)
@@ -130,9 +128,8 @@ def _prepare_score_inputs(
         return rows
 
     ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
-    # Scale each row by its max before the norm/matmul: a 1e308 count made
-    # both overflow to inf and the cosine read as inf/inf = NaN (identical
-    # histograms scoring NaN). Scaling cancels in the cosine.
+    # Scale rows by their max (cancels in the cosine) so a 1e308 count cannot
+    # overflow the norm/matmul into inf/inf = NaN.
     for hist in (ha, hb):
         if hist.size:
             scale = hist.max(axis=1, keepdims=True)
@@ -195,10 +192,9 @@ def _score_block(
             block += _count_agreement_precomputed(left[rows], right, ub_opt, ib_opt)
         else:
             block += _count_agreement(left[rows], right)
-    # Floored, not rounded to nearest (mirrors compare.similar._floor_score):
-    # rounding a just-below-95 score up to 95.0 crosses the ``--min-score``
-    # gate it did not meet. The inner round absorbs float noise (a true
-    # 57.3 scales to 57299999.999...) without crossing a real sixth decimal.
+    # Floored like compare.similar._floor_score, so a just-below-95 score
+    # cannot pass ``--min-score`` 95. The inner round absorbs float noise
+    # (57.3 scales to 57299999.999...) without crossing a real sixth decimal.
     block *= 10**_SCORE_NOISE_DECIMALS
     np.round(block, 6, out=block)
     np.floor(block, out=block)
@@ -212,10 +208,9 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     "branches": int}``.  Scores mirror the size-less branch of
     :func:`rebrew.compare.similar.similarity_score` (60% histogram cosine + 20% call
     agreement + 20% branch agreement; that function adds a 20% size term when
-    both sizes are known, which this matrix cannot — it takes no sizes).  The
-    arithmetic is the same; only the layout differs: computed vectorised with
-    one shared mnemonic vocabulary, normalised histogram rows, and a single
-    matrix product for all cosine pairs.
+    both sizes are known; this matrix takes no sizes). Same arithmetic,
+    vectorised: one shared mnemonic vocabulary, normalised histogram rows, and
+    one matrix product for all cosine pairs.
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
@@ -223,9 +218,8 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
         return np.zeros((len(sigs_a), len(sigs_b)), dtype=float)
 
     ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
-    # In place from here: each N×M temporary is megabytes at ~2000 functions.
-    # Rows with a zero norm have an all-zero product row, so skipping their
-    # division leaves the 0.0 cosine the masked divide used to write.
+    # In place from here (each N×M temporary is megabytes at ~2000 functions).
+    # Zero-norm rows have all-zero products, so skipping their division yields 0.0.
     cos: np.ndarray = ha @ hb.T
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // len(sigs_b))
     for start in range(0, len(sigs_a), rows_per_block):
@@ -243,10 +237,8 @@ def _best_matches(
 
     n_a, n_b = len(sigs_a), len(sigs_b)
     if n_b == 0:
-        # No candidate to match: every A row reads as unmatched (index
-        # -1, score 0.0, like score_matrix's empty-B zeros) instead of
-        # dividing by n_b below. aggregate_similarity guards this
-        # earlier, but _best_matches is called directly in tests.
+        # No candidates: every A row is unmatched (-1, 0.0) instead of dividing
+        # by n_b. aggregate_similarity guards earlier; tests call this directly.
         return np.full(n_a, -1, dtype=np.intp), np.zeros(n_a, dtype=float)
     ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
     hb_t = hb.T
@@ -258,9 +250,8 @@ def _best_matches(
         rows = slice(start, stop)
         block: np.ndarray = ha[rows] @ hb_t
         _score_block(block, na[rows], nb, rows, count_specs)
-        # A corrupt signature can still leave a non-finite cell (cosine overflow
-        # on a 1e308 count); argmax would pick it as the best match and poison
-        # overall/mean. Read non-finite cells as 0.0 like the scalar lanes.
+        # Non-finite cells (corrupt signature) read as 0.0 like the scalar
+        # lanes; argmax would otherwise pick them and poison overall/mean.
         np.nan_to_num(block, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         idx = np.argmax(block, axis=1)
         best_idx[rows] = idx
@@ -286,10 +277,9 @@ def _count_agreement_precomputed(
 def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """The N×M ``0.2 * ratio * 100`` term of two count vectors.
 
-    Counts repeat heavily (a handful of distinct call and branch counts per
-    binary), so for a large matrix with few distinct pairs the ratio is
-    computed once per pair and gathered.  Small matrices and mostly-distinct
-    counts take the direct form, where the lookup would cost more than it saves.
+    Counts repeat heavily, so a large matrix with few distinct pairs computes
+    the ratio once per pair and gathers; small or mostly-distinct inputs take
+    the direct form, where the lookup costs more than it saves.
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
@@ -325,8 +315,7 @@ def aggregate_similarity(
     from rebrew.utils import floor_pct
 
     def _positive_size(record: dict[str, Any]) -> int:
-        # int() truncates a float size and raises on a non-numeric one; a
-        # bool is not a byte count. Mirror clean_count's reading.
+        # Ints only, like clean_count: no truncated floats, no bools.
         size = record.get("size")
         return int(size) if isinstance(size, int) and not isinstance(size, bool) else 0
 
@@ -359,32 +348,25 @@ def aggregate_similarity(
 
     best_idx, best_scores = _best_matches(sig_a, sig_b)
 
-    # Byte weights in exact integer/Fraction arithmetic, never scaled
-    # floats: ``s / max_size`` underflows a 1-byte function beside a
-    # 10**18-byte one to 0.0, so its bucket read 100.0% and ``overall``
-    # read 100.0 while a byte still diverged. ``floor_pct`` on the exact
-    # int byte counts keeps an imperfect share below 100 at any magnitude.
+    # Exact int/Fraction byte weights, never scaled floats: ``s / max_size``
+    # underflows a 1-byte function beside a 10**18-byte one to 0.0, reading
+    # 100.0 while a byte diverged. ``floor_pct`` on int counts stays below 100.
     sizes_a = [s for _, s, _ in meta_a]
     total_bytes_a = sum(sizes_a)
-    # Weighted mean via Fraction(str(score)): scores are floored tenths,
-    # so the exact weighted sum stays rational without float drift.
+    # Fraction(str(score)) of floored scores keeps the weighted sum exact.
     from fractions import Fraction
 
-    # Keep the Fraction: float(weighted/total) rounds a share one byte
-    # short of whole up to 100.0 past 2**53, and the floor below then
-    # credits the missing byte back.
+    # Stay Fraction: float(weighted/total) rounds a one-byte-short share to
+    # 100.0 past 2**53.
     weighted_frac: Fraction | None = None
     if total_bytes_a > 0:
         weighted_frac = Fraction(0)
         for score, size in zip(best_scores, sizes_a, strict=True):
             if math.isfinite(float(score)):
                 weighted_frac += Fraction(str(float(score))) * size
-    # Exact mean/median from the scores' decimal spellings: the scores are
-    # floored to 6dp, so ``str(float)`` round-trips them. A float64 mean of
-    # three 57.3 scores is 57.29999999999999, which the 1dp floor below read
-    # as 57.2; Fraction(str(score)) keeps the exact mean, floored in
-    # integers like ``overall``. Non-finite scores are unmeasured (0.0),
-    # matching the weighted lane above.
+    # Exact mean/median via Fraction(str(score)) (6dp scores round-trip): a
+    # float64 mean of three 57.3 is 57.29999999999999, floored to 57.2.
+    # Floored in integers like ``overall``; non-finite scores are excluded.
 
     def _floored_tenth(exact_mean: Any) -> float:
         return min(float((exact_mean * 10) // 1 / 10), 100.0) if exact_mean > 0 else 0.0
@@ -412,10 +394,8 @@ def aggregate_similarity(
     for lo, hi, label in bucket_defs:
         mask = (best_scores >= lo) & (best_scores < hi)
         bucket_bytes = sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i])
-        # Exact int share floored by floor_pct's integer lane: a scaled-float
-        # weight sum underflows a tiny diverged bucket to 0.0 and reads the
-        # rest as 100.0% (99995/100000 beside 5 diverged bytes, and worse at
-        # 10**18 scale).
+        # Exact int share via floor_pct: scaled floats underflow a tiny
+        # diverged bucket to 0.0, reading the rest as 100.0%.
         buckets.append(
             {
                 "label": label,
@@ -426,11 +406,8 @@ def aggregate_similarity(
         )
 
     low: list[dict[str, Any]] = []
-    # Stable: equal scores keep inventory order, as a scalar
-    # ``sorted(range(n), key=scores.__getitem__)`` oracle does. The
-    # default introsort is unstable, so tied rows surfaced in an
-    # n-dependent order (a327 before a2 at n=500) that no scalar
-    # reference produces and that shifts across numpy builds.
+    # Stable: ties keep inventory order like a scalar ``sorted`` oracle; the
+    # default introsort orders ties by n and numpy build (a327 before a2 at n=500).
     order = np.argsort(best_scores, kind="stable")
     for i in order[:low_count]:
         j = int(best_idx[i])
@@ -441,9 +418,8 @@ def aggregate_similarity(
                 "va": f"0x{va:08x}",
                 "size": size,
                 "name": name,
-                # Floored like overall/mean/median below: rounding a 94.98
-                # to 95.0 puts it across the ">= 95" bucket edge it is not
-                # in (85-95 bucket, near-identical).
+                # Floored like overall/mean/median: a rounded 94.98 would
+                # read 95.0 yet sit in the 85-95 bucket.
                 "score": floor_pct(float(best_scores[i]), 100.0, 1)
                 if math.isfinite(float(best_scores[i]))
                 else 0.0,
@@ -451,8 +427,7 @@ def aggregate_similarity(
             }
         )
 
-    # Floor the exact Fraction in integers: float(overall) already rounded
-    # a one-byte-short share to 100.0 at huge sizes (see weighted above).
+    # Floor the exact Fraction in integers (see weighted above).
     if weighted_frac is not None and total_bytes_a > 0 and weighted_frac > 0:
         overall_floored = min(float((weighted_frac * 10 // total_bytes_a) / 10), 100.0)
     else:

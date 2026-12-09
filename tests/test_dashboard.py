@@ -1,12 +1,10 @@
 """Tests for rebrew coverage serve: read-only web dashboard over a live project view.
 
-The dashboard derives its default view from project inputs; portable mode reads
-``coverage-<target>.toml`` documents, one per target (see
-:mod:`rebrew.coverage.toml`).  Fixtures therefore build project metadata for the
-live path and documents for the portable reader: ``_write_config`` + the
-``catalog`` fixture for the live view, and ``_write_document`` for the shapes a
-real catalog never emits (a history row with no ``old_status``, an aggregate
-past its section size).
+The default view derives from project inputs; portable mode reads one
+``coverage-<target>.toml`` per target (see :mod:`rebrew.coverage.toml`). Live-view
+fixtures use ``_write_config`` + the ``catalog`` fixture; ``_write_document``
+supplies shapes a real catalog never emits (a history row with no
+``old_status``, an aggregate past its section size).
 """
 
 import copy
@@ -130,10 +128,9 @@ def collector() -> Any:
 def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
     """Run a tests/dashboard_*.mjs interaction script against the dashboard JS.
 
-    The scripts use only ``node:`` built-ins, so any stock Node.js runs
-    them; CI pins bun only to exercise the same binary contributors
-    install from package managers.  Prefer bun when present (CI parity),
-    fall back to node, skip only when neither is on PATH.
+    The scripts use only ``node:`` built-ins, so stock Node.js runs them; CI
+    pins bun to exercise the binary contributors install. Prefer bun (CI
+    parity), fall back to node, skip only when neither is on PATH.
     """
     bun = shutil.which("bun") or shutil.which("node")
     if bun is None:
@@ -167,10 +164,10 @@ def _js_list(body: str, name: str) -> list[str]:
 def _catalog_data() -> dict[str, Any]:
     """One catalog's coverage dict, in the shape ``build_catalog_data`` returns.
 
-    ``coverage export`` renders that function in-process, so this dict — not a
-    ``data_*.json`` snapshot — is what a fixture hands the writer.  A test that
-    needs a row the fixture lacks edits its own copy and registers it on the
-    ``catalog`` fixture, so what it asserts on is still the written document.
+    ``coverage export`` renders that function in-process, so a fixture hands the
+    writer this dict, not a ``data_*.json`` snapshot. A test needing an extra row
+    edits its copy and registers it on the ``catalog`` fixture, so it still
+    asserts on the written document.
     """
     return {
         "functions": {
@@ -273,8 +270,7 @@ def _catalog_data() -> dict[str, Any]:
 class FakeCatalog:
     """Stands in for ``build_catalog_data``; the writer has no other input.
 
-    The coverage dict is generated in-process, so the seam a test has is the
-    catalog itself: *data* is the dict every target gets and *per_target*
+    The catalog is the test seam: *data* is every target's dict; *per_target*
     overrides one.
     """
 
@@ -296,8 +292,7 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> FakeCatalog:
 def _write_config(root_dir: Path, *targets: str) -> Path:
     """A project config naming *targets*; the documents are built from it.
 
-    The live view reads this config, so a fixture that wants a target declares
-    it here and lets the writer render it.
+    The live view reads this config; a fixture declares its targets here.
     """
     root_dir.mkdir(parents=True, exist_ok=True)
     body = f'[project]\nname = "testbin"\ndefault_target = "{targets[0]}"\n\n'
@@ -311,9 +306,9 @@ def _write_config(root_dir: Path, *targets: str) -> Path:
 def _write_document(db_dir: Path, target: str, body: str = "") -> Path:
     """Write one ``coverage-<target>.toml`` in ``db_dir`` from literal TOML.
 
-    This lets tests supply rows the writer never emits, such as an absent
-    ``old_status`` or an aggregate past its section size. The reader requires
-    both ``version`` and ``target`` in ``snapshot_from_document``.
+    Supplies rows the writer never emits (absent ``old_status``, an aggregate
+    past its section size). ``snapshot_from_document`` requires ``version``
+    and ``target``.
     """
     db_dir.mkdir(parents=True, exist_ok=True)
     path = db_dir / f"coverage-{target}.toml"
@@ -430,11 +425,10 @@ class TestQueryLayer:
     def test_one_response_reads_one_snapshot(self, dashboard: Dashboard) -> None:
         """Every collection in one response comes from one load of the directory.
 
-        The loader re-stats and can re-parse on each call, so two calls inside
-        one response could pair one build's targets with the next build's rows.
-        The SQLite reader pinned that window with one read transaction; the
-        snapshot scope is what replaces it, and a route that calls another
-        route must still read one build.
+        The loader can re-parse per call, so two calls in one response could
+        pair one build's targets with the next build's rows. The snapshot scope
+        replaces the SQLite reader's single read transaction; a route calling
+        another route still reads one build.
         """
         real_load = dashboard._load
         calls = {"n": 0}
@@ -456,8 +450,7 @@ class TestQueryLayer:
     def test_missing_directory_serves_an_empty_target_list(self, tmp_path: Path) -> None:
         """An absent snapshot directory yields an empty target list and bootstrap.
 
-        Target-scoped lookups return 404. The health probe requires a readable
-        snapshot.
+        Target-scoped lookups 404; the health probe requires a readable snapshot.
         """
         dashboard = Dashboard(tmp_path / "db", snapshots=True)
         status, _, body = dashboard.handle("GET", "/api/targets", {})
@@ -477,11 +470,8 @@ class TestQueryLayer:
         assert s is not None
         assert s["function_stats"]["total"] == 2
         assert s["function_stats"]["by_status"] == {"EXACT": 1, "STUB": 1}
-        # Headline coverage = MATCHED bytes only (EXACT/RELOC): the
-        # EXACT function's 64B of 128B .text = 50%.  The STUB counts toward
-        # identified_pct (96/128 = 75%), not matched (the old
-        # coverage_pct counted every function, so an all-STUB binary showed
-        # ~100% "coverage").
+        # Headline coverage counts only MATCHED (EXACT/RELOC) bytes: 64/128 = 50%.
+        # STUB counts toward identified_pct (96/128 = 75%), so all-STUB is not ~100%.
         assert s["coverage_pct"] == 50.0
         assert s["identified_pct"] == 75.0
 
@@ -493,12 +483,10 @@ class TestQueryLayer:
     ) -> None:
         """A document that does not parse is 404, not 500.
 
-        ``function_stats`` is derived from the stored function rows
-        (``coverage_toml._derive_function_stats``) instead of being read out of a
-        metadata row, so there is no present-but-unreadable aggregate left to
-        answer 500 ``corrupt_function_stats`` for.  The loader skips the
-        unreadable DOCUMENT with a log line and serves the rest, so the target
-        simply is not there.
+        ``function_stats`` derives from stored function rows
+        (``coverage_toml._derive_function_stats``), so no unreadable aggregate
+        can answer 500 ``corrupt_function_stats``. The loader logs and skips the
+        unreadable DOCUMENT and serves the rest; the target is just absent.
         """
         db_dir = tmp_path / "db"
         _write_config(tmp_path, "server_dll")
@@ -520,9 +508,7 @@ class TestQueryLayer:
     ) -> None:
         """A stale SIZE field must not divide to a 102% coverage card.
 
-        The share is capped at a full section and the excess is logged, so the
-        page renders a number instead of a broken one and the operator can
-        still see which target produced it.
+        The share caps at a full section and the excess is logged with its target.
         """
         db_dir = tmp_path / "db"
         _write_document(
@@ -556,12 +542,9 @@ cells = []
     def test_summary_no_text_section_is_zero_percent_not_hundred(self, tmp_path: Path) -> None:
         """Matched bytes with no ``.text`` size are 0%, not total.
 
-        ``total_bytes`` is 0 when the document records no ``.text`` section:
-        there is no denominator in which the matched bytes fill the program,
-        so the ratio is floor_pct's no-denominator answer (0.0) rather than
-        ``matched/matched`` = 100%.  The previous fallback substituted the
-        count for its own denominator, so a document with functions but no
-        ``.text`` row reported a complete binary.
+        With no ``.text`` section ``total_bytes`` is 0, so the ratio is
+        floor_pct's no-denominator 0.0, not ``matched/matched`` = 100% (the old
+        fallback, which reported a complete binary).
         """
         db_dir = tmp_path / "db"
         _write_document(
@@ -593,8 +576,7 @@ size = 64
     def test_files_display_joins_the_decoded_names(self) -> None:
         """``_files_display`` gets the ``files`` tuple the reader decoded.
 
-        The document stores a TOML array. The reader decodes it as a tuple
-        of strings for display.
+        The document's TOML array decodes as a tuple of strings.
         """
         assert _files_display(()) == ""
         assert _files_display(("a.c",)) == "a.c"
@@ -673,8 +655,7 @@ size = 64
         assert by_name[".text"]["stub"] == 1
         assert by_name[".text"]["size"] == 128
         assert by_name[".data"]["data"] == 1
-        # All 14 view columns surface: proven/size_mismatch/other are real
-        # columns, not dropped.
+        # All 14 view columns surface, including proven/size_mismatch/other.
         assert by_name[".text"]["proven"] == 1
         assert by_name[".text"]["size_mismatch"] == 1
         assert by_name[".text"]["other"] == 1
@@ -745,9 +726,8 @@ size = 64
     def test_history_rows_carry_function_name(self, tmp_path: Path) -> None:
         """History rows name the current function and ship newest-first.
 
-        The document stores history oldest-first (the writer appends deltas),
-        so the dashboard's reversal is what makes the view read newest-first.
-        The lookup is ``snapshot.functions_by_va``: a VA removed since the
+        The writer appends deltas oldest-first; the dashboard reverses them.
+        Names come from ``snapshot.functions_by_va``; a VA removed since the
         transition keeps an empty name.
         """
         import tomllib
@@ -762,8 +742,8 @@ size = 64
         # Second build: func_b moves STUB -> EXACT (one transition recorded).
         data["functions"]["0x10002000"]["status"] = "EXACT"
         second = render_coverage_toml(target, data, previous=tomllib.loads(first))
-        # Third build: func_b is gone and func_a moves EXACT -> STUB.  The
-        # func_b row is carried forward, now with no current function to name.
+        # Third build: func_b gone, func_a EXACT -> STUB; func_b's row carries
+        # forward with no current function to name.
         data["functions"].pop("0x10002000")
         data["functions"]["0x10001000"]["status"] = "STUB"
         text = render_coverage_toml(target, data, previous=tomllib.loads(second))
@@ -780,10 +760,9 @@ size = 64
     def test_history_null_status_is_an_empty_string(self, tmp_path: Path) -> None:
         """A VA's first recorded transition has no ``old_status``.
 
-        TOML has no null and the writer never emits the first transition, so
-        this is the hand-edited row ``_history_text`` exists for: every text
-        column in a row under ``cols`` is a string, and a client reading rows
-        never has to null-check this route and not the others.
+        TOML has no null and the writer never emits a first transition, so
+        this hand-edited row is why ``_history_text`` exists: every text column
+        under ``cols`` is a string, so clients need no null-check here.
         """
         db_dir = tmp_path / "db"
         _write_document(
@@ -846,16 +825,14 @@ changed_at = "2026-01-02T00:00:00Z"
         assert by_va["history"][0][1] == "func_a"
         assert dash.history("server_dll", q="nope")["total"] == 0
         assert dash.history("server_dll")["total"] == 2
-        # The visible Old/New status columns are searchable too: a reader who
-        # sees EXACT in the table and types it must not get "match this search".
+        # Visible Old/New status columns are searchable: typing a shown EXACT finds rows.
         assert dash.history("server_dll", q="EXACT")["total"] == 1
         assert dash.history("server_dll", q="stub")["total"] == 1
 
     def test_rows_come_back_in_va_order_not_document_order(self, tmp_path: Path) -> None:
         """A hand-edited document's row order is not a fact.
 
-        The dashboard sorts rows by VA even when a hand-edited file lists
-        them out of order.
+        The dashboard sorts rows by VA, even when a hand-edited file lists them out of order.
         """
         db_dir = tmp_path / "db"
         _write_document(
@@ -1039,9 +1016,9 @@ class TestHandle:
     def test_index_html_is_valid_to_a_parser(self, dashboard: Dashboard, tmp_path: Path) -> None:
         """The shell parses; a screen reader reads the tree a parser builds.
 
-        Every other assertion here matches source text, so a misnested
-        element or an attribute the parser drops would pass them all and
-        still change what assistive technology is handed.
+        Other assertions match source text, which a misnested element or a
+        parser-dropped attribute would pass while changing what assistive
+        technology receives.
         """
         from html_validate import assert_valid
 
@@ -1059,10 +1036,9 @@ class TestHandle:
             f'<script src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"></script>' in html
         )
         assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
-        # The lazy chunk is not on the cold flight at all: no modulepreload,
-        # so a Functions-only visit downloads only the entry assets plus the
-        # preloaded bootstrap. It is fetched on first intent (lazy-tab
-        # hover/focus, opening the Status reference, or switching views).
+        # No modulepreload: a Functions-only visit fetches entry assets and the
+        # preloaded bootstrap; the lazy chunk waits for first intent (lazy-tab
+        # hover/focus, opening the Status reference, switching views).
         assert "modulepreload" not in html
         assert VIEWS_JS_URL not in html
         assert 'fetchpriority="high"' in html
@@ -1075,9 +1051,7 @@ class TestHandle:
         from rebrew.theme import TOKENS
 
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
-        # No description/og/twitter block: this loopback shell has no crawler
-        # or link-preview consumer (its og:image was a relative URL scrapers
-        # ignore), so every byte was dead weight in the cold flight.
+        # No description/og/twitter block: a loopback shell has no crawler or link preview.
         assert 'name="description"' not in html
         assert "byte-matched function verdicts per target" not in html
         assert 'property="og:' not in html
@@ -1088,9 +1062,9 @@ class TestHandle:
         assert 'role="group" aria-label="Coverage filters"' in body
         assert 'role="group" aria-label="Function coverage metrics"' in body
         assert 'id="boot-status" role="status"' in body
-        # Failed targets offer the same inline Reload as the other empty states.
-        # boot-status is filled via textContent, so target/error go in raw
-        # (esc() there would double-encode &, <, > in path-bearing errors).
+        # Failed targets offer the same inline Reload as other empty states.
+        # boot-status uses textContent, so target/error go in raw (esc() would
+        # double-encode &, <, > in path-bearing errors).
         assert "empty-r-boot" in body
         assert "esc(target)" not in body and "esc(error)" not in body
         assert '<label for="hq">Search name, address, or status</label>' in body
@@ -1099,14 +1073,11 @@ class TestHandle:
         assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
         assert 'role="status" aria-live="polite"' in body
-        # Each empty state is its own polite live region (WCAG 4.1.3): a
-        # zero-count message alone leaves the next action unspoken. The live
-        # span carries plain text only; its Clear/Reload control is the
-        # sibling action line inside the hidden wrapper, never focusable
-        # content inside the live region itself.
-        # The lazy empty states ride /views.js (body includes it); their
-        # markup uses single-quoted attributes there, so the lazy ids are
-        # asserted in that form, the shell ids in double-quoted form.
+        # Each empty state is a polite live region (WCAG 4.1.3) speaking the
+        # next action. The live span is plain text; its Clear/Reload control is
+        # a sibling in the hidden wrapper, never focusable inside the region.
+        # Lazy empty states ship in /views.js (body includes it) with
+        # single-quoted attributes; shell ids use double quotes.
         for empty_id in ("empty-state", "no-targets"):
             assert f'id="{empty_id}" role="status"' in body, empty_id
         for empty_id in ("sections-empty", "globals-empty", "history-empty"):
@@ -1136,11 +1107,10 @@ class TestHandle:
         assert "ArrowRight" in body  # tablist keyboard nav
         assert 'aria-label="Reload and retry"' in body
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
-        # A reload must drop what the previous boot marked as loaded, or a
-        # second visit to a view would keep showing the rows it was painted with.
+        # A reload drops the previous boot's loaded marks, else a revisited view keeps stale rows.
         assert "viewLoaded[name] =false" in js
-        # That reset only covers every view because the two lists name the same
-        # ones; a view in one and not the other would never load again.
+        # The reset covers every view only if both lists name the same views;
+        # a view in one only would never load again.
         assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
         assert "border:1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
         assert "#ccc" not in body
@@ -1149,20 +1119,18 @@ class TestHandle:
         assert STATUS_HEX["EXACT"] in html
         assert "#e74c3c" not in body
         assert "#9b59b6" not in body
-        # A status mark renders two classes ("st s-EXACT"); an unquoted
-        # class value ends at the space and the colour class is dropped, so
-        # every status in the tables renders in the default ink.
+        # A status mark has two classes ("st s-EXACT"); unquoted, the value ends
+        # at the space and the colour class is lost (default ink everywhere).
         assert "class=st" not in js
         assert "forced-colors" in body
-        # Disabled controls keep a labelled, readable state (WCAG 1.4.3 exception
-        # noted, but the label text must not vanish into the pressed ground).
+        # Disabled controls stay labelled and readable (WCAG 1.4.3 exception
+        # noted; the label must not vanish into the pressed ground).
         assert "button:disabled" in html and "#544940" in html
-        # No transition/animation exists to disable: the reduced-motion
-        # guard was dead bytes on every cold flight.
+        # No transition/animation exists, so no reduced-motion guard (dead cold-flight bytes).
         assert "prefers-reduced-motion" not in html
         assert "transition:" not in html and "animation:" not in html
-        # The empty state's clear-search link is an inline button: unpadded its
-        # box was the inherited 16px line box, under the 24px target minimum.
+        # The empty state's inline clear-search button is padded: the inherited
+        # 16px line box is under the 24px target minimum.
         assert ".link-button{background:none;border:none;padding:.3rem 0" in html
         assert 'name="viewport"' in body
         assert "setStatusOptions" in body
@@ -1181,25 +1149,23 @@ class TestHandle:
         assert "id='globals-hint'" in body
         assert "id='history-hint'" in body
         assert "formatWhen" in body
-        # Zone-less ISO datetimes are forced to UTC (append Z) so a browser
-        # in a DST zone cannot mis-parse them as local wall time.  "T", "t",
-        # and a space separator are all local to Date.parse.
+        # Zone-less ISO datetimes get Z (UTC) so a DST-zone browser cannot parse
+        # them as local; Date.parse treats "T", "t", and space separators as local.
         assert 'raw+="Z"' in body
         assert "[Tt ]" in body
-        # The fall-back hour is labeled (EDT vs EST); dateStyle cannot carry
-        # a zone name, so the formatter spells the fields out.
+        # The fall-back hour is labeled (EDT vs EST); dateStyle carries no zone
+        # name, so the formatter spells fields out.
         assert 'timeZoneName:"short"' in body
         assert "Reload dashboard" in body
-        # One boot-recovery action: the shared Reload stays hidden while
-        # the summary error names its own Reload dashboard button.
+        # One boot-recovery action: the shared Reload hides while the summary
+        # error shows its own Reload dashboard button.
         assert "bootFailed" in body
         assert "!bootFailed" in body
         assert 'retry-summary").focus()' in body
         assert "No status changes recorded for this target yet" in body
         assert "No section stats for this target yet" in body
-        # The unfiltered functions empty state names the command that fills it,
-        # in one sentence ("No functions for this target yet. Match work, run
-        # ..." read as two).
+        # The unfiltered functions empty state names its filling command in one
+        # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
         # An empty result says whether the filters or the target emptied it.
         assert '(filtered?" match" :" yet")' in body
@@ -1215,9 +1181,9 @@ class TestHandle:
         assert 'id="status-reference"' in body
         assert "renderStatusReference" in body
         assert "__STATUS_REFERENCE__" not in body
-        # The meanings ride the lazy chunk, not the cold entry script: the
-        # closed disclosure never paints, so its bytes wait for first intent
-        # (opening the disclosure, hovering/focusing a lazy tab, switching).
+        # Meanings ride the lazy chunk, not the cold entry: the closed disclosure
+        # never paints, so they wait for first intent (opening it, hovering/focusing
+        # a lazy tab, switching).
         _, _, app_js_body = dashboard.handle("GET", APP_JS_URL, {})
         assert "ontoggle" in app_js_body
         assert "warmLazyViews" not in app_js_body
@@ -1253,18 +1219,17 @@ class TestHandle:
         assert "loadHistoryWhenReady({append:true})" in body
         assert "loadedGlobalsCount" in body
         assert "Retry summary" in body
-        # Errors announce via role=alert only (avoid double-speaking with status).
-        # role=alert speaks on every text write, and syncError runs on every
-        # view switch, so an unchanged message is left alone (WCAG 4.1.3).
+        # Errors announce via role=alert only (no double-speaking with status).
+        # role=alert speaks on every write and syncError runs per view switch,
+        # so an unchanged message is left alone (WCAG 4.1.3).
         assert 'results-status").textContent = message' not in body
         assert "message!==box.textContent" in body
 
     def test_index_html_heading_outline(self, dashboard: Dashboard) -> None:
         """One h1, then h2s only: a heading outline a screen reader can walk.
 
-        The four view panels carry the page's bulk content, so without a
-        heading each the outline stops at the h1 and heading navigation
-        reaches none of it (WCAG 1.3.1, 2.4.6).
+        Each of the four view panels needs a heading, or heading navigation
+        stops at the h1 and misses the bulk content (WCAG 1.3.1, 2.4.6).
         """
         _, _, html = dashboard.handle("GET", "/", {})
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
@@ -1274,11 +1239,10 @@ class TestHandle:
         ]
         assert [text for level, text in outline if level == 1] == ["0x Rebrew coverage"]
         assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
-        # Every view panel is named, so switching tabs does not move the reader
-        # out of the outline. The Functions heading rides the shell; the
-        # lazy panels' headings ride /views.js with their inners, injected
-        # on first load, so they are asserted there and the shell keeps
-        # only the empty hidden view-* stubs.
+        # Every view panel is named, so tab switches stay in the outline. The
+        # Functions heading rides the shell; lazy panels' headings ride /views.js
+        # (injected on first load, asserted there); the shell keeps only empty
+        # hidden view-* stubs.
         assert '<h2 class="visually-hidden">Functions</h2>' in html
         assert re.search(
             r'id="view-functions"[^>]*>\s*<h2 class="visually-hidden">Functions</h2>', html
@@ -1290,8 +1254,7 @@ class TestHandle:
         ):
             assert f"<h2 class='visually-hidden'>{view}</h2>" in views_js
             assert f'id="view-{stub}"' in html
-        # The card row survives a tab switch, so its heading names what the
-        # numbers count: functions, whichever view is open below them.
+        # The card row survives tab switches; its heading names what it counts: functions.
         assert '<h2 id="summary-heading">Function coverage</h2>' in html
 
     def test_app_js_route(self, dashboard: Dashboard) -> None:
@@ -1300,26 +1263,24 @@ class TestHandle:
         assert "javascript" in content_type
         assert body is APP_JS_WIRE
         assert 'get("/api/bootstrap")' in body
-        # Comments stay in the source, not on the wire: a full-line comment
-        # is dropped whole, and a comment after code is cut at the marker.
-        # The client carries no ``//`` inside a string literal, so the wire
-        # copy must contain none at all. Leading indentation drops too,
-        # which is safe only while the client has no template literal.
+        # Comments stay off the wire: full-line ones drop whole, trailing ones
+        # are cut at the marker. The client has no ``//`` in string literals, so
+        # the wire copy has none. Leading indentation drops too, safe only
+        # while the client has no template literal.
         assert "// Hash" in APP_JS
         assert "//" not in body
         assert chr(96) not in body
         # The wire copy is the source minus comments and indentation, with
         # punctuation-adjacent spaces squeezed (see
-        # test_script_for_wire_squeezes_spaces_outside_strings_and_regexes):
-        # it must still carry every source statement in order, never a
-        # string's bytes. Joining with no separator would glue tokens
-        # across the dropped newlines, so compare token streams instead.
+        # test_script_for_wire_squeezes_spaces_outside_strings_and_regexes),
+        # keeping every statement in order and string bytes intact. Compare
+        # token streams: joining without a separator glues tokens across dropped newlines.
         from rebrew.coverage.dashboard_assets import script_for_wire
 
         assert body == script_for_wire(APP_JS)
-        # No string literal's bytes change (the bun harness pins the rest
-        # by running the wire copy). The naive quote scan misreads the
-        # regex literal's quotes, so pin the one regex-bearing line instead.
+        # No string literal's bytes change (the bun harness runs the wire copy
+        # for the rest). A naive quote scan misreads the regex literal, so pin
+        # the one regex-bearing line.
         assert "/[&<>\"']/" not in body or "/[&<>\"']/" in APP_JS
         assert "ESCAPE_RE=/[&<>\"']/" in body or "ESCAPE_RE =" in APP_JS
         assert '"No functions match this search."' in body
@@ -1335,8 +1296,8 @@ class TestHandle:
         from rebrew.coverage.dashboard_assets import script_for_wire
 
         assert f"<script>{script_for_wire(BOOT_GUARD_JS)}</script>" in html
-        # Deferred scripts run before DOMContentLoaded, so the guard is after
-        # the client without a second request on the cold path.
+        # Deferred scripts run before DOMContentLoaded, so the guard follows the
+        # client with no second cold-path request.
         assert "DOMContentLoaded" in BOOT_GUARD_JS
         assert "/boot-guard.js" not in html
         # Without this the guard would report a failure on a healthy load.
@@ -1345,12 +1306,10 @@ class TestHandle:
         # A stuck client leaves the user a message, not a permanent spinner.
         assert 'getElementById("boot-status")' in BOOT_GUARD_JS
         assert "Reload to retry" in BOOT_GUARD_JS
-        # ...and a control that does what the message says, since the client
-        # that normally reveals the Reload button is what failed.
+        # ...and a working control, since the client that reveals Reload is what failed.
         assert 'getElementById("reload")' in BOOT_GUARD_JS
         assert "location.reload()" in BOOT_GUARD_JS
-        # Inline, but the policy still names only this script, not
-        # 'unsafe-inline'.
+        # Inline, but the policy names only this script, not 'unsafe-inline'.
         assert BOOT_GUARD_HASH.startswith("sha256-")
         assert "onerror" not in html
 
@@ -1391,9 +1350,8 @@ class TestHandle:
         ]
         assert f"script-src 'self' '{BOOT_GUARD_HASH}'" in csp
         assert "unsafe-inline" not in csp.split("style-src")[0]
-        # No surface paints a data: image, so img-src stays 'self' only:
-        # a re-added data: source costs uncompressed bytes on every
-        # response for a capability nothing uses.
+        # No surface paints a data: image, so img-src stays 'self'; data: would
+        # cost uncompressed bytes per response for nothing.
         assert "img-src 'self';" in csp
         assert "data:" not in csp
 
@@ -1412,8 +1370,8 @@ class TestHandle:
         assert payload["functions"]["count"] == 2
         assert payload["functions"]["total"] == 2
         assert payload["functions"]["limit"] == _BOOTSTRAP_FUNCTION_LIMIT
-        # A first-paint page, not the interactive one: this body shares the cold
-        # connection with the shell and /app.js.  Paging continues from it.
+        # A first-paint page sharing the cold connection with the shell and
+        # /app.js; paging continues from it.
         assert _BOOTSTRAP_FUNCTION_LIMIT < _DEFAULT_LIMIT
         # Compact JSON: no space after colon/comma in the wire body.
         assert body == json.dumps(payload, separators=(",", ":"))
@@ -1510,13 +1468,11 @@ class TestHandle:
     ) -> None:
         """A served path answers with its own resource, never a neighbour's.
 
-        ``_KNOWN_ROUTES`` is the 404-vs-405 decision, so a new entry in
-        ``_TARGET_ROUTES`` reaches the dispatcher without a branch of its own.
-        With the branch sequence ending in ``/api/history``, such a path
-        answered 200 with history rows under the requested path's name: a
-        silent wrong answer, not a visible failure.  Each route's own key is
-        what pins the dispatch, plus a path added to the known set here would
-        404 rather than borrow a payload.
+        ``_KNOWN_ROUTES`` decides 404 vs 405, so a new ``_TARGET_ROUTES`` entry
+        reaches the dispatcher without its own branch; with branches ending in
+        ``/api/history`` it silently answered 200 with history rows. Each
+        route's key pins dispatch, and a path added to the known set here 404s
+        rather than borrow a payload.
         """
         unscoped = [
             ("/api/health", "status", "targets[]"),
@@ -1542,14 +1498,13 @@ class TestHandle:
             status, _, body = dashboard.handle("GET", path, {"target": ["server_dll"]})
             assert status == 200, path
             assert key in json.loads(body), path
-        # A path the dispatcher has no branch for answers 404 `not_found`,
-        # never 500 `internal_error` and never another route's payload.
+        # A path with no dispatcher branch answers 404 `not_found`, never 500
+        # `internal_error` or another route's payload.
         assert dashboard.handle("GET", "/api/wide", {"target": ["server_dll"]})[0] == 404
         status, _, body = dashboard.handle("GET", "/api/wide", {"target": ["server_dll"]})
         assert json.loads(body)["code"] == "not_found"
-        # The regression itself: a path added to the known set with no branch
-        # of its own used to fall through to the last branch and answer 200
-        # with ``/api/history``'s rows.
+        # Regression: a known path with no branch fell through to the last
+        # branch, answering 200 with ``/api/history``'s rows.
         monkeypatch.setattr(
             dashboard_module, "_KNOWN_ROUTES", dashboard_module._KNOWN_ROUTES | {"/api/wide"}
         )
@@ -1600,9 +1555,8 @@ class TestHandle:
     def test_revalidation_matches_the_get_it_stands_in_for(self, dashboard: Dashboard) -> None:
         """A 304 may only stand in for a GET that would have answered 200.
 
-        Every precondition a route rejects on has to be replayed by
-        ``has_representation``, or a held validator turns a rejected query
-        into a stale body the client renders as current.
+        ``has_representation`` replays every precondition a route rejects on,
+        or a held validator turns a rejected query into a stale body shown as current.
         """
         cases = [
             ({"target": ["server_dll"]}, True),
@@ -1617,8 +1571,7 @@ class TestHandle:
         ]
         for query, expected in cases:
             assert dashboard.has_representation("/api/functions", query) is expected, query
-        # The other target-scoped routes take no status, so a known target is
-        # the whole precondition.
+        # Other target-scoped routes take no status; a known target is the whole precondition.
         for path in ("/api/sections", "/api/globals", "/api/history"):
             assert dashboard.has_representation(path, {"target": ["server_dll"]}) is True
             assert dashboard.has_representation(path, {"target": ["nope"]}) is False
@@ -1956,8 +1909,8 @@ changed_at = "2026-01-01T00:00:00Z"
     ) -> None:
         """Every list route ships positional rows, and ``cols`` names each cell.
 
-        The one row shape a client can rely on: a projection that adds a column
-        without growing ``cols`` would silently shift every cell after it.
+        A projection adding a column without growing ``cols`` would silently
+        shift every later cell.
         """
         status, _, body = dashboard.handle("GET", path, {"target": ["server_dll"]})
         assert status == 200
@@ -1971,10 +1924,8 @@ changed_at = "2026-01-01T00:00:00Z"
     def test_bootstrap_rows_match_their_own_routes(self, dashboard: Dashboard) -> None:
         """``/api/bootstrap`` embeds the same payloads the dedicated routes serve.
 
-        The cold start pages the functions list at
-        ``_BOOTSTRAP_FUNCTION_LIMIT`` rather than the interactive default, so
-        the comparison asks the route for that same page: the embedded rows
-        must be the rows the route serves, not a differently sized page.
+        Cold start pages functions at ``_BOOTSTRAP_FUNCTION_LIMIT``, not the
+        interactive default, so the route is asked for that same page: the embedded rows must be the rows it serves.
         """
         _, _, body = dashboard.handle("GET", "/api/bootstrap", {})
         boot = json.loads(body)
@@ -2012,8 +1963,7 @@ changed_at = "2026-01-01T00:00:00Z"
         """405 is about a resource's methods; an unserved path has no resource.
 
         ``Allow: GET, HEAD`` on a 405 for ``/api/nope`` would advertise a
-        resource that does not exist, and a GET of that same path already
-        answers 404.
+        nonexistent resource; a GET of it answers 404.
         """
         for method in ("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"):
             status, _, body = dashboard.handle(method, "/api/nope", {})
@@ -2026,8 +1976,8 @@ changed_at = "2026-01-01T00:00:00Z"
     def test_every_response_carries_the_log_request_id(self, dashboard: Dashboard) -> None:
         """``X-Request-Id`` is the id the access and error log lines carry.
 
-        A caller holding a 500 hands the operator this one token instead of a
-        timestamp and a path it has to guess at.
+        A caller with a 500 hands the operator this token instead of a guessed
+        timestamp and path.
         """
         from io import BytesIO
         from unittest.mock import Mock
@@ -2166,9 +2116,7 @@ class TestCli:
         assert "serve" in result.output
 
     def test_target_option_is_not_advertised(self) -> None:
-        """`--target` was accepted and silently ignored (the dashboard serves
-        every target in the directory through per-request ?target=), so it must
-        not appear in the command's options."""
+        """`--target` is not an option: it was silently ignored, since every target is served via per-request ?target=."""
         from rebrew.coverage.dashboard import app
 
         result = CliRunner().invoke(app, ["--help"])
@@ -2311,11 +2259,9 @@ class TestIntParam:
     def test_only_ascii_digits_name_a_page_size(self) -> None:
         """A value ``int`` reads as a number is not a number on the wire.
 
-        ``int("1_0")`` is 10 and ``int("٣")`` is 3, so a client that sent
-        something else was answered with a page size it never asked for and an
-        envelope whose ``limit`` silently disagreed with its request.  The
-        documented fallback is the honest answer for a value outside the
-        parameter's own schema.
+        ``int("1_0")`` is 10 and ``int("٣")`` is 3, giving clients an unrequested
+        page size and an envelope ``limit`` disagreeing with the request. A
+        value outside the parameter's schema gets the documented fallback.
         """
         from rebrew.coverage.dashboard import _DEFAULT_LIMIT, _MAX_LIMIT, _int_param
 
@@ -2333,17 +2279,13 @@ class TestIntParam:
             "\x1c5",
         ):
             assert _int_param({"limit": [raw]}, "limit", _DEFAULT_LIMIT) == _DEFAULT_LIMIT, raw
-        # A value past every ceiling still clamps to the page-size cap rather
-        # than falling back: it is a number, just a large one.
+        # A huge number still clamps to the page-size cap, not the fallback.
         assert _int_param({"limit": ["9" * 40]}, "limit", _DEFAULT_LIMIT) == _MAX_LIMIT
-        # A negative value too long to parse is not a number the ceiling can
-        # answer: the contract is that a non-positive limit uses the default,
-        # and clamping it to the cap answered a page of 5000 to a client that
-        # sent a negative one.
+        # A too-long negative value is non-positive, so it uses the default;
+        # clamping it answered a 5000-row page to a negative request.
         assert _int_param({"limit": ["-" + "9" * 40]}, "limit", _DEFAULT_LIMIT) == _DEFAULT_LIMIT
-        # Surrounding whitespace is the one thing still read, as everywhere else
-        # in the query: a URL that lost a space to an encoding bug is the same
-        # number the client meant.
+        # Surrounding whitespace is still tolerated, as elsewhere in the query:
+        # a space from an encoding bug does not change the number.
         assert _int_param({"limit": [" 5 "]}, "limit", _DEFAULT_LIMIT) == 5
 
 
@@ -2708,8 +2650,8 @@ class TestHttpMethods:
     def test_parse_error_body_scrubs_bidi_formatting(self) -> None:
         """A pre-routing error body is scrubbed like every routed one.
 
-        http.server quotes the request line in the 400 message, so a crafted
-        RLO would otherwise ride back to the client as formatting text.
+        http.server quotes the request line in the 400 message; a crafted RLO
+        would return to the client as formatting text.
         """
         from io import BytesIO
         from unittest.mock import Mock
@@ -2735,9 +2677,8 @@ class TestHttpMethods:
 
 
 def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
-    # A coverage file whose name carries bytes that are not valid UTF-8
-    # arrives with surrogateescape code points; the ETag hash must encode
-    # them back to the original bytes, not raise UnicodeEncodeError.
+    # A non-UTF-8 coverage file name arrives as surrogateescape code points;
+    # the ETag hash encodes them back to bytes, not UnicodeEncodeError.
     import os
 
     from rebrew.coverage.dashboard import _coverage_etag
@@ -2745,9 +2686,8 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
     weird = os.fsdecode(b"coverage-bad\xff.toml")
     (tmp_path / weird).write_bytes(b"x")
     etag = _coverage_etag(tmp_path)
-    # Length alone passes on a constant tag and on a tag that silently
-    # skipped the undecodable name: pin hex shape, stability on an
-    # unchanged tree, and sensitivity to the file's own stat tuple.
+    # Length alone passes a constant tag or one skipping the name: pin hex
+    # shape, stability on an unchanged tree, and sensitivity to the file's stat.
     assert len(etag) == 16
     int(etag, 16)
     assert etag == _coverage_etag(tmp_path)
@@ -2836,11 +2776,10 @@ class TestEncodingNegotiation:
     def test_refused_encodings_answer_406(self, dashboard: Dashboard) -> None:
         """A client that refuses identity and accepts no coding gets 406.
 
-        ``identity;q=0`` (or ``*;q=0``) with neither gzip nor zstd accepted
-        names no representation this server can send, so the answer is the
-        error envelope with ``not_acceptable`` rather than identity bytes
-        the client said it cannot read.  Accepting any coding, or not
-        refusing identity, keeps the 200.
+        ``identity;q=0`` (or ``*;q=0``) without gzip or zstd leaves no sendable
+        representation, so the answer is the ``not_acceptable`` error envelope,
+        not identity bytes. Accepting any coding, or not refusing identity,
+        keeps the 200.
         """
         from io import BytesIO
         from unittest.mock import Mock
@@ -2934,9 +2873,9 @@ class TestEncodingNegotiation:
     ) -> None:
         """Cold-load wire bytes stay inside a 10-segment initcwnd (RFC 6928).
 
-        Past it, first paint costs an extra round trip on a cold connection.
-        The budget is the window minus a per-response header reserve, so every
-        added entry asset pays for its own headers.
+        Past it, cold first paint costs an extra round trip. The budget is the
+        window minus a per-response header reserve, so each added entry asset
+        pays for its headers.
         """
         from io import BytesIO
         from unittest.mock import Mock
@@ -2972,17 +2911,13 @@ class TestEncodingNegotiation:
     ) -> None:
         """The window claim is checked against the headers actually sent.
 
-        The budget charges each entry response a fixed 500 B, so it cannot
-        notice a security header growing.  This measures the status line and
-        every header as
-        served instead: the entry assets must fit RFC 6928's 10-segment
-        initial window with their real headers, which pins the flight rather
-        than a guess at it.
+        The budget's fixed 500 B per entry response cannot notice a growing
+        security header, so this measures the served status line and headers:
+        entry assets must fit RFC 6928's 10-segment initial window with them.
 
-        ``/api/bootstrap`` is the third cold-flight response.  It is
-        reported, not asserted: the entry assets carry the first paint, and
-        the bootstrap body is bounded by its own budget.  Printing it in the
-        failure message is what makes the unreserved tail visible in a diff.
+        ``/api/bootstrap``, the third cold-flight response, is reported, not
+        asserted: entry assets carry first paint and the bootstrap body has its
+        own budget. The failure message prints it so the unreserved tail shows in a diff.
         """
         from http import HTTPStatus
         from io import BytesIO
@@ -3028,11 +2963,10 @@ class TestEncodingNegotiation:
     def test_script_for_wire_squeezes_spaces_outside_strings_and_regexes(self) -> None:
         """Punctuation-adjacent spaces go; string and regex bytes stay.
 
-        ``script_for_wire`` is the cold-flight minifier. Its squeeze must
-        never reach inside a quoted string or a regex literal (a character
-        class can hold ``/`` and spaces), must keep the space that keeps
-        ``return /re/`` a regex instead of a division, and must stay a
-        fixed point so a second pass changes nothing.
+        ``script_for_wire`` (the cold-flight minifier) never squeezes inside a
+        quoted string or regex literal (a character class can hold ``/`` and
+        spaces), keeps the space making ``return /re/`` a regex, not a
+        division, and is a fixed point.
         """
         from rebrew.coverage.dashboard_assets import script_for_wire
 
@@ -3049,11 +2983,10 @@ class TestEncodingNegotiation:
         assert "let a=" in wire
         assert script_for_wire(wire) == wire
 
-    # ids name the encoding only: the expected sizes in the default
-    # "<accept>-<expected_body>" form would rename the nodeid on every
-    # asset edit, stranding the old id in lastfailed (written once,
-    # never pruned by a partial run) and sending `make test-failed`
-    # down its stale-refusal path for a test that still exists.
+    # ids name only the encoding: the default "<accept>-<expected_body>" form
+    # renames the nodeid per asset edit, stranding the old id in lastfailed
+    # (never pruned by a partial run) and sending `make test-failed` down its
+    # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
         [("zstd", 11090), ("br", 9908), ("gzip", None)],
@@ -3064,9 +2997,9 @@ class TestEncodingNegotiation:
     ) -> None:
         """Check the current entry sizes in ``docs/PERFORMANCE.md``.
 
-        The packaged zstd/br checkpoints are exact. Gzip uses the host's zlib,
-        whose compressed size can change without any asset edits; its portable
-        contract is the advertised wire budget, not one host's byte count.
+        Packaged zstd/br checkpoints are exact. Gzip uses the host's zlib, whose
+        size can change without asset edits, so it is held to the advertised
+        wire budget, not one host's byte count.
         """
         import rebrew.coverage.dashboard as dashboard_module
         from rebrew.coverage.dashboard import (
@@ -3102,13 +3035,11 @@ class TestEncodingNegotiation:
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:
         """The entry budget forbids decorative CSS and superseded prefixes.
 
-        ``-webkit-overflow-scrolling: touch`` only ever reached iOS Safari 12
-        and older, which cannot run the ``content-visibility`` and
-        ``:focus-visible`` rules the same stylesheet already depends on.  It
-        is a per-load cost on the cold path for a browser that will never see
-        it.  ``/app.js`` is asserted for the same reason: it is the resource
-        that gates interactivity, and a compatibility branch there is the same
-        cost.
+        ``-webkit-overflow-scrolling: touch`` only reached iOS Safari 12 and
+        older, which cannot run the stylesheet's ``content-visibility`` and
+        ``:focus-visible`` rules: a cold-path cost per load for nothing.
+        ``/app.js`` gates interactivity, so a compatibility branch there costs
+        the same.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE, INDEX_HTML
 
@@ -3119,20 +3050,16 @@ class TestEncodingNegotiation:
         """The address column is the one cell the scroll container may not split.
 
         Every ``th`` is ``white-space: nowrap`` and ``table`` is ``width:
-        100%``, so the header row sets a minimum table width and the panel
-        scrolls.  ``overflow-wrap: anywhere`` on the shared ``th, td`` rule is
-        what keeps a long demangled name from stretching a row on a wide
-        monitor, but it also lets the VA column shrink below its own content,
-        and "VA" is the shortest header in the table, so that is where the
-        squeeze lands: ``0x00401000`` breaks across two lines and the row's key
-        is no longer scannable.
+        100%``, so the header row sets a minimum width and the panel scrolls.
+        ``overflow-wrap: anywhere`` on ``th, td`` keeps long demangled names
+        from stretching rows, but lets the VA column (shortest header) shrink
+        below its content, splitting ``0x00401000`` across two lines.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
         assert "td.va{white-space:nowrap}" in INDEX_HTML
-        # No surface paints a <code> element (shell, app.js and views.js
-        # templates carry none), so the mono rule is td.va only: the dead
-        # "code" alternative cost 5 B on every cold shell at each encoding.
+        # No template (shell, app.js, views.js) paints <code>, so the mono rule
+        # is td.va only; a dead "code" alternative cost 5 B per cold shell per encoding.
         assert ",code{" not in INDEX_HTML
         # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
         assert "th,td{" in INDEX_HTML
@@ -3141,9 +3068,8 @@ class TestEncodingNegotiation:
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
 
-        The dashboard lays out its filter controls with ``display: flex``.
-        Its ``[hidden]`` rule needs ``!important`` to override that more
-        specific selector and keep hidden controls out of the tab order.
+        Filter controls use ``display: flex``; ``[hidden]`` needs ``!important``
+        to override that more specific selector and leave the tab order.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
@@ -3154,9 +3080,9 @@ class TestEncodingNegotiation:
     def test_selected_card_and_tab_do_not_resize(self) -> None:
         """Selecting a card or a tab must not re-lay out the row around it.
 
-        The selection marker is a box-shadow ring.  A thicker border grows the
-        box, which shifts every card and tab after the selected one and, on a
-        wrapped tab strip, moves the control the reader is aiming at.
+        The selection marker is a box-shadow ring; a thicker border would grow
+        the box, shifting later cards and tabs and, on a wrapped tab strip, the
+        control under the pointer.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
@@ -3167,12 +3093,10 @@ class TestEncodingNegotiation:
     def test_shell_pins_native_controls_and_selection_to_the_chrome(self) -> None:
         """UA defaults must not paint a second palette over the tokens.
 
-        Without ``color-scheme: light`` the browser renders scrollbars and
-        the search-field cancel control in the OS dark palette against the
-        warm ``sunken`` ground; without ``::selection`` a selected address
-        highlights in the platform blue, not the link accent every other
-        interactive role uses. Both rules read the shared tokens, so the
-        shell and the report cannot drift apart on them.
+        Without ``color-scheme: light``, scrollbars and the search cancel control
+        take the OS dark palette against the warm ``sunken`` ground; without
+        ``::selection``, selections use platform blue, not the link accent.
+        Both rules read shared tokens, so shell and report cannot drift.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.theme import TOKENS
@@ -3186,11 +3110,10 @@ class TestEncodingNegotiation:
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
         """A busy table's "Loading…" sits where the reader is, not mid-table.
 
-        The table scroll region grows with its rows (100 first-page rows, then
-        500-row appends), so an absolutely centred veil lands thousands of
-        pixels from the Show-more button, search box, or tab that started the
-        load: the click reads as dead.  A fixed pill at the viewport corner is
-        visible from wherever the load was triggered.
+        The scroll region grows with rows (100 first-page, then 500-row
+        appends), so a centred veil lands thousands of pixels from the
+        triggering Show-more, search box, or tab, and the click reads as dead.
+        A fixed viewport-corner pill is visible from anywhere.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
@@ -3202,36 +3125,30 @@ class TestEncodingNegotiation:
     def test_small_viewport_caps_the_table_and_keeps_the_title_band(self) -> None:
         """Phone width bounds table height and keeps the page title in reach.
 
-        An uncapped 100-row table pushes Show more (and every control above
-        it) a full scroll away, with no cue that more rows follow; the capped
-        region scrolls in place.  The sticky title band keeps orientation
-        while that region scrolls.
+        An uncapped 100-row table pushes Show more (and controls above it) a
+        full scroll away with no cue; the capped region scrolls in place under
+        a sticky title band.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
         assert ".table-scroll{max-height:60vh;overflow-y:auto}" in INDEX_HTML
         assert "h1{position:sticky;top:0;z-index:1}" in INDEX_HTML
-        # The sticky band is about 3.5rem tall (1.5rem padding + title line):
-        # focusing a control below it must scroll it clear (WCAG 2.4.11).
+        # The ~3.5rem sticky band (1.5rem padding + title): focused controls scroll clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
-        # Inside the capped region the page padding does not apply: rows
-        # scrolled to the region top sit under the sticky title band, so
-        # the region needs the same clearance for keyboard focus.
+        # Page padding does not apply inside the capped region, so it needs the
+        # same focus clearance under the sticky band.
         assert ".table-scroll{scroll-padding-top:6rem}" in INDEX_HTML
-        # The capped region scrolls its rows under the header: without a
-        # sticky header row the column names scroll away with the first
-        # rows, and on Sections (15 columns) the reader loses which count
-        # is which mid-table.  The header carries an opaque ground, so
-        # rows pass under it without showing through.
+        # Sticky header row: otherwise column names scroll away (Sections has
+        # 15 columns). Its opaque ground hides rows passing under it.
         header = INDEX_HTML.split("th{")[1].split("}")[0]
         assert "position:sticky;top:0" in header, header
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
         """A view with no Show more button supplies no tip; the hint must omit it.
 
-        ``setListPageMessage`` appends the tip to the count.  Sections is
-        unpaged and passes neither ``tip`` nor ``tipCapped``, so the count has
-        to stand alone rather than end in a stray ``undefined``.
+        ``setListPageMessage`` appends the tip to the count. Unpaged Sections
+        passes neither ``tip`` nor ``tipCapped``, so the count stands alone,
+        not ending in ``undefined``.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
@@ -3241,9 +3158,8 @@ class TestEncodingNegotiation:
         """``historyRowHtml`` takes the ``cols`` array, not the old object row.
 
         ``/api/history`` answers positional arrays under ``cols`` (see
-        ``test_functions_omit_unused_kind``), so the object shape the
-        renderer used to unpack is a branch no response can reach, and it ships
-        on the cold path.
+        ``test_functions_omit_unused_kind``); an object-row branch is
+        unreachable cold-path weight.
         """
         from rebrew.coverage.dashboard import VIEWS_JS_WIRE
 
@@ -3253,10 +3169,10 @@ class TestEncodingNegotiation:
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:
         """The preloaded cold-start body pays max effort, later routes do not.
 
-        ``/api/bootstrap`` shares the initial congestion window with the shell
-        and ``/app.js`` and is a 304 on every load after the first, so it takes
-        the same levels the import-time static blobs use.  The filter and paging
-        routes are rebuilt on every interaction and stay at mid effort.
+        ``/api/bootstrap`` shares the initial window with the shell and
+        ``/app.js`` and is a 304 after the first load, so it uses the static
+        blobs' levels. Filter and paging routes rebuild per interaction and
+        stay at mid effort.
         """
         from compression.zstd import decompress as zstd_decompress
 
@@ -3298,11 +3214,10 @@ class TestEncodingNegotiation:
     ) -> None:
         """A repeat cold visit reuses the max-effort blob; a changed body cannot.
 
-        The bootstrap body is rebuilt per request, but until the coverage
-        changes every visitor sends the same bytes, so the brotli-11 pass
-        (~3 ms on a 40-row page) is paid once per body, like the static
-        blobs.  The cache key is the body hash: a changed body must
-        recompress and answer with its own wire bytes, never a stale blob.
+        The body is rebuilt per request but stays identical until coverage
+        changes, so brotli-11 (~3 ms on a 40-row page) runs once per body. The
+        cache key is the body hash: a changed body recompresses, never serving
+        a stale blob.
         """
         import rebrew.coverage.dashboard as dashboard_module
         from rebrew.compression import precompress
@@ -3335,16 +3250,14 @@ class TestEncodingNegotiation:
     ) -> None:
         """The preloaded cold-start body stays inside its own ceiling.
 
-        ``/api/bootstrap`` rides the same cold connection as the shell and
-        ``/app.js``, which already spend most of the entry window before any
-        data is counted.  Nothing else in the cold flight is left to absorb a
-        growing first page, so it is bounded on its own: carrying the full
-        interactive page here measured 1083 B (zstd) and is over the ceiling.
+        ``/api/bootstrap`` shares the cold connection with the shell and
+        ``/app.js``, which spend most of the entry window, so nothing absorbs
+        a growing first page. The full interactive page measured 1083 B (zstd),
+        over the ceiling.
         """
         from rebrew.coverage.dashboard import _BOOTSTRAP_WIRE_BUDGET_BYTES, _maybe_compress
 
-        # The body the route serves, so this measures the wire: ``bootstrap()``
-        # itself hands back the snapshot's frozen mappings, which are not JSON.
+        # Measure the served body; ``bootstrap()`` returns frozen mappings, not JSON.
         payload = json.loads(dashboard.handle("GET", "/api/bootstrap", {})[2])
         # A real target's first page, at the width the cold start sends.
         payload["functions"]["functions"] = [
@@ -3370,9 +3283,7 @@ class TestEncodingNegotiation:
         )
 
     def test_bootstrap_paginates_past_its_first_page(self, dashboard: Dashboard) -> None:
-        """Bootstrap uses its configured limit. The function page reports its
-        row count and a total at least as large.
-        """
+        """Bootstrap uses its configured limit; the function page reports its row count and a total at least that large."""
         payload = dashboard.bootstrap()
         assert payload["functions"]["limit"] == _BOOTSTRAP_FUNCTION_LIMIT
 
@@ -3384,10 +3295,10 @@ class TestEncodingNegotiation:
 class TestServerTiming:
     """``Server-Timing`` reports route cost on every 200, entry assets included.
 
-    The Network panel then separates the query from the transfer, and the
-    cold-flight header budget is checked against the real header block
+    The Network panel separates query from transfer. The cold-flight budget
+    is checked against real headers
     (``test_cold_flight_fits_the_window_against_measured_headers``), so the
-    entry assets' ~25 B each is paid from measured slack, not assumed away.
+    entry assets' ~25 B each comes from measured slack.
     """
 
     @staticmethod
@@ -3417,11 +3328,9 @@ class TestServerTiming:
         duration = float(timing.removeprefix("route;dur="))
         assert math.isfinite(duration)
         assert duration >= 0.0
-        # The shell and the content-hashed client carry it too: a route
-        # regression on the cold flight (a slow ETag read, a compression
-        # miss) must show in the Network panel instead of reading as
-        # network latency.  Their bytes are charged to the measured
-        # initial-window flight, which still fits.
+        # The shell and content-hashed client carry it too, so a cold-flight
+        # regression (slow ETag read, compression miss) shows in the Network
+        # panel, not as latency. The measured initial window still fits it.
         for path in ("/", APP_JS_URL):
             entry_timing = self._headers(dashboard, path)["Server-Timing"]
             assert entry_timing.startswith("route;dur="), path
@@ -3432,11 +3341,9 @@ class TestServerTiming:
     ) -> None:
         """The reported duration is the time the route actually took.
 
-        Drive the clock instead of sleeping: a real 50 ms sleep flakes on
-        loaded CI and proves only that *some* time passed.  Fake
-        ``perf_counter`` returns 0 at ``route_started`` and 0.075 at the
-        header write, so the duration must be exactly 75.0 ms — a route
-        timer measured from the wrong point (or not at all) fails exactly.
+        A fake clock, not a flaky sleep: ``perf_counter`` returns 0 at
+        ``route_started`` and 0.075 at the header write, so the duration is
+        exactly 75.0 ms; a timer from the wrong point (or none) fails.
         """
         import rebrew.coverage.dashboard as dashboard_module
 
@@ -3510,10 +3417,7 @@ class TestHostValidation:
         assert not _host_allowed("127.0.0.1:8000", allowed)
 
     def test_wildcard_bind_accepts_loopback_and_local_ips(self) -> None:
-        """`--host 0.0.0.0` binds every interface, so the requests a user
-        actually makes (`localhost`, `127.0.0.1`, the machine's own address)
-        must be answered — the allow-list used to hold only the literal
-        wildcard, so every real request got 403."""
+        """`--host 0.0.0.0` answers `localhost`, `127.0.0.1`, and the machine's address; an allow-list of only the wildcard 403'd them all."""
         from rebrew.coverage.dashboard import _host_allowed, _local_interface_ips, allowed_hosts_for
 
         allowed = allowed_hosts_for("0.0.0.0", 8000)
@@ -3526,16 +3430,13 @@ class TestHostValidation:
             assert _host_allowed(f"{display}:8000", allowed), ip
 
     def test_local_interface_ips_threaded_resolver_paths(self) -> None:
-        """Success yields the resolved addresses; failure yields no loopback
-        widening — the threaded and direct resolver results must agree.
+        """Success yields the resolved addresses, failure no loopback widening; threaded and direct results agree.
 
-        ``_local_interface_ips`` runs ``getaddrinfo`` on a helper thread
-        with a bounded join (a hung resolver must not pin startup), so a
-        fault that swapped the threaded result for the fallback — or
-        widened the allow-list on error — would pass the live-hostname
-        test above on this machine while breaking the fallback contract.
-        Slot exhaustion (every resolver slot held by a hung lookup) also
-        falls back without starting a new thread.
+        ``_local_interface_ips`` runs ``getaddrinfo`` on a helper thread with a
+        bounded join (a hung resolver must not pin startup). Swapping in the
+        fallback, or widening on error, would pass the live-hostname test above
+        yet break the fallback contract. Slot exhaustion (every slot held by a
+        hung lookup) falls back without a new thread.
         """
         import socket as _socket
         from unittest import mock
@@ -3614,9 +3515,8 @@ class TestHostValidation:
     ) -> None:
         """A refused Host is one INFO 403 in an access stream, so it needs a level.
 
-        The operator reading the run's log has to be able to separate a client
-        reaching for this server by name from ordinary traffic, and to pivot
-        from the record to the request by its correlation id.
+        Operators must tell a client reaching the server by name from ordinary
+        traffic, and pivot to the request by correlation id.
         """
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for
 
@@ -3744,10 +3644,7 @@ class TestHostValidation:
         assert ("Cache-Control", cache_control) in sent
 
     def test_index_html_links_the_served_favicon(self, dashboard: Dashboard) -> None:
-        """A linked mark keeps /favicon.ico from being requested, without
-        putting 443 B of data URI in the document the cold flight budgets.
-        The URL is content-hashed, so the icon is fetched once instead of
-        revalidating on every load."""
+        """A linked mark prevents the /favicon.ico request without 443 B of data URI in the budgeted document; its content-hashed URL is fetched once, not revalidated."""
         _, _, html = dashboard.handle("GET", "/", {})
         assert (
             f'<link rel="icon" href="/favicon.svg?v={FAVICON_VERSION}" type="image/svg+xml"'
@@ -3758,10 +3655,9 @@ class TestHostValidation:
     def test_icon_does_not_queue_ahead_of_the_painting_assets(self, dashboard: Dashboard) -> None:
         """The mark is the one head-discovered request that is not first paint.
 
-        The shell, the preloaded client, and the preloaded bootstrap all ride
-        the one cold connection, so an icon fetched at the default priority
-        spends its bytes and its header reserve on the initial window before
-        the assets that paint have finished arriving."""
+        Shell, preloaded client, and bootstrap share the cold connection; a
+        default-priority icon would spend initial-window bytes and header
+        reserve before the painting assets arrive."""
         _, _, html = dashboard.handle("GET", "/", {})
         icon = re.search(r'<link rel="icon"[^>]*>', html)
         bootstrap = re.search(r'<link rel="preload" href="/api/bootstrap"[^>]*>', html)
@@ -3793,8 +3689,7 @@ class TestHostValidation:
         assert hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16] == SOCIAL_VERSION
 
     def test_favicon_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
-        """The version in the icon URL is the hash of the body behind it, so
-        a changed mark is a changed URL and the immutable header stays true."""
+        """The icon URL version is its body hash: a changed mark changes the URL, keeping the immutable header true."""
         from rebrew.coverage.dashboard import FAVICON_SVG_BYTES
 
         assert hashlib.sha256(FAVICON_SVG_BYTES).hexdigest()[:16] == FAVICON_VERSION
@@ -3847,8 +3742,7 @@ class TestHostValidation:
             handler._respond("GET")
             assert [v for k, v in sent if k == "status"] == [400]
 
-        # A status outside the vocabulary keeps its 400 too: the 304 may only
-        # stand in for a GET that would have answered 200.
+        # An unknown status keeps its 400: a 304 stands in only for a would-be 200.
         for inm in ("*", etag):
             sent.clear()
             handler.path = "/api/functions?target=server_dll&status=STTUB"
@@ -3856,17 +3750,15 @@ class TestHostValidation:
             handler._respond("GET")
             assert [v for k, v in sent if k == "status"] == [400]
 
-        # The same route with a real status still revalidates to 304.  ("*"
-        # rather than the earlier etag: that tag covers path+query, so a
-        # different filter is a different representation with its own.)
+        # The route with a real status still revalidates to 304 ("*": the
+        # earlier etag covers path+query, and a different filter has its own).
         sent.clear()
         handler.path = "/api/functions?target=server_dll&status=STUB"
         handler.headers = {"Host": "127.0.0.1:8000", "If-None-Match": "*"}
         handler._respond("GET")
         assert [v for k, v in sent if k == "status"] == [304]
 
-        # An unknown target has no representation: its 404 beats "*" and a
-        # replayed snapshot-wide ETag.
+        # An unknown target's 404 beats "*" and a replayed snapshot-wide ETag.
         for inm in ("*", etag):
             sent.clear()
             handler.path = "/api/summary?target=nope"
@@ -3879,12 +3771,10 @@ class TestHostValidation:
     ) -> None:
         """A 304 may not stand in for a GET whose coverage read fails.
 
-        ``/api/bootstrap`` and ``/api/targets`` take no target/status
-        precondition, so ``has_representation`` used to answer yes for them
-        unconditionally: a held validator turned the 500
-        ``database_error`` the same GET answers while the source is
-        unreadable into a stale 304.  The revalidation has to replay the
-        read the route itself makes.
+        ``/api/bootstrap`` and ``/api/targets`` have no target/status
+        precondition, so ``has_representation`` said yes unconditionally,
+        turning the 500 ``database_error`` of an unreadable source into a stale
+        304. Revalidation replays the route's own read.
         """
         from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
 
@@ -3951,8 +3841,7 @@ class TestHostValidation:
 
         def _handle_then_rebuild(*args: object, **kwargs: object) -> tuple[int, str, str]:
             result = real_handle(*args, **kwargs)  # type: ignore[arg-type]
-            # A rebuild moves the coverage document's own stat; that is what the
-            # weak validator hashes, so aging the file is aging the tag.
+            # The weak validator hashes the document's stat, so aging the file ages the tag.
             doc = dashboard.source / "coverage-server_dll.toml"
             st = doc.stat()
             os.utime(doc, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
@@ -3984,11 +3873,9 @@ class TestHostValidation:
     def test_etag_moves_on_same_size_same_mtime_rebuild(self, dashboard: Dashboard) -> None:
         """A document replaced at the same size and mtime still moves the tag.
 
-        The writer replaces a document by rename, so a rebuild inside one
-        timestamp tick that preserves the byte length leaves mtime and size
-        untouched.  The inode is what distinguishes the two revisions, and
-        without it a browser revalidating against the old tag is answered 304
-        with the pre-rebuild rows.
+        The writer replaces by rename, so a same-length rebuild within one
+        timestamp tick keeps mtime and size; only the inode differs, and
+        without it the old tag revalidates to 304 with pre-rebuild rows.
         """
         import os
 
@@ -4068,7 +3955,7 @@ class TestHostValidation:
         assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
         assert f'src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"' in html
         # preload crossorigin=anonymous uses credentials "same-origin"; any other
-        # fetch credentials mode misses the preload and downloads bootstrap twice.
+        # fetch mode misses the preload and downloads bootstrap twice.
         assert "await fetch(path,{signal})" in js
         assert "credentials:" not in js
         assert "Promise.all([loadSummary()," in js
@@ -4076,8 +3963,7 @@ class TestHostValidation:
         assert "loadCurrentView(true)" in js
         assert "renderSummary" in js
         assert "renderFunctions" in js
-        # The lazy-view renderers ride /views.js, imported on first use; the
-        # entry script must not carry them (they cost the cold flight).
+        # Lazy-view renderers ride /views.js (first-use import), not the cold entry script.
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         assert "renderSections" in views_js
         assert "renderGlobals" in views_js
@@ -4182,16 +4068,15 @@ class TestHostValidation:
         rendered = output.getvalue()
         assert f"before\\x{ord(control):02x}after" in rendered
         assert rendered.count("\n") == 1
-        # No peer address: a non-loopback bind would otherwise retain every
-        # visitor's IP in the access log.
+        # No peer address: a non-loopback bind would log every visitor's IP.
         assert "127.0.0.1" not in rendered
         assert "200" in rendered
 
     def test_handler_log_stamps_utc_not_host_local(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Access and error lines share one UTC stamp whatever TZ the host has.
 
-        A Europe/Warsaw host in summer is +02:00, so a localtime stamp puts the
-        two streams an hour apart and a fall-back night repeats one.
+        A summer Europe/Warsaw host is +02:00; localtime stamps would put the
+        streams an hour apart and repeat one on a fall-back night.
         """
         import re
         from datetime import UTC, datetime, timedelta
@@ -4201,8 +4086,8 @@ class TestHostValidation:
 
         from rebrew.coverage.dashboard import _attach_server_log_handler, _Handler
 
-        # TZ is set by hand: monkeypatch would restore the variable only after
-        # the test body, leaving the process on Warsaw time for later tests.
+        # TZ set by hand: monkeypatch restores only after the body, leaving
+        # later tests on Warsaw time.
         previous_tz = os.environ.get("TZ")
         os.environ["TZ"] = "Europe/Warsaw"
         time.tzset()
@@ -4242,11 +4127,9 @@ class TestHostValidation:
             assert f" {level}" in rendered
             hh, mm, ss = (int(part) for part in match.groups())
             instants.append(datetime(now.year, now.month, now.day, hh, mm, ss, tzinfo=UTC))
-        # Both streams are stamped in UTC, not in the host's Europe/Warsaw
-        # wall clock, and they were written seconds apart.  Comparing them to
-        # each other holds on any runner; comparing either to a clock read
-        # afterwards would fail on a loaded one.  A run straddling midnight
-        # UTC stamps the previous date, so a day either side counts.
+        # Both streams are UTC (not Warsaw) and seconds apart. Compare them to
+        # each other, not to a later clock read (fails on loaded runners). A
+        # run straddling UTC midnight stamps the previous date, so ±1 day counts.
         access_at, error_at = instants
         assert (
             min(
@@ -4257,9 +4140,7 @@ class TestHostValidation:
         )
 
     def test_log_handler_dispose_restores_the_logger(self) -> None:
-        """The attach is an effect: its inverse restores level, propagation,
-        and the handler list.  A host that serves the dashboard and then logs
-        again must not keep a handler writing to the finished run's console."""
+        """Detaching restores level, propagation, and handlers, so a host logging after serving keeps no handler on the finished run's console."""
         from rebrew.coverage.dashboard import _attach_server_log_handler
 
         server_log = logging.getLogger("rebrew.coverage.dashboard")
@@ -4324,11 +4205,10 @@ class TestHostValidation:
     ) -> None:
         """A warning from library code on the request path lands on the access log.
 
-        The coverage loader is the one library module a request runs: it warns
-        when a document stops parsing, and that warning is the only record of
-        the target missing from the page.  On the root logger it printed in a
-        second format with no request id, so the id the client holds (X-Request-Id)
-        never led back to it.
+        The coverage loader, the one library module a request runs, warns when
+        a document stops parsing: the only record of the missing target. On
+        the root logger it printed in another format without the request id,
+        so the client's X-Request-Id never led back to it.
         """
         from io import StringIO
 
@@ -4407,8 +4287,7 @@ class TestHostValidation:
     def test_handler_database_error_hides_details(self, caplog: pytest.LogCaptureFixture) -> None:
         """An unreadable coverage directory answers a generic 500.
 
-        Loader details and paths stay in the server log. The client receives
-        the stable ``database_error`` code.
+        Loader details and paths stay in the server log; the client gets the stable ``database_error`` code.
         """
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for
         from rebrew.coverage.toml import CoverageTomlError
@@ -4450,8 +4329,7 @@ class TestHostValidation:
     ) -> None:
         """A live server whose ``rebrew-project.toml`` went away answers, not resets.
 
-        The ETag reads the project before the route runs, so it has to fail
-        into the same ``database_error`` the route would.
+        The ETag reads the project before the route, so it fails into the same ``database_error`` the route would.
         """
         import http.client
 

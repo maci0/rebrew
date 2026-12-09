@@ -101,10 +101,9 @@ def _parse_or_none(data: bytes) -> Omf16Module | None:
 class TestParseOmf16Robust:
     @given(st.binary(max_size=256))
     def test_raw_bytes_decode_or_raise_omf16error(self, data: bytes) -> None:  # type: ignore[misc]
-        # is_omf16 must agree with parse_omf16 in both directions, spelled
-        # out: a bare ``(mod is not None) == is_omf16(data)`` also passes
-        # when both are False for a truncated-but-valid stream, hiding a
-        # parser that rejects every record stream.
+        # is_omf16 must agree with parse_omf16 both ways, spelled out: a bare
+        # ``(mod is not None) == is_omf16(data)`` passes when both are False for a
+        # truncated-but-valid stream, hiding a parser that rejects every record stream.
         mod = _parse_or_none(data)
         assert is_omf16(data) == (mod is not None), (data, mod)
         if mod is not None:

@@ -130,10 +130,10 @@ def order_sources(
     *target_module_name* scopes stacked shared files to one target's VA.
     *metadata_dir* supplies stored function identities for anchored or anchorless sources.
 
-    A ``first_va`` key that is a path (``one/a.c``) names one file: it
-    wins over the basename table for the input whose path ends with it,
-    so two same-basename files in different directories keep their own
-    VAs instead of collapsing onto the last basename entry.
+    A path ``first_va`` key (``one/a.c``) names one file and beats the
+    basename table for the input whose path ends with it, so same-basename
+    files in different directories keep their own VAs instead of collapsing
+    onto the last basename entry.
     """
     first_by_base = {_base_key(k): v for k, v in (first_va or {}).items()}
     # Path keys (with a separator) resolve per file below; bare basenames
@@ -162,9 +162,9 @@ def order_sources(
         if base in exclude_bases:
             excluded.append(f.name)
             continue
-        # Presence check, not truthiness: an explicit --first-va of 0x0 is a
-        # real override and must not fall through to the binding.  A path
-        # key matching this file's path suffix beats the basename table.
+        # Presence check, not truthiness: --first-va 0x0 is a real override
+        # and must not fall through to the binding. A path-suffix key beats the
+        # basename table.
         path_key = _first_va_path_match(f, first_by_suffix)
         if path_key is not None:
             known.append((first_by_suffix[path_key], f))

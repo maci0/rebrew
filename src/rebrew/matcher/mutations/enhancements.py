@@ -249,7 +249,7 @@ def mut_retype_local_equiv(s: str, rng: random.Random) -> str | None:
             continue
 
         # For pointer types, tree-sitter puts the declarator inside
-        # a pointer_declarator — we handle only simple types here.
+        # a pointer_declarator: we handle only simple types here.
         type_text = b_source[type_node.start_byte : type_node.end_byte].strip()
 
         bare_type = type_text
@@ -360,11 +360,10 @@ _DEREF_PTR_ADDR_RE = re.compile(rb"\*\s*\(\s*[^)]*\*\s*\)\s*0x[0-9a-fA-F]+")
 _HEX_ADDR_TAIL_RE = re.compile(rb"0x[0-9a-fA-F]+$")
 
 
-# Operator inversion map for De Morgan-aware if/else inversion.
-# NOTE: && ↔ || are deliberately absent — inverting them requires negating
-# the operands too (if (a && b) → if (!a || !b)), which this mutator does
-# not do.  Mapping them directly flips the branch outcome (verified wrong
-# for a=1, b=1), so those operators are left untouched here.
+# Operator inversion map for if/else inversion. && ↔ || are deliberately
+# absent: inverting them also needs negated operands (if (a && b) →
+# if (!a || !b)), which this mutator does not do; a direct swap flips the
+# branch outcome (verified wrong for a=1, b=1).
 _INVERT_OP: dict[bytes, bytes] = {
     b"==": b"!=",
     b"!=": b"==",
@@ -404,9 +403,8 @@ def mut_invert_if_else(s: str, rng: random.Random) -> str | None:
     cons = b_source[caps["cons"].start_byte : caps["cons"].end_byte]
     alt = b_source[caps["alt"].start_byte : caps["alt"].end_byte]
 
-    # Brace both arms: a bare `else if` without its own trailing else would
-    # otherwise re-bind the final else to the inner if (dangling else),
-    # flipping branch outcomes.
+    # Brace both arms: a bare `else if` lacking its own else re-binds the
+    # final else to the inner if (dangling else), flipping outcomes.
     stmt_node = caps["stmt"]
     replacement = (
         b"if ("
@@ -424,9 +422,8 @@ def mut_invert_if_else(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# Stack-frame padding sizes that trip MSVC6 push/sub-esp thresholds.
-# 4-byte increments test individual register pushes vs sub esp.
-# Larger sizes (16, 32, 64) test alloca-style frame expansion.
+# Stack-frame padding sizes tripping MSVC6 push/sub-esp thresholds: 4-byte
+# steps test register pushes vs sub esp; 16/32/64 test alloca-style expansion.
 _STACK_PAD_SIZES = [4, 8, 12, 16, 20, 24, 32, 48, 64]
 
 
@@ -461,11 +458,9 @@ def mut_dummy_stack_vars(s: str, rng: random.Random) -> str | None:
         result = b_source[:insert_pos] + decl + b_source[insert_pos:]
         return decode_source(result)
 
-    # The array needs a write to stay live, and that write is a *statement*:
-    # emitting it beside the declaration (the old shape) put it ahead of the
-    # block's own declarations, which C89 rejects.  Declaration at the top,
-    # write after the declaration region.  The later offset is applied first
-    # so the earlier insertion does not shift it.
+    # The array needs a write (a *statement*) to stay live; C89 rejects it
+    # before the block's declarations. Declaration at top, write after the
+    # declaration region; apply the later offset first so it does not shift.
     array_decl = b"\n    volatile char " + pad_name + f"[{size}]".encode() + b";"
     write = b"\n    " + pad_name + b"[0] = 0;"
     write_pos = statement_region_start(body_node)
@@ -558,12 +553,11 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
 
     call_node, extract_node, extract_text = rng.choice(candidates)
 
-    # The query captures the call expression, but the temp assignment must be
-    # inserted BEFORE the enclosing statement — splicing at the call start
-    # turns `return g(a, h(b, c));` into `return _t = h(b, c); g(a, _t);`,
-    # changing the return value and killing the outer call.  Only expression
-    # and return statements are handled (same shapes the older extract-args
-    # mutator supported); everything else is skipped.
+    # The query captures the call, but the temp assignment goes BEFORE the
+    # enclosing statement: splicing at the call turns `return g(a, h(b, c));`
+    # into `return _t = h(b, c); g(a, _t);`, changing the return value and
+    # killing the outer call. Only expression and return statements are
+    # handled; everything else is skipped.
     stmt = call_node
     while stmt.parent is not None:
         parent = stmt.parent
@@ -619,9 +613,9 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
         return None
     body_node = caps["body"]
     body_start, body_end = body_node.start_byte, body_node.end_byte
-    # AST offsets are UTF-8 byte positions: slice the BYTES, not the str.  The
-    # old str slice mis-aligned by one index per multibyte char before the body
-    # (a single `é` in a comment), garbling or skipping the splice.
+    # AST offsets are UTF-8 bytes: slice BYTES, not str (a str slice shifts
+    # one index per earlier multibyte char, e.g. `é` in a comment, garbling
+    # the splice).
     body_bytes = b_source[body_start:body_end]
 
     occurrences = list(_DEREF_PTR_ADDR_RE.finditer(body_bytes))
@@ -640,7 +634,7 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     first_expr = ms[0].group(0)
     local_name = f"_ptr{rng.randint(0, 99)}"
     decl = b"void *" + local_name.encode() + b" = " + first_expr + b";"
-    # Replace EVERY occurrence (including the first) with the local name —
+    # Replace EVERY occurrence (including the first) with the local name:
     # the declaration above carries the original expression.
     new_body = body_bytes
     for m in reversed(ms):
@@ -652,7 +646,6 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     return decode_source(b_source[:body_start] + new_body + b_source[body_end:])
 
 
-#: Function-level pragmas that affect a single function's codegen — they
-#: stay with the function body across preamble/body splits so the pragma
-#: mutations can find, add, and remove them (a removed pragma must not
-#: linger in the preamble, where the mutation layer never sees it).
+#: Function-level codegen pragmas; they stay with the body across
+#: preamble/body splits so pragma mutations can find, add, and remove them (a
+#: removed pragma must not linger in the preamble, unseen by mutations).

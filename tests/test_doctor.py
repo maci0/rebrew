@@ -1018,10 +1018,9 @@ class TestRedundantCflagsMoved:
     """check_redundant_cflags now lives in lint as W029 — smoke the new home."""
 
     def test_w029_importable_from_lint(self) -> None:
-        # Behaviour, not mere importability: a preset restating project
-        # cflags (order-insensitively) is the W029 hit; a differing preset
-        # and a None config are not. A stub returning ([], []) or raising
-        # on these inputs would pass a callable() smoke test.
+        # A preset restating project cflags (any order) hits W029; a
+        # differing preset and a None config do not. Pins behaviour a
+        # callable() smoke test would miss.
         from rebrew.lint import check_redundant_cflags as lint_cflags
 
         cfg = SimpleNamespace(
@@ -1221,9 +1220,8 @@ class TestBackupReadiness:
         assert "rides in" in result.message
 
     def test_receipt_for_other_backend_warns(self, tmp_path: Path) -> None:
-        # A fresh receipt for a different backend (e.g. left over from a
-        # pre-migration TOML backup) must not pass a SQLite project:
-        # the receipt proves only that it was the backend it names.
+        # A fresh receipt for another backend (e.g. a pre-migration TOML
+        # backup) must not pass a SQLite project: it proves only its own.
         import json
         import time
 
@@ -1305,9 +1303,8 @@ class TestBackupReadiness:
         assert "day(s) old" in result.message
 
     def test_unreadable_config_warns_instead_of_raising(self, tmp_path: Path, monkeypatch) -> None:
-        # A config that becomes unreadable after load must surface as a
-        # doctor WARN naming the failure, not crash the whole report or
-        # silently read as "nothing uncarried".
+        # A config unreadable after load is a WARN naming the failure, not a
+        # crash or a silent "nothing uncarried".
         cfg = self._cfg(tmp_path)
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
 
@@ -1328,10 +1325,8 @@ class TestCheckBinsyncState:
     def _check(self, tmp_path: Path, **cfg_overrides: object):
         from rebrew.doctor import check_binsync_state
 
-        # Gate on declib's presence: check_binsync_state reports FAIL before
-        # any of the state-dir checks when declib is missing, so the
-        # state-dir behaviour tests below only pin their expected WARN/OK
-        # when declib is actually installed.
+        # Without declib, check_binsync_state FAILs before the state-dir
+        # checks, so these tests pin WARN/OK only with declib installed.
         pytest.importorskip("declib")
         return check_binsync_state(_make_cfg(tmp_path, **cfg_overrides))
 
@@ -1344,9 +1339,8 @@ class TestCheckBinsyncState:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setitem(sys.modules, "declib", None)
-        # This test's subject is the missing-declib branch itself, so it
-        # must exercise _check's skip gate in reverse: declib is poisoned
-        # to None, so _check would skip.  Call check_binsync_state directly.
+        # declib is poisoned to None, so _check would skip; call
+        # check_binsync_state directly.
         from rebrew.doctor import check_binsync_state
 
         r = check_binsync_state(_make_cfg(tmp_path, binsync_state_dir=str(tmp_path / "state")))

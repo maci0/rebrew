@@ -90,15 +90,15 @@ class _Project:
     view: ProjectCoverageView | None = None
     checked_at: float = 0.0
     lock: Any = field(default_factory=threading.RLock)
-    #: Resolved root, filled on first full check. The 250ms fast path then
-    #: needs no ``Path.resolve()`` (a filesystem walk) per poll.
+    #: Resolved root, set on first full check so the 250ms fast path skips
+    #: ``Path.resolve()`` (a filesystem walk).
     resolved_root: Path | None = None
 
 
 _PROJECTS: OrderedDict[Path, _Project] = OrderedDict()
 _LOCK = threading.RLock()
 _MAX_PROJECTS = 4
-# A bounded polling delay amortizes source-tree stats across concurrent requests.
+# Amortizes source-tree stats across concurrent requests.
 _POLL_INTERVAL = 0.25
 
 
@@ -126,8 +126,7 @@ def coverage_inputs(
     """Stat-identity tuples for every file the coverage frame reads.
 
     Covers config, target binary, reversed/shared sources, metadata stores,
-    library tables, and the link map; used to detect input changes between
-    frame reads.
+    library tables and the link map, to detect input changes between reads.
     """
 
     def _scan(root: Path) -> tuple[Path, ...]:
@@ -142,9 +141,8 @@ def coverage_inputs(
         cfg.root / "rebrew-project.toml",
         cfg.target_binary,
         inventory_path_for(cfg.reversed_dir, cfg),
-        # Reads go through the selected (possibly legacy) path, so both the
-        # selected file and the legacy fallback are inputs; a verdict written
-        # to either must retire the cached frame.
+        # Reads use the selected (possibly legacy) path, so a verdict written
+        # to either the selected file or the legacy fallback retires the frame.
         cache_path_for(cfg),
         cache_path_for(cfg, for_read=True),
         # A matching legacy cache can be read before the first isolated write.
@@ -168,10 +166,9 @@ def coverage_inputs(
         if external != Path() and external.is_dir() and external.resolve() != cfg.root:
             paths.update(_scan(external))
     for root in roots:
-        # shared_dir defaults to src/shared and a project without shared sources has none. The
-        # absent path is not an input: the coverage readset contract (rebrew_coverage_paths)
-        # is built from this set, and retained envelopes never name it. Its files enter the
-        # fingerprint once they exist.
+        # An absent shared_dir (default src/shared) is not an input: the readset
+        # contract (rebrew_coverage_paths) is built from this set and retained
+        # envelopes never name it. Its files enter the fingerprint once they exist.
         if root != cfg.shared_dir or root.is_dir():
             paths.update(_scan(root))
         for parent in (root, *root.parents):
@@ -192,8 +189,7 @@ def coverage_inputs(
                 store = metadata_store(path)
                 if store.name == "pgsql":
                     remote[path] = store
-    # Sorting by ``p.parts`` matches ``Path.__lt__`` order while calling
-    # ``parts`` once per path instead of O(N log N) ``Path.__lt__`` comparisons.
+    # ``p.parts`` key matches ``Path.__lt__`` order at one ``parts`` call per path.
     ordered_paths = sorted(paths, key=lambda p: p.parts)
     stat_cache: dict[Path, tuple[int, int, int, int]] | None = getattr(
         _META_INPUTS_TLS, "stat_cache", None
@@ -254,8 +250,7 @@ def _target_view(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"
             )
         before = _inputs(cfg, scans if attempt == 0 else None)
-        # Validate once and hand the parse to the catalog build, which
-        # otherwise re-parses for text_size and again for the grid.
+        # Parse once; the catalog build would otherwise re-parse for text_size and the grid.
         bin_info = load_binary(cfg.target_binary)
         data = build_catalog_data(cfg, progress=False, trusted=trusted, bin_info=bin_info)["data"]
         previous = old.baseline if old is not None else {}
@@ -298,20 +293,17 @@ def trusted_project_coverage(cfg: ProjectConfig, trusted: Any) -> CoverageSnapsh
 def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCoverageView:
     """Read live project coverage, reusing the cached view for 250 milliseconds.
 
-    The next call after that window checks inputs. ``refresh`` forces a check. Failed targets are retried on each
-    poll, without replacing successful siblings with a stale whole-project export.
-    The view remains immutable and is reused by identity when nothing changed.
+    Later calls check inputs; ``refresh`` forces a check. Failed targets are
+    retried each poll without replacing successful siblings with a stale
+    whole-project export. The immutable view is reused by identity when
+    nothing changed.
     """
-    # Fast path first: a poll inside the window must not pay a resolve()
-    # walk. The dict is keyed by the resolved root, so probe by root
-    # spelling: an already-resolved root hits its own entry; a relative
-    # or symlinked spelling misses and takes the slow path below, which
-    # resolves once and re-keys.
+    # Fast path skips resolve(). The dict is keyed by resolved root; a relative
+    # or symlinked spelling misses and the slow path resolves once and re-keys.
     with _LOCK:
         state = _PROJECTS.get(root)
         if state is None:
-            # A relative spelling of a cached root: match by absolute
-            # spelling before paying for resolve().
+            # Try the absolute spelling before paying for resolve().
             state = _PROJECTS.get(root.absolute())
         if state is not None and state.resolved_root is not None:
             _PROJECTS.move_to_end(state.resolved_root)
@@ -390,14 +382,13 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                         refused.add(target)
                     else:
                         refused.discard(target)
-                    # Log on transition only: a broken target is retried every
-                    # poll, and the wire payload withholds the reason on a
-                    # non-loopback bind ("inspect the server log"), so the log
-                    # must carry the detail — but not at poll rate.
+                    # Log on transition only: the log carries the detail the
+                    # wire payload withholds on a non-loopback bind, but not
+                    # at poll rate.
                     if is_new_failure:
                         log.warning("coverage_project: target %s failed: %s", target, exc)
-        # A shared input can change after an earlier target finished. Validate
-        # the complete project frame before publishing any successful target.
+        # A shared input can change after an earlier target finished: validate
+        # the whole frame before publishing any target.
         if changed:
             final_scans: dict[Path, tuple[Path, ...]] = {}
             with _meta_inputs_scope():

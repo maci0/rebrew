@@ -59,10 +59,10 @@ def build_catalog_data(
     if trusted is not None:
         entries = trusted.bind(cfg, entries, funcs)
 
-    # The .text size drives the coverage percentage.  With no binary there
-    # is no real denominator, so report 0 (coverage_pct -> 0.0) and say so.
-    # A caller-supplied *bin_info* serves both text_size and the grid parse:
-    # get_text_section_size without a layout package parses the whole binary.
+    # .text size is the coverage denominator; with no binary, report 0
+    # (coverage_pct -> 0.0) and say so. A caller-supplied *bin_info* serves
+    # both text_size and the grid parse (get_text_section_size without a
+    # layout package parses the whole binary).
     binary_missing = bin_path is None or not bin_path.is_file()
     if binary_missing:
         if progress:
@@ -78,8 +78,8 @@ def build_catalog_data(
         text_size = get_text_section_size(bin_path)
 
     if not funcs and inventory_path.is_file():
-        # cached_function_list reads a corrupt inventory as empty; a coverage
-        # export must not, so read it once more for the error.
+        # cached_function_list reads a corrupt inventory as empty; re-read it
+        # for the error a coverage export needs.
         try:
             load_function_structure(inventory_path)
         except ValueError as exc:
@@ -115,11 +115,10 @@ def build_catalog_data(
         for entry in entries:
             function = data["functions"].get(f"0x{entry.va:08x}")
             if function is not None and entry.similarity is not None:
-                # entry.similarity is a 0-100 percent from the checker;
-                # the grid stores the unit interval. Guard the division:
-                # a non-finite/bool/huge value (corrupt row, test double)
-                # would emit NaN/Infinity into JSON or raise OverflowError
-                # and abort the whole catalog build.
+                # entry.similarity is a 0-100 percent; the grid stores the
+                # unit interval. Guard the division: a non-finite/bool/huge
+                # value (corrupt row, test double) would put NaN/Infinity in
+                # JSON or raise OverflowError, aborting the catalog build.
                 _sim = entry.similarity
                 if isinstance(_sim, bool) or not isinstance(_sim, (int, float)):
                     continue

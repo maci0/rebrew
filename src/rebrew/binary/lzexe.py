@@ -54,7 +54,7 @@ def main(
     refuse_reference_binary_output(out, json_mode=json_output)
 
     try:
-        # unpack_lzexe runs detection internally — derive the version from
+        # unpack_lzexe runs detection internally; derive the version from
         # its result instead of probing the file twice.
         unpacked = unpack_lzexe(binary)
         version = unpacked.version

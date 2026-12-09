@@ -1,8 +1,6 @@
 # Rebrew Product Requirements Documents
 
-These PRDs cover the core reversing loop. For current commands and options, see the
-[CLI reference](../CLI.md) or
-`rebrew --help`.
+PRDs for the core reversing loop. Current commands and options: [CLI reference](../CLI.md) or `rebrew --help`.
 
 | # | PRD | Status | Scope |
 |---|---|---|---|
@@ -16,5 +14,4 @@ These PRDs cover the core reversing loop. For current commands and options, see 
 | 08 | [Agent Skills](08-agent-skills.md) | Shipped | The six `agent-skills/*/SKILL.md` workflows |
 | 09 | [Full BinSync Integration](09-binsync-full.md) | Partial (umbrella + declib I/O shipped; divergent git merge remains open) | Bidirectional sync with declib, Git-backed state, locals, enums and typedefs |
 
-The [source-gap report](00-source-gap-report.md) records the August and
-September 2026 audits that closed the 33 gaps observed at the time.
+The [source-gap report](00-source-gap-report.md) records the August and September 2026 audits that closed the 33 gaps then observed.

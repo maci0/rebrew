@@ -1,4 +1,4 @@
-"""Tests for rebrew.matcher.scoring — score_candidate, diff_functions."""
+"""Tests for rebrew.matcher.scoring, score_candidate, diff_functions."""
 
 import difflib
 import json
@@ -125,8 +125,7 @@ class TestMaskRegisters:
         survives even when it alone exceeds the budget.
         """
         clear_register_mask_plans()
-        # Each body is ~1 KiB of code over ~340 instructions, so 40 of them
-        # cost well past a budget the test can shrink to something reachable.
+        # ~1 KiB, ~340 instructions per body: 40 exceed the shrunken budget.
         body = b"\x8b\x45\xfc\x03\x45\x08\x89\x45\xf8\xc1\xe0\x02" * 100
         reduced = _REG_MASK_PLAN_MAX_BYTES // 8
         monkeypatch.setattr(scoring, "_REG_MASK_PLAN_MAX_BYTES", reduced)
@@ -197,9 +196,9 @@ class TestNormalizeReloc:
         assert result == code
 
     def test_fast_path_parity_with_detail(self) -> None:
-        """The non-detail fast path (_normalize_and_mnems_x86_32) must zero
-        EXACTLY the same fields as the detail path (_normalize_reloc_x86_32)
-        — including prefixed instructions and the rare SIB/disp32 fallback."""
+        """The fast path (_normalize_and_mnems_x86_32) zeroes exactly the fields
+        the detail path (_normalize_reloc_x86_32) does, including prefixed
+        instructions and the SIB/disp32 fallback."""
         from rebrew.matcher.scoring import _normalize_and_mnems_x86_32
 
         cases = [
@@ -230,7 +229,7 @@ class TestNormalizeReloc:
 
     def test_prefixed_near_jcc_zeros_rel32(self) -> None:
         """A segment/bnd prefix before 0F 8x must still zero the rel32 field."""
-        # cs: jnz rel32 — MSVC often emits branch-hint/segment prefixes here.
+        # cs: jnz rel32; MSVC often emits branch-hint/segment prefixes here.
         code = b"\x2e\x0f\x85\x10\x00\x00\x00"
         result = _normalize_reloc_x86_32(code)
         assert result[:3] == b"\x2e\x0f\x85"
@@ -244,9 +243,8 @@ class TestNormalizeReloc:
         assert result[2:6] == b"\x00\x00\x00\x00"
 
     def test_negative_reloc_offsets_skipped(self) -> None:
-        """Negative offsets are nonsensical for zeroing — they must leave the
-        bytes untouched (the old max(0, ro) clamp zeroed [0, pointer_size),
-        disagreeing with _build_invalid_reloc_mask which skips them)."""
+        """Negative offsets leave bytes untouched, matching
+        _build_invalid_reloc_mask (a max(0, ro) clamp zeroed [0, pointer_size))."""
         from rebrew.matcher.scoring import normalize_with_reloc_offsets
 
         code = b"\x55\x8b\xec\x5d\xc3"
@@ -372,7 +370,7 @@ class TestScoreCandidate:
         assert score.total > 0.0  # length penalty must push total positive
 
     def test_with_reloc_offsets(self) -> None:
-        # call near with different displacement — should score better with relocs
+        # call near with different displacement: scores better with relocs
         target = b"\x55\x8b\xec\xe8\x01\x02\x03\x04\xc3"
         cand = b"\x55\x8b\xec\xe8\xff\xfe\xfd\xfc\xc3"
         score_no_reloc = score_candidate(target, cand)
@@ -388,7 +386,7 @@ class TestScoreCandidate:
 
     def test_reloc_only_match_scores_zero(self) -> None:
         """A candidate whose ONLY diffs are at known reloc sites must score
-        ~0 — the byte score excludes relocation bytes too, not just the
+        ~0, the byte score excludes relocation bytes too, not just the
         reloc score.  Previously byte_score counted the 4 reloc bytes raw
         (floor of ~4000) so the GA/flag-sweep `exact: score < EXACT_SCORE_THRESHOLD` gate
         never accepted a RELOC match and kept mutating a perfect candidate."""
@@ -578,7 +576,7 @@ class TestScoreCandidate:
         cand = b"\x90" * 2
         score = score_candidate(target, cand)
         # 19 of 21 target instructions uncovered: the coverage penalty is
-        # exactly 100 * (1 - 2/21) here, not merely "positive" — a candidate
+        # exactly 100 * (1 - 2/21) here, not merely "positive": a candidate
         # scored as if coverage were free would read 0, one penalised for
         # every byte would read far higher.
         assert score.mnemonic_score == pytest.approx(100 * (1 - 2 / 21))
@@ -598,7 +596,7 @@ class TestDiffFunctions:
         assert isinstance(result, dict)
         assert "instructions" in result
         assert "summary" in result
-        # Byte-identical inputs must be exact matches — never reloc/structural.
+        # Byte-identical inputs must be exact matches, never reloc/structural.
         for line in result["instructions"]:
             assert line["match"] == "==", (
                 f"Expected exact match for identical code, got {line['match']}"
@@ -609,7 +607,7 @@ class TestDiffFunctions:
         assert result["summary"]["total"] > 0
 
     def test_different_code(self) -> None:
-        # sub esp, 0x10 vs sub esp, 0x20 — structural difference (not relocation)
+        # sub esp, 0x10 vs sub esp, 0x20: structural, not relocation
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"
         result = diff_functions(target, cand, as_dict=True)
@@ -666,7 +664,7 @@ class TestDiffFunctions:
 
     def test_disp32_zeroed_general(self) -> None:
         # A1 00 00 00 10 is mov eax, dword ptr [0x10000000]
-        # This is caught by the specific A0-A3 check, but let's test a general one like 8b 0d
+        # The A0-A3 check catches that; test a general form, 8b 0d:
         # mov ecx, dword ptr [0x100358a0] -> 8b 0d a0 58 03 10
         code = b"\x8b\x0d\xa0\x58\x03\x10"
         result = _normalize_reloc_x86_32(code)
@@ -692,7 +690,7 @@ class TestStructuralSimilarity:
         assert sim.flag_sensitive is False
 
     def test_structural_diff_detected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # sub esp, 0x10 vs sub esp, 0x20 — structural difference
+        # sub esp, 0x10 vs sub esp, 0x20, structural difference
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"
 
@@ -707,7 +705,7 @@ class TestStructuralSimilarity:
         assert sim.total_insns >= 4  # push, mov, sub, ret
 
     def test_reloc_only_not_structural(self) -> None:
-        # call near with different displacement — reloc only
+        # call near with different displacement, reloc only
         target = b"\x55\x8b\xec\xe8\x01\x02\x03\x04\xc3"
         cand = b"\x55\x8b\xec\xe8\xff\xfe\xfd\xfc\xc3"
         sim = structural_similarity(target, cand)
@@ -716,7 +714,7 @@ class TestStructuralSimilarity:
         assert sim.flag_sensitive is False
 
     def test_register_diff_not_structural(self) -> None:
-        # push eax; pop eax vs push ebx; pop ebx — register-only difference
+        # push eax; pop eax vs push ebx; pop ebx: register-only difference
         target = b"\x50\x58"
         cand = b"\x53\x5b"
         sim = structural_similarity(target, cand)
@@ -792,10 +790,8 @@ class TestStructuralSimilarity:
         assert structural_similarity(target, cand).flag_sensitive is False
 
     def test_flag_sensitive_moderate_structural(self) -> None:
-        # 7 identical nops + 3 structurally different: inc eax (40) vs dec eax (48)
-        # These have different opcodes AND the register mask groups them differently
-        # (0x40-0x47 = inc, 0x48-0x4F = dec), so after masking 0xF8 they differ.
-        # inc eax = 40, masked = 40; dec eax = 48, masked = 48 → structural
+        # 7 identical nops + 3 inc eax (40) vs dec eax (48): masking 0xF8
+        # keeps 40 vs 48 (inc 0x40-0x47, dec 0x48-0x4F) → structural
         target = b"\x90" * 7 + b"\x40\x40\x40"
         cand = b"\x90" * 7 + b"\x48\x48\x48"
         sim = structural_similarity(target, cand)
@@ -918,7 +914,7 @@ class TestPrecomputedTarget:
     def test_merged_normalize_and_mnems_equals_separate(self) -> None:
         """The hot-path merge (_normalize_and_mnems_x86_32) must produce the
         same bytes as _normalize_reloc_x86_32 and the same mnemonics as a
-        plain disassembly — one detail pass replacing two."""
+        plain disassembly, one detail pass replacing two."""
         from rebrew.matcher.scoring import _normalize_and_mnems_x86_32
 
         # call rel32, mov abs32, push imm32-lookalike, cmp [abs32],imm8
@@ -965,7 +961,7 @@ class TestPrecomputedTarget:
 class TestScoreFastPaths:
     """Identical-bytes and mnemonic-equality fast paths in score_candidate.
 
-    Both must produce exactly the scores the full computation would — the
+    Both must produce exactly the scores the full computation would, the
     fast paths only skip work, never approximate.
     """
 
@@ -1052,7 +1048,7 @@ class TestScoreFastPaths:
         c = b"\x55\x8b\xec\x33\xc0\x5d\xc3"  # xor eax, eax (shorter)
         s = score_candidate(a, c, {})
         # mov->xor plus the dropped immediate: exactly 20.0, with byte and
-        # length terms agreeing — a fast path that zeroed the mnemonic term
+        # length terms agreeing; a fast path that zeroed the mnemonic term
         # (or double-counted the byte diff) fails here.
         assert s.mnemonic_score == 20.0
         assert s.byte_score == 15.0
@@ -1115,7 +1111,7 @@ class TestCodeSimilarity:
     """code_similarity delegates to refinements of the `resembl` scoring core.
 
     Skipped when the optional ``resembl`` dependency (the ``similarity``
-    dependency group) is not installed — plain rebrew installs must stay green.
+    dependency group) is not installed, plain rebrew installs must stay green.
     """
 
     # mov eax,[ebp+8]; add eax,1 (the base function under test).
@@ -1188,7 +1184,7 @@ class TestCodeSimilarity:
 
 class TestDiffRegisterAwareWithRelocs:
     """`diff_functions(reloc_offsets=..., register_aware=True)` crashed with
-    ``CsError: Details are unavailable (CS_ERR_DETAIL)`` — the reloc path
+    ``CsError: Details are unavailable (CS_ERR_DETAIL)``: the reloc path
     disassembled WITHOUT detail, but the register mask needs modrm/opcode
     detail attributes.  The reloc path now uses a detail disassembler when
     register_aware is set."""
@@ -1206,7 +1202,7 @@ class TestDiffRegisterAwareWithRelocs:
 
     def test_register_aware_with_relocs_masks_register_diffs(self) -> None:
         """A register-only diff (mov eax vs mov ecx) at a NON-reloc site must
-        be masked when register_aware — proving the mask ran on detail insns."""
+        be masked when register_aware, proving the mask ran on detail insns."""
         from rebrew.matcher.scoring import diff_functions
 
         target = bytes.fromhex("8b 44 24 04 8b 4c 24 08 03 c1 c3")  # mov eax,[..] mov ecx,[..] add

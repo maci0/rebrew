@@ -350,10 +350,10 @@ QUERY_CONST_ADD_FOLD = LazyQuery(
 
 QUERY_NUMBER_LITERAL = LazyQuery(C_LANGUAGE, "(number_literal) @lit")
 
-#: A pointer-cast dereference (``*(T*)p``): the per-access qualifier site.
-#: MSVC6 keys the memory-operand fold and the store ordering off the qualifier
-#: on the access, so a cast-qualified lvalue is a lever of its own, separate
-#: from the declaration-level ``volatile`` of `mut_toggle_volatile`.
+#: Pointer-cast dereference (``*(T*)p``), the per-access qualifier site. MSVC6
+#: keys memory-operand folding and store ordering off the access qualifier, so
+#: a cast-qualified lvalue is a lever separate from `mut_toggle_volatile`'s
+#: declaration-level ``volatile``.
 QUERY_VOLATILE_ACCESS = LazyQuery(
     C_LANGUAGE,
     "(pointer_expression argument: (cast_expression (type_descriptor) @ty)) @expr",
@@ -450,10 +450,10 @@ QUERY_NO_CALL_CONV = LazyQuery(
     (function_definition type: (_) @expr declarator: (function_declarator declarator: (identifier)))
 """,
 )
-# NOTE: the type node is captured as ``@expr``, not ``@stmt``.
-# ``apply_query_once`` splices over ``stmt``/``expr``, so naming the whole
-# ``function_definition`` here replaced the entire body with `int __cdecl`
-# (the insertion branch of ``mut_toggle_calling_convention`` produced garbage).
+# The type node is captured as ``@expr``, not ``@stmt``: ``apply_query_once``
+# splices over ``stmt``/``expr``, and capturing the ``function_definition``
+# replaced the whole body with `int __cdecl` (in
+# ``mut_toggle_calling_convention``'s insertion branch).
 
 QUERY_SIZED_CHAR_TYPE = LazyQuery(
     C_LANGUAGE,
@@ -479,9 +479,9 @@ QUERY_CMP_BOUNDARY = LazyQuery(
 """,
 )
 
-# ``mut_return_to_goto`` rewrites the matched statement to ``goto ret_false;``
-# and the label's tail to ``return 0;``, so only the exact zero literal can
-# match: a non-zero ``0x…`` would silently change the returned value.
+# ``mut_return_to_goto`` rewrites to ``goto ret_false;`` with a ``return 0;``
+# label tail, so only the exact zero literal matches (a non-zero ``0x…``
+# would change the return value).
 QUERY_RETURN_FALSE = LazyQuery(
     C_LANGUAGE,
     f"""

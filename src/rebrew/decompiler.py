@@ -56,7 +56,7 @@ lazy from rebrew.utils import (
 # Auto-probe order when backend="auto" (ghidra is available for explicit
 # use but not auto-probed; use backend='ghidra' with MCP configuration).
 # kuna (the agent-first Ghidra-port decompiler) is probed before m2c; m2c is
-# last — an optional dependency that only serves MIPS/PPC/ARM/SH binaries
+# last: an optional dependency that only serves MIPS/PPC/ARM/SH binaries
 # (it degrades to None fast on x86 or when not installed).
 BACKENDS = ("r2ghidra", "r2dec", "kuna", "m2c")
 
@@ -66,7 +66,7 @@ def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
 
     ``TimeoutExpired`` carries no stdout/stderr text, so name what was
     killed (the command's first token) and the bound that fired, plus the
-    partially captured output when the runner supplied it — the bare
+    partially captured output when the runner supplied it; the bare
     ``"<tool> timed out"`` warning otherwise leaves a hang, a slow binary,
     and a misconfigured tool indistinguishable.
     """
@@ -372,14 +372,14 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                     _re_borrow_locked(cached)
                     return cached
                 # A tool upgrade invalidates the analysis; remove the old project dir
-                # (a full rizin database) instead of orphaning it — only the entries
+                # (a full rizin database) instead of orphaning it; only the entries
                 # still in the map get cleaned at exit.
                 del _RE_PROJECT_DIRS[key]
                 stale = _re_discard_locked(cached)
             leader = key not in _RE_PROJECT_INFLIGHT
             event = _RE_PROJECT_INFLIGHT.setdefault(key, threading.Event())
 
-        # Unlinked from the map, so no new caller can reach it — and removed
+        # Unlinked from the map, so no new caller can reach it, and removed
         # without the lock: a rizin database is thousands of files, and every
         # other binary's decompile serializes on that lock.  A dir a peer is
         # still querying is left for its own release.
@@ -452,7 +452,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
 
 
 def _re_drop_project(binary: Path, tool: str, proj_dir: str | None = None) -> None:
-    """Forget the cached project dir (analysis failed — retry fresh next call).
+    """Forget the cached project dir (analysis failed; retry fresh next call).
 
     *proj_dir* is the dir the failing query actually ran on.  When the key now
     holds a different dir, a peer re-analyzed the binary while this query was
@@ -645,7 +645,7 @@ _NE_OFFSET_MASK = 0xFFFF
 def fetch_kuna(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     """Fetch decompilation from the Kuna decompiler (agent-first Ghidra port).
 
-    Requires the ``kuna`` binary on PATH (github.com/Noelo-Lab/kuna — a
+    Requires the ``kuna`` binary on PATH (github.com/Noelo-Lab/kuna, a
     single Rust binary).  Runs ``kuna decompile <binary> 0x<va> --addr``
     (Kuna's CLI takes an address with ``--addr``) and returns the cleaned C
     printed to stdout.  Returns ``None`` when kuna is unavailable or fails (a
@@ -814,7 +814,7 @@ def fetch_ghidra(
                         return _clean_output(candidate)
             return None
     except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError) as e:
-        # Bare ConnectionError() has an empty str — include the type name so logs
+        # Bare ConnectionError() has an empty str; include the type name so logs
         # and pytest warnings stay actionable.
         detail = str(e).strip() or type(e).__name__
         warnings.warn(
@@ -853,7 +853,7 @@ _KUNA_BOOL_LITERAL_RE = re.compile(r"\b(true|false)\b")
 _KUNA_NULL_RE = re.compile(r"\bNULL\b")
 
 #: Kuna renders a call through a computed function pointer as
-#: ``(int)(**(void **)(EXPR))(args)`` — an int cast applied to a dereferenced
+#: ``(int)(**(void **)(EXPR))(args)``: an int cast applied to a dereferenced
 #: pointer and then called, which no compiler accepts (and the second ``*``
 #: dereferences a ``void *``).  The intended shape is a cast to a function
 #: pointer over a single dereference, followed by the call.
@@ -931,7 +931,7 @@ def kuna_seed_source(binary: Path, va: int, root: Path) -> str | None:
     The ``//`` annotations are dropped (:func:`_strip_kuna_comments`); full-text
     output such as ``skeleton --decomp`` keeps them.
 
-    Returns the fixup'd C — a GA seed candidate — or ``None`` when kuna is
+    Returns the fixup'd C (a GA seed candidate) or ``None`` when kuna is
     unavailable or fails. Invalid C raises ValueError with the rejection reason.
     """
     raw = fetch_kuna(binary, va, root)
@@ -963,7 +963,7 @@ def kuna_seed_source(binary: Path, va: int, root: Path) -> str | None:
 #: m2c (github.com/matt-kempster/m2c) decompiles GNU-as assembly into C that
 #: byte-matches the original compiler (IDO for N64, MWCC for GC/Wii).  It is
 #: installed from git, not PyPI (the index name is an unrelated OpenAPI
-#: package) — hence the ``find_spec`` guard below rather than a hard
+#: package); hence the ``find_spec`` guard below rather than a hard
 #: dependency.  :func:`fetch_m2c` carries the commit-pinned install command;
 #: ``tests/test_packaging.py`` keeps that rev, the ``m2c`` dependency group,
 #: ``uv.lock`` and ``NOTICE`` in step.
@@ -972,7 +972,7 @@ _M2C_RUN_CMD = "from m2c.main import main; main()"
 #: m2c ``--target`` per rebrew arch.  m2c's PPC id is ``ppc-mwcc-c`` (no
 #: little-endian target name); disassembly itself follows the image via
 #: :func:`rebrew.formats.binary_loader.capstone_config_for`.  MIPS big-endian is IDO
-#: by default (little-endian MIPS — PlayStation — is selected from the
+#: by default (little-endian MIPS, PlayStation, is selected from the
 #: binary's own endianness in :func:`_m2c_target`).
 _M2C_TARGETS: dict[str, str] = {
     "mips64": "mipsee-gcc-c",  # m2c's only 64-bit MIPS target (eabi64, LE)
@@ -985,7 +985,7 @@ _M2C_TARGETS: dict[str, str] = {
 #: Call mnemonics whose target operand is an immediate address.  Branch/jump
 #: mnemonics are caught generically via the capstone ``CS_GRP_JUMP`` group
 #: (universal across arches); calls are NOT in that group on every arch
-#: (MIPS ``jal`` is group 137, not ``CS_GRP_CALL``=2 — that id is x86-only),
+#: (MIPS ``jal`` is group 137, not ``CS_GRP_CALL``=2; that id is x86-only),
 #: so they are listed here per-arch-invariant.  Register-indirect calls
 #: (``jalr $t9``, ``blr``, ...) have no immediate operand and are skipped by
 #: the operand scan regardless.
@@ -995,7 +995,7 @@ _M2C_CALL_MNEMONICS = frozenset({"jal", "jalrc", "bl", "blx", "bsr", "jsr", "bcl
 def _m2c_target(info: Any) -> str | None:
     """m2c ``--target`` string for the binary's arch/endianness, or ``None``.
 
-    ``None`` means m2c has no target for the arch (x86 — use r2ghidra/kuna).
+    ``None`` means m2c has no target for the arch (x86; use r2ghidra/kuna).
     """
     arch = getattr(info, "arch", "") or ""
     if arch == "mips32":
@@ -1044,7 +1044,7 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
     if not insns:
         return None
 
-    # Collect jump/branch/call targets that land inside the function — those
+    # Collect jump/branch/call targets that land inside the function; those
     # become labels; anything else stays a literal or an external symbol.
     end = va + len(raw)
     targets: set[int] = set()
@@ -1074,7 +1074,7 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
                     parts[i] = labels[val]
                 else:
                     # A jump/call to an address outside this function is an
-                    # external call or tail target — a bare immediate would
+                    # external call or tail target; a bare immediate would
                     # be treated as a literal, so name it like a function.
                     parts[i] = _m2c_fn_name(val)
                 break
@@ -1207,8 +1207,8 @@ _BACKEND_MAP: dict[str, Callable[..., str | None]] = dict(PACKAGED_BACKEND_MAP)
 BACKEND_HELP_CHOICES = "auto, " + ", ".join(_BACKEND_MAP)
 
 #: setuptools entry-point group whose members register extra decompiler
-#: backends.  A member is a callable with the backend signature — ``fn(
-#: binary, va, root, **kwargs) -> str | None`` — keyed by its entry-point
+#: backends.  A member is a callable with the backend signature ``fn(
+#: binary, va, root, **kwargs) -> str | None``, keyed by its entry-point
 #: name. Set ``__rebrew_auto_probe__`` on the callable to join automatic probing.
 DECOMPILER_ENTRY_POINT_GROUP = "rebrew.decompiler_backends"
 
@@ -1511,7 +1511,7 @@ def fetch_decompilation(
     Returns:
         A tuple of ``(decompiled_code, backend_name)`` where backend_name is
         the name of the backend that produced the output (useful for ``auto``).
-        If decompilation failed, ``(None, backend_name)`` is returned — where
+        If decompilation failed, ``(None, backend_name)`` is returned, where
         backend_name is ``"auto"`` when no auto-mode backend succeeded, or
         the requested backend name when a specific backend was requested.
 
@@ -1536,7 +1536,7 @@ def fetch_decompilation(
                 process_error = exc
                 continue
             except Exception:
-                # A raising backend must not abort the probe — degrade to
+                # A raising backend must not abort the probe; degrade to
                 # the next one (a plugin backend is optional; the packaged
                 # backends return None on failure).
                 logger.debug(

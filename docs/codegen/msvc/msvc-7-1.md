@@ -1,15 +1,15 @@
 # MSVC 7.1: codegen patterns
 
-MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  The baseline probes use x87 and match VC 7.0 RTM.
+MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  Baseline probes are x87 and match VC 7.0 RTM.
 
 **Profiles:** `msvc-7.1`, `msvc-7.1-sp1`; Rich builds 3077
 (RTM), 6030 (SP1); linker 7.10.
 
 ## Prologue & frame pointer
 
-- Simple `/O2` probes omit the frame pointer and use `[esp+4]` onwards
-  for arguments. Probe7 `_seh1` and `_seh2` keep the frame, as does the
-  unoptimized smoke object `msvc-7.1/t.obj` (`55 8b ec`).
+- Simple `/O2` probes omit the frame pointer; args from `[esp+4]`.
+  Probe7 `_seh1`/`_seh2` and unoptimized smoke `msvc-7.1/t.obj` keep
+  the frame (`55 8b ec`).
 
 ## Argument passing
 
@@ -33,10 +33,10 @@ MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  The baseline probes u
 
 - `lea esp,[esp]` (`8d 64 24 00`) loop-alignment nops: verified in
   `bigstack`/`csum` (3 at /O2), same as 7.0.
-- `strcmp_like`/`sw` show `mov edi,edi` (`8b ff`) used as 2-byte
-  alignment padding inside code (`000e: 8b ff` before the loop): the
-  hotpatch-era 2-byte nop.  Observed; also present as padding in VC 6.0
-  linked binaries, so not a version-exclusive marker.
+- `strcmp_like`/`sw` use `mov edi,edi` (`8b ff`, the hotpatch-era
+  2-byte nop) as in-code alignment padding (`000e: 8b ff` before the
+  loop).  VC 6.0 linked binaries also pad with it: not
+  version-exclusive.
 
 ## String ops
 
@@ -67,17 +67,15 @@ MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  The baseline probes u
 
 ## Version deltas
 
-- VC 7.0 RTM matches the available comparable rows. The VC 7.0 SP1
-  differences are recorded in the [7.0 dossier](msvc-7.md#service-packs).
+- VC 7.0 RTM matches the available comparable rows; VC 7.0 SP1 differences are
+  in the [7.0 dossier](msvc-7.md#service-packs).
 - To VC 8.0: /GS security cookies arrive (default-on for buffer
-  functions); `lea esp,[esp]` counts drop slightly in the probe (8.0:
-  2 vs 7.x: 3).
+  functions); probe `lea esp,[esp]` count drops (8.0: 2 vs 7.x: 3).
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1: VC 7.1
-shares VC 7.0's inlining marker; 7.1 SP1 is identical to RTM on this
-feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
+Small static helpers inline at /O2 and /O1 (VC 7.0's marker); 7.1 SP1
+identical to RTM (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics: verified
 
@@ -93,8 +91,8 @@ feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **64-bit shifts inline `shld`/`shrd`**: `i64 << 4` = `shld
   edx,eax,4; shl eax,4` (`0f a4 c2 04 c1 e0 04`): from 7.0 on
-  (shared with GCC/bcc32/Zig; the 5.0/6.0 `jmp __allshl` tail-call
-  is MSVC-unique to them).
+  (shared with GCC/bcc32/Zig; within MSVC the `jmp __allshl` tail-call is
+  unique to 5.0/6.0).
 - **64-byte memcpy = `rep movsd`** (`b9 10 00 00 00 f3 a5`), shared
   by every MSVC version.
 - **zero-compare era**: `a == 0` = load + `test` + `setz` at /O2
@@ -172,7 +170,7 @@ feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Verification
 
-Probe `/O1`/`/O2` via `rebrew/msvc:7.1-win32` (`msvc710_{O1,O2}.obj`);
+`/O1`/`/O2` via `rebrew/msvc:7.1-win32` (`msvc710_{O1,O2}.obj`);
 smoke `msvc-7.1/t.obj`, `msvc-7.1-sp1/t.obj`, `msvc-7.0/t.obj` (all
 unoptimized `_add`, byte-identical).
 

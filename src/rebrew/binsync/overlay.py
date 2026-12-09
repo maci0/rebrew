@@ -91,9 +91,8 @@ lazy from rebrew.utils import (
 log = logging.getLogger(__name__)
 
 
-#: Overlayable fields, in report order.  ``global`` is opt-in (not in the
-#: default ``--fields`` set) because it needs the source and destination
-#: binaries, not just their function catalogs.
+#: Overlayable fields, in report order. ``global`` is not in the default
+#: ``--fields`` set: it needs both binaries, not just function catalogs.
 _VALID_FIELDS: tuple[str, ...] = (
     "name",
     "prototype",
@@ -446,11 +445,8 @@ def overlay_state(
     """
     from rebrew.metadata.functions import load_metadata, set_fields, set_fields_batch
 
-    # Read the function store once for the per-match loop below: a get_entry
-    # per match re-reads and re-hashes the whole store on every call (the doc
-    # cache validates its fingerprint by content digest). Field writes in
-    # the loop are deferred to set_fields_batch after it, so this snapshot
-    # stays current for every read in the loop.
+    # One store snapshot for the loop (get_entry re-hashes the whole store per
+    # call); writes are deferred to set_fields_batch, so it stays current.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
 
     wanted_module = preset_module_key(module) if module else None
@@ -523,9 +519,8 @@ def overlay_state(
         if not module_selected(local_module):
             skipped += 1
             continue
-        # The metadata ``file`` field is a path; resolve it through the one
-        # validator so a value from a BinSync state or a hand-edited TOML
-        # cannot name a write target outside the project's source roots.
+        # Validate ``file`` so BinSync state or a hand-edited TOML cannot
+        # name a write target outside the source roots.
         file_path = contained_path(roots, filepath)
         if file_path is None:
             skipped += 1
@@ -542,9 +537,8 @@ def overlay_state(
         if "name" in fields:
             bs_name = remote.get("name", "")
             local_name = getattr(local, "symbol", "") or getattr(local, "name", "") or ""
-            # ``hook@@12`` and ``@keeps@4`` do not start with ``_``. Stripping
-            # only that prefix left them decorated, so they conflicted with
-            # the C name and could not be written onto a generic local.
+            # Strips all decoration (``hook@@12``, ``@keeps@4``), not just ``_``,
+            # so they match the C name and can rename a generic local.
             bs_stripped = strip_cdecl_prefix(bs_name)
             if bs_name and is_meaningful(bs_name) and not same_function_name(bs_name, local_name):
                 local_meaningful = is_meaningful(local_name)
@@ -599,9 +593,8 @@ def overlay_state(
         if "prototype" in fields:
             bs_proto = (remote.get("prototype") or "").strip()
             if bs_proto and not is_safe_prototype(bs_proto):
-                # A BinSync state dir is a received artifact: a prototype is
-                # spliced into the .c as a line, so a newline in it would land
-                # as top-level code in a file the toolchain compiles.
+                # Received prototypes are spliced into the .c as a line; a
+                # newline would land as compiled top-level code.
                 log.warning("ignoring unsafe BinSync prototype: %r", bs_proto)
                 bs_proto = ""
             raw_local = getattr(local, "prototype", "") or ""
@@ -620,8 +613,7 @@ def overlay_state(
                         applied.append("prototype")
                     else:
                         try:
-                            # A failed apply skips this field only: the note,
-                            # stack variables and comments below still overlay.
+                            # Failure skips only this field.
                             if not apply_binsync_prototype(cfg, local, bs_proto, str(file_path)):
                                 skipped += 1
                             else:
@@ -729,10 +721,8 @@ def overlay_state(
         try:
             set_fields_batch(cfg.metadata_dir, deferred)
         except Exception:
-            # One malformed received value must not lose the fields that
-            # would have written, so fall back to the per-field path and
-            # report exactly the failures it hits.
-            # Apply one field per update so a refused value cannot hide another one.
+            # One malformed value must not lose the others: retry per update
+            # and report exactly the failures.
             log.warning("batched overlay write failed; writing each field", exc_info=True)
             for update, effect in zip(deferred, deferred_effects, strict=True):
                 try:
@@ -767,8 +757,7 @@ def overlay_state(
         except OSError, ValueError:
             log.warning("global overlay: cannot load binaries", exc_info=True)
         else:
-            # Group source blobs by section so each is searched only in the
-            # destination's same-named section (never guessed across sections).
+            # Search each source blob only in the same-named destination section.
             by_section: dict[str, dict[int, bytes]] = {}
             for src_va, entry in sorted(globals_by_va.items()):
                 # try_parse_int: bare int() truncates a remote float size (12.9 -> 12).
@@ -798,12 +787,9 @@ def overlay_state(
             skipped += sum(len(group) for group in by_section.values()) - len(mapping)
 
             mod = wanted_module or target_module(cfg)
-            # One snapshot for the per-match loop: a get_data_entry per match
-            # re-reads and re-hashes the whole data store on every call (the
-            # doc cache validates its fingerprint by content digest).
-            # Matched destination VAs are unique (match_globals_by_content
-            # maps a blob only when it occurs exactly once), so no read here
-            # depends on an earlier loop write to the same row.
+            # One snapshot for the loop (get_data_entry re-hashes the whole store
+            # per call). Matched VAs are unique (match_globals_by_content maps
+            # only once-occurring blobs), so no read sees an earlier write.
             data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
             for src_va, (dst_va, section) in sorted(mapping.items()):
                 entry = globals_by_va.get(src_va, {})

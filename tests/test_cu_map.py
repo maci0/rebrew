@@ -1,4 +1,4 @@
-"""Tests for rebrew.cu_map — compilation unit boundary inference."""
+"""Tests for rebrew.cu_map: compilation unit boundary inference."""
 
 import struct
 from types import SimpleNamespace
@@ -98,9 +98,8 @@ class TestClassifyGap:
     def test_x86_64_pointer_table(self) -> None:
         """A 64-bit pointer pair is a jump table when the image is x86-64.
 
-        The classifier used to call ``is_jump_table`` with the x86-32 default,
-        so the high half of each pointer broke the run and the gap was
-        ``small_nonpadding``.
+        ``is_jump_table`` once got the x86-32 default; each pointer's high
+        half broke the run, giving ``small_nonpadding``.
         """
         text_va = 0x1000
         text_size = 0x1000
@@ -187,9 +186,8 @@ class TestScanCallTargets:
         pytest.importorskip("capstone")
         from capstone import CS_ARCH_X86, CS_MODE_32
 
-        # Function at VA 0x1000, size 10
-        # E8 rel32: call 0x100A (target = 0x1000 + 5 + rel32)
-        # We want target = 0x100A, so rel32 = 0x100A - (0x1000 + 5) = 5
+        # Function at VA 0x1000, size 10; E8 rel32 calls 0x100A:
+        # rel32 = 0x100A - (0x1000 + 5) = 5
         code = b"\xe8\x05\x00\x00\x00"  # call +5 (relative to next insn)
         code += b"\xc3"  # ret
         # Target function at 0x100A
@@ -412,8 +410,7 @@ class TestClusterFunctions:
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         all_vas = [va for c in clusters for va in c.functions]
         assert 0x1004 not in all_vas
-        # Sole negative check passes if clustering drops everything:
-        # the non-zero sibling must still cluster.
+        # The non-zero sibling must still cluster, or dropping everything passes.
         assert 0x1000 in all_vas
 
     def test_outside_text_excluded(self) -> None:
@@ -499,8 +496,8 @@ class TestClusterToDict:
 
     @pytest.mark.parametrize("bad_size", [12.9, float("inf"), float("nan"), True])
     def test_non_integral_size_reads_unknown_not_truncated(self, bad_size: Any) -> None:
-        """``int(12.9)`` truncated to 12 and ``int(inf)`` raised; both are
-        unknown sizes (0), feeding gap math only integral extents."""
+        """``int(12.9)`` truncated and ``int(inf)`` raised; both are unknown
+        (0), so gap math gets integral extents only."""
         registry = {0x1000: {**_make_entry(0x1000, 42, "MyFunc"), "canonical_size": bad_size}}
         cluster = TUCluster(
             cluster_id=0,
@@ -623,9 +620,8 @@ class TestClusterFunctionsEdge:
     def test_exhausted_raw_bytes_gap_is_unknown_not_padding(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``extract_bytes_at_va`` returns ``b""`` when the section's
-        file-backed bytes are exhausted (a zero-filled tail): unavailable, not
-        padding — it must not count as a same-TU signal."""
+        """``extract_bytes_at_va`` returns ``b""`` past the file-backed bytes
+        (zero-filled tail): unavailable, not padding, so no same-TU signal."""
         import rebrew.cu_map as cu_map
 
         text_va = 0x1000
@@ -679,9 +675,9 @@ class TestClusterFunctionsEdge:
     ) -> None:
         """0.57/0.58/0.29 must not drop a point via ``int(score * 100)``.
 
-        ``int(0.57 * 100)`` is 56 and ``int(0.29 * 100)`` is 28: the binary
-        products land a hair below the exact hundredth. Flooring in decimal
-        keeps the exact value while 0.995 still floors to 0.99.
+        Binary products land just below the hundredth (``int(0.57 * 100)``
+        is 56, ``int(0.29 * 100)`` 28); decimal flooring stays exact and
+        0.995 still floors to 0.99.
         """
         import rebrew.cu_map as cu_map
 

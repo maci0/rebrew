@@ -855,7 +855,7 @@ class TestPreambleStripping:
         from rebrew.utils import strip_comment_blocks
 
         # Merged preambles can have malformed /* */ nesting (line-union) that
-        # leaves orphaned `*` continuation lines — those must go too.
+        # leaves orphaned `*` continuation lines, which must go too.
         preamble = "*    Size: 26B\n*    Symbol: _a\nint code(void);\n"
         stripped = strip_comment_blocks(preamble)
         assert "Size:" not in stripped

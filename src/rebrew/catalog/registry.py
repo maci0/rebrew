@@ -121,14 +121,14 @@ def is_jump_table(
     order = arch_byte_order(arch, endian)
     if len(data) < 2 * ptr_size:
         return False
-        # Skip the x86 NOP/INT3 prefix and optional MSVC hotpatch instruction
-        # (8B FF) before testing whether the rest is a whole pointer array.
+        # Skip the x86 NOP/INT3 prefix and optional MSVC hotpatch (8B FF)
+        # before testing for a whole pointer array.
     off = 0
     if is_x86:
         while off < len(data) and data[off] in (0x90, 0xCC):
             off += 1
-        # NOP/INT3 padding must itself be a whole number of pointers.  One to
-        # ptr_size-1 of those bytes would start every slot off a pointer boundary.
+        # NOP/INT3 padding must be whole pointers; 1 to ptr_size-1 bytes
+        # would misalign every slot.
         hotpatch = off + 1 < len(data) and data[off] == 0x8B and data[off + 1] == 0xFF
         if off % ptr_size != 0:
             return False
@@ -176,8 +176,8 @@ def build_function_registry(
     from rebrew.utils import try_parse_int
 
     for func in funcs:
-        # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size
-        # onto a real function's identity, and int(True) invents VA/size 1.
+        # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
+        # real function's identity, and int(True) invents VA/size 1.
         va = try_parse_int(func["va"])
         list_size = try_parse_int(func["size"])
         if va is None or list_size is None or va < 0 or list_size < 0:
@@ -185,8 +185,8 @@ def build_function_registry(
         if va in iat_vas:
             continue
         if str(func["name"]).startswith("case."):
-            # Ghidra jump-table case labels are data inside their parent
-            # function, not functions; clustering them breaks overlap checks.
+            # Ghidra jump-table case labels are data inside the parent
+            # function; clustering them breaks overlap checks.
             continue
         entry = _entry_for(registry, va, cfg, iat_thunks)
         if "list" not in entry["detected_by"]:

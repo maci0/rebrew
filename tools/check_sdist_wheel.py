@@ -1,27 +1,25 @@
 """check_sdist_wheel.py — prove the sdist carries everything the wheel ships.
 
-The sdist is what ``pip install rebrew==X`` compiles when no wheel matches, and
-its file list comes from ``MANIFEST.in`` plus setuptools' prune/exclude rules —
-a different source of truth from the wheel's package-data list.  A prune rule
-that removes a runtime file (subpackage ``src/rebrew/*/AGENTS.md`` is already
-``recursive-exclude``d, and ``PRINCIPLES.md`` / ``AGENTS.md.template`` /
-``agent-skills/`` are what the package job asserts in the installed wheel) ships
-a wheel that works and an sdist that installs broken.
+``pip install rebrew==X`` compiles the sdist when no wheel matches. Its file
+list comes from ``MANIFEST.in`` plus setuptools' prune/exclude rules, not the
+wheel's package-data list, so a prune rule removing a runtime file ships a
+working wheel and a broken sdist. (Subpackage ``src/rebrew/*/AGENTS.md`` is
+already ``recursive-exclude``d; the package job asserts ``PRINCIPLES.md``,
+``AGENTS.md.template`` and ``agent-skills/`` in the installed wheel.)
 
-``make build`` also rewrites both archives after the build
-(``tools/normalize_sdist.py`` replaces the sdist's tar and gzip metadata), so
-the shipped sdist is not the byte stream setuptools produced either.
+``make build`` also rewrites both archives (``tools/normalize_sdist.py``
+replaces the sdist's tar and gzip metadata), so the shipped sdist is not
+setuptools' byte stream either.
 
 Usage:
 
     python tools/check_sdist_wheel.py dist/rebrew-1.2.3-py3-none-any.whl \\
         .sdist-check/rebrew-1.2.3-py3-none-any.whl
 
-Build the second wheel *from the sdist* (see the ``sdist-check`` Makefile
-target) so the comparison covers the manifest, the prune rules, and the
-post-build rewrite.  Both member names and member bytes are compared: the two
-wheels differ in recorded timestamps, not in content, so a member whose payload
-drifted between the checkout and the sdist is a real difference and must fail.
+Build the second wheel *from the sdist* (Makefile ``sdist-check`` target) so
+the comparison covers the manifest, prune rules, and post-build rewrite.
+Member names and bytes are compared: the wheels should differ only in
+timestamps, so payload drift between checkout and sdist fails.
 """
 
 from __future__ import annotations
@@ -31,8 +29,7 @@ lazy import hashlib
 lazy import zipfile
 lazy from pathlib import Path
 
-# Directory entries setuptools emits inside a wheel. They carry no payload and
-# appear or vanish with the build path, so they are not part of the contract.
+# Wheel directory entries: no payload, vary with the build path, not compared.
 _IGNORED_DIR_SUFFIX = "/"
 
 

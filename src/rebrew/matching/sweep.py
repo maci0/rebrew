@@ -179,7 +179,7 @@ def resolve_build_params(
     """Resolve config, annotations, compiler, and target bytes into build params."""
     seed_c_path = Path(seed_c)
     if not seed_c_path.exists():
-        # Run the existence check unconditionally — with an explicit --symbol
+        # Run the existence check unconditionally: with an explicit --symbol
         # the old guard below was skipped and read_compile_source raised a raw
         # FileNotFoundError traceback.
         error_exit(f"Source file not found: {seed_c}", json_mode=json_output)
@@ -192,7 +192,7 @@ def resolve_build_params(
     annos = [a for a in annos if a.is_function]
     # Prefer the VA-matched annotation when a VA is given (diff/match/prove
     # invoked as `rebrew diff 0x<va>` on a multi-function file must target
-    # THAT function — the old first-annotation fallback silently diffed a
+    # THAT function: the old first-annotation fallback silently diffed a
     # different function and reported a false match).
     anno = select_annotation(annos, symbol)
     if anno is None and target_va:
@@ -203,7 +203,7 @@ def resolve_build_params(
     if anno is None:
         if target_va and not symbol:
             # A requested VA that the resolved file does not annotate must not
-            # silently fall back to the first annotation — that compiles the
+            # silently fall back to the first annotation: that compiles the
             # WRONG function's symbol and diffs it against the requested
             # address (the `rebrew diff 0x<va>` false-match regression class,
             # same rule as test/prove/diagnose near).  An explicit --symbol is a
@@ -234,7 +234,7 @@ def resolve_build_params(
     meta = read_function_fields(seed_c, metadata_dir=cfg.metadata_dir)
     compile_cfg = cfg
 
-    # Use shared helper for compiler env resolution — the returned msvc_env
+    # Use shared helper for compiler env resolution: the returned msvc_env
     # IS msvc_env_from_config(cfg) (the old code computed it a second time
     # and discarded the helper's copy).
     cl_resolved, inc_resolved, msvc_env, cc = resolve_compiler_env(cfg)
@@ -244,7 +244,7 @@ def resolve_build_params(
     # from the SELECTED annotation: ``meta`` is the file's FIRST annotation's
     # fields only, so on a multi-function file `--symbol foo` would otherwise
     # compile foo with the first block's flags.  Empty per-function fields
-    # must fall through the library/project chain — not the sibling's values.
+    # must fall through the library/project chain: not the sibling's values.
     from rebrew.compiler.overrides import resolve_compile_overrides
 
     if anno is not None:
@@ -277,7 +277,7 @@ def resolve_build_params(
         # for the default profile; image-backed compiles ignore them.
         # Shallow-copy (not vars→SimpleNamespace): ProjectConfig carries
         # computed properties (metadata_dir, posix_style, capstone_*), and
-        # ``vars()`` only copies stored fields — a SimpleNamespace copy
+        # ``vars()`` only copies stored fields: a SimpleNamespace copy
         # would silently drop them and break DIR32 name resolution.
         import copy
 
@@ -560,7 +560,7 @@ def run_flag_sweep(
         posix_style=bool(getattr(cfg, "posix_style", False)),
     )
 
-    # NOTE: no redirect_stdout here — mutating process-global stdout is not
+    # NOTE: no redirect_stdout here; mutating process-global stdout is not
     # thread-safe under a `--algorithm flags-then-ga` batch (-j N) and silently
     # loses later prints (incl. the --json report).  flag_sweep logs via
     # logging, not stdout.
@@ -742,7 +742,7 @@ def run_single_toolchain_sweep(
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
-    # Catalog + IAT region are constant across toolchains — computed once,
+    # Catalog + IAT region are constant across toolchains: computed once,
     # not per iteration (the old code called build_iat_region inside the
     # loop and passed name_to_va via a getattr that never existed, so reloc
     # targets were never validated: a wrong-callee source could tag "EXACT").
@@ -924,8 +924,8 @@ def run_single_toolchain_flag_sweep(
         )
 
     # Total order: score, then the row's own identity.  A score-only key
-    # leaves ties in sweep order — the registry's insertion order, which a
-    # plugin/toolchain install can change between the run and its replay —
+    # leaves ties in sweep order: the registry's insertion order, which a
+    # plugin/toolchain install can change between the run and its replay:
     # so the reported "best" (and which exact toolchain a replay names)
     # would come from discovery order, not from the sweep result.  The
     # sibling toolchain sweep already sorts on (score, profile).

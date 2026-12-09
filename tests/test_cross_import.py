@@ -1,10 +1,9 @@
-"""Tests for rebrew.cross_import — cross-target function import.
+"""Tests for rebrew.cross_import: cross-target function import.
 
-Covers the pure matching core (structural signatures), the two-PE fixture
-scenario (shared functions at different VAs, differing and absent functions),
-the import mechanics (marker removal, identity, file write and verification),
-and the CLI wiring. The end-to-end test compiles and verifies with the
-mingw-16.2.0 Docker image when it is available.
+Covers the matching core (structural signatures), the two-PE fixture (shared
+functions at different VAs, differing and absent ones), import mechanics
+(marker removal, identity, file write, verification) and CLI wiring. The
+end-to-end test uses the mingw-16.2.0 Docker image when available.
 """
 
 from __future__ import annotations
@@ -110,7 +109,7 @@ def _near_verify_entry(*_args: Any, **_kwargs: Any) -> Any:
 
 
 class TestCrossMatch:
-    """The pure matching core — no cfg, hand-crafted signatures."""
+    """The pure matching core: no cfg, hand-crafted signatures."""
 
     def test_identical_pair_matches(self) -> None:
         dest = {0x1000: _sig(F1)}
@@ -118,8 +117,8 @@ class TestCrossMatch:
         assert ci.cross_match(dest, src) == {0x1000: (0x2000, 100.0)}
 
     def test_differing_function_skipped(self) -> None:
-        """G shares the prologue/epilogue with F1 but is a different function:
-        it scores 92.9 — below the 95 default, so no import."""
+        """G shares F1's prologue/epilogue but differs: 92.9, below the 95
+        default, so no import."""
         dest = {0x1000: _sig(G)}
         src = {0x2000: _sig(F1), 0x3000: _sig(F2)}
         assert ci.cross_match(dest, src) == {}
@@ -190,9 +189,8 @@ class TestTwoPEFixture:
         src = self._sigs(pa, {A_F1: F1, A_F2: F2, A_F3: F3})
 
         out = ci.cross_match(dst, src, min_score=95.0)
-        # Exactly the shared pair at the default threshold; the differing
-        # function (G, 92.9) is skipped, and F3 is absent from the
-        # destination so nothing imports for it.
+        # Exactly the shared pair at the default threshold; G (92.9) is
+        # skipped and F3 is absent from the destination.
         assert out == {B_F1: (A_F1, 100.0), B_F2: (A_F2, 100.0)}
 
 
@@ -235,9 +233,9 @@ class TestExtractSingleFunction:
         assert ci.extract_function_text(src, "f1") == src
 
     def test_multi_function_keeps_only_matched_block(self) -> None:
-        """Copying a whole multi-function SERVER file into GOLDTL leaked every
-        co-resident marker (lint E012) and duplicated the other functions.
-        The matched function must import alone with its preamble."""
+        """Copying a whole multi-function SERVER file into GOLDTL leaked
+        co-resident markers (lint E012) and duplicated functions; the match
+        imports alone with its preamble."""
         src = SourceFixture(
             '#include "h.h"\n/* ADDRESS: SERVER 0x401000 */\nint f1(void){ return 1; }\n/* ADDRESS: SERVER 0x401010 */\nint f2(void){ return 2; }\n',
             {"SERVER.0x401000": {"kind": "FUNCTION"}, "SERVER.0x401010": {"kind": "FUNCTION"}},
@@ -268,9 +266,8 @@ class TestExtractSingleFunction:
 
     def test_import_emits_only_matched_function(self, tmp_path: Path, monkeypatch) -> None:
         """End-to-end: a SERVER multi-function file imports ONLY f1 into GOLDTL
-        as pure C. No foreign marker survives, and the co-resident body is not
-        copied. SIZE and identity live on the destination row, recorded
-        before verify."""
+        as pure C, with no foreign marker or co-resident body. SIZE and
+        identity go on the destination row before verify."""
         import rebrew.cross_import as ci_mod
 
         rev_src = tmp_path / "src_SERVER"
@@ -375,8 +372,8 @@ class TestPaddedSignatures:
         code = body + b"\x90" * 5
         sig = ci.signature_for(self._cfg(tmp_path, code), code, A_F1)
         assert sig is not None, sig
-        # Size alone passes if padding-trim kept the right length but
-        # truncated the histogram (e.g. trimmed to first ret): pin both.
+        # Pin both: a padding trim to the first ret can keep the size yet
+        # truncate the histogram.
         assert sig["size"] == len(body)
         assert sig == ci.disasm_signature(body, A_F1, "CS_ARCH_X86", "CS_MODE_32")
 
@@ -423,8 +420,8 @@ class TestPaddedSignatures:
 
 class TestOnlyVaGuard:
     def test_only_va_does_not_bypass_matched_status(self, monkeypatch) -> None:
-        """``--va`` on an already matched destination function must not re-add
-        it through the disassembler (that path skipped the status filter)."""
+        """``--va`` on a matched destination function must not re-add it via
+        the disassembler (which skipped the status filter)."""
         cfg = SimpleNamespace()
         _patch_matching(monkeypatch, "annotations_by_va", lambda cfg: {0x401040: ("EXACT", "f1.c")})
         _patch_matching(monkeypatch, "registry", lambda cfg: {0x401040: {"canonical_size": 16}})
@@ -435,8 +432,8 @@ class TestOnlyVaGuard:
         assert ci.unmatched_dest_bytes(cfg, only_va=0x401040) == {}
 
     def test_proven_is_importable_destination_not_donor(self, monkeypatch) -> None:
-        """PROVEN bytes differ from the target: a PROVEN destination is still
-        unmatched work and a PROVEN source is not a byte-exact donor."""
+        """PROVEN bytes differ from the target: a PROVEN destination is
+        unmatched work, a PROVEN source no byte-exact donor."""
         cfg = SimpleNamespace()
         _patch_matching(
             monkeypatch, "annotations_by_va", lambda cfg: {0x401040: ("PROVEN", "f1.c")}
@@ -449,8 +446,8 @@ class TestOnlyVaGuard:
         assert ci.matched_source_bytes(cfg) == {}
 
     def test_only_va_sizeless_unmatched_still_matched(self, monkeypatch) -> None:
-        """A NOT-matched VA without a registry size still gets the disasm size
-        (the guard must only block the matched case)."""
+        """An unmatched sizeless VA still gets the disasm size (the guard
+        blocks only the matched case)."""
         cfg = SimpleNamespace()
         _patch_matching(monkeypatch, "annotations_by_va", lambda cfg: {0x401040: ("STUB", "f1.c")})
         _patch_matching(monkeypatch, "registry", lambda cfg: {})
@@ -502,9 +499,9 @@ class TestLibraryRowsAreNotDestinations:
         assert ci.sizeless_dest_vas(cfg) == ({}, [])
 
     def test_library_row_bound_outside_reversed_dir(self, tmp_path: Path) -> None:
-        """A LIBRARY row bound with ``library bind-source`` to a vendored file
-        outside ``reversed_dir`` (``references/zlib/deflate.c``) is linked code:
-        a shared import must not rebind it to a game source."""
+        """A LIBRARY row bound by ``library bind-source`` to a vendored file
+        outside ``reversed_dir`` (``references/zlib/deflate.c``) is linked
+        code; a shared import must not rebind it to game source."""
         from rebrew.metadata.functions import record_function_identity
 
         (tmp_path / "src").mkdir()
@@ -563,8 +560,8 @@ class TestImportMechanics:
     def test_annotations_by_va_uses_the_marker_not_the_target_name(self, tmp_path: Path) -> None:
         """Filter anchors by the target's module.
 
-        The fixture's anchor uses ``FIXT``. Filtering by the target name
-        ``fixture.dll`` would leave the import with no source bindings.
+        The fixture anchor uses ``FIXT``; filtering by ``fixture.dll`` would
+        leave no source bindings.
         """
         cfg = self._cfg(tmp_path, "fixture.dll", tmp_path / "a.exe", module="FIXT")
         write_source(
@@ -581,10 +578,9 @@ class TestImportMechanics:
     def test_source_symbol_comes_from_the_definition(self) -> None:
         """A leading prototype or ``extern`` must not name the import.
 
-        The old first-line heuristic named the import after a symbol the
-        object never defines: verification failed with
-        ``EXTRACT_ERROR: Symbol '_LogMessageInternal' not found in .obj`` and
-        the import landed with no usable status.
+        The first-line heuristic picked a symbol the object never defines:
+        verify failed with ``EXTRACT_ERROR: Symbol '_LogMessageInternal' not
+        found in .obj`` and the import had no usable status.
         """
         text = SourceFixture(
             "\nvoid __cdecl LogMessageInternal(char*, unsigned int, char*, int);\nextern int g_counter;\n/* ADDRESS: SRC 0x401000 */\nint __cdecl f1(int value)\n{\n    return value + g_counter;\n}\n",
@@ -602,10 +598,9 @@ class TestImportMechanics:
     ) -> None:
         """The copy keeps the source's relative path, and its flags.
 
-        Flattening to the bare name made two imports out of one multi-function
-        source collide (TARGET_CONFLICT) and dropped the directory depth the
-        copy's relative ``#include``s assume; the recorded flags carry the
-        source directory, which is what makes those includes resolve.
+        Flattening to the bare name made two imports from one multi-function
+        source collide (TARGET_CONFLICT) and broke relative ``#include``s;
+        the recorded flags carry the source directory those includes need.
         """
         cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
         cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
@@ -701,10 +696,10 @@ class TestImportMechanics:
         assert applied and applied[0][0][0][1] == "EXACT"
 
     def test_import_verifies_with_the_symbol_map(self, tmp_path: Path, monkeypatch) -> None:
-        """Import verification gets the destination's symbol map, as `rebrew test`
-        and `verify` do: without it smart_reloc_compare cannot mask a typed
-        relocation, and every body that touches a global or calls a function
-        reads NEAR_MATCHING (guild-rebrew: 518 GOLD twins of GOLDTL bodies)."""
+        """Import verification gets the destination's symbol map like `rebrew
+        test`/`verify`; without it smart_reloc_compare cannot mask typed
+        relocations and any body touching a global or call reads
+        NEAR_MATCHING (guild-rebrew: 518 GOLD twins of GOLDTL bodies)."""
         cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
         cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
         write_source(
@@ -736,9 +731,8 @@ class TestImportMechanics:
         assert seen["name_to_va"] is symbols
 
     def test_legacy_encoded_source_is_read_and_preserved(self, tmp_path: Path, monkeypatch) -> None:
-        """A cp1252 source (0xE9 in a comment) must not crash the import, and
-        the destination keeps the detected encoding instead of being re-encoded
-        as UTF-8."""
+        """A cp1252 source (0xE9 in a comment) imports without crashing and
+        keeps its detected encoding, not UTF-8."""
         cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
         cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
         body = b"/* ADDRESS: SRC 0x401000 */\n// caf\xe9\nint f1(void){ return 1; }\n"
@@ -799,8 +793,8 @@ class TestImportMechanics:
         assert res["status"] == "READ_ERROR"
 
     def test_conflicting_destination_file_refused(self, tmp_path: Path) -> None:
-        """Importing to a filename that already annotates a DIFFERENT VA must
-        refuse — silently overwriting would delete another function's source."""
+        """Importing to a filename annotating a DIFFERENT VA refuses;
+        overwriting would delete another function's source."""
         cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
         cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
         write_source(
@@ -828,8 +822,8 @@ class TestImportMechanics:
         assert "other" in text
 
     def test_destination_own_file_overwritten(self, tmp_path: Path, monkeypatch) -> None:
-        """The destination's OWN annotation file (same VA) is overwritten as
-        intended — that is the normal import target."""
+        """The destination's OWN annotation file (same VA) is overwritten: the
+        normal import target."""
         cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
         cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
         write_source(
@@ -1029,10 +1023,9 @@ class TestImportMechanics:
 class TestSizelessMatching:
     """Sizeless registry entries match via the disassembly-derived extent.
 
-    A registry without sizes (discovery-only catalogs) must still import:
-    ret-terminated functions size from the disassembler, with an explicit
-    warning; ones the disassembler cannot size surface the
-    "sizeless, use --va" guidance instead of vanishing silently.
+    Sizeless registries (discovery-only catalogs) still import:
+    ret-terminated functions size from the disassembler with a warning;
+    unsizeable ones show "sizeless, use --va" instead of vanishing.
     """
 
     def _cfg(self, tmp_path: Path, target: str, binary: Path) -> SimpleNamespace:
@@ -1393,8 +1386,7 @@ class TestCLI:
         assert payload["results"][0]["action"] == "imported"
 
     def test_limit_zero_imports_nothing(self, tmp_path: Path, monkeypatch) -> None:
-        """--limit 0 must import zero functions; the old guard ran after the
-        first import was already appended."""
+        """--limit 0 imports nothing (the old guard ran after the first append)."""
         from typer.testing import CliRunner
 
         from rebrew.app.main import app as umbrella
@@ -1482,8 +1474,8 @@ class TestCLI:
         assert len(promoted) == 1
 
     def test_sizeless_refusal_row(self, tmp_path: Path, monkeypatch) -> None:
-        """A sizeless dest VA the disassembler cannot size gets the
-        'sizeless, use --va' row instead of vanishing silently."""
+        """An unsizeable sizeless dest VA gets the 'sizeless, use --va' row,
+        not silence."""
         import json as json_mod
 
         from typer.testing import CliRunner
@@ -1540,8 +1532,7 @@ class TestCLI:
         assert "--va" in refused["message"]
 
     def test_disasm_sized_import_carries_warning(self) -> None:
-        """The sizing warning fills an empty message but never overwrites
-        a real verification message."""
+        """The sizing warning fills an empty message, never a real one."""
         res = ci.merge_sizeless_warning({"message": ""}, 11)
         assert "disassembly-derived extent" in res["message"]
         assert "--va" in res["message"]
@@ -1585,8 +1576,8 @@ class TestMingwEndToEnd:
                 reversed_dir=rev,
                 compiler_command="i686-w64-mingw32-gcc",
                 compiler_profile="mingw-16.2.0",
-                # mingw-16.2.0 projects set gcc-style flags explicitly (the MSVC
-                # "/O2 /Gd" / "/nologo /c /MT" defaults are invalid for gcc).
+                # mingw-16.2.0 needs explicit gcc flags (MSVC "/O2 /Gd" /
+                # "/nologo /c /MT" defaults are invalid for gcc).
                 base_cflags="",
                 cflags="-O2",
                 compiler_includes="",
@@ -1595,8 +1586,7 @@ class TestMingwEndToEnd:
 
         cfg_src = _cfg("SRC", pa)
         cfg_dst = _cfg("DST", pb)
-        # Source side: a matched function (metadata STATUS EXACT) with a
-        # compilable source file.
+        # Source: a matched function (STATUS EXACT) with compilable source.
         from rebrew.metadata.functions import update_source_status
 
         update_source_status(cfg_src.metadata_dir, "EXACT", "SRC", A_F1)
@@ -1614,9 +1604,8 @@ class TestMingwEndToEnd:
         )
 
         res = ci.import_function(cfg_dst, cfg_src, B_F1, A_F1, "f1.c", len(F1), dst_file="f1.c")
-        # The round-trip must produce a REAL verification outcome — not a
-        # tooling failure.  Byte-exactness is not guaranteed (mingw-16.2.0 matches
-        # structurally per docs/TOOLCHAIN.md), so accept any compare verdict.
+        # Require a real verify outcome, not a tooling failure; any compare
+        # verdict passes (mingw-16.2.0 matches structurally, docs/TOOLCHAIN.md).
         assert res["status"] not in (
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
@@ -2033,9 +2022,8 @@ class TestPromoteToShared:
         assert (tmp_path / "src" / "shared" / "f1.c").is_file()
         assert not (tmp_path / "src" / "SRC" / "f1.c").exists()
 
-        # Recreate the state left by a crash between the move and metadata
-        # publication. The retry must repair it although the shared file
-        # already exists and the import itself is mocked as successful.
+        # State after a crash between move and metadata publication; the retry
+        # repairs it though the shared file exists and the import is mocked OK.
         from rebrew.metadata.functions import get_entry, identity_file, record_function_identity
 
         moved = tmp_path / "src" / "shared" / "f1.c"
@@ -2307,9 +2295,9 @@ class TestSharedSupersede:
     def test_unverified_rollback_restores_cflags_and_status(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """The rollback covers the pre-verify metadata writes: a withdrawn
-        claim restores the destination's own cflags override and leaves the
-        stub's earned STATUS untouched."""
+        """Rollback covers pre-verify metadata writes: a withdrawn claim
+        restores the destination's cflags override and keeps the stub's
+        earned STATUS."""
         from rebrew.metadata.functions import (
             get_entry,
             load_metadata,
@@ -2375,8 +2363,8 @@ class TestSharedSupersede:
     ) -> None:
         """A destination marker already on the source block keeps the verify result.
 
-        A failed re-verify still applies STATUS and does not roll the cflags
-        write back. The file text is not rewritten.
+        A failed re-verify still applies STATUS, keeps the cflags write, and
+        leaves the file text alone.
         """
         from rebrew.metadata.functions import get_entry, update_field
 
@@ -2417,9 +2405,8 @@ class TestSharedSupersede:
     ) -> None:
         """A destination row already naming this file is not a new claim.
 
-        The inline file has only the source marker. The destination identity
-        is already in the store, so a failed re-verify still applies STATUS
-        and does not roll cflags back.
+        The file has only the source marker; the destination identity is
+        stored, so a failed re-verify still applies STATUS and keeps cflags.
         """
         from rebrew.metadata.functions import (
             get_entry,
@@ -2483,11 +2470,11 @@ class TestSharedSupersede:
 class TestSharedCflagsPortable:
     """Shared imports record no absolute source-dir include.
 
-    The copy path needs ``/I<abs parent>`` (destination tree lacks the
-    source headers); the shared file moves WITH its tree, and compiler/compile.py
-    already adds src_parent — so an absolute include only bakes one
-    machine's checkout path into the metadata (guild-rebrew
-    GOLDTL.0x004c75e0 carried ``/I/home/.../server.dll/...``).
+    The copy path needs ``/I<abs parent>`` (destination lacks the source
+    headers); a shared file moves with its tree and compiler/compile.py adds
+    src_parent, so an absolute include only bakes one checkout path into
+    metadata (guild-rebrew GOLDTL.0x004c75e0 carried
+    ``/I/home/.../server.dll/...``).
     """
 
     def test_shared_cflags_have_no_absolute_include(self, tmp_path: Path, monkeypatch) -> None:
@@ -2532,8 +2519,8 @@ class TestSharedCflagsPortable:
 
 class TestSharedDryRunPath:
     def test_dry_run_reports_project_relative_path(self, tmp_path: Path) -> None:
-        """Dry-run filepath must be project-portable (../shared/f.c), not an
-        absolute checkout path leaking into CI logs and JSON consumers."""
+        """Dry-run filepath is project-portable (../shared/f.c), not an
+        absolute checkout path leaking into CI logs and JSON."""
         rev = tmp_path / "src" / "SRC"
         rev.mkdir(parents=True)
         shared = tmp_path / "src" / "shared"
@@ -2572,10 +2559,10 @@ class TestUnifiedTreeMarkerMove:
     """Unified tree (``shared_dir`` == ``reversed_dir``): one file holds the
     source body AND the destination's own claim.
 
-    The copy path must never write one extracted function over such a file.
-    That deletes every co-resident function and duplicates the body. The
-    shared path records the destination row for the source body. It does not
-    insert a marker, and it does not drop a claim from the text.
+    The copy path must never write one extracted function over it (deleting
+    co-resident functions, duplicating the body). The shared path records
+    the destination row for the source body without inserting a marker or
+    dropping a claim from the text.
     """
 
     SRC_FILE = SourceFixture(
@@ -2602,7 +2589,7 @@ class TestUnifiedTreeMarkerMove:
         )
 
     def _cfgs(self, tmp_path: Path) -> tuple[SimpleNamespace, SimpleNamespace]:
-        """SRC and DST configs over ONE tree — the unified layout."""
+        """SRC and DST configs over ONE tree: the unified layout."""
         src = self._cfg(tmp_path)
         dst = SimpleNamespace(**{**vars(src), "target_name": "DST", "module": "DST"})
         return src, dst
@@ -2725,10 +2712,9 @@ class TestUnifiedTreeMarkerMove:
 class TestCandidatesOnly:
     """The "what is already reversed elsewhere?" listing.
 
-    A whole-inventory run prints one row per destination function (thousands of
-    "no unambiguous match" rows) with a handful of findings.  ``--candidates-only``
-    keeps the findings and counts the rest, so the answer is readable in both
-    the table and JSON modes.
+    A whole-inventory run prints a row per destination function (thousands of
+    "no unambiguous match", few findings). ``--candidates-only`` keeps the
+    findings and counts the rest, in table and JSON modes.
     """
 
     def _project(self, tmp_path: Path) -> Path:
@@ -2814,11 +2800,9 @@ class TestCandidatesOnly:
 class TestVerifiedSymbolFollowsTheBlock:
     """The verified symbol is the one the SOURCE VA's block defines.
 
-    In a multi-function file the FIRST definition is a different function,
-    so a marker moved onto a later block
-    compiled the file, found the first function and compared ITS bytes
-    (guild-rebrew: "Size 33B vs 235B" on ErrorModule.c — the import could never
-    verify).
+    In a multi-function file the FIRST definition is another function, so a
+    marker on a later block compared the first function's bytes
+    (guild-rebrew: "Size 33B vs 235B" on ErrorModule.c; never verified).
     """
 
     MULTI = SourceFixture(
@@ -2896,10 +2880,9 @@ class TestVerifiedSymbolFollowsTheBlock:
 class TestImportSize:
     """The imported marker never claims less than the matched source body.
 
-    A stale destination registry size (an old skeleton's ``// SIZE:``) made
-    the import verify only a prefix and report EXACT MATCH; the next
-    ``rebrew verify --no-cache`` then flagged SIZE_MISMATCH. In guild-rebrew,
-    GOLD 0x00449d80 claimed 23 bytes for a 25-byte body.
+    A stale destination size (old skeleton ``// SIZE:``) verified only a
+    prefix as EXACT MATCH; ``rebrew verify --no-cache`` then flagged
+    SIZE_MISMATCH (guild-rebrew GOLD 0x00449d80: 23 bytes for a 25-byte body).
     """
 
     def test_stale_destination_size_is_raised(self) -> None:
@@ -2917,8 +2900,8 @@ class TestImportSize:
         assert ci.import_size(23, b"") == 23
 
     def test_size_band_is_exact_at_large_magnitudes(self) -> None:
-        # The 0.8/1.25 float gate lost one-byte steps past 2**53; the
-        # integer cross-multiplied band keeps the boundary exact.
+        # The 0.8/1.25 float gate lost one-byte steps past 2**53; integer
+        # cross-multiplication stays exact.
         from rebrew.cross_import.evidence import _size_within_band
 
         ref = (1 << 60) + 12345
@@ -2936,9 +2919,8 @@ class TestImportSize:
         assert not _size_within_band(10**30 * 2, 10**30)
 
     def test_score_gap_exact_boundary(self) -> None:
-        # Float subtraction lands below the exact gap: 9.99983 - 4.99983
-        # is 4.999999999999999, so ``>= 5.0`` flipped a matched verdict to
-        # ambiguous. The decimal gap keeps the boundary at the gate.
+        # 9.99983 - 4.99983 is 4.999999999999999 in float, so ``>= 5.0``
+        # flipped matched to ambiguous; the decimal gap stays exact.
         from rebrew.cross_import.matching import score_gap_at_least
 
         assert score_gap_at_least(9.99983, 4.99983, 5.0)
@@ -2947,8 +2929,8 @@ class TestImportSize:
         assert not score_gap_at_least(9.99983, 4.99983, 5.000001)
 
 
-#: A body tree-sitter cannot parse (MSVC inline asm): no ``function_definition``
-#: node comes out of the file, so a name read from the syntax tree is lost.
+#: MSVC inline asm tree-sitter cannot parse: no ``function_definition`` node,
+#: so no name from the syntax tree.
 _ASM_BODY = (
     "{\n\tint d;\n\t{\n\t\tchar* p;\n\t\t__asm {\n\t\t\tmov edi, p\n"
     "\t\t\tjle short L1\n\t\t\trep stosb\n\t\tL1:\n\t\t\tadd ecx, ebx\n\t\t}\n"
@@ -2960,10 +2942,9 @@ class TestVerifiedSymbolShapes:
     """The verified symbol is the definition's name, whatever surrounds it.
 
     guild-rebrew ``--shared`` runs failed with ``EXTRACT_ERROR: Symbol '_type'
-    not found in .obj`` (also ``_x``, ``_x2``, ``_ZEXPORT``, ``_g_6a8774``): a
-    macro-qualified definition named the macro, and a body tree-sitter cannot
-    parse fell back to the file's first declaration line (a struct member or
-    an ``extern``).
+    not found in .obj`` (also ``_x``, ``_x2``, ``_ZEXPORT``, ``_g_6a8774``):
+    macro-qualified definitions named the macro, and unparseable bodies fell
+    back to the first declaration line (struct member or ``extern``).
     """
 
     SHAPES: ClassVar[list] = [
@@ -3112,9 +3093,9 @@ class TestVerifiedSymbolShapes:
         assert seen["entry"].symbol == symbol
 
 
-#: Destination layout for the merged-entry tests: a 62-byte function at
-#: 0x401000 (``pop esi; ret`` end), ``nop; nop`` to the 16-byte boundary, and
-#: the next function the discoverer folded into the same inventory entry.
+#: Merged-entry destination: 62-byte function at 0x401000 (ends ``pop esi;
+#: ret``), ``nop; nop`` to the 16-byte boundary, then the next function the
+#: discoverer folded into the same entry.
 _MERGED_VA = 0x401000
 _MERGED_BODY = 62
 _MERGED_ENTRY = 100
@@ -3129,11 +3110,10 @@ def _merged_pe(tail: bytes = b"\x90\x90") -> bytes:
 class TestMergedInventoryEntry:
     """A destination entry that merges two functions still takes a true twin.
 
-    guild-rebrew GOLD 0x5510f0: the inventory says 1056 bytes, the function is
-    62 (``pop esi; ret``, ``nop; nop``, then a function the discoverer missed).
-    The twin body compiles to exactly those 62 bytes, but verifying against
-    the inventory size gave SIZE_MISMATCH and reverted the import (104 of 181
-    GOLD twins in one run).
+    guild-rebrew GOLD 0x5510f0: inventory 1056 bytes, function 62 (``pop esi;
+    ret``, ``nop; nop``, then a missed function). The twin compiles to those
+    62 bytes, but the inventory size gave SIZE_MISMATCH and reverted the
+    import (104 of 181 GOLD twins in one run).
     """
 
     def _cfgs(self, tmp_path: Path, pe: bytes) -> tuple[SimpleNamespace, SimpleNamespace]:
@@ -3333,9 +3313,8 @@ class TestMergedInventoryEntry:
     ) -> None:
         """A refused import leaves the row's size and writer alone and never compiles.
 
-        guild-rebrew: a shared import over 130 retired GOLD rows reported each as an
-        error, yet had already rewritten its size (384 to 378) with updated_by
-        cross-import.
+        guild-rebrew: a shared import over 130 retired GOLD rows errored on
+        each yet had rewritten its size (384 to 378, updated_by cross-import).
         """
         from rebrew.metadata.binding_history import change_source_binding
         from rebrew.metadata.functions import get_entry, record_function_identity
@@ -3870,8 +3849,8 @@ class TestSameVaPreview:
         from rebrew.app.main import app as umbrella
 
         self._project(tmp_path, monkeypatch)
-        # mini_pe.exe has no base relocations; build a HIGHLOW one at
-        # image_base + 0x1004 exactly as tests/test_relocations.py does.
+        # mini_pe.exe lacks base relocations: add HIGHLOW at image_base +
+        # 0x1004, as tests/test_relocations.py does.
         binary = lief.PE.parse(tmp_path / "b.exe")
         assert binary is not None
         section = binary.get_section(".text")
@@ -3988,8 +3967,8 @@ class TestInteriorPreview:
 
         from rebrew.app.main import app as umbrella
 
-        # Head at A_F1 covers 0x20 bytes; interior VA at A_F1+0x10 holds a
-        # prologue and is called from a second function at 0x401030 (outside head).
+        # Head A_F1 spans 0x20; interior A_F1+0x10 has a prologue and is called
+        # from 0x401030 (outside head).
         interior = A_F1 + 0x10
         call_site = A_F1 + 0x30
         rel = interior - (call_site + 5)

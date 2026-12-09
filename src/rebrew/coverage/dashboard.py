@@ -180,13 +180,10 @@ _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
 
-#: Correlation id per request: the access line, the 5xx line, and the escaped
-#: traceback all carry it, so an operator can pivot from a failure back to the
-#: request that produced it even while other threads interleave their lines.
-#: ``itertools.count``'s ``next`` is a plain read-modify-write; two handler
-#: threads (and the accept thread, which mints a refusal id) can read the same
-#: value and stamp two requests with one id, so a failure pivots to the wrong
-#: request.  An atomic counter is the whole fix: the id is still a plain int.
+#: Correlation id per request, carried by the access line, 5xx line, and escaped
+#: traceback so a failure pivots to its request despite interleaving threads.
+#: Atomic because ``itertools.count``'s ``next`` is a plain read-modify-write
+#: that handler threads (and the accept thread, minting refusal ids) can race.
 _REQUEST_IDS = threading.Lock()
 
 
@@ -198,9 +195,8 @@ def _next_request_id() -> str:
         return f"r{_REQUEST_ID_VALUE}"
 
 
-#: The request in flight on this thread.  ``socketserver`` hands a fault to
-#: ``handle_error`` on the handler's own thread but not the handler instance,
-#: so this lets that fault name the request it belongs to.
+#: The request in flight on this thread, so ``handle_error`` (called on the
+#: handler's thread without the instance) can name it.
 _REQUEST_LOCAL = threading.local()
 
 
@@ -259,29 +255,24 @@ def _warn_request(message: str, *args: Any) -> None:
     server the same ``Dashboard`` serves the CLI, which has no request in
     flight and reports ``-``.
     """
-    # Concatenated into a name first so the format string stays a plain
-    # template with its arguments lazy; a literal ``+`` in the call is the
-    # eager-format rule (G003), and the id is the one part of the line that
-    # cannot be a caller-supplied placeholder.
+    # Concatenate first so the format string stays a lazy template (a
+    # ``+`` in the call trips G003); the id cannot be a caller placeholder.
     template = "%s trace_id=%s " + message
     log.warning(template, _request_context()[0], _trace_id(), *args)
 
 
 #: Both log streams (access lines on ``console``, errors on ``log``) start with
-#: this stamp, so one grep orders the whole server output.  Both are stamped in
-#: UTC and label it: ``%(asctime)s`` defaults to localtime, so on a host in a
-#: DST zone the error lines would sit an hour away from the access lines for
-#: half the year and repeat a stamp on a fall-back night, and neither would
-#: line up with the UTC stamps ``main`` writes.
+#: this labeled UTC stamp, so one grep orders all output. ``%(asctime)s``
+#: defaults to localtime, which under DST would misalign the streams and
+#: ``main``'s UTC stamps.
 _LOG_TIME_FORMAT = telemetry.SERVER_LOG_TIME_FORMAT
 #: Handler names, so a re-attach replaces the previous run's handler instead of
 #: stacking a second one on the same stream.
 _DASHBOARD_HANDLER_NAME = "rebrew-dashboard"
 _PACKAGE_HANDLER_NAME = "rebrew-dashboard-package"
 
-#: The ``function_stats`` byte counts the summary percentages divide by.  All
-#: three are validated the same way, so they are read as one set: a count the
-#: summary ignores is still a count that can make the row unreadable.
+#: The ``function_stats`` byte counts summary percentages divide by, validated
+#: as one set: an unused count can still make the row unreadable.
 _FUNCTION_STAT_BYTE_COUNTS = ("matched_bytes", "covered_bytes", "total_bytes")
 _FUNCTION_COLS = ("va", "name", "symbol", "size", "status", "module", "files")
 _GLOBAL_COLS = ("va", "name", "decl", "size", "module")
@@ -324,15 +315,12 @@ _ROUTES = (
     | _TARGET_ROUTES
 )
 #: Routes that answer 200 but must carry no validator and no cache directive.
-#: ``/api/health`` reads the documents, so a revalidated body would keep
-#: reporting "ok" for a process whose coverage has since gone unreadable.
-#: It is deliberately not in ``_ROUTES`` either: that stops the 304
-#: short-circuit, while this stops the ``ETag`` a client could otherwise hold
-#: and revalidate by hand.
+#: ``/api/health`` reads the documents, so a revalidated body could report "ok"
+#: after coverage became unreadable. Absence from ``_ROUTES`` stops the 304
+#: short-circuit; this stops the ``ETag`` a client could revalidate by hand.
 _UNCACHEABLE_ROUTES = frozenset({"/api/health", "/api/metrics"})
-#: Every path ``Dashboard.handle`` serves.  Membership is the 404-vs-405
-#: decision: a path outside this set has no resource to carry an ``Allow``
-#: header, so it answers ``not_found`` whatever method it was asked for.
+#: Every path ``Dashboard.handle`` serves; decides 404 vs 405 (paths outside
+#: have no resource for an ``Allow`` header, so answer ``not_found``).
 _KNOWN_ROUTES = _ROUTES | _UNCACHEABLE_ROUTES
 #: ``code`` for the errors http.server raises before routing (400/414/431/505);
 #: any other parse error falls back to ``request_error``.
@@ -344,9 +332,8 @@ _HTTP_ERROR_CODES: dict[int, str] = {
 }
 # Seconds a keep-alive connection may sit idle before its handler thread exits.
 _KEEPALIVE_IDLE_TIMEOUT_S = 30.0
-# Resolver threads that may remain blocked after a timed-out lookup: a hung
-# getaddrinfo cannot be cancelled, so retain at most this many and fall back
-# to loopback aliases until one finishes (mirrors ops staging's DNS slots).
+# Max resolver threads left blocked by timed-out (uncancellable) getaddrinfo;
+# past it, fall back to loopback aliases (mirrors ops staging's DNS slots).
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
@@ -356,9 +343,8 @@ _SLOW_REQUEST_MS = 500.0
 #: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
 _MAX_LATENCY_MS = 1e302
 
-#: Latency histogram upper bounds in ms for the request metric, mirroring
-#: the ops server: without buckets an operator gets only mean and maximum,
-#: so a p95 degradation hidden behind one outlier is invisible.
+#: Request latency histogram bounds (ms), as in the ops server: mean and max
+#: alone hide a p95 degradation behind one outlier.
 LATENCY_BUCKETS_MS = (100.0, 1000.0, 10000.0, 60000.0, float("inf"))
 # The bootstrap JSON shares the initial congestion window with the HTML shell
 # and client script, so it uses the same compression settings as those assets.
@@ -366,27 +352,21 @@ _BOOTSTRAP_PATH = "/api/bootstrap"
 #: RFC 6928 initial send window of 10 segments of 1460 bytes. The shell,
 #: client script and compressed bootstrap share this budget.
 _INITCWND_BYTES = 10 * 1460
-#: Reserve for the two static entry response headers. The boot guard is inline.
-#: test_cold_flight_fits_the_window_against_measured_headers checks the full
-#: window using actual response headers.
+#: Reserve for the two static entry response headers (boot guard is inline);
+#: test_cold_flight_fits_the_window_against_measured_headers checks the window.
 _ENTRY_HEADER_RESERVE_BYTES = 2 * 500
 _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
-# Preference when several encodings share the same positive q-value: zstd
-# (fastest decompress), then br (universal in browsers that lack zstd, e.g.
-# Safari, where it beats gzip by ~14% on the entry flight), then gzip.
+# Tie-break for equal positive q-values: zstd (fastest decompress), br
+# (browsers without zstd, e.g. Safari; ~14% under gzip on the entry flight), gzip.
 _ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
 #: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
-#: target.  Repeated here because the ETag and the freshness probe stat the
-#: documents themselves, and a second spelling of the glob would name a
-#: different set of files than the reader parses.  It is also the only place a
-#: served response names a coverage file.
+#: target. The ETag and freshness probe stat documents with this same glob; it
+#: is also the only place a response names a coverage file.
 _COVERAGE_GLOB = "coverage-*.toml"
 
 #: The only spelling a paging parameter accepts: ASCII digits, optionally under
-#: a minus sign.  ``int`` reads more than that — an underscore group (``1_0`` is
-#: 10), a ``+`` a client never sent, and any Unicode decimal digit — so a value
-#: that is not a number at all would be answered with a real page size instead of
-#: the documented fallback, which reads as the server ignoring the parameter.
+#: a minus sign. ``int`` also accepts ``1_0``, ``+``, and Unicode digits, which
+#: would get a real page size instead of the documented fallback.
 _PAGING_INT_RE = re.compile(r"-?[0-9]+")
 
 
@@ -416,14 +396,9 @@ def _paging_int(raw: str, ceiling: int) -> int | None:
     negative = text.startswith("-")
     digits = text.removeprefix("-").lstrip("0") or "0"
     if len(digits) > _PAGING_DIGIT_LIMIT:
-        # Too long to turn into an int without building one.  Positive, the
-        # documented clamp: a value past ``limit``'s ceiling is that ceiling,
-        # past ``offset``'s is ``VA_MAX``, and both are numbers a client sent.
-        # Negative, the documented fallback, which the ceiling cannot answer:
-        # a negative skip is no skip at all, so clamping one to ``VA_MAX`` sent
-        # the page past the end of the table (an empty page that reads as "no
-        # rows") where the contract says 0, and a negative page size became the
-        # page-size cap instead of the default.
+        # Too long to convert. Positive: documented clamp (``limit``'s ceiling,
+        # ``offset``'s ``VA_MAX``). Negative: documented fallback (offset 0,
+        # default page size), not the ceiling.
         return None if negative else ceiling
     number = int(digits)
     return min(-number if negative else number, ceiling)
@@ -492,9 +467,8 @@ def _module_query(params: dict[str, list[str]]) -> str | None:
     if "module" not in params:
         return None
     module = (_raw_param(params, "module") or "").strip()
-    # preset_module_key (NFC, then upper), the spelling the rows are stored
-    # in: a hand-typed `?module=server` selects the SERVER rows instead of
-    # silently returning none.  A blank stays blank, which is a stored value.
+    # preset_module_key (NFC, upper), the stored spelling: `?module=server`
+    # selects SERVER rows. Blank stays blank (a stored value).
     return preset_module_key(module)
 
 
@@ -578,9 +552,8 @@ def _cached_fold[T](
     folded = build()
     reference = weakref.ref(snapshot)
     with _FOLD_CACHE_LOCK:
-        # Re-check: a peer may have stored this snapshot while the fold ran,
-        # and wiping the whole dict would drop the other snapshots a live
-        # dashboard is still serving.  Keep the newest entries instead.
+        # Re-check: a peer may have stored this snapshot meanwhile. Keep the
+        # newest entries rather than wiping snapshots still being served.
         raced = cache.get(key)
         if raced is not None and raced[0]() is snapshot:
             return raced[1]
@@ -646,14 +619,10 @@ def _folded_history_status(snapshot: CoverageSnapshot) -> tuple[str, ...]:
     )
 
 
-#: The mapping one request reads, pinned for its duration.  ``bootstrap`` and
-#: ``handle`` each build one response from more than one collection, and the
-#: loader re-stats the directory on every call: two calls in one response can
-#: straddle a rebuild and pair one build's targets with the next build's rows.
-#: The SQLite reader pinned the same window with one read transaction; a frozen
-#: snapshot makes a single collection consistent, and this makes the response
-#: consistent.  Nested scopes reuse the outer pin and only the outermost
-#: restores it, so a route that calls another route still reads one build.
+#: The mapping one request reads, pinned for its duration: ``bootstrap`` and
+#: ``handle`` read several collections, and the loader re-stats per call, so a
+#: response could straddle a rebuild. Nested scopes reuse the outer pin (only
+#: the outermost restores), so nested routes read one build.
 _CURRENT_SNAPSHOTS: ContextVar[Mapping[str, CoverageSnapshot] | None] = ContextVar(
     "rebrew_dashboard_snapshots", default=None
 )
@@ -720,9 +689,8 @@ def _coverage_etag(source: Path) -> str:
         parts.append(
             f"{path.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
-    # surrogateescape: a legal but undecodable filename byte (surrogateescape
-    # name from os) must hash, not crash the ETag; NFC keeps the NFC/NFD
-    # spellings of one name on one tag.
+    # surrogateescape: undecodable filename bytes must hash, not crash the
+    # ETag; NFC puts NFC/NFD spellings on one tag.
     joined = unicodedata.normalize("NFC", "|".join(parts))
     return hashlib.sha256(joined.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
@@ -757,9 +725,8 @@ class Dashboard:
         #: Running server totals the probe reports; ``None`` off the HTTP
         #: server (tests, direct queries), where no request has been served.
         self.served = served
-        #: Whether a wire response may carry the absolute coverage directory.
-        #: False on a non-loopback bind, where any client that can reach the
-        #: host would otherwise learn the operator's project path.
+        #: Whether responses may carry the absolute coverage directory; False on
+        #: a non-loopback bind, which would leak the project path.
         self.expose_paths = expose_paths
 
     def snapshots(self) -> Mapping[str, CoverageSnapshot]:
@@ -858,17 +825,14 @@ class Dashboard:
         if snapshot is None:
             return None
         stats = snapshot.function_stats
-        # Headline coverage = matched function bytes plus identified library
-        # rows, over .text. Alignment padding is not in this figure, so it
-        # is not the status code account. Identified bytes (incl. stubs)
-        # stay a separate field. An all-STUB binary is not ~100%.
+        # Headline = (matched function bytes + identified library rows) / .text,
+        # excluding padding (unlike status). Identified bytes (incl. stubs) are a
+        # separate field; an all-STUB binary is not ~100%.
         matched_b, identified_b, total_b = (
             _byte_count(stats.get(name)) for name in _FUNCTION_STAT_BYTE_COUNTS
         )
-        # A byte count past the .text size (stale SIZE fields, a function span
-        # outside .text) divides to 102.4%, and the coverage cards would render
-        # that as a broken number.  The share is capped at a full section and
-        # the excess is logged rather than shown.
+        # Counts past .text size (stale SIZE, spans outside .text) would exceed
+        # 100%: cap at a full section and log the excess.
         for name, value in (("matched_bytes", matched_b), ("covered_bytes", identified_b)):
             if total_b and value > total_b:
                 _warn_request(
@@ -881,10 +845,8 @@ class Dashboard:
         return {
             "target": target,
             "function_stats": stats,
-            # 0.0 when there is no .text size to divide by (floor_pct's own
-            # "no denominator" answer): matched bytes with no section are
-            # not 100% coverage, so substituting the count for the
-            # denominator there would read a missing section as complete.
+            # 0.0 without a .text size (floor_pct's "no denominator"): a missing
+            # section is not complete coverage.
             "coverage_pct": floor_pct(min(matched_b, total_b) if total_b else 0, total_b),
             "identified_pct": floor_pct(min(identified_b, total_b) if total_b else 0, total_b),
         }
@@ -944,23 +906,16 @@ class Dashboard:
 
     def sections(self, target: str) -> dict[str, Any]:
         """Unpaged section rows for *target* (bucket counts under ``cols``)."""
-        # One pass: the section_name is the key of the document's
-        # ``[sections."…"]`` table, so the join the SQLite reader used to reach
-        # the section's own size is a field lookup.  Rows ship as arrays under
-        # ``cols`` like every other list route; a per-row key costs more than
-        # the numbers it labels once a target has a few hundred sections, and
-        # this response is never paged.
+        # One pass: section_name keys ``[sections."…"]``, so size is a lookup.
+        # Rows ship as arrays under ``cols`` like other list routes (per-row
+        # keys outweigh the numbers; this response is never paged).
         snapshot = self.snapshots().get(target)
         rows: list[list[Any]] = []
         if snapshot is not None:
             for name, section in sorted(snapshot.sections.items()):
                 counts = section.bucket_counts
-                # The served column order (``_SECTION_COLS``) is the bucket
-                # name order: the SQLite SELECT aliased ``exact_count`` and its
-                # siblings, and the reader named the counts after the columns
-                # they are served in, so this is a key lookup per column.  A
-                # column the reader does not emit is a KeyError here rather
-                # than a silent zero.
+                # ``_SECTION_COLS`` names match the reader's count keys: one lookup
+                # per column; a missing one is a KeyError, not a silent zero.
                 rows.append([name, section.size, *(counts[column] for column in _SECTION_COLS[2:])])
         return {
             "target": target,
@@ -1050,14 +1005,10 @@ class Dashboard:
             "history": [
                 [
                     f"0x{_history_va(row):08x}",
-                    # A VA with no current function row (removed since) keeps
-                    # name ''.  The SQLite reader LEFT JOINed ``functions`` for
-                    # exactly this field.
+                    # A VA with no current function row (removed) keeps name ''.
                     (by_va[_history_va(row)].name if _history_va(row) in by_va else ""),
-                    # old_status/new_status are absent for a VA's first recorded
-                    # transition.  Sent as "" like every other text column
-                    # here, so a client reading rows under `cols` never has to
-                    # null-check one route and not the others.
+                    # old_status/new_status are absent for a VA's first transition;
+                    # sent as "" like other text columns, so clients never null-check.
                     _history_text(row.get("old_status")),
                     _history_text(row.get("new_status")),
                     _history_text(row.get("changed_at")),
@@ -1082,11 +1033,9 @@ class Dashboard:
         """
         if path not in _TARGET_ROUTES:
             if path in ("/api/bootstrap", "/api/targets"):
-                # These routes take no query precondition, but their 200
-                # still rides on reading the coverage source: replay that
-                # read (the same one ``handle`` makes) or a held validator
-                # turns the 500 a GET answers while the source is unreadable
-                # into a stale 304.
+                # No query precondition, but the 200 depends on reading coverage:
+                # replay ``handle``'s read, or a held validator would turn an
+                # unreadable-source 500 into a stale 304.
                 try:
                     with self._snapshot_scope():
                         self.targets()
@@ -1100,9 +1049,7 @@ class Dashboard:
         if not self.target_known(target):
             return False
         if path == "/api/functions":
-            # A status outside the stored vocabulary makes the route answer
-            # 400, not an empty page, so no representation exists to stand in
-            # for.
+            # A status outside the stored vocabulary answers 400: no representation.
             status = _opt_query(query, "status")
             if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
                 return False
@@ -1129,9 +1076,8 @@ class Dashboard:
         if self.portable:
             stamp = _coverage_etag(self.source)
         else:
-            # Reuse the view pinned for this request when there is one: the
-            # handler reads the ETag before the query, so without this every
-            # request loaded live coverage twice (once here, once in handle).
+            # Reuse this request's pinned view, else coverage loads twice (ETag,
+            # then handle).
             view = _CURRENT_PROJECT.get()
             if view is None:
                 try:
@@ -1144,10 +1090,8 @@ class Dashboard:
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
         """Route a request.  Returns (status, content-type, body)."""
         parsed = urlparse(path)
-        # 404 before 405: a path this server does not serve has no resource to
-        # list methods for, and ``Allow: GET, HEAD`` on a 405 for an unknown
-        # path advertises a resource that is absent.  A GET of the same
-        # unknown path already answers ``not_found``.
+        # 404 before 405: an unknown path has no resource for ``Allow`` (a GET
+        # of it answers ``not_found`` too).
         if parsed.path not in _KNOWN_ROUTES:
             return self._error(404, "not_found", "no such endpoint")
         if method not in ("GET", "HEAD"):
@@ -1167,17 +1111,11 @@ class Dashboard:
         if parsed.path == "/api/bootstrap":
             return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
-            # Liveness plus one real read of the coverage documents: a process
-            # whose db/ has been moved, emptied, or filled with unreadable
-            # documents must report 500, not a cheerful 200 over an empty page.
-            # The read is the loader's own stat-keyed scan, not the full query
-            # chain, so a slow route cannot make the probe flap.  The running
-            # request, 5xx, 4xx, and revalidation totals ride along: otherwise
-            # the only error count
-            # the server has is the one it prints when it stops, so a run that
-            # fails every query still probes "ok" for its whole life, and one
-            # whose every request 404s reports no error at all.  So does
-            # the in-flight connection gauge, the count admission refuses on.
+            # Liveness plus one real read (the loader's stat-keyed scan, not the
+            # query chain, so slow routes cannot flap it): a moved, emptied, or
+            # unreadable db/ reports 500. Running request, 5xx, 4xx, revalidation
+            # totals and the in-flight connection gauge (admission's count) ride
+            # along so failing runs do not probe "ok".
             with self._snapshot_scope():
                 payload: dict[str, Any] = {
                     "status": "ok",
@@ -1191,12 +1129,9 @@ class Dashboard:
                 payload["coverage_source"] = str(self.source)
             if self.served is not None:
                 payload.update(self.served())
-            # Whether the traces that explain these requests are actually
-            # leaving the process: request totals say nothing about a
-            # collector that stopped accepting them.  Current loss (spans
-            # dropped or failed since the collector last accepted a batch)
-            # degrades the probe to 503; the totals are lifetime counters,
-            # so one past outage must not keep a recovered server degraded.
+            # Trace export health: current loss (spans dropped or failed since the
+            # collector last accepted a batch) degrades to 503; lifetime totals do
+            # not, so a past outage does not keep a recovered server degraded.
             _export_stats = telemetry.export_stats()
             payload.update(
                 trace_spans_queued=_export_stats["queued"],
@@ -1205,20 +1140,13 @@ class Dashboard:
             )
             if telemetry.export_losing():
                 payload["status"] = "degraded"
-            # Degraded answers 503, not 200: a probe or load balancer reads
-            # the status code, not the body, so a 200 here routes traffic to
-            # (and pages nobody about) a server already failing live targets.
-            # The body is unchanged, so a body-reading client still sees the
-            # failures map it needs to debug the partial outage.
+            # Degraded answers 503: probes and load balancers read the status.
+            # The body still carries the failures map for debugging.
             return self._json(503 if payload["status"] == "degraded" else 200, payload)
         if parsed.path == "/api/metrics":
-            # Prometheus text exposition of the same totals /api/health
-            # carries as JSON, so a scrape can alert on error rate and
-            # latency without polling and diffing JSON itself. Uncacheable
-            # like health: a revalidated body would freeze the counters.
-            # Only a serving Dashboard wires the totals (serve passes
-            # served_totals); without them there is nothing truthful to
-            # expose, so the route answers the 404 envelope.
+            # Prometheus text of /api/health's totals. Uncacheable (revalidation
+            # would freeze counters). Without served_totals (only serve wires
+            # them) the route answers the 404 envelope.
             if self.served is None:
                 return self._error(404, "not_found", "no such endpoint")
             return 200, "text/plain; version=0.0.4; charset=utf-8", _metrics_text(self.served())
@@ -1246,9 +1174,8 @@ class Dashboard:
             return self._error(400, "missing_target", "missing required query parameter 'target'")
         with self._snapshot_scope():
             if parsed.path == "/api/summary":
-                # Single document read: no document → 404 unknown target,
-                # otherwise 200.  Avoids a second target_known probe on the
-                # happy path while keeping status codes accurate.
+                # One document read: missing → 404 unknown target, else 200; no
+                # separate target_known probe.
                 result = self._summary_lookup(target)
                 if result is None:
                     return self._error(404, "unknown_target", f"unknown target {target!r}")
@@ -1258,12 +1185,9 @@ class Dashboard:
             if parsed.path == "/api/functions":
                 status = _opt_query(query, "status")
                 if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
-                    # An unknown status is a client mistake, not an empty
-                    # page: matching nothing reads as "this target has no
-                    # STTUB functions", which is a wrong answer.  The
-                    # accepted set is the one a stored row can hold, so
-                    # every status the summary renders links to its own
-                    # filtered list.
+                    # An unknown status is a client mistake, not an empty page.
+                    # Accepted = statuses a stored row can hold, so every
+                    # summary status links to its filtered list.
                     return self._error(
                         400,
                         "invalid_status",
@@ -1304,11 +1228,8 @@ class Dashboard:
                         offset=_offset_param(query),
                     ),
                 )
-            # Unreachable while ``_KNOWN_ROUTES`` and these branches agree.
-            # 404 rather than a raise: the client asked for a path this server
-            # does not serve, which is exactly what the 404 above the 405
-            # answers, and an exception here would surface as 500
-            # ``internal_error`` for a client-side mistake.
+            # Unreachable while ``_KNOWN_ROUTES`` and these branches agree. 404,
+            # not a raise (500 ``internal_error``), for an unserved path.
             return self._error(404, "not_found", "no such endpoint")
 
     @staticmethod
@@ -1361,15 +1282,13 @@ def _scrub_invisible(value: Any) -> Any:
             for key, item in value.items()
         }
     if isinstance(value, tuple):
-        # The reader hands over tuples where the document stores a list
-        # (a function's ``files``); this response never contains one, but a
-        # route that echoed a snapshot field would otherwise raise here.
+        # The reader yields tuples for stored lists (a function's ``files``);
+        # handle them in case a route echoes one.
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, float) and not math.isfinite(value):
-        # JSON cannot represent NaN/Infinity: a corrupt stored measurement
-        # must read as unmeasured (0.0), never as a bare ``NaN`` token that
-        # strict parsers reject. ``json_print`` enforces this with
-        # ``allow_nan=False``; this is the dashboard's one choke point.
+        # NaN/Infinity read as unmeasured (0.0), never bare ``NaN`` (strict
+        # parsers reject it; ``json_print`` uses ``allow_nan=False``). The
+        # dashboard's one choke point.
         return 0.0
     return value
 
@@ -1533,13 +1452,10 @@ def _compress(body: bytes, encoding: WireEncoding) -> bytes:
 
 
 #: Max-effort bootstrap blobs by (body hash, encoding) with the lock guarding
-#: them.  The cold-start body is rebuilt per request, but it is a 304 on
-#: every repeat load and identical across visitors until the coverage
-#: changes, so caching by content hash makes the max-effort pass build-once
-#: like the static blobs instead of paying brotli-11 (~3 ms on a 40-row
-#: page) on every cold visit.  One entry: the previous body's blobs are
-#: dead weight, and a rebuild is a new hash.  The hash is the key, so a
-#: changed body can never be served under its predecessor's blob.
+#: them. The cold-start body is identical across visitors until coverage
+#: changes, so keying on its hash makes max-effort compression build-once
+#: instead of brotli-11 (~3 ms per 40-row page) per cold visit. One entry; a
+#: changed body has a new hash, never a stale blob.
 _BOOTSTRAP_BLOB_LOCK = threading.Lock()
 _BOOTSTRAP_BLOBS: dict[tuple[str, WireEncoding], bytes] = {}
 
@@ -1627,9 +1543,8 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     """Immutable for the current content-hashed asset URLs; revalidate everything else."""
     if path in _UNCACHEABLE_ROUTES:
         return "no-store"
-    # Each hashed URL pins bytes that cannot change under it, so a stale
-    # mark or client is a new URL, not a revalidation.  An unhashed request
-    # for the same path revalidates, which is what a hand-typed URL gets.
+    # Hashed URLs pin immutable bytes (changes get new URLs); unhashed
+    # (hand-typed) requests revalidate.
     if path == "/app.js" and _opt_query(query, "v") == APP_JS_VERSION:
         return CACHE_IMMUTABLE
     if path == "/views.js" and _opt_query(query, "v") == VIEWS_JS_VERSION:
@@ -1641,15 +1556,11 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     return CACHE_REVALIDATE
 
 
-#: Browser hardening on every response, including the 403 and the 503, which
-#: are written before (or without) a handler.  Shared so a response built
-#: outside ``_Handler`` cannot carry a weaker set than one built inside it.
-#: The CSP keeps CSS inline in the shell and JS same-origin at /app.js, and
-#: confines JSON fetching to same-origin; ``img-src 'self'`` allows the
-#: same-origin /favicon.svg mark, which stops a /favicon.ico 404 per load.
-#: No surface paints a ``data:`` image, so the directive carries no
-#: ``data:`` source: 6 uncompressed bytes on every response, entry flight
-#: included, for a capability nothing uses.
+#: Browser hardening on every response, including the 403 and 503 written
+#: outside ``_Handler``, so none carries a weaker set. CSP: inline CSS in the
+#: shell, same-origin JS (/app.js) and JSON; ``img-src 'self'`` for
+#: /favicon.svg (avoids a /favicon.ico 404). No ``data:`` source: nothing
+#: paints one.
 _CSP = (
     f"default-src 'none'; script-src 'self' '{BOOT_GUARD_HASH}'; "
     "style-src 'unsafe-inline'; "
@@ -1695,21 +1606,15 @@ def _send_over_capacity(
             _trace_id(),
         )
         return
-    # A 5xx is a 5xx wherever it is written: ``log_request`` counts one for a
-    # routed response, and a run that is being shed is a run the error total on
-    # ``/api/health`` and at shutdown has to show.  It is a request the client
-    # made and the server answered, so it counts against the volume too: a run
-    # that answered nothing but refusals would otherwise report zero requests
-    # served while every client it had was being turned away.
+    # Count shed requests as 5xx and as requests, like ``log_request``
+    # does, so ``/api/health`` and shutdown totals show refusals.
     with _Handler._stats_lock:
         _Handler._requests += 1
         _Handler._server_errors += 1
     lines = [
         "HTTP/1.1 503 Service Unavailable",
-        # IMF-fixdate: RFC 9110 requires the English day/month names, and
-        # email.utils is where they are hardcoded.  strftime reads them from
-        # the process LC_TIME, so it emits "Mi., 28 Sep 2026" wherever
-        # something set a non-C locale.
+        # IMF-fixdate (RFC 9110) needs English names: email.utils hardcodes
+        # them; strftime follows LC_TIME ("Mi., 28 Sep 2026").
         f"Date: {formatdate(usegmt=True)}",
         f"Retry-After: {_BUSY_RETRY_AFTER_S}",
         "Content-Type: application/json; charset=utf-8",
@@ -1772,9 +1677,8 @@ class _CorrelatedFormatter(_EscapingFormatter):
         line = super().format(record)
         if request_id == "-":
             return line
-        # The trace id rides the same prefix as the request id, so a library
-        # warning raised inside a request (the coverage loader skipping a
-        # document) joins the access line in both correlations.
+        # Trace id shares the request-id prefix so in-request library warnings
+        # (loader skipping a document) correlate with the access line.
         trace_id = _trace_id()
         return f"{request_id} {trace_id} {line}" if trace_id != "-" else f"{request_id} {line}"
 
@@ -1826,18 +1730,14 @@ class _Handler(BaseHTTPRequestHandler):
     dashboard: Dashboard
     #: Host headers this server must answer; everything else gets 403.
     allowed_hosts: frozenset[str] = frozenset()
-    # Browsers speak HTTP/1.1; keep the TCP connection open across the HTML
-    # shell plus /api/bootstrap (and later filter fetches) instead of a fresh
-    # handshake per request.  Content-Length is set on every response so
-    # persistent connections stay framed correctly.
+    # HTTP/1.1 keep-alive across shell, /api/bootstrap, and filter fetches;
+    # every response sets Content-Length for framing.
     protocol_version = "HTTP/1.1"
-    # Socket timeout (StreamRequestHandler.setup): an idle or half-open
-    # keep-alive client is dropped instead of pinning its handler thread and
-    # descriptor for the server's lifetime.
+    # Socket timeout (StreamRequestHandler.setup) drops idle or half-open
+    # keep-alive clients pinning a thread and descriptor.
     timeout: ClassVar[float | None] = _KEEPALIVE_IDLE_TIMEOUT_S
-    # Headers and body leave as two writes on an unbuffered socket, so Nagle
-    # holds the body's first segment until the header block is acknowledged:
-    # a delayed-ACK round trip on the critical path to first byte.
+    # Headers and body are two unbuffered writes; Nagle would delay the
+    # body by a delayed-ACK round trip.
     disable_nagle_algorithm = True
     #: Access-log clock for the request in flight (see handle_one_request).
     _request_started: float
@@ -1849,46 +1749,31 @@ class _Handler(BaseHTTPRequestHandler):
     _stats_lock: ClassVar[threading.Lock] = threading.Lock()
     _requests: ClassVar[int] = 0
     _server_errors: ClassVar[int] = 0
-    #: 4xx the server answered.  A counter beside the 5xx total because the
-    #: dominant failure of a read-only API is a client asking for a path or a
-    #: query it should not have, and with the 5xx count alone a run whose every
-    #: request 404s probes "ok" for its whole life.
+    #: 4xx answered, the dominant read-only API failure; 5xx alone would
+    #: let an all-404 run probe "ok".
     _client_errors: ClassVar[int] = 0
-    #: Requests answered 304 by the ETag short-circuit.  Over ``requests`` this
-    #: is the revalidation hit rate, which is the number that says whether a
-    #: rebuild is being picked up or whether clients are refetching a page that
-    #: did not change.
+    #: 304s from the ETag short-circuit; over ``requests``, the revalidation
+    #: hit rate.
     _not_modified: ClassVar[int] = 0
-    #: Connections dropped after a read or write ran past the idle timeout.
-    #: A request that timed out never reaches ``log_request`` (it has no
-    #: response to log), so without this total those requests are absent from
-    #: every number ``/api/health`` and the shutdown line report.
+    #: Connections dropped past the idle timeout; they never reach
+    #: ``log_request``, so only this counts them in ``/api/health`` and shutdown.
     _timeouts: ClassVar[int] = 0
-    #: Connections refused by the in-flight cap (503 ``server_busy``), answered
-    #: before a handler thread existed, so they reach no ``log_request`` total
-    #: and are absent from every other count.  The ops server's
-    #: ``busy_refusals`` twin: the saturation signal a probe alerts on must
-    #: survive as a number, not only as one WARNING line per refused client.
+    #: Connections refused by the in-flight cap (503 ``server_busy``) before any
+    #: handler, so in no other count. Twin of the ops server's ``busy_refusals``:
+    #: the saturation signal probes alert on.
     _busy_refusals: ClassVar[int] = 0
-    #: Requests past ``_SLOW_REQUEST_MS``.  ``_slowest_ms`` alone is a
-    #: worst-case value: one outlier sets it for the whole run, and a route
-    #: that degraded to sit just under the threshold on every request never
-    #: moves it.  Over ``requests`` this is the share of traffic that is slow,
-    #: which is the number that tells the two apart.
+    #: Requests past ``_SLOW_REQUEST_MS``; over ``requests``, the slow share,
+    #: which one outlier in ``_slowest_ms`` cannot show.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
-    #: Sum of handler latency over served requests, in integer nanoseconds
-    #: (converted to float ms once at snapshot; a float running sum would
-    #: drift over a long-lived server).  With ``_requests`` it gives the
-    #: mean ``/api/health`` reports beside ``_slowest_ms``: a route that
-    #: degraded moderately on every request moves the mean while the
-    #: worst case stays pinned by the same outlier.
+    #: Sum of handler latency in integer ns (float ms only at snapshot; a float
+    #: sum drifts). With ``_requests``, the mean ``/api/health`` reports beside
+    #: ``_slowest_ms``.
     _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
-    #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``:
-    #: the global mean/slowest cannot say which route degraded, and the
-    #: slow-request WARNING names one request but no aggregate does.
+    #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``, to
+    #: show which route degraded.
     _per_route: ClassVar[dict[str, dict[str, Any]]] = {}
 
     @classmethod
@@ -1912,13 +1797,9 @@ class _Handler(BaseHTTPRequestHandler):
         # without a socket (tests) has none to correlate on.
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
         if not _host_allowed(self.headers.get("Host", ""), self.allowed_hosts):
-            # The access line below reports this as one more INFO 403, which is
-            # indistinguishable from a client's typo once the run's INFO stream
-            # is a screen long.  A rejected Host is not a client mistake: it is
-            # someone reaching for this server by name (DNS rebinding, a copied
-            # URL, a scan), so it gets a WARNING carrying the id an operator can
-            # pivot from and the Host value that was refused.  No peer address:
-            # the request id gives the same pivot without retaining a client IP.
+            # A rejected Host (DNS rebinding, copied URL, scan) is not a typo:
+            # WARNING with the request id and refused Host, beyond the INFO 403
+            # access line. No peer address; the id is the pivot.
             log.warning(
                 "%s rejected request with Host %r trace_id=%s",
                 self._request_id,
@@ -1940,12 +1821,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body_bytes)
             return
 
-        # A client that refused every coding this server can send
-        # (identity refused, neither zstd, br nor gzip accepted) has no
-        # representation here: 406 in the error envelope, like any other
-        # routed refusal, rather than bytes it said it cannot read.  The
-        # check runs after routing decides the path/method, so an unknown
-        # path still answers 404 and a wrong method 405.
+        # A client refusing identity, zstd, br and gzip gets 406 in the error
+        # envelope. Checked after routing, so unknown paths still 404 and
+        # wrong methods 405.
         if (
             method in ("GET", "HEAD")
             and urlparse(self.path).path in _KNOWN_ROUTES
@@ -1969,16 +1847,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body_bytes)
             return
 
-        # Read the ETag (asset hash or coverage version) BEFORE the query: a
-        # coverage rebuild between query and stat would otherwise tag the old
-        # body with the new ETag, and the browser would revalidate that stale
-        # body as fresh until the next rebuild.  An old ETag on a new body
-        # only costs one extra refetch.  A matching If-None-Match on a routed
-        # GET/HEAD answers 304 without running the query.  A target-scoped
-        # route without ``?target=``, with an unknown target, or with a
-        # ``status`` outside the vocabulary has no representation to
-        # revalidate (``If-None-Match: *`` and the DB-wide ETag included), so
-        # it falls through to its 400/404.
+        # Read the ETag (asset hash or coverage version) BEFORE the query, so a
+        # rebuild can only cost a refetch, never tag an old body with a new
+        # ETag. A matching If-None-Match on routed GET/HEAD answers 304 without
+        # querying. Target-scoped routes lacking ``?target=``, with an unknown
+        # target, or an out-of-vocabulary ``status`` have no representation
+        # (even for ``If-None-Match: *`` or the DB-wide ETag): they 400/404.
         parsed = urlparse(self.path)
         # keep_blank_values: a present ``module=`` filters blank modules.
         query = parse_qs(parsed.query, keep_blank_values=True)
@@ -1986,11 +1860,8 @@ class _Handler(BaseHTTPRequestHandler):
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
-            # One pinned view spans the ETag and the query: the ETag read
-            # loads live coverage once, ``handle`` reuses that pin, and a
-            # rebuild between them cannot tag an old body with a new ETag
-            # (or vice versa).  ``_snapshot_scope`` is nestable, so routes
-            # that open their own scope reuse this pin.
+            # One pinned view spans ETag and query (loaded once, reused by
+            # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
             with self.dashboard._snapshot_scope():
                 # A live project whose inputs went unreadable fails here, so the
                 # tag shares the route's 500 database_error mapping below.
@@ -2007,9 +1878,8 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     status, content_type, body = self.dashboard.handle(method, self.path, query)
         except CoverageTomlError as exc:
-            # An empty or unreadable coverage source returns 500 database_error.
-            # Individual unreadable targets can be skipped. Log details
-            # locally so LAN clients do not receive host paths.
+            # Empty or unreadable source: 500 database_error (unreadable targets
+            # may be skipped). Details stay in the local log, not host paths to LAN.
             _log_failed_request(
                 "dashboard query failed", _log_route(self.path), exc, self._request_id
             )
@@ -2018,9 +1888,8 @@ class _Handler(BaseHTTPRequestHandler):
                 500, "database_error", "database error"
             )
         except Exception as exc:  # last-resort handler guard
-            # Any other unexpected error (a bug in a route, an OSError on a
-            # sidecar read) gets the same treatment: without this the thread
-            # dies and the client sees a connection reset instead of a 500.
+            # Other errors (route bug, sidecar OSError) also answer 500 rather
+            # than a connection reset.
             _log_failed_request(
                 "dashboard handler failed", _log_route(self.path), exc, self._request_id
             )
@@ -2029,9 +1898,8 @@ class _Handler(BaseHTTPRequestHandler):
                 500, "internal_error", "internal server error"
             )
         if status >= 500 and not logged_error:
-            # A route that answers 500 on its own (corrupt function_stats) is
-            # a server-side failure with no exception to attach: the request
-            # line names the path and the caller's own log explains the row.
+            # A route's own 500 (corrupt function_stats) has no exception: the
+            # request line names the path, the caller's log explains the row.
             log.error(
                 "%s dashboard %s %s returned %d trace_id=%s",
                 self._request_id,
@@ -2046,9 +1914,8 @@ class _Handler(BaseHTTPRequestHandler):
 
         encoding: WireEncoding | None = None
         if status == 200:
-            # Shell HTML and the static clients are immutable for a given
-            # process: serve the lazily cached zstd/br/gzip blobs instead of
-            # recompressing every request.
+            # Shell and static clients are immutable per process: serve the
+            # lazily cached zstd/br/gzip blobs.
             accept = self.headers.get("Accept-Encoding", "")
             if body is INDEX_HTML:
                 body_bytes, encoding = _precompressed_static(
@@ -2101,30 +1968,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body_bytes)))
-        # An uncacheable route answers 200 with no validator: the probe's
-        # ETag, once handed out, would outlive the document read that
-        # produced it, and a client revalidating it by hand gets a stale
-        # "ok" for coverage that has since gone unreadable.
+        # Uncacheable routes carry no validator: a probe ETag would outlive
+        # its read and revalidate a stale "ok".
         cacheable = status == 200 and parsed.path not in _UNCACHEABLE_ROUTES
         if cacheable:
             self.send_header("ETag", etag)
         if encoding:
             self.send_header("Content-Encoding", encoding)
-        # Every routed response varies on Accept-Encoding: a shared cache
-        # that stored a compressed 200 must not serve it to a client that
-        # cannot decode it.  Errors are no-store, but Vary costs nothing on
-        # a one-off body and keeps the contract uniform.
+        # Every routed response varies on Accept-Encoding so shared caches
+        # never serve undecodable bodies (errors too, for uniformity).
         self.send_header("Vary", "Accept-Encoding")
         if status == 200:
-            # Route cost, so the Network panel separates the query from
-            # the transfer.  The entry assets carry it too: their cold
-            # flight is measured against the real header block, and a
-            # near-constant route time that stops being near-constant
-            # is the cold-flight regression signal.
+            # Route cost separates query from transfer in the Network panel.
+            # Entry assets carry it too: cold flight is measured with real
+            # headers, and a changing route time signals cold-flight regression.
             route_ms = (time.perf_counter() - route_started) * 1000.0
-            # Same guard as log_request: a non-finite or backwards clock
-            # step must not emit ``dur=-1``/``nan``/``inf``, which the
-            # existing Server-Timing test rejects as non-finite/negative.
+            # As in log_request: backwards or non-finite clock steps must not
+            # emit ``dur=-1``/``nan``/``inf`` (the Server-Timing test rejects them).
             if not math.isfinite(route_ms) or route_ms < 0:
                 route_ms = 0.0
             self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
@@ -2159,9 +2019,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     @override
     def end_headers(self) -> None:
-        # Every route is body-less and never reads rfile, so a request body
-        # would be parsed as the next pipelined request.  Close instead.
-        # send_header("Connection", "close") also sets close_connection.
+        # Routes never read rfile, so a request body would parse as the next
+        # pipelined request: close (send_header also sets close_connection).
         # headers is unset when send_error fires before parse_request (414).
         headers = getattr(self, "headers", None)
         if headers is not None and (
@@ -2236,24 +2095,19 @@ class _Handler(BaseHTTPRequestHandler):
         drop the stdlib HTML page and close the connection.
         """
         if code == HTTPStatus.NOT_IMPLEMENTED and self.command:
-            # A method with no do_* handler arrives here, not in do_GET/do_HEAD,
-            # so without this the 405 runs outside any span and its access line
-            # carries trace_id=- while every GET/HEAD twin carries one.
+            # Methods without do_* land here; span the 405 so its access line
+            # carries a trace_id like GET/HEAD.
             self._traced_respond(self.command)
             return
-        # Parse errors (400/414/431/505) arrive before routing, outside any
-        # span: their access/error lines carried trace_id=- and no span
-        # existed to pivot to, unlike every routed twin.  Run the refusal
-        # under one KIND_SERVER span (route /unknown: the path is untrusted
-        # or unparsed) so send_response's status fails it on a 5xx.
+        # Parse errors (400/414/431/505) precede routing: run them under one
+        # KIND_SERVER span (route /unknown; path untrusted or unparsed) so
+        # lines carry a trace_id and send_response fails it on 5xx.
         if telemetry.current() is None:
             method = self.command or ((getattr(self, "requestline", "").split() or ["-"])[0])
             with telemetry.span(
                 f"{method} /unknown",
                 kind=telemetry.KIND_SERVER,
-                # A request line that fails to parse never reached
-                # parse_headers, so ``headers`` may not exist yet and no
-                # traceparent can be continued.
+                # Unparsed request line: no ``headers``, no traceparent.
                 traceparent=getattr(self, "headers", {}).get("traceparent"),
             ) as opened:
                 opened.set("http.request.method", method)
@@ -2266,10 +2120,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_error_parsed(self, code: int, message: str | None) -> None:
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
         status = HTTPStatus(code)
-        # Rejected before routing, so there is no route to log the failure:
-        # the record carries the id of the request whose access line is in the
-        # stream, at the level the status deserves (a malformed request is the
-        # client's, a 5xx is ours), instead of a bare INFO line with no id.
+        # No route logs pre-routing rejections: log with the request id at the
+        # status's level (malformed request: client's; 5xx: ours).
         log.log(
             logging.ERROR if code >= 500 else logging.WARNING,
             "%s rejected %s %s: code %d, message %s trace_id=%s",
@@ -2283,9 +2135,8 @@ class _Handler(BaseHTTPRequestHandler):
             escape_log_text(message or status.phrase),
             _trace_id(),
         )
-        # Scrub like every routed body (``Dashboard._json``): http.server's own
-        # messages quote the request line, so an RLO in a crafted request would
-        # otherwise reach the client as unscrubbed formatting text.
+        # Scrub like ``Dashboard._json``: http.server messages quote the request
+        # line, which may carry an RLO.
         body = json.dumps(
             {
                 "error": html_safe_text(message) if message else status.phrase,
@@ -2306,16 +2157,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     @override
     def log_message(self, format: str, *args: Any) -> None:  # quiet default logging
-        # markup=False: the logged request line is remote-controlled text; a
-        # path like "/[bold]x" must not be interpreted as Rich markup (log
-        # tampering / terminal escape injection).  soft_wrap: a long request
-        # line must stay one log entry instead of wrapping into several.  The
-        # stamp and level match the ``log`` records, so the access line and the
-        # error line for one request sort and read as one stream.
-        # No peer address: the dashboard can bind a non-loopback host, and a
-        # client IP in an access log retained beside the operator's other
-        # logs is personal data with no investigation use the request id,
-        # route, and trace id do not already give.
+        # markup=False: the request line is remote text ("/[bold]x" must not be
+        # Rich markup: log tampering, escape injection). soft_wrap keeps one
+        # entry per line. Stamp and level match ``log`` records so both streams
+        # sort together. No peer address: on non-loopback binds a client IP is
+        # personal data the request id, route, and trace id make unnecessary.
         console.print(
             escape_log_text(_stamped("INFO", format % args)),
             markup=False,
@@ -2349,18 +2195,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     @override
     def handle_one_request(self) -> None:  # (http.server API)
-        # Access-log clock: stamped per request so log_request can report how
-        # long the handler took.  A keep-alive connection runs many requests
-        # through one handler instance, so this cannot be set once at init.
-        # The correlation id is stamped here too, for the same reason: one
-        # id per request, shared by the access line and every error line it
-        # produces.
+        # Per-request clock and correlation id (keep-alive reuses the handler
+        # instance), shared by the access line and its error lines.
         self._request_started = time.perf_counter()
         self._request_id = _next_request_id()
         self._response_size = "-"
-        # Reset the line with the id: a parse error never reaches ``_respond``,
-        # and a stale line from the previous request on this keep-alive thread
-        # would point a fault at the wrong request.
+        # Reset the line with the id: parse errors skip ``_respond``, and a
+        # stale keep-alive line would misattribute faults.
         _stamp_request(self._request_id, "")
         super().handle_one_request()
 
@@ -2371,19 +2212,16 @@ class _Handler(BaseHTTPRequestHandler):
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
         elapsed_ms = 0.0 if started is None else (time.perf_counter() - started) * 1000.0
-        # A backwards or non-finite clock step would poison the lifetime
-        # latency totals (negative mean, NaN/inf served_totals JSON +
-        # Prometheus text) forever after; the request still counts, its
-        # latency reads as unmeasured (0.0) like the ops server does.
+        # Backwards or non-finite clock steps would poison lifetime totals
+        # (negative mean, NaN/inf in JSON and Prometheus): count the request
+        # with latency unmeasured (0.0), as the ops server does.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
         # Saturate only the integer-ns contribution past float-max ns;
         # buckets/max keep the finite sample itself.
         elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
-        # Integer-ns accumulation, converted once at snapshot: a float
-        # running sum over a long-lived server drifts with every add.
-        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
-        # (the float product lands a hair below 1005000).
+        # Integer ns (float sums drift), converted at snapshot. Round, not
+        # truncate: ``int(1.005 * 1e6)`` is 1004999.
         elapsed_ns = round(elapsed_for_ns * 1_000_000)
         status_text = str(code).lstrip("-")
         status = (
@@ -2396,9 +2234,8 @@ class _Handler(BaseHTTPRequestHandler):
             if status >= 500:
                 type(self)._server_errors += 1
             elif status >= 400:
-                # 400-499: a client error.  Counted beside the 5xx total so a
-                # run answering only 404s or 405s does not report a clean error
-                # rate on /api/health and at shutdown.
+                # 400-499: client errors, counted so all-404/405 runs do not
+                # report a clean error rate.
                 type(self)._client_errors += 1
             elif status == int(HTTPStatus.NOT_MODIFIED):
                 # The ETag short-circuit, so revalidations are visible as their
@@ -2437,10 +2274,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif status >= 400:
                 entry["client_errors"] += 1
         if elapsed_ms >= _SLOW_REQUEST_MS:
-            # An outlier, not a fault: the access line already reports the
-            # status, and this reports the one number that says the route is
-            # the problem.  The request line is remote text, so it is escaped
-            # like every other request-derived string on this stream.
+            # An outlier, not a fault: report the latency. The request line is
+            # remote text, escaped like all request-derived strings.
             log.warning(
                 "%s slow request %.1fms trace_id=%s: %s %s",
                 self._request_id,
@@ -2467,9 +2302,9 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
 
-#: Connections holding a handler thread right now, with the lock guarding it.
-#: Module-level, like ``_Handler``'s counters, so the number ``/api/health``
-#: reports is the number admission compares against ``_MAX_ACTIVE_CONNECTIONS``.
+#: Connections holding a handler thread now, and its lock. Module-level (like
+#: ``_Handler``'s counters) so ``/api/health`` reports what admission compares
+#: against ``_MAX_ACTIVE_CONNECTIONS``.
 _ACTIVE_LOCK = threading.Lock()
 
 
@@ -2722,14 +2557,9 @@ class _DashboardServer(ThreadingHTTPServer):
             _send_over_capacity(request, request_id, active, self._max_active_connections)
             self.shutdown_request(request)
             return
-        # ``ThreadingMixIn.process_request`` returns as soon as the handler
-        # thread is running.  Releasing the slot here would admit past the
-        # cap while that thread still holds the descriptor, and releasing
-        # only on ``BaseException`` never runs: a started thread does not
-        # raise, so every admitted connection permanently consumes one slot
-        # until the cap refuses everything.  The handler thread gives the
-        # slot back; this path gives it back only when that thread never
-        # starts.
+        # ``ThreadingMixIn.process_request`` returns once the thread runs;
+        # releasing here would exceed the cap. The handler thread releases
+        # the slot; this path releases only if the thread never starts.
         handed_off = False
         try:
             super().process_request(request, client_address)
@@ -2754,14 +2584,9 @@ class _DashboardServer(ThreadingHTTPServer):
         exc = sys.exc_info()[1]
         request_id, line = _request_context()
         if isinstance(exc, ConnectionError):
-            # The peer hung up before the response was written (a reset, a
-            # broken pipe, or an abort from a client that closed the socket
-            # mid-write).  Nothing the server can do about it, so it is not a
-            # fault: INFO, and no contribution to the error count.  Narrowed
-            # from BrokenPipe/ConnectionReset alone, which left
-            # ConnectionAbortedError — the one a peer that closes rather than
-            # resets raises — reported as an unhandled fault with a traceback
-            # and counted against the 5xx total a probe reads.
+            # Peer hung up mid-response (reset, broken pipe, or abort, incl.
+            # ConnectionAbortedError from a closing peer): not a fault. INFO, no
+            # error count.
             log.info(
                 "%s client disconnected serving %s trace_id=%s: %s",
                 request_id,
@@ -2771,11 +2596,8 @@ class _DashboardServer(ThreadingHTTPServer):
             )
             return
         if isinstance(exc, TimeoutError):
-            # A write that ran past the per-handler timeout: the client
-            # stopped reading a body it had already asked for.  The peer is
-            # the slow one, and the request was served, so this joins the
-            # timeout total rather than the 5xx one.  Counted as neither, the
-            # only trace was a traceback naming a client that hung up.
+            # Write past the handler timeout (client stopped reading): served,
+            # so counted as a timeout, not 5xx.
             with _Handler._stats_lock:
                 _Handler._timeouts += 1
             log.warning(
@@ -2885,18 +2707,14 @@ def main(
                 "Stop it, or pick a free port with --port.",
             )
         raise
-    # Request handlers must not keep the process alive after Ctrl+C.  A daemon
-    # thread is left out of ThreadingMixIn._threads, so server_close()'s join
-    # has nothing to wait on and returns while an idle keep-alive client is
-    # still up; block_on_close is deliberately not set either.
+    # Handlers must not keep the process alive after Ctrl+C: daemon threads
+    # skip ThreadingMixIn._threads, so server_close() does not wait on idle
+    # keep-alive clients; block_on_close stays unset.
     server.daemon_threads = True
-    # Warm the blobs' max-effort precompression (measured ~52 ms for shell +
-    # client across zstd/br/gzip, ~22 ms for the lazy routes) here, off the
-    # first visitor's cold flight: lazy-on-first-request otherwise makes that
-    # visitor pay the brotli passes (~40 ms) before the shell and client can
-    # paint/boot, and the first lazy-tab switch pay its chunk's (~15 ms br)
-    # before the view can paint.  Favicon and share card ride along so their
-    # first (and only, immutable) fetch is never the cold one either.
+    # Warm max-effort precompression here (~52 ms shell + client across
+    # zstd/br/gzip, ~22 ms lazy routes) so the first visitor does not pay
+    # brotli (~40 ms) before paint, nor the first lazy tab (~15 ms br).
+    # Favicon and share card too (immutable, fetched once).
     for warm in (
         index_html_zstd,
         index_html_br,
@@ -2931,13 +2749,11 @@ def main(
     restore_log: Callable[[], None] | None = None
 
     def _stop(_signum: int, _frame: Any) -> None:
-        # SIGTERM (docker stop, systemd) must run the same graceful path as
-        # Ctrl+C: without it the process dies without server_close(), the
-        # shutdown totals never print, and in-flight handler sockets are
-        # dropped mid-response.  shutdown() from a fresh thread, mirroring
-        # ops serve's stop handler. On Windows SIGTERM is never delivered;
-        # Ctrl+C raises KeyboardInterrupt instead (see shutdown_windows.go
-        # in the Relumea jobs service), which is caught below.
+        # SIGTERM (docker stop, systemd) takes Ctrl+C's graceful path
+        # (server_close(), shutdown totals, no mid-response drops) via
+        # shutdown() on a fresh thread, as in ops serve. Windows never delivers
+        # SIGTERM; Ctrl+C raises KeyboardInterrupt (see shutdown_windows.go in
+        # the Relumea jobs service), caught below.
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     sigterm = getattr(signal, "SIGTERM", None)
@@ -2958,18 +2774,14 @@ def main(
     except KeyboardInterrupt:
         _server_notice("INFO", "[dim]Dashboard stopped.[/dim]")
     except Exception as exc:
-        # A fault in the accept loop otherwise reaches the operator as a raw
-        # traceback, unstamped, on a stream the shutdown line has just declared
-        # a normal stop.  Record it with the stamp and level the rest of the
-        # run uses, then let it propagate as the non-zero exit it is.
+        # Log accept-loop faults with the run's stamp and level (not a raw
+        # traceback after a "normal stop" line), then propagate (non-zero exit).
         _log_failed_request("dashboard server failed", "the accept loop", exc, "-")
         raise
     finally:
         server.server_close()
-        # Lifetime totals: the per-request access line says how one request
-        # went, this says how the run went (volume, both ends of the error
-        # rate, worst latency).  /api/health carries the same numbers while the
-        # run is still going.
+        # Lifetime totals (volume, 4xx/5xx, worst latency); /api/health
+        # carries them while running.
         totals = served_totals()
         _server_notice(
             "INFO",

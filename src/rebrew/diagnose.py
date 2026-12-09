@@ -1,4 +1,4 @@
-"""diagnose.py — `rebrew diagnose config`: explain the compile-config resolution.
+"""diagnose.py (`rebrew diagnose config`): explain the compile-config resolution.
 
 For each function in a source file, prints the declared-dependency chain
 that determined its toolchain + CFLAGS:
@@ -8,7 +8,7 @@ that determined its toolchain + CFLAGS:
       → per-module cflags_presets (CFLAGS only)
       → project defaults ([compiler] profile + cflags fallbacks)
 
-and validates the declarations along the chain — an unknown toolchain name,
+and validates the declarations along the chain: an unknown toolchain name,
 a library preset contradicted by the resolved toolchain, or a per-function
 toolchain whose family disagrees with the enclosing library's.  The chain is
 acyclic by construction (a function resolves toward the project root; no

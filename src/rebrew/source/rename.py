@@ -712,10 +712,8 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
     except ValueError, TypeError, AttributeError:
         rev_rel = Path(cfg.reversed_dir)
     target_norm = unicodedata.normalize("NFC", target_ident)
-    # Hoisted out of the per-entry loop: resolve() walks every path component
-    # with an lstat, and re-deriving the reversed root per entry made a
-    # whole-tree rename match O(entries x depth) identical syscalls.
-    # resolved_path memoizes on lstat identity instead.
+    # Resolved once, not per entry: resolve() lstats every path component.
+    # resolved_path memoizes on lstat identity.
     rev_root = Path(cfg.reversed_dir) if hasattr(cfg, "reversed_dir") else None
     rev_resolved = resolved_path(rev_root) if rev_root is not None else None
     root_path = Path(getattr(cfg, "root", None) or "")

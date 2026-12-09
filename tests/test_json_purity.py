@@ -1,10 +1,10 @@
-"""tests/test_json_purity.py — ``--json`` stdout must be pure JSON.
+"""tests/test_json_purity.py: ``--json`` stdout must be pure JSON.
 
 Every ``--json`` CLI invocation must emit ONLY the JSON payload on stdout;
 human-facing progress and warnings belong on stderr.  A single preamble line
 (LIEF log, "Scanning...", a warning banner) would break ``json.loads`` for
 every scripted consumer, so this contract is pinned across the offline CLI
-surface using the checked-in binary fixtures (``tests/fixtures/``) — no wine,
+surface using the checked-in binary fixtures (``tests/fixtures/``): no wine,
 no vendored toolchain, no network.
 
 The fixture project is assembled in a temp dir per test: the project toml
@@ -25,7 +25,7 @@ from rebrew.app.main import app
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# (argv, allowed exit codes) — commands that need no compiler/toolchain.
+# (argv, allowed exit codes) for commands that need no compiler/toolchain.
 _JSON_COMMANDS: list[tuple[str, set[int]]] = [
     ("status --json", {0}),
     ("binary strings --json", {0}),
@@ -49,7 +49,7 @@ _JSON_COMMANDS: list[tuple[str, set[int]]] = [
         "library scan-signatures --binary original/mini_pe.exe --json",
         {2},
     ),  # 2 = no signatures loaded
-    # Session-era commands — must keep stdout JSON-pure even on error paths.
+    # Session-era commands keep stdout JSON-pure even on error paths.
     ("binary pdb show original/mini_pe.exe --json", {2}),  # 2 = no sibling .pdb
     ("binary analyze --function 0x401000 --json", {0}),
     ("similarity function 0x401000 --json", {0}),
@@ -181,7 +181,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ids=[argv.replace(" ", "_") for argv, _ in _JSON_COMMANDS],
 )
 def test_json_stdout_is_pure_json(project: Path, argv: str, exit_codes: set[int]) -> None:
-    """stdout is exactly one JSON document — json.loads must succeed on it."""
+    """stdout is exactly one JSON document: json.loads succeeds on it."""
     result = CliRunner().invoke(app, argv.split())
     assert result.exit_code in exit_codes, (
         f"rebrew {argv} exited {result.exit_code}, want {sorted(exit_codes)}:\n{result.output}"

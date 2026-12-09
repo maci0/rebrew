@@ -9,7 +9,7 @@ Externals (the only allowed imports from other Rebrew packages): `binary.section
 ## Invariants
 
 - **Library/command separation**: `collect.py` and `render.py` stay non-CLI (no `typer.Typer`, no `main_entry`) and never import `rebrew.status.__init__`.
-- **Direct calls.** `collect.py` and `render.py` call their own imports, never an
-  attribute looked up on `rebrew.status`: `collect_status` runs in process for
-  concurrent ops reports. Tests patch the module that makes the call
+- **Direct calls.** `collect.py` and `render.py` call their own imports, never
+  attributes looked up on `rebrew.status` (`collect_status` runs in process for
+  concurrent ops reports). Tests patch the calling module
   (`rebrew.status.collect.<name>`, `rebrew.status.render.console`).

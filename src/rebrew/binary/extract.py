@@ -51,9 +51,8 @@ def detect_reversed_vas(src_dir: Path, cfg: ProjectConfig | None = None) -> set[
     return {
         entry.va
         for entry in scan_reversed_dir(src_dir, cfg=cfg)
-        # GLOBAL/DATA mark data symbols, not functions.  A `STUB` kind row is
-        # a pre-skeleton placeholder (no body, no SIZE) — the function is not
-        # actually reversed and stays an extract candidate.
+        # GLOBAL/DATA are data symbols. A `STUB` row is a pre-skeleton
+        # placeholder (no body, no SIZE), so it stays an extract candidate.
         if entry.is_function and entry.kind != "STUB"
     }
 
@@ -206,8 +205,7 @@ def cmd_batch(
                     }
                 )
                 continue
-            # A per-function failure must not abort the whole batch — the
-            # remaining functions would be silently unprocessed.
+            # A per-function failure must not abort (and silently skip) the rest.
             console.print(f"[red bold]error:[/red bold] {untrusted_ident(e)}")
             continue
 

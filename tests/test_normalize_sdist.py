@@ -132,9 +132,9 @@ class TestNormalizeSdist:
             assert payload.read() == b"print('b')\n"
         # gzip header MTIME (bytes 4..8) must be zero, not the build time.
         assert sdist.read_bytes()[4:8] == b"\0\0\0\0"
-        # XFL (byte 8) records the compression level: level 6 writes 0
-        # (normal speed), matching the wheel's ZIP level; the stdlib
-        # default (9) would write 2 and change bytes if it ever moved.
+        # XFL (byte 8) records the level: 6 writes 0 (normal), matching the
+        # wheel's ZIP level; the stdlib default (9) writes 2 and would change
+        # bytes if it moved.
         assert sdist.read_bytes()[8] == 0
 
     def test_missing_epoch_fails_loud(self, tmp_path: Path) -> None:
@@ -264,9 +264,8 @@ class TestNormalizeWheel:
 
         assert _run(wheel, epoch=str(EPOCH + 1)).returncode == 0
 
-        # The DOS time field holds seconds in pairs, so the odd second the
-        # sdist records exactly is unreachable in a zip.  What is stored is
-        # the even second below it, which a reader gets back verbatim.
+        # DOS time stores even seconds, so the sdist's odd second becomes the
+        # even second below it, read back verbatim.
         with zipfile.ZipFile(wheel) as zf:
             assert {info.date_time for info in zf.infolist()} == {(2023, 11, 14, 22, 13, 20)}
 

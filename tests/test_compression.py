@@ -1,4 +1,4 @@
-"""Tests for compression.py — the shared max-effort precompress."""
+"""Tests for compression.py: the shared max-effort precompress."""
 
 import gzip
 from compression.zstd import CompressionParameter

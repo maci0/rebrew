@@ -54,9 +54,8 @@ class TestArchPresets:
         assert cfg.pointer_size == pointer_size
         cap = SimpleNamespace(arch=cfg.arch)
         assert ProjectConfig.capstone_arch.__get__(cap) == _CS(capstone_arch)
-        # No image header: MIPS/PPC/SH2 default to big-endian.  Capstone's
-        # own default is little-endian, and that bit is not part of the
-        # preset's base mode name.
+        # No image header: MIPS/PPC/SH2 default to big-endian. Capstone
+        # defaults to little-endian, and the preset's base mode name omits that bit.
         expected_mode = _CS(capstone_mode)
         if arch in ("mips32", "mips64", "ppc32", "ppc64", "sh2"):
             expected_mode |= _CS("CS_MODE_BIG_ENDIAN")

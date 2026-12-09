@@ -66,7 +66,7 @@ _GAP_CLASSES: tuple[str, ...] = (
     "adjacent",
 )
 
-#: IMAGE_REL_BASED_HIGHLOW — the only relocation type the linker emits for
+#: IMAGE_REL_BASED_HIGHLOW, the only relocation type the linker emits for
 #: absolute 32-bit addresses in a 32-bit PE.
 _RELOC_HIGHLOW = 3
 
@@ -267,7 +267,7 @@ def _pe_header(pe: lief.PE.Binary | None) -> dict[str, Any]:
         "machine": int(pe.header.machine),
         "characteristics": int(pe.header.characteristics),
         # PE TimeDateStamp is a DWORD; mask so a signed binding's high-bit
-        # stamp (post-2038) stays in the PE calendar range — same policy as
+        # stamp (post-2038) stays in the PE calendar range, same policy as
         # pe_info._pe_identity / _timestamp_iso.
         "timestamp": int(pe.header.time_date_stamps) & 0xFFFFFFFF,
         "checksum": int(oh.checksum),

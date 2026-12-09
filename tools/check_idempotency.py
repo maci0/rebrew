@@ -1,39 +1,35 @@
-"""check_idempotency.py — verify re-execution safety across runs.
+"""check_idempotency.py: verify re-execution safety across runs.
 
-Phase 1 (read-only sweep): runs a set of read-only ``rebrew`` commands twice
-and compares their exit codes and parsed JSON (``timestamp`` keys removed;
-key order and formatting do not affect the comparison).  Non-JSON output is
-compared verbatim.  A difference means run-to-run nondeterminism, which
-breaks scripting and CI diffs.
+Phase 1 (read-only sweep): runs read-only ``rebrew`` commands twice and
+compares exit codes and parsed JSON (``timestamp`` keys removed; key order and
+formatting ignored); non-JSON output verbatim. A difference is run-to-run
+nondeterminism, which breaks scripting and CI diffs.
 
-Phase 2 (write sweep): runs each *mutating* command twice against its own
-fresh fixture project and compares the project tree after run 1 with the tree
-after run 2.  Output determinism says nothing about re-execution safety: a
-command that appends a marker, a stub, a metadata row or a history entry on
-every run produces identical output and still corrupts the project the second
-time.  The tree is compared by content digest, so a repeated write that lands
-the same bytes passes and one that grows or drifts fails.
+Phase 2 (write sweep): runs each *mutating* command twice on its own fresh
+fixture project and compares the tree digests after runs 1 and 2. Identical
+output does not prove rerun safety: a command appending a marker, stub,
+metadata row or history entry each run corrupts the project the second time.
+Repeated identical bytes pass; growth or drift fails.
 
-The default sweep uses offline ``--json`` and ``--dry-run`` commands that
-can succeed on the fixture. JSON error paths are covered by
-``tests/test_json_purity.py``. Append commands as arguments::
+The default sweep uses offline ``--json``/``--dry-run`` commands that can
+succeed on the fixture; ``tests/test_json_purity.py`` covers JSON error paths.
+Append commands as arguments::
 
     python tools/check_idempotency.py                     # defaults
     python tools/check_idempotency.py "diff --json 0x1000" "test --dry-run --json 0x1000"
 
-The write sweep needs a scratch project (it mutates one), so it runs only when
-``--fixture-dir`` is given; each command gets its own freshly assembled copy.
-A command earns a PASS only by actually mutating on its first run: exiting 0
-twice with an unchanged tree is how a mutating command looks once it has
-stopped mutating, and the comparisons alone cannot tell that from safety.
+The write sweep mutates a scratch project, so it runs only with
+``--fixture-dir``; each command gets a freshly assembled copy. A command
+PASSes only if its first run mutates: exit 0 twice with an unchanged tree is
+also what a command that stopped mutating looks like.
 
-The ``verify`` report's ``timestamp`` field is by-design wall-clock metadata
-and is normalized away before comparison.
+The ``verify`` report's ``timestamp`` is intentional wall-clock metadata,
+normalized away before comparison.
 
-Run from a rebrew project root (where ``rebrew-project.toml`` lives), or pass
-``--cwd <dir>``.  ``--fixture-dir <dir>`` assembles the checked-in fixture
-project (tests/fixtures/mini_pe.exe) at *dir* and runs the sweep there — the
-CI entry point, no real project needed.  Also importable for tests::
+Run from a rebrew project root (``rebrew-project.toml``) or pass
+``--cwd <dir>``. ``--fixture-dir <dir>`` (the CI entry point; no real project
+needed) assembles the checked-in fixture project (tests/fixtures/mini_pe.exe)
+at *dir* and sweeps there. Importable for tests::
 
     from tools.check_idempotency import outputs_identical
     assert outputs_identical("rebrew status --json", cwd=project_root)
@@ -372,15 +368,14 @@ DEFAULT_COMMANDS = [
 ]
 
 
-#: Commands that mutate the project.  Each is run twice against its own fresh
-#: fixture; the tree must be identical after both runs.  Offline only — no
+#: Commands that mutate the project. Each runs twice against its own fresh
+#: fixture; the tree must be identical after both runs. Offline only: no
 #: command here compiles anything or needs a toolchain image.
 WRITE_COMMANDS = [
-    # ``verify`` is deliberately absent: it compiles (a toolchain round trip)
-    # and its report carries a by-design wall-clock ``timestamp``, so a
-    # byte-exact tree compare can never pass for it.  The property that
-    # matters there — a re-run does not re-serialize an unchanged verdict — is
-    # pinned by tests/test_verify_incremental.py
+    # ``verify`` is absent: it compiles (a toolchain round trip) and its
+    # report carries a by-design wall-clock ``timestamp``, so a byte-exact
+    # tree compare cannot pass. Its property (a re-run does not re-serialize
+    # an unchanged verdict) is pinned by tests/test_verify_incremental.py
     # ::TestIncrementalVerify::test_cache_hit_reports_the_same_row_bytes_as_a_fresh_run.
     #
     # Validates address anchors against dedicated function metadata (ADR 030).
@@ -390,17 +385,16 @@ WRITE_COMMANDS = [
     # Regenerates the link_stubs.c BSS placeholder TU from rebrew-data.toml.
     "build link-stubs",
     # Writes one skeleton .c + metadata row for the inventory's uncovered VA.
-    # Addressed explicitly: the single-VA form must refuse a second run rather
-    # than cover the same function twice (``--force`` and ``--append`` are the
-    # opt-in overrides).  ``--batch N`` is absent by design — it is a work
-    # queue, so each run is meant to advance to the next N functions and
-    # "unchanged after a re-run" is the wrong question to ask of it.
+    # The single-VA form must refuse a second run rather than cover the
+    # function twice (``--force`` and ``--append`` opt in). ``--batch N`` is
+    # absent: it is a work queue that advances to the next N functions per
+    # run, so "unchanged after a re-run" does not apply.
     "skeleton 0x00401010",
-    # ``--append`` splices a block into an existing source, and ``--force``
-    # waives the "this VA is already here" refusal, so it is the one skeleton
-    # form where a retry used to write a second copy of the same block.  The
-    # uncovered VA lands in the fixture's own ``fcn.c`` so the sweep catches
-    # a repeated append to that same file.
+    # ``--append`` splices into an existing source and ``--force`` waives the
+    # "this VA is already here" refusal, so this is the one skeleton form
+    # where a retry used to write a second copy of the block. The uncovered
+    # VA lands in the fixture's own ``fcn.c`` so the sweep catches a repeated
+    # append to that file.
     "skeleton --append fcn.c --force 0x00401010",
     # Scans the tree and writes snapshots/coverage-<target>.toml.
     "coverage export --output snapshots/",
@@ -566,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
         del argv[idx : idx + 2]
     commands = DEFAULT_COMMANDS + argv
 
-    # Every command is read-only (the module contract) and independent —
+    # Every command is read-only (the module contract) and independent:
     # run them in parallel: serial `rebrew` subprocess spawns made the
     # idempotency check (and the suite test driving it) take ~19s; eight
     # workers cut that to a few seconds while preserving output order.

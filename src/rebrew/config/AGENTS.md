@@ -8,5 +8,5 @@ Externals (the only allowed imports from other Rebrew packages): `buildsys.layou
 
 ## Contracts
 
-- Public configuration symbols remain re-exported at `rebrew.config`.
-- `rebrew.binary.cfg._BOOL_CONFIG_KEYS` names the keys for which `rebrew cfg set` explicitly requires boolean values.
+- `rebrew.config` re-exports public configuration symbols.
+- `rebrew.binary.cfg._BOOL_CONFIG_KEYS` names the keys `rebrew cfg set` requires booleans for.

@@ -1,11 +1,9 @@
-"""Unit tests for rebrew.binary.xrefs — the cross-reference explorer CLI.
+"""Unit tests for rebrew.binary.xrefs, the cross-reference explorer CLI.
 
-Drives the CLI through ``CliRunner`` against ``bin_util.make_xref_probe``,
-the same synthetic PE ``test_analysis`` uses.
-
-Standalone typer apps are invoked as groups, so options (``--json``,
-``--kind``) are passed *before* the positional arguments — the same
-convention as ``test_imports.py``.
+Drives the CLI via ``CliRunner`` against ``bin_util.make_xref_probe`` (the
+synthetic PE ``test_analysis`` uses). Standalone typer apps run as groups, so
+options (``--json``, ``--kind``) precede positional arguments, as in
+``test_imports.py``.
 """
 
 from __future__ import annotations
@@ -325,13 +323,13 @@ class TestCallsFromInventory:
             code = bytearray(code_template)
             code[imm_off : imm_off + 4] = struct.pack("<I", slot)
             final = make_pe(bytes(code), imports=imports)
-            # Same code length reads the same IAT VA back — the patch is final.
+            # Same code length reads the same IAT VA back; the patch is final.
             assert _resolve_probe_iat_slot(final) == slot
             path = tmp_path / f"calls_{id(code_template)}.exe"
             path.write_bytes(final)
             return path, len(code)
 
-        # mov esi,[slot]; call esi; call esi; ret — one load, two calls.
+        # mov esi,[slot]; call esi; call esi; ret: one load, two calls.
         path, size = build(b"\x8b\x35\x00\x00\x00\x00\xff\xd6\xff\xd6\xc3", 2)
         payload = build_calls_from_payload(path, PROBE_TEXT_VA, size)
         assert payload["total_calls"] == 2
@@ -343,7 +341,7 @@ class TestCallsFromInventory:
             }
         ]
 
-        # mov ecx,[slot]; call ecx; call ecx; ret — HeapCreate may change ecx,
+        # mov ecx,[slot]; call ecx; call ecx; ret: HeapCreate may change ecx,
         # so the second call is not attributed.
         path, size = build(b"\x8b\x0d\x00\x00\x00\x00\xff\xd1\xff\xd1\xc3", 2)
         payload = build_calls_from_payload(path, PROBE_TEXT_VA, size)

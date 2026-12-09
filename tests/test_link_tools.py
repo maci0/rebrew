@@ -106,7 +106,7 @@ def test_gen_link_stubs(tmp_path: Path) -> None:
 
 
 def test_gen_link_stubs_json_still_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``--json`` changes encoding only — the output TU must still be written."""
+    """``--json`` changes encoding only; the output TU is still written."""
 
     from typer.testing import CliRunner
 

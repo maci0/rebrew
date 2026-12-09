@@ -138,8 +138,8 @@ def test_invalid_traceparent_starts_a_new_trace_and_failure_is_an_error(
 def test_export_ignores_ambient_proxy_env(
     collector: _Collector, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A dead proxy in the environment must not reroute the span POST: the collector
-    # is operator-configured, so `*_proxy` must not apply (cf. `trust_env=False`).
+    # The collector is operator-configured: a dead `*_proxy` must not reroute
+    # the span POST (cf. `trust_env=False`).
     monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
     monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
@@ -148,9 +148,8 @@ def test_export_ignores_ambient_proxy_env(
     with telemetry.span("proxy-bypass"):
         pass
     stop()
-    # `named` already fails when the span never arrives, but a span with
-    # the wrong trace context must not count as proof the dead proxy was
-    # bypassed: the surviving span must be this process's export.
+    # `named` fails on a missing span; also require this process's trace
+    # context, so a stray span cannot prove the proxy was bypassed.
     wire = collector.named("proxy-bypass")
     assert wire["name"] == "proxy-bypass" and wire.get("traceId") not in (None, "0" * 32)
 
@@ -776,9 +775,8 @@ def test_compile_reads_export_client_spans_under_the_caller(
 def test_ops_health_request_is_a_span_in_the_callers_trace(
     tmp_path: Path, collector: _Collector
 ) -> None:
-    # GET /health took the _not_post path, which opened no span: its access
-    # line carried trace_id=- and a caller handing it a traceparent lost the
-    # link entirely, unlike POST.
+    # GET /health took the spanless _not_post path: access line trace_id=-,
+    # and a caller's traceparent link was lost, unlike POST.
     with _serving(tmp_path, collector.url) as port:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         connection.request(
@@ -814,9 +812,8 @@ def test_ops_draining_health_is_not_up() -> None:
         port = server.server_address[1]
         auth = {"Authorization": f"Bearer {TOKEN}"}
         try:
-            # request_stop() also ends serve_forever, after which no probe
-            # can be answered at all; set the drain flag it sets so the
-            # already-accepted probe path is what is under test.
+            # request_stop() also ends serve_forever, so no probe could be
+            # answered; set its drain flag to test the accepted-probe path.
             server.request_stop()
             thread.join(timeout=WAIT_SECONDS)
             assert not thread.is_alive()

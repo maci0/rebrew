@@ -300,7 +300,7 @@ class TestTimestampIso:
         assert _timestamp_iso(946684800) == "2000-01-01T00:00:00Z"
 
     def test_post_y2038_unsigned(self) -> None:
-        # 0x80000000 — first second after the signed-32-bit epoch rollover.
+        # 0x80000000: first second after the signed-32-bit epoch rollover.
         assert _timestamp_iso(0x80000000) == "2038-01-19T03:14:08Z"
 
     def test_signed_negative_high_bit_recovered(self) -> None:

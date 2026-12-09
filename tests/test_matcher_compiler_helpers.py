@@ -19,9 +19,9 @@ class TestCompilerCmdPartsRunner:
     def test_ambient_env_runner_is_dropped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """REBREW_COMPILER_RUNNER is internal to msvc_env_from_config.
 
-        A shell export forwarded as ``dict(os.environ)`` or ``os.environ``
-        itself must never prepend an arbitrary program to the compile argv;
-        the runner comes from ``[compiler] runner`` via msvc_env.
+        A shell export passed as ``os.environ`` (or a dict copy) must never
+        prepend a program to the compile argv; the runner comes from
+        ``[compiler] runner`` via msvc_env.
         """
         monkeypatch.setenv("REBREW_COMPILER_RUNNER", "/tmp/evil-runner")
         assert _compiler_cmd_parts("cl.exe") == ["cl.exe"]
@@ -51,9 +51,8 @@ class TestFlagsToAxes:
 class TestGenerateFlagCombinations:
     def test_quick_tier_nonempty(self) -> None:
         combos = generate_flag_combinations("quick", "msvc-6.0")
-        # Exact sweep pins the bug a nonempty check lets through: a dropped
-        # axis halves the count, a duplicated axis inflates it, and a lost
-        # empty combo changes the baseline compile slot.
+        # Exact pin: a dropped axis halves the count, a duplicated one
+        # inflates it, a lost empty combo moves the baseline slot.
         assert len(combos) == 192
         assert len(set(combos)) == 192
         assert combos == sorted(combos)
@@ -63,9 +62,9 @@ class TestGenerateFlagCombinations:
 
     def test_combinations_are_valid_flag_strings(self) -> None:
         combos = generate_flag_combinations("targeted", "msvc-6.0")
-        # Exact pin, not merely nonempty: a dropped axis (e.g. losing /Oy-)
-        # keeps every combo slash-prefixed while silently shrinking the
-        # sweep. Token set pins the axes; count/dedup/order pin the product.
+        # Exact pin: a dropped axis (e.g. /Oy-) keeps combos slash-prefixed
+        # but shrinks the sweep. Token set pins axes; count/dedup/order pin
+        # the product.
         assert len(combos) == 1152
         assert len(set(combos)) == 1152
         assert combos == sorted(combos)
@@ -112,10 +111,9 @@ class TestGenerateFlagCombinations:
 
     def test_msvc152_profile_uses_16bit_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "msvc-1.52")
-        # 5 opt x 5 model (incl. none) x 3 codegen (+none each) = 75; flags
-        # are /-style.  The memory-model axis (/AS /AM /AC /AL) is
-        # essential: far-code models emit retf/lcall and are what 16-bit
-        # Windows games use.
+        # 5 opt x 5 model (incl. none) x 3 codegen (+none each) = 75, /-style.
+        # Memory-model axis (/AS /AM /AC /AL) is required: 16-bit Windows
+        # games use far-code models (retf/lcall).
         assert len(combos) == 75
         for c in combos:
             assert c.startswith("/") or c == ""
@@ -137,7 +135,7 @@ class TestFlagSweepsNewProfiles:
     def test_borland_3_1_uses_borland_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "borland-3.1")
         # Exact list: ``len > 0`` + ``any("-O2")`` passes with the -K axis
-        # dropped (4 combos instead of 8), halving the sweep unnoticed.
+        # dropped (4 combos, not 8).
         assert combos == ["", "-K", "-O1", "-O1 -K", "-O2", "-O2 -K", "-Od", "-Od -K"]
         for c in combos:
             assert c.startswith("-") or c == ""
@@ -158,15 +156,13 @@ class TestFlagSweepsNewProfiles:
 
 
 class TestUnlistedProfileFlagFallback:
-    """A profile with no packaged/plugin flag set sweeps axes for its
-    registered ``flags_style`` — a posix compiler must not be handed MSVC's
-    /Gd axes."""
+    """A profile with no packaged/plugin flag set sweeps its registered
+    ``flags_style`` axes; a posix compiler never gets MSVC's /Gd axes."""
 
     def test_posix_profile_gets_posix_axes(self) -> None:
         combos = generate_flag_combinations("targeted", "ido-5.3")
-        # Exact list: a bare ``assert combos`` passes even if the fallback
-        # returned MSVC axes truncated to one combo — the exact tokens are
-        # the point of the fallback (no /Gd handed to a posix compiler).
+        # Exact list: a bare ``assert combos`` passes on MSVC axes truncated
+        # to one combo; the tokens are the point (no /Gd for posix).
         assert combos == ["", "-O0", "-O1", "-O2", "-O3", "-Os"]
         for c in combos:
             assert c.startswith("-") or c == ""
@@ -175,8 +171,7 @@ class TestUnlistedProfileFlagFallback:
     def test_unregistered_profile_keeps_msvc_axes(self) -> None:
         combos = generate_flag_combinations("targeted", "totally-made-up")
         # Unregistered profile falls back to the msvc-6.0 targeted sweep
-        # verbatim; pin equality so a fallback that returned a truncated
-        # or reordered subset cannot pass on nonemptiness alone.
+        # verbatim; equality rejects a truncated or reordered subset.
         assert combos == generate_flag_combinations("targeted", "msvc-6.0")
         assert len(combos) == 1152
         for c in combos:
@@ -284,8 +279,8 @@ class TestDockerBackedProfiles:
         from rebrew.matcher import compiler as compiler_mod
         from rebrew.registry import refresh_all
 
-        # ``TOOLCHAINS`` is republished, never mutated, so a generation is
-        # injected by rebinding the module attribute.
+        # ``TOOLCHAINS`` is republished, never mutated: inject a generation
+        # by rebinding the module attribute.
         monkeypatch.setattr(
             toolchain_mod,
             "TOOLCHAINS",
@@ -320,9 +315,9 @@ class TestNativeGnuProfilesHaveFlagSets:
         from rebrew.matcher.compiler import flag_sweep
         from rebrew.matcher.core import BuildResult
 
-        # A profile with no registered flag set raises before any compile.  An
-        # expired deadline still runs the first batch, so the compile is a stand-in
-        # that fails: on a host with the profile's image it compiled and scored.
+        # A profile without a flag set raises before any compile. An expired
+        # deadline still runs the first batch, so stub a failing compile (a
+        # host with the profile's image would compile and score).
         monkeypatch.setattr(
             "rebrew.matcher.compiler.build_candidate_obj_only",
             lambda *a, **k: BuildResult(ok=False, error_msg="not compiled"),

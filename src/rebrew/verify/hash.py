@@ -63,12 +63,10 @@ def defines_fingerprint(defines: Iterable[str] | None) -> str:
 #: tokenization behind every entry fingerprint is memoized on the raw string.
 _FLAG_SPLIT_CACHE_MAX = 256
 
-#: Guard for :data:`_HEADERS_HASH_CACHE` and its singleflight table.
-#: Eviction is clear-then-store on a shared dict; concurrent
-#: ``headers_hash`` callers (parallel saves / tests / a
-#: ThreadingHTTPServer next to verify) must not race the compound
-#: mutation, and parallel cache misses on one header tree must hash it
-#: once (the ``_accepts_feature`` discipline in ``recompile_client``).
+#: Guards :data:`_HEADERS_HASH_CACHE` and its singleflight table: concurrent
+#: ``headers_hash`` callers (parallel saves, tests, a ThreadingHTTPServer
+#: beside verify) must not race clear-then-store eviction, and parallel misses
+#: on one header tree hash it once (``_accepts_feature`` in ``recompile_client``).
 _HEADERS_HASH_CACHE_LOCK = threading.Lock()
 _HEADERS_HASH_INFLIGHT: dict[tuple[tuple[str, int, int, int, int] | str, ...], threading.Event] = {}
 #: Bounds one wait before rechecking; a live leader keeps owning the hash.
@@ -165,12 +163,10 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
 
 
 #: ``id(entry)`` -> ``(weakref, fingerprint, mtime_ns, size, ino, ctime_ns, path)``.
-#: SourceBinding is unhashable (it defines equality), so this cannot be a
-#: WeakKeyDictionary.  The weakref drops the row when the entry is collected
-#: and rejects an id that a new object reused.  A long run pins every entry
-#: it fingerprinted until the caller drops it, so the stash is capped
-#: oldest-first like the other in-process memos; a victim's writer simply
-#: recomputes (``_recall_fingerprint`` misses), never serves a wrong row.
+#: Not a WeakKeyDictionary: SourceBinding is unhashable (defines equality). The
+#: weakref drops collected entries and rejects reused ids. Capped oldest-first
+#: like the other memos; an evicted entry is recomputed
+#: (``_recall_fingerprint`` misses), never served wrong.
 _FRESH_FINGERPRINTS: dict[
     int, tuple[weakref.ReferenceType[Any], EntryFingerprint, int, int, int, int, str]
 ] = {}
@@ -521,13 +517,10 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
         # so a config-level cflags/preset edit invalidates the affected
         # entries without nuking the whole cache.
     ]
-    # NUL-joined, not "|": a compiler_command or include path containing the
-    # separator would otherwise shift the field boundary and leave the hash
-    # unchanged across a real compiler change.
-    # surrogateescape, like every other hash of path text here: an include dir
-    # named with a byte that is not valid UTF-8 reaches this string as a lone
-    # surrogate, and a strict encode raised UnicodeEncodeError instead of
-    # returning a digest.
+    # NUL-joined: "|" inside a compiler_command or include path could shift a
+    # field boundary and hide a real compiler change. surrogateescape, like all
+    # path-text hashes here: a non-UTF-8 include dir arrives as a lone
+    # surrogate, which a strict encode rejects with UnicodeEncodeError.
     return hashlib.sha256("\x00".join(parts).encode("utf-8", errors="surrogateescape")).hexdigest()
 
 

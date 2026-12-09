@@ -138,7 +138,7 @@ def main(
                 size = try_parse_int(info.get("size") or 0) or 0
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}
                 # Same self-heal as classify_all: a blocker for a size-less
-                # stub is incomplete — record the binary-derived size so
+                # stub is incomplete; record the binary-derived size so
                 # rebrew test can run on it.
                 if size > 0 and not entry.get("size"):
                     fields["size"] = size

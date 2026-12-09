@@ -69,9 +69,9 @@ def test_unreadable_source_fails_ownership_scan(
 ) -> None:
     """An unreadable TU must fail the scan, not drop out of the reference table.
 
-    A skipped file looks unowned, so its globals get emitted into another unit
-    while it keeps the definitions: duplicate globals at link time, from a run
-    that reports edits and moved counts.
+    A skipped file looks unowned: its globals get emitted into another unit
+    while it keeps the definitions, duplicating them at link time despite a
+    run reporting edits and moved counts.
     """
     a = tmp_path / "a.c"
     b = tmp_path / "b.c"
@@ -168,7 +168,7 @@ def test_insert_definition_rerun_does_not_duplicate(tmp_path: Path) -> None:
     text = f.read_text(encoding="utf-8")
     assert text.count("g_a[4]") == 1
     assert "unsigned char g_a[4] = {0xaa,0xbb,0xcc,0xdd};" in text
-    # Identical re-run is a no-op write (still True — definition is present).
+    # Identical re-run writes nothing (still True: definition present).
     assert insert_definition(f, "g_a", "unsigned char", 4, "{0xaa,0xbb,0xcc,0xdd}", dry_run=False)
     assert f.read_text(encoding="utf-8").count("unsigned char g_a[4]") == 1
 
@@ -176,8 +176,8 @@ def test_insert_definition_rerun_does_not_duplicate(tmp_path: Path) -> None:
 def test_insert_definition_replaces_hex_bound(tmp_path: Path) -> None:
     """An extern or pad whose bound is not decimal is still that symbol.
 
-    ``[0x10]`` did not match the digit bracket, so the insert appended a
-    second line and left the extern in place.
+    ``[0x10]`` missed the digit bracket, so the insert appended a second
+    line beside the extern.
     """
     extern = tmp_path / "mod.c"
     extern.write_text("extern unsigned char g_hex[0x10];\n", encoding="utf-8")
@@ -199,7 +199,7 @@ def test_insert_definition_replaces_nested_bracket_bound(tmp_path: Path) -> None
     """An extern whose bound contains a nested bracket is still that symbol.
 
     ``[sizeof(wchar_t[3])]`` stopped at the inner ``]``, so the insert
-    appended a second line and left the extern in place.
+    appended a second line beside the extern.
     """
     extern = tmp_path / "mod.c"
     extern.write_text("extern char g_wide[sizeof(wchar_t[3])];\n", encoding="utf-8")
@@ -213,8 +213,8 @@ def test_insert_definition_replaces_nested_bracket_bound(tmp_path: Path) -> None
 def test_insert_definition_replaces_pointer_to_array_extern(tmp_path: Path) -> None:
     """``extern char (*g_row)[4];`` is still the declaration of ``g_row``.
 
-    The name sits inside parentheses, so the insert appended a second line
-    and left the extern in place.
+    With the name inside parentheses, the insert appended a second line
+    beside the extern.
     """
     extern = tmp_path / "mod.c"
     extern.write_text("extern char (*g_row)[4];\n", encoding="utf-8")
@@ -241,9 +241,9 @@ def test_insert_definition_replaces_pointer_to_array_definition(tmp_path: Path) 
 def test_insert_definition_replaces_parenthesized_pointer_array(tmp_path: Path) -> None:
     """``extern int (*table[4]);`` is still the declaration of ``table``.
 
-    The brackets sit inside the parentheses, and ``int *table[4]`` glues the
-    star to the name. Either spelling was left in place and a second
-    definition was appended. ``(table[4])`` is the same array.
+    Brackets inside the parentheses, or ``int *table[4]`` with the star
+    glued to the name, were left in place beside an appended second
+    definition. ``(table[4])`` is the same array.
     """
     extern = tmp_path / "extern.c"
     extern.write_text("extern int (*table[4]);\n", encoding="utf-8")
@@ -280,8 +280,8 @@ def test_insert_definition_replaces_parenthesized_pointer_array(tmp_path: Path) 
 def test_insert_definition_replaces_array_of_pointers_to_array(tmp_path: Path) -> None:
     """``extern int (*table[2])[3];`` is still the declaration of ``table``.
 
-    The pointee brackets sat after the closing parenthesis, so the insert
-    appended a second line and left the extern in place.
+    Pointee brackets after the closing parenthesis made the insert append a
+    second line beside the extern.
     """
     extern = tmp_path / "extern.c"
     extern.write_text("extern int (*table[2])[3];\n", encoding="utf-8")
@@ -326,9 +326,9 @@ def test_insert_definition_rerun_no_init_pad(tmp_path: Path) -> None:
 def test_insert_definition_preserves_shift_jis(tmp_path: Path) -> None:
     """Write-back must not UTF-8-rewrite a Shift-JIS TU (corrupting comments).
 
-    Concrete input: Shift-JIS bytes for ``// 日本語`` (U+65E5 U+672C U+8A9E).
-    Reading as UTF-8+replace then writing UTF-8 permanently replaced those
-    bytes with U+FFFD; round-trip via read_source_text keeps them intact.
+    Input: Shift-JIS bytes for ``// 日本語`` (U+65E5 U+672C U+8A9E). UTF-8
+    read+replace then UTF-8 write turned them into U+FFFD for good;
+    read_source_text round-trips them intact.
     """
     comment = "// \u65e5\u672c\u8a9e\n".encode("shift_jis")
     body = b"extern int g_a[1];\n" + comment
@@ -456,9 +456,7 @@ def test_parse_stub_globals(tmp_path: Path) -> None:
 
 
 def test_parse_stub_globals_counts_zero_length_array_as_one(tmp_path: Path) -> None:
-    """``T[0]`` is a flexible-array extension. estimate_type_size counts it as
-    one element; the declarator parser must agree, or the symbol reaches the
-    layout with size 0 and is silently dropped."""
+    """Flexible-array ``T[0]`` is one element in both estimate_type_size and the declarator parser; size 0 would silently drop it from the layout."""
     from rebrew.data.layout import _parse_stub_globals
 
     stub = tmp_path / "link_stubs.c"
@@ -467,9 +465,9 @@ def test_parse_stub_globals_counts_zero_length_array_as_one(tmp_path: Path) -> N
 
 
 def test_parse_stub_globals_folds_constant_expression_bounds(tmp_path: Path) -> None:
-    """A constant expression is a bound. ``estimate_type_size`` folds it; the
-    stub parser must report the same element count, or ``rebrew data layout own`` drops
-    the symbol. A name (``[N]``) stays unknown."""
+    """The stub parser folds a constant-expression bound to the count ``estimate_type_size`` gives, else ``rebrew data layout own`` drops the symbol.
+
+    A name (``[N]``) stays unknown."""
     from rebrew.data.layout import _parse_stub_globals, c_type_size, estimate_type_size
 
     stub = tmp_path / "link_stubs.c"
@@ -497,9 +495,8 @@ def test_parse_stub_globals_folds_constant_expression_bounds(tmp_path: Path) -> 
 def test_parse_stub_globals_accepts_nested_bracket_bound(tmp_path: Path) -> None:
     """A bound that contains brackets is still a definition.
 
-    ``char g[sizeof(wchar_t[3])] = {0};`` stopped at the inner ``]``, so
-    the symbol was dropped. ``int g[sizeof(int[2])]`` was dropped the same
-    way.
+    ``char g[sizeof(wchar_t[3])] = {0};`` and ``int g[sizeof(int[2])]``
+    stopped at the inner ``]`` and were dropped.
     """
     from rebrew.data.layout import _parse_stub_globals
 
@@ -519,8 +516,7 @@ def test_parse_stub_globals_accepts_nested_bracket_bound(tmp_path: Path) -> None
 
 
 def test_scalar_literal_float_emits_decimal_not_hex() -> None:
-    """A FLOAT typedef must render as a float literal: an integer literal
-    would be implicitly converted by C and silently change the value."""
+    """A FLOAT typedef renders as a float literal; C would silently convert an integer literal's value."""
     import struct
 
     from rebrew.data.layout import _scalar_literal
@@ -531,8 +527,7 @@ def test_scalar_literal_float_emits_decimal_not_hex() -> None:
 
 
 def test_scalar_literal_float_round_trips_bits() -> None:
-    """The emitted literal re-parsed by a compiler (float(double(literal)))
-    must reproduce the original 4 bytes exactly."""
+    """The literal re-parsed as float(double(literal)) reproduces the original 4 bytes."""
     import struct
 
     from rebrew.data.layout import _scalar_literal
@@ -632,9 +627,9 @@ def _own_fixture(tmp_path: Path, raw: bytes, data_base: int) -> Path:
 
 
 def test_own_data_globals_skips_a_scalar_past_the_reference_raw_data(tmp_path: Path) -> None:
-    """The layout package can claim more raw ``.data`` than the reference file
-    holds (a stale package or a truncated binary).  A scalar whose bytes lie
-    past the file's ``.data`` is skipped instead of unpacked from a short slice."""
+    """A scalar past the file's ``.data`` is skipped, not unpacked from a short slice.
+
+    A stale package or truncated binary can claim more raw ``.data`` than the file holds."""
     import struct
 
     from rebrew.data.layout import own_data_globals
@@ -666,10 +661,9 @@ def test_own_data_globals_skips_symbol_the_owner_typed_differently(
 ) -> None:
     """A typed declaration in the owner TU must not gain a conflicting placeholder.
 
-    The stub says ``int g_count[]``; the owner already uses ``Offer g_count[]``
-    (28 bytes per element). Writing the stub's ``int`` definition beside that
-    declaration broke the rebuilt TU with C2371, so the symbol stays in the stub
-    and the owner text is left alone.
+    Stub ``int g_count[]`` beside the owner's ``Offer g_count[]`` (28 bytes per
+    element) broke the rebuilt TU with C2371, so the symbol stays in the stub
+    and the owner text is untouched.
     """
     from rebrew.data.layout import own_data_globals
 
@@ -726,9 +720,9 @@ def test_own_data_globals_scalar_and_string(tmp_path: Path) -> None:
 
 
 def test_own_data_globals_keeps_a_declared_char_bound(tmp_path: Path) -> None:
-    """``char g_name[16]`` holding a short string stays 16 bytes: shrinking it to its
-    first NUL moves every later global of the unit (D-engines10-1808).  A bound wider
-    than the slot is skipped, not cut to the slot."""
+    """``char g_name[16]`` holding a short string stays 16 bytes; shrinking to the first NUL shifts later globals (D-engines10-1808).
+
+    A bound wider than the slot is skipped, not cut."""
     from rebrew.data.layout import own_data_globals
 
     data_base = 0x10027000
@@ -838,8 +832,7 @@ def _fix_ownership_two_tu(tmp_path: Path, a_body: str) -> tuple[Path, Path]:
     Callers invoke ``fix_ownership`` themselves with ``tmp_path / "src"``.
     """
     data_base = 0x10027000
-    # CMake names the object after the source (``a.c.obj``). A bare
-    # ``a.obj`` does not map back to ``src/a.c``, so nothing is moved.
+    # CMake names objects ``a.c.obj``; bare ``a.obj`` maps to no source, so nothing moves.
     obj_a = _mingw_obj(tmp_path, "a.c", "int g_a = 1;\n")
     obj_b = _mingw_obj(tmp_path, "b.c", "int g_b = 3;\n")
     _write_rsp(tmp_path, [obj_a, obj_b])
@@ -914,9 +907,8 @@ def test_fix_ownership_moves_scalar_declarators_and_initializers(tmp_path: Path)
 def test_fix_ownership_sees_array_of_pointers_to_array(tmp_path: Path) -> None:
     """``int (*table[2])[3] = {0}`` is the definition of ``table``.
 
-    The name sat inside the parentheses, so the scan did not own it.
-    The symbol moved and the original definition stayed, leaving two
-    definitions.
+    With the name inside the parentheses the scan did not own it; the
+    symbol moved while the original stayed, giving two definitions.
     """
     from rebrew.data.layout import fix_ownership
 
@@ -932,9 +924,9 @@ def test_fix_ownership_sees_array_of_pointers_to_array(tmp_path: Path) -> None:
 def test_fix_ownership_keeps_pointer_array_extern(tmp_path: Path) -> None:
     """Moving ``int (*table[2])[3] = {0}`` leaves that declarator as an extern.
 
-    The removal rebuilt ``extern int table[2];``. The pointer and the
-    pointee ``[3]`` were gone, so the original file no longer declared
-    an array of pointers to an array.
+    The removal rebuilt ``extern int table[2];``, dropping the pointer and
+    pointee ``[3]``, so the file no longer declared an array of pointers to
+    an array.
     """
     from rebrew.data.layout import fix_ownership
 
@@ -947,8 +939,8 @@ def test_fix_ownership_keeps_pointer_array_extern(tmp_path: Path) -> None:
 def test_fix_ownership_keeps_const_pointer_array_extern(tmp_path: Path) -> None:
     """Moving ``int (* const table[2])[3] = {0}`` leaves that declarator.
 
-    ``const`` sat between the star and the name, so the scan did not own
-    ``table`` and the definition stayed in the original file.
+    ``const`` between star and name hid ``table`` from the scan, so the
+    definition stayed in the original file.
     """
     from rebrew.data.layout import fix_ownership
 
@@ -995,10 +987,9 @@ def test_converge_layout_single_tu(tmp_path: Path) -> None:
         f'format = 2\n["SERVER.0x{data_base:x}"]\nname = "g_a"\nsection = ".data"\ntype = "int"\n',
         encoding="utf-8",
     )
-    # expected (0x10027000) == current (build data_va + offset) — no pad needed.
-    # The target matches the fixture's [targets."game.dll"] layout section: the
-    # geometry is resolved per target now, so a name with no layout entry fails
-    # loud instead of silently borrowing another target's numbers.
+    # expected (0x10027000) == current (build data_va + offset): no pad.
+    # Geometry is per target (fixture's [targets."game.dll"]); a name with no
+    # layout entry fails loud rather than borrowing another target's numbers.
     result = converge_layout(
         tmp_path, meta, tmp_path / "original" / "x.dll", src, dry_run=True, target="game.dll"
     )
@@ -1006,8 +997,7 @@ def test_converge_layout_single_tu(tmp_path: Path) -> None:
 
 
 def test_converge_layout_resolves_target_from_config(tmp_path: Path) -> None:
-    """The build output is ``build/<target>``, never hardcoded: with a
-    ``default_target`` of game.dll only ``build/game.dll`` is consulted."""
+    """Build output is ``build/<target>``: ``default_target`` game.dll consults only ``build/game.dll``."""
     from rebrew.data.layout import _converge_target, converge_layout
 
     data_base = 0x10027000
@@ -1053,18 +1043,16 @@ def test_converge_layout_resolves_target_from_config(tmp_path: Path) -> None:
     )
     result = converge_layout(tmp_path, meta, tmp_path / "original" / "x.dll", src, dry_run=True)
     assert result["adjustments"] == []
-    # no build/server.dll anywhere — the hardcoded name is gone
+    # no build/server.dll: the hardcoded name is gone
     assert not (tmp_path / "build" / "server.dll").exists()
 
 
 def test_converge_layout_rounds_below_one_is_rejected(tmp_path: Path) -> None:
     """Rounds below one must refuse, not report a zero-round success.
 
-    ``converge_layout(rounds=0)`` braced an empty loop and returned
-    ``{"rounds": 0, "adjustments": []}``: the CLI then prints a completed
-    converge with 0 adjustments, indistinguishable from a converged
-    layout. The guard is before any file access, so a bare tmp_path with
-    no project layout proves refusal precedes the work.
+    ``converge_layout(rounds=0)`` returned ``{"rounds": 0, "adjustments": []}``,
+    printed as a completed converge indistinguishable from a converged layout.
+    A bare tmp_path with no layout proves the guard precedes file access.
     """
     from rebrew.data.layout import converge_layout
 
@@ -1097,8 +1085,7 @@ def test_converge_layout_missing_output_names_target(tmp_path: Path) -> None:
 def test_obj_table_same_tick_rewrite_reparses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A same-size in-place rewrite inside the racily-clean window must not
-    serve the parse of the previous bytes from the stat-keyed memo."""
+    """A same-size in-place rewrite in the racily-clean window does not get the old bytes' parse from the stat-keyed memo."""
     import rebrew.data.layout as layout
 
     monkeypatch.setattr(
@@ -1119,7 +1106,7 @@ def test_obj_table_returned_dicts_do_not_alias_cache(
     """Mutating a returned table must not poison the shared stat-keyed cache.
 
     Verify workers share ``_OBJ_TABLE_CACHE``; handing out its dicts let one
-    caller's in-place write change every later worker's section map.
+    caller's write change every later worker's section map.
     """
     import rebrew.data.layout as layout
 
@@ -1181,7 +1168,7 @@ def test_find_definition_crlf_offsets() -> None:
     start, end, typ, sz = r
     assert typ == "int"
     assert sz == ""
-    # The span must slice exactly the definition out of the CRLF text.
+    # The span slices exactly the definition from the CRLF text.
     assert text[start:end] == "int g_b = { 2, 3 };"
 
     s_a = _find_definition(text, "g_a")
@@ -1201,8 +1188,8 @@ def test_find_definition_crlf_scalar_form() -> None:
 def test_find_definition_accepts_constant_bounds() -> None:
     """A hex, expression, or second dimension is still the definition.
 
-    The bracket pattern was decimal digits only, so ``g[0x10]`` was not a
-    definition and an ownership move could not find it to replace.
+    A decimal-only bracket pattern missed ``g[0x10]``, so an ownership move
+    could not find it.
     """
     from rebrew.data.layout import _decl_info, _defined_globals_in_text, _find_definition
 
@@ -1229,8 +1216,8 @@ def test_find_definition_accepts_constant_bounds() -> None:
 def test_find_definition_accepts_nested_bracket_bound() -> None:
     """``g[sizeof(wchar_t[3])]`` is still that definition.
 
-    The bracket pattern stopped at the inner ``]``, so an ownership move
-    could not find the line. ``sizeof(int[2])`` is 8 elements.
+    Stopping at the inner ``]`` hid the line from an ownership move.
+    ``sizeof(int[2])`` is 8 elements.
     """
     from rebrew.data.layout import _decl_info, _defined_globals_in_text, _find_definition
 
@@ -1252,9 +1239,9 @@ def test_find_definition_accepts_nested_bracket_bound() -> None:
 def test_decl_info_pointer_array_counts_every_element() -> None:
     """``extern int (*table[4])`` and ``extern int *table[4]`` are four pointers.
 
-    The star is glued to the name, or the brackets sit inside the
-    parentheses, so the declaration was invisible. ``[4]`` is the element
-    count. ``extern char (*g_row)[4]`` stays one pointer.
+    A star glued to the name, or brackets inside the parentheses, hid the
+    declaration. ``[4]`` is the element count; ``extern char (*g_row)[4]``
+    stays one pointer.
     """
     from rebrew.data.layout import _decl_info
 
@@ -1268,8 +1255,8 @@ def test_decl_info_pointer_array_counts_every_element() -> None:
 def test_decl_info_pointer_to_array_is_not_an_array() -> None:
     """``extern char (*g_row)[4]`` declares one pointer.
 
-    The name sits inside parentheses, so the declaration was invisible.
-    ``[4]`` is the array that pointer addresses, not four elements.
+    The parenthesized name hid the declaration. ``[4]`` is the addressed
+    array, not four elements.
     """
     from rebrew.data.layout import _decl_info
 
@@ -1281,9 +1268,9 @@ def test_decl_info_pointer_to_array_is_not_an_array() -> None:
 def test_decl_info_array_of_pointers_to_array_counts_the_pointers() -> None:
     """``extern int (*table[2])[3]`` is two pointers.
 
-    The pointee brackets sat after the closing parenthesis, so the
-    declaration was invisible. ``[3]`` is the array each pointer addresses.
-    ``extern char (*g_row)[4]`` stays one pointer.
+    Pointee brackets after the closing parenthesis hid the declaration.
+    ``[3]`` is each pointer's addressed array; ``extern char (*g_row)[4]``
+    stays one pointer.
     """
     from rebrew.data.layout import _decl_info
 
@@ -1295,8 +1282,8 @@ def test_decl_info_array_of_pointers_to_array_counts_the_pointers() -> None:
 def test_find_definition_sees_function_pointer_array() -> None:
     """``void (*cbs[4])(int) = {0}`` defines ``cbs``.
 
-    The parameter list sat after the brackets, so the scan did not own
-    the symbol. ``int (*table[2])[3] = {0}`` stays that definition.
+    A parameter list after the brackets hid the symbol from the scan.
+    ``int (*table[2])[3] = {0}`` stays that definition.
     """
     from rebrew.data.layout import _defined_globals_in_text, _find_definition
 
@@ -1313,8 +1300,8 @@ def test_find_definition_sees_function_pointer_array() -> None:
 def test_find_definition_sees_cdecl_pointer_array() -> None:
     """``int (__cdecl *table[2])[3] = {0}`` defines ``table``.
 
-    ``__cdecl`` sat before the star, so the symbol was not owned.
-    ``void (__cdecl *cbs[4])(int) = {0}`` defines ``cbs``.
+    ``__cdecl`` before the star left it unowned.
+    ``void (__cdecl *cbs[4])(int) = {0}`` defines ``cbs``;
     ``int (*table[2])[3] = {0}`` stays that definition.
     """
     from rebrew.data.layout import _defined_globals_in_text, _find_definition
@@ -1333,9 +1320,9 @@ def test_find_definition_sees_cdecl_pointer_array() -> None:
 def test_find_definition_sees_scalar_function_pointer() -> None:
     """``void (*cb)(int) = 0`` defines ``cb``.
 
-    The initializer was not a brace list, so a move could not find the
-    definition it already owned. ``void (__cdecl *cb)(int) = NULL`` is
-    the same definition. ``int g_a = 1`` stays that definition.
+    A non-brace initializer hid the owned definition from a move.
+    ``void (__cdecl *cb)(int) = NULL`` is the same definition;
+    ``int g_a = 1`` stays that definition.
     """
     from rebrew.data.layout import _find_definition
 
@@ -1361,8 +1348,8 @@ def test_find_definition_sees_scalar_function_pointer() -> None:
 def test_decl_info_function_pointer_array_counts_the_pointers() -> None:
     """``extern void (*cbs[4])(int)`` is four function pointers.
 
-    The parameter list sat after the brackets, so the declaration was
-    invisible. ``extern int (*table[2])[3]`` stays two pointers.
+    A parameter list after the brackets hid the declaration.
+    ``extern int (*table[2])[3]`` stays two pointers.
     """
     from rebrew.data.layout import _decl_info
 
@@ -1375,8 +1362,8 @@ def test_decl_info_function_pointer_array_counts_the_pointers() -> None:
 def test_decl_info_cdecl_pointer_array_counts_the_pointers() -> None:
     """``extern int (__cdecl *table[2])[3]`` is two pointers.
 
-    ``__cdecl`` sat before the star, so the declaration was invisible.
-    ``extern char (__cdecl *row)[4]`` stays one pointer.
+    ``__cdecl`` before the star hid the declaration.
+    ``extern char (__cdecl *row)[4]`` stays one pointer;
     ``extern void (__cdecl *cbs[4])(int)`` is four function pointers.
     """
     from rebrew.data.layout import _decl_info
@@ -1415,8 +1402,8 @@ def test_decl_info_cdecl_pointer_array_counts_the_pointers() -> None:
 def test_decl_info_const_pointer_array_counts_the_pointers() -> None:
     """``extern int (* const table[2])[3]`` is two const pointers.
 
-    ``const`` sat between the star and the name, so the declaration was
-    invisible. ``extern char (* const row)[4]`` stays one pointer.
+    ``const`` between star and name hid the declaration.
+    ``extern char (* const row)[4]`` stays one pointer.
     """
     from rebrew.data.layout import _decl_info
 
@@ -1504,9 +1491,9 @@ def test_audit_layout_filters_the_target_module(
 def test_converge_layout_reads_only_the_target_module(tmp_path: Path) -> None:
     """Another target's rows must not size the client's pads.
 
-    The store holds one VA per binary for the same name; converge used the
-    unfiltered map, so a client run read a server VA (0x100xxxxx) against a
-    0x68xxxxx build and proposed a pad of gigabytes.
+    The store holds one VA per binary per name; the unfiltered map made a
+    client run read a server VA (0x100xxxxx) against a 0x68xxxxx build and
+    propose a gigabyte pad.
     """
     from rebrew.data import layout as dl
 
@@ -1524,8 +1511,8 @@ def test_converge_layout_reads_only_the_target_module(tmp_path: Path) -> None:
 def test_link_objects_selects_the_named_target(tmp_path: Path) -> None:
     """A multi-target build dir needs the target's own rsp, not the first by name.
 
-    Sorted by directory name the server target came first, so converge measured
-    another target's objects and reported no adjustments for the client.
+    Sorting by directory name put the server first, so converge measured its
+    objects and reported no client adjustments.
     """
     from rebrew.data.layout import link_objects
 
@@ -1596,9 +1583,9 @@ def test_obj_to_source_backslash_cmake_path(tmp_path: Path) -> None:
 def test_link_objects_makefile_out_fallback(tmp_path: Path) -> None:
     """Makefile builds (no rsp) fall back to out/*.obj in make's sorted order.
 
-    Regression: placement verification against np_recompiled.exe in notepad's
-    Makefile build errored 'no build/CMakeFiles/*/objects*.rsp found — build
-    the project first' even though the project was built."""
+    Regression: notepad's built Makefile project failed placement verification
+    against np_recompiled.exe with 'no build/CMakeFiles/*/objects*.rsp found — build
+    the project first'."""
     from rebrew.data.layout import link_objects
 
     out = tmp_path / "out"
@@ -1637,8 +1624,7 @@ def _make_multi_section_coff(
     sections: list[tuple[str, int, bool]],
     symbols: list[tuple[str, int, int]],
 ) -> bytes:
-    """Build a minimal i386 COFF object with ``(name, size, is_bss)`` sections
-    and ``(sym_name, sec_idx_1based, value)`` external symbols."""
+    """Build an i386 COFF object from ``(name, size, is_bss)`` sections and ``(sym_name, sec_idx_1based, value)`` externals."""
     import struct as _st
 
     off_hdrs = 20
@@ -1819,8 +1805,8 @@ def test_converge_layout_negative_delta_without_pad_leaves_tu_alone(
 def test_layout_geometry_honours_the_requested_target(tmp_path: Path) -> None:
     """A multi-target project must read the REQUESTED target's .data geometry.
 
-    The old reader returned the first `[targets.*]` match, so
-    `rebrew data layout converge --target B` sized its pads against target A's data_base.
+    Returning the first `[targets.*]` match made `rebrew data layout converge
+    --target B` size pads against target A's data_base.
     """
     for target, base, va, raw, vs in [
         ("A", 4194304, 4096, 256, 512),
@@ -1843,7 +1829,7 @@ def test_layout_geometry_honours_the_requested_target(tmp_path: Path) -> None:
     assert layout_geometry(toml) == (0x400000 + 0x1000, 0x400000 + 0x1100, 0x400000 + 0x1200)
     # Explicit target → that target's numbers.
     assert layout_geometry(toml, "B") == (0x800000 + 0x2000, 0x800000 + 0x2400, 0x800000 + 0x2800)
-    # Unknown target fails loud rather than borrowing another target's geometry.
+    # Unknown target fails loud, not borrowing another target's geometry.
     with pytest.raises(ValueError, match=r"no layout package"):
         layout_geometry(toml, "C")
 
@@ -1868,9 +1854,7 @@ def test_layout_geometry_honours_the_requested_target(tmp_path: Path) -> None:
 def test_layout_geometry_refuses_a_malformed_package(
     tmp_path: Path, layout: str, message: str
 ) -> None:
-    """A wrongly typed package is the reader's documented ``ValueError``, which
-    ``calibrate-bss`` and ``inline-strings`` fall back on; ``TypeError`` or
-    ``AttributeError`` would escape them as a traceback."""
+    """A wrongly typed package raises the documented ``ValueError`` that ``calibrate-bss`` and ``inline-strings`` handle; ``TypeError``/``AttributeError`` would escape as tracebacks."""
     pkg = tmp_path / "layout" / "A"
     pkg.mkdir(parents=True)
     (pkg / "rebrew-layout.toml").write_text(layout, encoding="utf-8")
@@ -1881,8 +1865,7 @@ def test_layout_geometry_refuses_a_malformed_package(
 
 
 def test_data_symbols_includes_bss_when_asked(tmp_path: Path) -> None:
-    """`.bss` globals carry section=".bss"; a `.data`-only read drops them, so
-    the layout fill command never emitted BSS pads."""
+    """`.bss` globals (section=".bss") survive the read; a `.data`-only read meant fill never emitted BSS pads."""
     meta = tmp_path / "rebrew-data.toml"
     write_store_fixture(
         meta,
@@ -1897,7 +1880,7 @@ def test_fill_data_keeps_one_pad_per_address(tmp_path: Path) -> None:
     """A pad is identified by its address, not by the TU that owns it today.
 
     `fill` re-emitted a pad when the most-referencing owner changed between
-    runs, producing two declarations of different sizes for one address.
+    runs: two different-size declarations for one address.
     """
     from rebrew.data.layout import fill_data
 
@@ -1964,9 +1947,9 @@ def test_fill_data_leaves_global_allocations_unmodified(tmp_path: Path, known: b
 def test_fill_data_emits_bss_pads(tmp_path: Path) -> None:
     """`.bss` globals live past the raw end and must become zero-init pads.
 
-    `fill_data` read the metadata with the default `section=".data"`, so every
-    `.bss` symbol was filtered out before the region split: no BSS pad was ever
-    emitted and `--bss-only` was a no-op.
+    `fill_data` read metadata with default `section=".data"`, filtering out
+    every `.bss` symbol before the region split: no BSS pad, and `--bss-only`
+    was a no-op.
     """
     raw = b"\x01\x00\x00\x00"
     data_base = 0x10027000
@@ -1978,8 +1961,8 @@ def test_fill_data_emits_bss_pads(tmp_path: Path) -> None:
     src.mkdir()
     (src / "a.c").write_text("int g_zero;\n", encoding="utf-8")
     meta = tmp_path / "rebrew-data.toml"
-    # One `.bss` symbol PAST the raw end (raw_end = base + 0x1000) and well
-    # before the section end: the gap to section_end becomes the zero-init pad.
+    # One `.bss` symbol past raw_end (base + 0x1000), well before section end:
+    # the gap to section_end becomes the zero-init pad.
     write_store_fixture(
         meta,
         f'format = 2\n["SERVER.0x{data_base + 5376:x}"]\nname = "g_zero"\nsection = ".bss"\ntype = "int"\n',
@@ -1992,8 +1975,7 @@ def test_fill_data_emits_bss_pads(tmp_path: Path) -> None:
 
 class TestMergedDefinitionLine:
     def test_unsized_extern_array_takes_the_array_form(self) -> None:
-        """An unsized `extern char g[];` plus a brace initializer used to emit
-        `extern char g = { … };` — uncompilable C."""
+        """An unsized `extern char g[];` with a brace initializer no longer emits uncompilable `extern char g = { … };`."""
         from rebrew.data.layout import _merged_definition_line
 
         out = _merged_definition_line(
@@ -2015,9 +1997,7 @@ class TestMergedDefinitionLine:
 
 
 class TestDataModeTarget:
-    """The `rebrew data layout` commands `fill`, `own`, and `fix-ownership` must size against the
-    requested target, not the project default (a multi-target project
-    otherwise padded against another binary's `.data` geometry)."""
+    """`rebrew data layout` `fill`, `own`, and `fix-ownership` size against the requested target, not the project default (another binary's `.data` geometry)."""
 
     def test_data_modes_forward_the_target_to_the_geometry(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2091,7 +2071,7 @@ class TestSharedScans:
         shared = tmp_path / "src" / "shared"
         shared.mkdir(parents=True)
         (shared / "owner.c").write_text("extern int g_count;\n", encoding="utf-8")
-        # The fixture's mod.c also declares it — remove so ownership is shared-only.
+        # The fixture's mod.c also declares it; remove so ownership is shared-only.
         (tmp_path / "src" / "mod.c").write_text("int unrelated;\n", encoding="utf-8")
         meta = tmp_path / "rebrew-data.toml"
         write_store_fixture(
@@ -2178,12 +2158,12 @@ def test_converge_layout_rerun_updates_existing_pad_idempotent(
     r2 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
     assert len(r2["adjustments"]) == 1
     content2 = f.read_text(encoding="utf-8")
-    # Must update in place: single declaration, no duplicate, no dangling syntax
+    # Updated in place: one declaration, no duplicate or dangling syntax
     assert content2.count("_dlead_a") == 1
     assert "unsigned char _dlead_a[48] = " in content2
     assert "; = " not in content2
 
-    # Run 3: delta is 0 -> strict no-op, leaves content identical
+    # Run 3: delta 0 -> no-op, content identical
     monkeypatch.setattr(dl, "obj_data_symbol_offsets", lambda o: (0x40, {"g_a": 48}))
     r3 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
     assert len(r3["adjustments"]) == 0
@@ -2195,9 +2175,9 @@ def test_converge_layout_rerun_without_rebuild_is_noop(
 ) -> None:
     """A rerun against the same (stale) object must not re-apply the delta.
 
-    converge adjusts the pad by delta measured from the build output; running
-    it again before rebuilding would add the same delta a second time. The
-    source written by run 1 is newer than its object, so run 2 skips the TU.
+    converge adjusts the pad by the build output's delta; rerunning before a
+    rebuild would add it twice. Run 1's source is newer than its object, so
+    run 2 skips the TU.
     """
     from rebrew.data import layout as dl
 
@@ -2217,8 +2197,8 @@ def test_converge_layout_rerun_without_rebuild_is_noop(
     orig.write_bytes(b"\x00" * 0x80)
     obj = tmp_path / "a.obj"
     obj.write_bytes(b"\x00")
-    # Object newer than the untouched source (as after a build), both pinned
-    # in the past: run 1's write stamps the source "now", past both.
+    # Object newer than the untouched source (as after a build), both in the
+    # past; run 1's write stamps the source "now".
     _past = 1_000_000_000
     os.utime(f, (_past, _past))
     os.utime(obj, (_past + 2, _past + 2))
@@ -2249,8 +2229,7 @@ def test_converge_layout_rerun_without_rebuild_is_noop(
 def test_converge_cli_names_a_tu_whose_source_is_newer_than_its_object(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An edit after the build hides the TU from converge until a rebuild;
-    "0 pad adjustments" alone would read as converged."""
+    """A post-build edit hides the TU from converge until rebuild; "0 pad adjustments" alone would read as converged."""
     from types import SimpleNamespace
 
     from cli_json import cli_payload
@@ -2354,8 +2333,7 @@ def test_converge_layout_shrinks_to_zero_removes_pad(
 
 
 class TestLongLongSize:
-    """The layout model uses eight bytes per `long long`. A four-byte stride
-    reads the wrong bytes for every table element after the first."""
+    """The layout model uses eight bytes per `long long`; a four-byte stride misreads every element after the first."""
 
     def test_base_type_is_eight(self) -> None:
         for spelling in (
@@ -2394,8 +2372,8 @@ class TestLongLongSize:
 def test_data_symbol_size_pointer_to_array_is_a_pointer() -> None:
     """``char (*)[4]`` is one pointer. The bound is not a dimension.
 
-    The parentheses made the extent unknown. An array of pointers stays
-    16 bytes. A function pointer stays unknown. An explicit size wins.
+    The parentheses made the extent unknown. An array of pointers stays 16
+    bytes, a function pointer unknown; an explicit size wins.
     """
     from rebrew.data.layout import data_symbol_size
 
@@ -2454,7 +2432,7 @@ def test_fix_ownership_rolls_back_when_a_write_fails(
 
     def flaky(path: Path, text: str, **kwargs: Any) -> None:
         seen.append(path)
-        # Let the first write through, then fail: the tree is mid-transaction.
+        # First write succeeds, then fail mid-transaction.
         if len(seen) > 1:
             raise OSError("no space left on device")
         real_write(path, text, **kwargs)
@@ -2472,12 +2450,10 @@ def test_fix_ownership_rollback_survives_a_non_oserror_restore_failure(
 ) -> None:
     """A restore that raises something other than OSError must not abort the rest.
 
-    Every ``atomic_write_text`` is its own commit, so a restore skipped partway
-    through the rollback leaves a translation unit holding the extern form with
-    the definition written nowhere: an undefined symbol at link time.  The
-    rollback guards each restore individually for that reason, and the
-    exception it is cleaning up after is the one most likely to land in the
-    loop again.
+    Each ``atomic_write_text`` commits alone, so a skipped restore leaves a TU
+    with the extern form and no definition anywhere: an undefined symbol at
+    link time. The rollback guards each restore, since the exception it cleans
+    up after is the likeliest to recur in the loop.
     """
     import rebrew.data.layout as dl
 
@@ -2487,8 +2463,7 @@ def test_fix_ownership_rollback_survives_a_non_oserror_restore_failure(
 
     def flaky(path: Path, text: str, **kwargs: Any) -> None:
         seen.append(path)
-        # Let the first write through, then interrupt the transaction, then
-        # raise something that is not an OSError from inside the rollback.
+        # First write succeeds, then interrupt, then raise a non-OSError inside the rollback.
         if len(seen) == 2:
             raise KeyboardInterrupt
         if len(seen) == 3:
@@ -2496,8 +2471,8 @@ def test_fix_ownership_rollback_survives_a_non_oserror_restore_failure(
         real_write(path, text, **kwargs)
 
     monkeypatch.setattr(dl, "atomic_write_text", flaky)
-    # The interrupt that aborted the transaction is what propagates, not the
-    # restore's own RuntimeError.
+    # The aborting interrupt propagates, not the restore's RuntimeError.
+
     with pytest.raises(KeyboardInterrupt):
         dl.fix_ownership(tmp_path, meta, binp, src)
 

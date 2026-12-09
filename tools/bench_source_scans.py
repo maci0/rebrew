@@ -41,7 +41,7 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Absolute output pins (sha256 of the canonical first-run output):
 # timed repeats used to compare only against the first run, so a
-# workload canned on every run -- first included -- was its own
+# workload canned on every run (first included) was its own
 # reference and read as a speedup. Re-pin deliberately on a semantics
 # change (see EXPECTED_DIGEST in bench_perf10_matcher).
 EXPECTED_DIGEST = {

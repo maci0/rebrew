@@ -88,10 +88,10 @@ _COND_JUMPS = frozenset(
         "loopne",
     }
 )
-# Direct jumps only: op_str is a bare ``0x<addr>``.  An indirect jump's
-# ``dword ptr [0x<addr>]`` or ``eax`` operand must not become a direct edge.
-# ``_jump_target_off`` checks that shape directly (prefix + ASCII-alnum
-# tail, converted as hex) rather than matching this regex per jump.
+# Direct jumps only: op_str is a bare ``0x<addr>``; an indirect operand
+# (``dword ptr [0x<addr>]``, ``eax``) must not become a direct edge.
+# ``_jump_target_off`` checks the shape (prefix + ASCII-alnum hex tail)
+# without running this regex per jump.
 
 #: Edge kinds, read from the source block's last instruction.  A conditional
 #: jump gives a ``taken`` edge to its target and a ``not_taken`` edge to the
@@ -130,9 +130,8 @@ _SUB_IMM_RE = re.compile(r"^([a-z0-9]+),\s*(0x[0-9a-fA-F]+|\d+)$")
 #: Reads ``size`` image bytes at a VA (fewer, or none, when unmapped).
 type ImageReader = Callable[[int, int], bytes]
 
-#: Cap on the blocks ``build_cfg_view`` returns for one function: a renderable
-#: graph, not an unbounded dump of a malformed extent.  The payload carries
-#: the true count and this cap.
+#: Cap on blocks ``build_cfg_view`` returns per function, so a malformed
+#: extent stays renderable. The payload carries the true count and the cap.
 MAX_CFG_BLOCKS_PER_FUNCTION = 512
 
 

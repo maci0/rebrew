@@ -230,7 +230,7 @@ class TestFindSimilar:
 
         ``find_similar`` computes cosines through ``score_matrix`` (floored
         to six decimals), rescales via ``_unscale_cosine``, then re-weights
-        with ``_weighted_score`` — a reassociation the scalar
+        with ``_weighted_score``, a reassociation the scalar
         ``similarity_score`` lane never takes. ``similarity_scores`` has
         this oracle test; this path did not: a dropped size term or a
         misindexed lane would move a gated score without failing. Tolerance
@@ -374,10 +374,8 @@ class TestFindSimilarEdgeCases:
     def test_similarity_huge_int_size_does_not_overflow(self) -> None:
         from rebrew.compare.similar import similarity_score
 
-        # ``math.isfinite(size)`` coerced the huge int to float and raised
-        # OverflowError before the size term could be scored; two equal
-        # huge sizes are a perfect size match, and a huge negative reads
-        # as unknown (size term off) rather than crashing the search.
+        # math.isfinite(size) raised OverflowError on a huge int. Equal huge
+        # sizes match perfectly; a huge negative is unknown (size term off).
         huge = 10**400
         same = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": huge}
         assert similarity_score(same, same) == 100.0
@@ -388,9 +386,8 @@ class TestFindSimilarEdgeCases:
     def test_similarity_fractional_size_reads_unknown_not_truncated(self) -> None:
         from rebrew.compare.similar import _weighted_score, similarity_score
 
-        # int(99.9) silently invented a 99-byte function: the size term then
-        # scored 99/100 agreement for a signature that carried no integral
-        # byte count. A fractional size is unknown (size term off, 60/20/20).
+        # int(99.9) invented a 99-byte function. A fractional size is
+        # unknown (size term off, 60/20/20).
         frac = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": 99.9}
         whole = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": 100}
         assert similarity_score(frac, whole) == 100.0

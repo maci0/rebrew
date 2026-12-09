@@ -139,7 +139,7 @@ class TestCmdExtract:
         extract_mod.cmd_extract(
             self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path, json_output=True
         )
-        # json_print writes to stdout — capture via capsys.
+        # json_print writes to stdout; capture via capsys.
         out, _err = capsys.readouterr()
         payload = json.loads(out)
         assert payload["status"] == "OK"

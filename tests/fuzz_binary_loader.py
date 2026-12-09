@@ -120,16 +120,14 @@ def run_one_input(data: bytes) -> None:
             and arch_probe[1] in ("little", "big")
         )
 
-        # load_binary memoizes by stat identity: a fresh temp path per
-        # iteration would be enough, but clear anyway so a reused tmp
-        # name with a rewritten file can never serve a stale parse.
+        # load_binary memoizes by stat identity; clear anyway so a reused
+        # tmp name with a rewritten file never serves a stale parse.
         clear_binary_cache()
         info = _load_quiet(path)
         detected = _detect_quiet(path)
         if info is None:
-            # detect may decline too, or name a format the loader then
-            # rejects as malformed; it must never name a format the
-            # predicates contradict.
+            # detect may decline or name a format the loader rejects as
+            # malformed, never one the predicates contradict.
             if detected is not None:
                 fmt, _arch = detected
                 assert fmt in _FORMATS
@@ -139,9 +137,8 @@ def run_one_input(data: bytes) -> None:
                     assert mz and not ne
             return
 
-        # Pair assertion across the sniff boundary: the format the
-        # loader settled on is the format the detector names for the
-        # same bytes, and the NE/MZ predicates agree with it.
+        # Pair across the sniff boundary: loader and detector name the same
+        # format for the same bytes, and the NE/MZ predicates agree.
         assert info.format in _FORMATS
         assert isinstance(info.arch, str)
         assert info.pointer_size in (0, 4, 8)
@@ -157,9 +154,8 @@ def run_one_input(data: bytes) -> None:
         if detected_arch is not None:
             assert detected_arch in (info.arch, "")
 
-        # Section map shape: keys are the sections' (NUL-stripped)
-        # names, geometry is never negative, and a section that carries
-        # file bytes ranges over file bytes.
+        # Section map: keys are NUL-stripped names, geometry is non-negative,
+        # and a section carrying file bytes ranges over file bytes.
         for key, section in info.sections.items():
             assert isinstance(section.name, str) and section.name
             assert key == section.name
@@ -173,10 +169,9 @@ def run_one_input(data: bytes) -> None:
             assert directory.va >= 0
             assert directory.size > 0
 
-        # The .text shortcut fields mirror the .text section when one
-        # exists (the loaders synthesize it from CODE/__text/exec
-        # sections, so a consumer reading .text by name and a consumer
-        # reading the shortcuts must see the same region).
+        # The .text shortcut fields mirror any .text section (synthesized
+        # from CODE/__text/exec sections), so readers by name and by
+        # shortcut see the same region.
         text = info.sections.get(".text")
         if text is not None:
             assert info.text_va == text.va
@@ -185,16 +180,12 @@ def run_one_input(data: bytes) -> None:
         else:
             assert info.text_size == 0
 
-        # Pair assertion across the read boundary: bytes handed back
-        # for a section's VA are the file's own bytes at its file
-        # offset, never bytes invented from a forged raw size.  The
-        # probe goes through the section ``section_at_va`` resolves
-        # for that VA -- in a relocatable object every section sits at
-        # VA 0, so ``.text``'s own offset is not the one the resolver
-        # answers from.  Only a section whose declared raw span fits
-        # the file is probed; a span claiming past EOF is a
-        # loader-fidelity question above, not a slice the file can
-        # answer.
+        # Pair across the read boundary: bytes for a section's VA are the
+        # file's bytes at its offset, never invented from a forged raw size.
+        # Probe via the section ``section_at_va`` resolves (in a relocatable
+        # object every section sits at VA 0, so not ``.text``'s own offset).
+        # Only raw spans that fit the file are probed; one past EOF is the
+        # loader-fidelity check above.
         if text is not None and text.raw_size > 0 and text.file_offset + text.raw_size <= len(data):
             resolved = section_at_va(info, text.va)
             assert resolved is not None
@@ -206,8 +197,7 @@ def run_one_input(data: bytes) -> None:
                     got = extract_bytes_at_va(info, text.va, probe_len, trim_padding=False)
                 assert got == expected
 
-        # Pair assertion across a re-read: parsing identical bytes
-        # twice yields the identical model.
+        # Pair across a re-read: identical bytes parse to an identical model.
         clear_binary_cache()
         again = _load_quiet(path)
         assert again is not None, "second parse rejected bytes the first accepted"

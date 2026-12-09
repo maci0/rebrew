@@ -395,9 +395,9 @@ def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) 
     assert split is not None
     assert {key: value for key, _raw, value in split[2]} == whole
     segmented = lazydoc.segment_records(text)
-    # Unguarded: split_records succeeding above proves the text segments
-    # exactly, so segment_records must too; the `or ... is None` escape
-    # passed even if segmentation regressed to None for this store.
+    # Unguarded: split_records succeeding proves the text segments exactly,
+    # so segment_records must too; an `or ... is None` escape would pass a
+    # regression to None.
     assert segmented is not None
     assert "b" not in dict(segmented[1])
     assert lazydoc.loads(text) == whole

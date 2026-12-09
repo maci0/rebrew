@@ -104,9 +104,8 @@ def _code_lines(lines: list[str]) -> list[str]:
     return split_source_lines(masked, keepends=False) if has_ends else masked.split("\n")
 
 
-#: A climb visits one function, so the definition matcher cache never needs to
-#: hold more than a handful of symbols; the bound keeps a long-lived process
-#: from accumulating one pattern per source file it has ever climbed.
+#: A climb visits one function, so a handful of symbols suffices; the bound
+#: stops long-lived processes accumulating a pattern per climbed file.
 _DEFINITION_RE_CACHE_SIZE = 64
 
 
@@ -123,18 +122,17 @@ def _definition_re(name: str) -> re.Pattern[str]:
 def _span_of(code: list[str], symbol: str) -> tuple[int, int]:
     """function_span over an already comment-stripped copy of the source."""
     name = symbol[1:] if symbol.startswith("_") else symbol
-    # The compiler adds the decoration and the source never writes it:
-    # `_foo@8` defines `foo`, `hook@@12` defines `hook`, `@keeps@4`
-    # defines `keeps`. One ``@N`` strip left ``hook@``.
+    # Sources never write compiler decoration: `_foo@8` defines `foo`,
+    # `hook@@12` `hook`, `@keeps@4` `keeps` (one ``@N`` strip left ``hook@``).
     name = _AT_DECORATION_RE.sub("", name)
     if name.endswith("@"):
         name = name[:-1]
     elif name.startswith("@") and not name.startswith("@@"):
         name = name[1:]
     head = _definition_re(name)
-    # A file may declare the symbol before defining it; a definition is the
-    # match that does not end in ';'.  Taking the first match would climb the
-    # prototype's neighbourhood -- file-scope structs included.
+    # A prototype may precede the definition (the match not ending in ';');
+    # the first match would climb the prototype's neighbourhood, file-scope
+    # structs included.
     start = next(
         (i for i, line in enumerate(code) if head.match(line) and not line.rstrip().endswith(";")),
         None,
@@ -204,7 +202,7 @@ def _statements(
 # ---------------------------------------------------------------------------
 
 
-#: MSVC stdcall decoration (`foo@8`) — never appears in C source.
+#: MSVC stdcall decoration (`foo@8`); never appears in C source.
 _AT_DECORATION_RE = re.compile(r"@\d+$")
 
 
@@ -285,9 +283,8 @@ def _score(
     if candidate is None:
         return -1.0, 0
     obj_bytes, result, obj_len = candidate
-    # Prefer ``result.match_count`` (integer from classify) over reconstructing
-    # from the float percent — a rounded percent invents/drops a byte on
-    # multi-KiB functions.
+    # Use ``result.match_count`` (classify's integer), not the float percent,
+    # whose rounding invents/drops a byte on multi-KiB functions.
     compared = len(obj_bytes)
     total = max(len(target_bytes), compared)
     return (
@@ -393,11 +390,9 @@ def _install_restore_handler(path: Path, original: str, encoding: str) -> dict[i
     whatever ``signal.signal`` handed back, which has no useful common name.
     """
     previous: dict[int, Any] = {}
-    # ``signal.signal`` only works on the main thread. An embedding that
-    # runs the climb on a worker (the ops server's threads, a host
-    # application's pool) would otherwise die before scoring starts. The
-    # pre-run ``source_backup`` copy in the caller still covers SIGKILL;
-    # only the SIGTERM/SIGINT restore is lost.
+    # ``signal.signal`` works only on the main thread; a worker-thread climb
+    # (ops server, host pool) would die before scoring. The caller's pre-run
+    # ``source_backup`` still covers SIGKILL; only SIGTERM/SIGINT restore is lost.
     if threading.current_thread() is not threading.main_thread():
         return previous
 
@@ -422,9 +417,8 @@ def _install_restore_handler(path: Path, original: str, encoding: str) -> dict[i
 
 
 def _remove_restore_handler(previous: dict[int, Any] | None) -> None:
-    # ``signal.signal`` raises off the main thread. The climb runs
-    # sequentially, so a non-main-thread caller has no signal to restore
-    # and the install already degraded to a no-op in that case.
+    # ``signal.signal`` raises off the main thread, where the install was a
+    # no-op, so there is nothing to restore.
     if threading.current_thread() is not threading.main_thread():
         return
     for number, handler in (previous or {}).items():
@@ -534,10 +528,10 @@ def main(
         want = parse_va(va, json_mode=json_output)
         match = next((a for a in anns if a.va == want), None)
         if match is None and not symbol:
-            # A VA the file does not annotate must not fall back to the first
-            # annotation: that compiles one function's symbol and diffs it
-            # against another function's bytes, the same rule test/prove/
-            # near-diag follow (see rebrew.matching.sweep.resolve_build_params).
+            # An unannotated VA must not fall back to the first annotation
+            # (diffing one function's symbol against another's bytes); same
+            # rule as test/prove/near-diag
+            # (rebrew.matching.sweep.resolve_build_params).
             error_exit(
                 f"No annotation for VA {va} in {source} — the resolved "
                 "file covers different functions (pass --symbol to override)",
@@ -576,9 +570,8 @@ def main(
     if len(chunks) < 2:
         error_exit("nothing to climb: fewer than two top-level statements", json_mode=json_output)
 
-    # The aligned objective compares against the target's disassembly, which is
-    # constant for the whole climb, so it is built once here rather than inside
-    # the scorer, which runs once per candidate swap.
+    # The target disassembly is constant per climb: build it once here, not
+    # per candidate swap in the scorer.
     if objective == "aligned":
         scorer = partial(
             _score_aligned,
@@ -589,13 +582,12 @@ def main(
 
     scorer = partial(scorer, extra_include_dirs=[str(path.resolve().parent)])
 
-    # Every scored candidate is written out and compiled.  Under --dry-run
-    # ("Preview changes without writing") that write goes to a scratch copy
-    # beside the project's other scratch state, so a run killed mid-search
-    # cannot leave a half-swept declaration in the real .c.  Toolchain and
-    # cflags were already resolved from the real source dir above, which is
-    # what keeps compiler overrides fixed. The original parent is also an
-    # include directory, so local and parent-relative headers remain reachable.
+    # Every scored candidate is written and compiled; under --dry-run
+    # ("Preview changes without writing") into a scratch copy beside other
+    # scratch state, so a killed run cannot leave a half-swept declaration in
+    # the real .c. Toolchain and cflags already resolved from the real source
+    # dir keep compiler overrides fixed; the original parent is also an
+    # include directory, keeping local and parent-relative headers reachable.
     if dry_run:
         dry_root = Path(cfg.root) / ".rebrew" / "climb"
         dry_root.mkdir(parents=True, exist_ok=True)
@@ -632,15 +624,14 @@ def main(
             f"  pass {move['pass']} statement {move['index']}: {move['after']:.0f} {metric}"
         )
 
-    # Installed inside the try below. source_backup can fail before any
-    # scoring write, and that failure must still reach the finally that
-    # removes the handler. Span and chunks error_exit paths stay above.
-    # Under --dry-run the real file is never written, so there is no handler.
+    # Installed inside the try below so a source_backup failure before any
+    # scoring write still reaches the finally removing the handler. Span and
+    # chunks error_exit paths stay above. --dry-run never writes the real
+    # file, so no handler.
     previous_handlers: dict[int, Any] | None = None
-    # The handler above and the restore below both need Python to run.  A
-    # SIGKILL, an OOM kill, a power cut, or a stopped container runs neither,
-    # leaving the last candidate scored in the file, so the pre-run bytes go
-    # to disk before the first destructive write.
+    # The handler and restore need Python running; SIGKILL, OOM kill, power
+    # cut or a stopped container skip both and leave the last candidate, so
+    # pre-run bytes go to disk before the first destructive write.
     backup = (
         source_backup(
             path,
@@ -672,11 +663,9 @@ def main(
             if not dry_run:
                 atomic_write_text(path, "".join(lines) if applied else original, encoding=encoding)
     except BaseException:
-        # The restore is what cannot succeed when the run above failed, so a
-        # restore that raises must not replace the failure that is already
-        # propagating: the caller is left with the last scored candidate in the
-        # file, and ``source_backup`` has just logged the pre-run copy to put
-        # back by hand.  Report the stranded file, then re-raise the original.
+        # A raising restore must not replace the propagating failure: report
+        # the stranded file (last scored candidate; ``source_backup`` logged
+        # the pre-run copy to restore by hand), then re-raise the original.
         if not dry_run:
             try:
                 atomic_write_text(path, original, encoding=encoding)

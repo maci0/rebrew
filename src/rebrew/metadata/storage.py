@@ -264,8 +264,8 @@ def _backend_factory(backend: str) -> BackendFactory:
 
 
 #: ``path -> (config identity, store)`` for the project-selected backend.
-#: Only populated when the project config exists: a config created later must
-#: still be found, so the no-config case keeps walking each call.
+#: Populated only when config exists, so a later-created config is found.
+
 _SELECTED_STORES_MAX = 128
 _SELECTED_STORES: LRUCache[Path, tuple[_ConfigIdentity, MetadataStore]] = LRUCache(
     maxsize=_SELECTED_STORES_MAX
@@ -310,8 +310,8 @@ def metadata_store(
         config = project / CONFIG_NAME
         config_identity = _config_identity(config)
     if backend is None and config_identity is not None:
-        # One dict lookup for the whole common case: the project selects the
-        # backend and has not rewritten its config since the store was built.
+        # Common case in one lookup: the project selects the backend and its
+        # config is unchanged since the store was built.
         with _SELECTED_STORES_LOCK:
             selected = _SELECTED_STORES.get(path)
         if selected is not None and selected[0] == config_identity and selected[1].root == project:

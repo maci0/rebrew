@@ -39,18 +39,15 @@ _PSEUDO_TYPE_MAP: dict[str, str] = {
     "byte": "unsigned char",
 }
 
-#: ``*(undefined4 *)ptr`` → ``*(int *)ptr`` — the map above handles the inner
-#: token; the asterisk forms like ``(undefined4)`` are handled by the same
-#: word-boundary replacement (parens are not word chars).
+#: ``*(undefined4 *)ptr`` → ``*(int *)ptr`` and ``(undefined4)`` both go
+#: through the map's word-boundary replacement (parens are not word chars).
 
-#: Qualified symbol names ``GLIBC_2.2.5::stderr`` / ``std::X::Y`` → last
-#: component (the compiler cannot see library internals from decompiler
-#: symbol tables).
+#: Qualified names ``GLIBC_2.2.5::stderr`` / ``std::X::Y`` → last component
+#: (the compiler cannot see library internals from decompiler symbol tables).
 _QUALIFIED_NAME_RE = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_.]*::)+[A-Za-z_][A-Za-z0-9_]*")
 
-#: MSVC decoration artifacts ``__cdecl``/``__fastcall`` are fine; strip the
-#: Borland/Ghidra ``__based`` and ``_near``/``_far``-adjacent oddities that
-#: block C89 parsing.
+#: Keep ``__cdecl``/``__fastcall``; strip Borland/Ghidra ``__based`` and
+#: ``_near``/``_far``-adjacent oddities that block C89 parsing.
 _JUNK_SPECIFIER_RE = re.compile(r"\b(?:__based|__unaligned|__ptr32|__ptr64|__restrict)\b")
 
 
@@ -73,9 +70,8 @@ def _sub_outside_literals(
 
 
 #: A leading ``*`` before a call statement or a function declarator ending its
-#: line (``* FUN_00401000(...);``, a Ghidra cast idiom).  Only that form: a line
-#: starting with a dereference (``*param_1 = 0;``, ``*f(x) = 1;``) or a
-#: comment line (`` * text``) keeps its star.
+#: line (``* FUN_00401000(...);``, a Ghidra cast idiom).  A dereference line
+#: (``*param_1 = 0;``, ``*f(x) = 1;``) or comment line (`` * text``) keeps it.
 _LEADING_STAR_RE = re.compile(
     r"^([ \t]*)\*(?=[ \t]*[A-Za-z_]\w*[ \t]*\([^\n]*\)[ \t]*[;{][ \t]*$)", re.MULTILINE
 )

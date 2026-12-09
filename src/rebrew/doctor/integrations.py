@@ -416,7 +416,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             fix="git init the state dir (or clone the team's state repo).",
         )
     # Staleness: if nothing has been committed recently, the plugin (or a
-    # collaborator) is not relaying — Ghidra will never see the export.
+    # collaborator) is not relaying; Ghidra will never see the export.
     last: datetime | None = None
     try:
         from rebrew.binsync.git import run_git
@@ -468,7 +468,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             )
     else:
         # No commit timestamp (empty repo, unreadable history): the relay
-        # state is unchecked — never report it as ready.
+        # state is unchecked; never report it as ready.
         return CheckResult(
             name="BinSync sync",
             status=WARN,
@@ -725,7 +725,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
 
     if info.opt_level.startswith("mixed"):
         # Mixed build: no single project flag is right.  Only flag when the
-        # project pins one level (a hint, not an error — the user may be
+        # project pins one level (a hint, not an error: the user may be
         # mid-sweep).
         if "/O1" in cflags or "/O2" in cflags:
             return CheckResult(

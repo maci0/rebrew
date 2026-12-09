@@ -38,17 +38,16 @@ lazy from rebrew.utils import (
 # Matches non-identifier characters to remove from symbol names.
 _NORMALIZE_NAME_RE = re.compile(r"[^A-Za-z0-9_]")
 
-#: A sanitized name that still carries one real identifier character.  A name
-#: that sanitizes to bare underscores says nothing about the symbol it stands
-#: for, so it falls back to the address-derived name (see ``_normalize_name``).
+#: A sanitized name with at least one real identifier character; bare
+#: underscores fall back to the address-derived name (``_normalize_name``).
 _KEPT_IDENT_RE = re.compile(r"[A-Za-z0-9]")
 
-#: A C type specifier the generated header may declare: a keyword or a
-#: one-or-more-word type name (``unsigned char``, ``struct my_type``), then
-#: ``const``/``volatile`` qualifiers and pointer stars, each optionally
-#: qualified.  Ghidra's ``dataType`` comes from the analysed program's type
-#: manager, so anything outside this grammar is dropped rather than compiled.  One star per
-#: repetition: ``\*+`` inside the repeated group split a run of stars every way.
+#: A C type specifier the generated header may declare: a keyword or
+#: multi-word type name (``unsigned char``, ``struct my_type``), then
+#: ``const``/``volatile`` and pointer stars, each optionally qualified.
+#: Ghidra's ``dataType`` comes from the analysed program, so anything else is
+#: dropped, not compiled. One star per repetition (``\*+`` inside the group
+#: split a run of stars every way).
 _C_TYPE_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)*"
     r"(?:\s+(?:const|volatile))*"
@@ -67,17 +66,15 @@ _POINTER_TYPE_RE = re.compile(r"(.+?)\s*\*")
 #: ``<base>[<dim>]`` array type names.
 _ARRAY_TYPE_RE = re.compile(r"(.+?)\[(.+)\]")
 
-#: Statuses that get a status bookmark: the user-visible classifications, the
-#: same set the report, dashboard and terminal paint.  Machine verdicts
-#: (COMPILE_ERROR, SIZE_MISMATCH, ...) and the parked SKIP are not
-#: classifications a Ghidra bookmark should claim, but PROVEN is: a function
-#: that proves and was a STUB must overwrite the STUB bookmark, not keep it.
+#: Statuses that get a bookmark: the user-visible classifications the report,
+#: dashboard and terminal paint. Not machine verdicts (COMPILE_ERROR,
+#: SIZE_MISMATCH, ...) or parked SKIP; PROVEN is included so it overwrites a
+#: prior STUB bookmark.
 _BOOKMARK_STATUSES = frozenset(DISPLAY_STATUSES)
 
-#: One fixed bookmark category; the status rides in the comment.  Ghidra's
-#: ``setBookmark`` replaces the bookmark with the same address, type, and
-#: category, so a rerun after a status change (STUB → EXACT) updates the one
-#: bookmark instead of adding a second, stale one beside it.
+#: One fixed bookmark category; the status is in the comment. ``setBookmark``
+#: replaces a same address/type/category bookmark, so a rerun after STUB →
+#: EXACT updates it instead of adding a stale second one.
 _BOOKMARK_CATEGORY = "rebrew"
 
 
@@ -233,9 +230,8 @@ def pull_data(
             return ".bss"
         return section_name
 
-    # Keyed by the sections list object itself (kept alive by the cache entry
-    # value), never by id(): a freed list's id is reused by the next list, and
-    # an id-keyed entry would serve the previous list's index for it.
+    # Keyed by the list object (kept alive by the entry), never id(): a freed
+    # list's id is reused and would serve the old index.
     _section_index_cache: dict[
         int, tuple[list[Any], tuple[list[int], list[tuple[int, int, str]]]]
     ] = {}
@@ -282,10 +278,9 @@ def pull_data(
         fallback = f"g_{fallback_addr.lower().replace('0x', '')}"
         candidate = raw_name or fallback
         candidate = _NORMALIZE_NAME_RE.sub("_", candidate)
-        # Every non-ASCII code point becomes one ``_``, so a name with none
-        # left (``α``, ``変数``, an emoji) sanitizes to a string of underscores
-        # rather than to ``""``: the empty check below would not catch it, and
-        # two such symbols would both declare ``_``.
+        # Each non-ASCII code point becomes ``_``, so ``α``, ``変数`` or an
+        # emoji sanitize to underscores, not ``""``: the empty check misses
+        # them and two such symbols would both declare ``_``.
         if not candidate or not _KEPT_IDENT_RE.search(candidate):
             candidate = fallback
         if candidate[0] in "0123456789":
@@ -350,9 +345,8 @@ def pull_data(
         if arr_match:
             base = arr_match.group(1).strip()
             dim = arr_match.group(2).strip()
-            # Ghidra's ``undefined``/``undefinedN`` are raw bytes in the scalar
-            # branch below; the array branch must map them the same way, or the
-            # header declares ``extern undefined g_blob[16];``.
+            # Map ``undefined``/``undefinedN`` to raw bytes as the scalar branch
+            # does, or the header declares ``extern undefined g_blob[16];``.
             if _UNDEFINED_RE.fullmatch(base.lower()):
                 base = "unsigned char"
             else:
@@ -465,9 +459,8 @@ def pull_data(
             all_symbols.extend(sym for sym in page if isinstance(sym, dict))
 
             start += page_size
-            # A server whose count probe failed leaves total_count at 0, which
-            # disables the check below; the item cap bounds the retained list
-            # in that case (the page cap alone is a loop counter, not a bound).
+            # A failed count probe leaves total_count 0, disabling the check
+            # below; the item cap then bounds the list (the page cap does not).
             if len(all_symbols) >= MAX_MCP_ITEMS:
                 console.print(
                     f"[yellow]warning:[/yellow] Symbol pagination hit the "
@@ -540,20 +533,18 @@ def pull_data(
                 str(data_info.get("symbolName") or sym.get("name") or ""),
                 address,
             )
-            # Sanitizing is lossy, so two distinct symbols can land on one C
-            # identifier (``α_table`` and ``β_table`` both become ``_table``),
-            # and the header declares each name exactly once.  Fold the address
-            # in until the name is free.  A repeat of an address the name is
-            # already taken by is the duplicate-VA case the dedup below drops,
-            # so it keeps the name and the loop stays stable.
+            # Lossy sanitizing can merge symbols (``α_table`` and ``β_table``
+            # both become ``_table``), and each name is declared once: fold the
+            # address in until free. A repeat of the owning address is the
+            # duplicate-VA case dropped below, so it keeps the name.
             while name_owner.get(symbol_name, va) != va:
                 symbol_name = f"{symbol_name}_{va:x}"
             name_owner[symbol_name] = va
 
             length_raw = data_info.get("length", 0)
-            # Ghidra/JSON sometimes emits whole lengths as floats (16.0).
-            # Reject non-integral / non-finite values: bare int() truncates
-            # 16.7 → 16 and would emit a wrong ``N bytes`` note + array size.
+            # Lengths may arrive as floats (16.0). Reject non-integral or
+            # non-finite ones: int(16.7) → 16 would emit a wrong ``N bytes``
+            # note and array size.
             if isinstance(length_raw, bool):
                 length = 0
             elif isinstance(length_raw, int):
@@ -582,9 +573,8 @@ def pull_data(
             )
 
     if not rows:
-        # A run that lost every symbol reports the same line as one that found
-        # none to begin with, which reads as "Ghidra has no data globals" and
-        # hides a total loss.  Name the tally.
+        # Name the tally: losing every symbol would otherwise read as "Ghidra
+        # has no data globals".
         console.print("[yellow]No data declarations generated from Ghidra symbols.[/yellow]")
         if failed:
             console.print(
@@ -664,9 +654,8 @@ def pull_data(
         _report(len(rows))
         return
 
-    # Idempotency: regeneration only bumps the "Generated:" timestamp —
-    # skip the write when the body is otherwise identical to avoid needless
-    # git churn (and mtime-driven rebuilds) on every sync pull-data.
+    # Skip the write when only the "Generated:" timestamp would change, to
+    # avoid git churn and mtime-driven rebuilds on every sync pull-data.
     if out_file.exists():
         try:
             existing = out_file.read_text(encoding="utf-8")

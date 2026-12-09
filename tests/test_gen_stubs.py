@@ -764,7 +764,7 @@ class TestCli:
     def test_json_still_writes_output(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``--json`` is encoding only — the stub TU must still be written."""
+        """``--json`` changes encoding only; the stub TU is still written."""
 
         from rebrew.buildsys.gen_stubs import app
 
@@ -1312,7 +1312,7 @@ def test_const_pointer_array_stub_counts_the_pointers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# parse_extern_decl — Hypothesis fuzz on untrusted C extern lines
+# parse_extern_decl: Hypothesis fuzz on untrusted C extern lines
 # ---------------------------------------------------------------------------
 
 
@@ -1381,8 +1381,8 @@ def test_parse_extern_decl_structured_no_crash() -> None:
     arr = st.one_of(
         st.just(""),
         # ASCII digits only: `\d` in a from_regex pattern also matches
-        # Unicode decimal digits (e.g. U+0660), which tree-sitter rejects
-        # — asserting `info is not None` for those would be a false failure.
+        # Unicode decimal digits (e.g. U+0660), which tree-sitter rejects,
+        # so asserting `info is not None` for those would be a false failure.
         st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|[0-9]{1,4})\]", fullmatch=True),
     )
 
@@ -1424,10 +1424,9 @@ def test_parse_extern_decl_structured_no_crash() -> None:
             assert info["calling_conv"] == (conv or None), (decl, info)
 
     _probe()
-    # Guarded asserts above never run if parse_extern_decl regresses to
-    # always-None on these near-real shapes. Rejections are legitimate
-    # only for non-ASCII digits in `[...]` (``\d`` matches e.g. Devanagari
-    # digits, ~15% of draws), so pin a floor well above that noise.
+    # The guarded asserts never run if parse_extern_decl regresses to
+    # always-None. Only non-ASCII digits in `[...]` are legitimate rejections
+    # (``\d`` matches e.g. Devanagari, ~15% of draws); the floor sits well above.
     assert accepted >= 100, f"only {accepted}/150 near-real decls accepted"
 
 

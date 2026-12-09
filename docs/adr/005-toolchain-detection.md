@@ -5,43 +5,42 @@
 
 ## Context
 
-`detect_toolchain` picks the compiler family/version that drives the
-compiler profile and intake's blocker wording.  Two gaps surfaced from
-the corpus:
+`detect_toolchain` picks the compiler family/version driving the
+compiler profile and intake's blocker wording. The corpus showed two gaps:
 
-1. 16-bit NE binaries reported `family="unknown"`, but the NE segment
+1. 16-bit NE binaries reported `family="unknown"`, though the NE segment
    marker convention (ADR-002) identifies the family: Borland
    `[index\x00]` markers mean Delphi/Turbo Pascal, markerless segments
    with content mean MSVC 16-bit.
 2. PE binaries whose diec record lacks a compiler entry (explorer.exe on
-   Win2K SP4: only a Linker + Installer detection) got no version hint,
-   although the Microsoft Linker version pins the MSVC era.
+   Win2K SP4: only Linker + Installer detections) got no version hint,
+   though the Microsoft Linker version pins the MSVC era.
 
 ## Decision
 
-- Detection backend order stays best-first: DIE (`diec`) → PDB →
-   structural heuristics, with the NE branch inserted after `load_binary`
-   succeeds (NE binaries now load natively):
+- Backend order stays best-first: DIE (`diec`) → PDB → structural
+   heuristics, with the NE branch after `load_binary` succeeds (NE
+   binaries now load natively):
   - String evidence (RTL markers) outranks the marker heuristic; a
-    stripped/synthetic NE may lack segment markers but still carry
+    stripped/synthetic NE may lack segment markers but carry
     "Borland Delphi" strings.
   - Borland segment markers → `delphi` (high confidence); markerless
     segments with content → `msvc` "16-bit MSVC-style" (medium); a
     segment-less synthetic NE stays `unknown` (no evidence).
-- `diec_version_hint` falls back to the Microsoft Linker version when no
-  compiler record exists. `linker_era_hint` maps 5.10/5.11/5.12 → 5.0,
+- With no compiler record, `diec_version_hint` falls back to the
+  Microsoft Linker version. `linker_era_hint` maps 5.10/5.11/5.12 → 5.0,
   6.x → 6.0, 7.1 → 7.1, other 7.x → 7.0, 8.x → 8.0, 9.x → 9.0,
   10.x → 10.0, and 11.x → 11.0. The hint includes the raw linker version
-  ("MSVC 5.0 (linker 5.12.9049)"). An unmapped version yields no numbered
+  ("MSVC 5.0 (linker 5.12.9049)"); an unmapped version yields no numbered
   era ("MSVC-era (linker 4.10.3019)").
 
 ## Consequences
 
-- The audited corpus was family-classified: ski16 → msvc (16-bit),
+- The audited corpus is family-classified: ski16 → msvc (16-bit),
   holiday → delphi (high conf), ski32/win2k → msvc with era hints;
   explorer.exe gets "MSVC 5.0 (linker 5.12.9049)" instead of a blank hint.
-- The NE family feeds `intake` profile selection and blocker wording:
-  the `compiler family not identified` note
-  disappears for 16-bit MSVC targets.
-- The linker fallback is honest about its source (labels the raw linker
-  version), so a mislabeled era is diagnosable.
+- The NE family feeds `intake` profile selection and blocker wording;
+  the `compiler family not identified` note disappears for 16-bit MSVC
+  targets.
+- The linker fallback labels the raw linker version, so a mislabeled era
+  is diagnosable.

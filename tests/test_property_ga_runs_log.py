@@ -132,12 +132,11 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:  
     score: downstream readers do arithmetic/comparisons on them.
     """
     entry = _entry_from_record(record)
-    # Identity is valid by construction, so a record whose optional fields
-    # are all absent/valid must survive: `_entry_from_record` returning
-    # None for every valid-identity record (e.g. a broken required-field
-    # check) would otherwise pass vacuously via the `if entry` guard.
-    # The only legitimate None here is a mistyped optional field, and
-    # `_assert_well_typed` below pins the surviving shape exactly.
+    # Identity is valid by construction, so a record with all optional
+    # fields absent/valid must survive; otherwise an always-None
+    # `_entry_from_record` passes vacuously via `if entry`. The only
+    # legitimate None is a mistyped optional field; `_assert_well_typed`
+    # pins the surviving shape.
     if entry is None:
         optional_keys = ("score", "solved_at", "generations", "mutations", "source_sha")
         assert any(k in record for k in optional_keys), record
@@ -176,9 +175,9 @@ def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> 
         and not isinstance(record.get("size"), bool)
     )
     if entry is None:
-        # Rejection is legitimate only for a missing/mistyped identity
-        # field or a mistyped optional one — check the optional oracle
-        # fails whenever the identity is usable.
+        # Rejection is legitimate only for a missing/mistyped identity or a
+        # mistyped optional field: with usable identity, the optional
+        # oracle must fail.
         if usable_identity:
             assert (
                 not _optional_fields_survive(record)

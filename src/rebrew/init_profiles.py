@@ -520,10 +520,10 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "lang": "C89",
     },
     "delphi-1.0": {
-        # Docker-only (rebrew/delphi:1.0-win16) — command/includes/libs are
-        # blanked by the image check below; compile_ne stages its own DCC.CFG.
-        # Matching is NOT wired for Delphi (ADR-001): this profile sets up a
-        # research project (compile + NE parse), functions stay blockers.
+        # Docker-only (rebrew/delphi:1.0-win16); the image check blanks
+        # command/includes/libs and compile_ne stages DCC.CFG. Matching is NOT
+        # wired for Delphi (ADR-001): a research project (compile + NE parse)
+        # whose functions stay blockers.
         "runner": "",
         "command": "",
         "includes": "",
@@ -579,10 +579,9 @@ def withdrawn_profile_reason(profile: str) -> str | None:
 
 
 _profile_defaults_cache: tuple[object, dict[str, dict[str, str]]] | None = None
-#: Serializes the merge in :func:`profile_defaults`: concurrent first calls
-#: (verify/GA workers, dashboard threads) must not each merge and publish
-#: their own copy of one registry generation. The cached mapping is shared
-#: read-only; every caller copies the inner dicts on return.
+#: Serializes :func:`profile_defaults`' merge so concurrent first calls
+#: (verify/GA workers, dashboard threads) publish one copy per registry
+#: generation. The cache is shared read-only; callers get inner-dict copies.
 _profile_defaults_lock = threading.Lock()
 
 
@@ -591,8 +590,8 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     with registry-derived entries.
 
     Any ``TOOLCHAINS`` name without a hand-written entry (a plugin
-    toolchain, or a future packaged profile) is synthesized from its spec —
-    flags style drives cflags, ``bits = 16`` drives the arch — so every
+    toolchain, or a future packaged profile) is synthesized from its spec
+    (flags style drives cflags, ``bits = 16`` drives the arch), so every
     ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
     The binary is detection-corrected at write time when it is in place, so
     the synthesized format/arch only matter for empty projects.
@@ -606,9 +605,8 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     global _profile_defaults_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    # Fast path reads the published pair without the lock: a refresh rebinds
-    # TOOLCHAINS to a new generation, and a stale generation only costs a
-    # re-merge (correct), never a torn read (the pair is one tuple).
+    # Lock-free fast path: the pair is one tuple (no torn read), and a stale
+    # TOOLCHAINS generation only costs a correct re-merge.
     cached = _profile_defaults_cache
     if cached is not None and cached[0] is TOOLCHAINS:
         return {name: dict(entry) for name, entry in cached[1].items()}
@@ -696,10 +694,9 @@ DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C
 - **Public API**: `rebrew.compiler.delphi16.compile_ne` preserves source bytes, current sibling units, switches and a same-invocation map"""
 
 
-#: Compiler families each profile expects (for init's family-alignment
-#: warning; "unknown" detections never warn).  The packaged base table;
-#: :func:`profile_families` extends it from the toolchain registry so every
-#: `toolchain list` name is covered.
+#: Packaged compiler family per profile for init's alignment warning
+#: ("unknown" never warns); :func:`profile_families` extends it from the
+#: registry to cover every `toolchain list` name.
 PROFILE_FAMILIES: dict[str, frozenset[str]] = {
     "msvc-4.0": frozenset({"msvc"}),
     "msvc-4.2": frozenset({"msvc"}),
@@ -742,7 +739,7 @@ def profile_families() -> dict[str, frozenset[str]]:
     Any ``TOOLCHAINS`` name missing from :data:`PROFILE_FAMILIES` (a plugin
     toolchain, or a future packaged profile) joins with the detection
     families its name is compatible with (inverted
-    ``detection_tables().profile_compat``) plus its own spec family — an
+    ``detection_tables().profile_compat``) plus its own spec family: an
     uncovered profile otherwise skips the alignment warning entirely, silently
     onboarding the wrong compiler.
     """
@@ -777,6 +774,6 @@ FAMILY_COUNTERPART: dict[str, str] = {
     "watcom": "watcom-2.0-win32",
     "borlandc": "borland-5.5",
     "delphi": "delphi-1.0",
-    "symantec": "borland-5.5",  # Digital Mars — closest free match
+    "symantec": "borland-5.5",  # Digital Mars, closest free match
     "zortech": "borland-5.5",
 }

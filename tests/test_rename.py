@@ -23,10 +23,10 @@ def test_reapplying_a_crlf_rename_plan_is_a_noop(
 ) -> None:
     """A landed CRLF rename re-applies as zero files, not a stale-input refusal.
 
-    ``read_source_text`` keeps a CRLF file's CRs in the planned text, so the
-    already-landed guard must compare without universal-newline translation;
-    a translating read never equals the planned new text and the retry
-    falls through to the input-hash refusal.
+    ``read_source_text`` keeps CRs in the planned text, so the already-landed
+    guard must compare without universal-newline translation; a translating
+    read never equals the planned text and the retry hits the input-hash
+    refusal.
     """
     path = tmp_path / "old.c"
     path.write_bytes(b"int old(void) { return 1; }\r\n")
@@ -861,9 +861,8 @@ class TestRenameEdgeCases:
 
     def test_primary_file_oserror_warns(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A missing/unreadable primary file aborts the rename BEFORE any
-        reference is rewritten — continuing would leave the definition with
-        the old name while every call site got the new one (regression: the
-        old code warned and half-applied the rename)."""
+        reference is rewritten (regression: the old code warned and renamed
+        every call site but not the definition)."""
         import pytest
 
         from rebrew.source.rename_ops import rename_function_everywhere
@@ -1200,9 +1199,8 @@ class TestRenameCli:
     ) -> None:
         """A stale call site is the actionable half of a rename failure.
 
-        ``RenameError`` carries the offending sources so the operator can open
-        them; the CLI reported only the message, which named the operation but
-        not the files.
+        ``RenameError`` carries the offending sources; the CLI reported only
+        the message, which named the operation but not the files.
         """
         from rebrew.source.rename_ops import RenameError
 
@@ -1314,8 +1312,8 @@ class TestRenameCli:
         assert "Be more specific" in result.output
 
     def test_rename_onto_existing_symbol_errors(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """Renaming onto an existing function's symbol must be rejected —
-        otherwise two functions share one name (duplicate definition)."""
+        """Renaming onto an existing function's symbol is rejected (duplicate
+        definition)."""
         from typer.testing import CliRunner
 
         from rebrew.source.rename import app
@@ -1344,8 +1342,8 @@ class TestRenameCli:
     def test_rename_onto_stdcall_decorated_symbol_errors(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:
-        """A __stdcall collision carries a decorated suffix (_foo@8) — the
-        plain-name check must not miss it."""
+        """The plain-name check catches a decorated __stdcall collision
+        (_foo@8)."""
         from typer.testing import CliRunner
 
         from rebrew.source.rename import app
@@ -1802,9 +1800,9 @@ class TestRenameData:
     ) -> None:
         """One unreadable source must abort the metadata-only rename too.
 
-        The candidate scan used to skip it, so the write loop never saw the
-        failure it aborts on: the TOML entry took the new name while the
-        unreadable file kept the old one, and the command reported success.
+        The candidate scan skipped it, so the write loop never aborted: the
+        TOML entry took the new name, the file kept the old one, and the
+        command reported success.
         """
         import typer as _typer
         from typer.testing import CliRunner
@@ -1848,9 +1846,9 @@ class TestRenameData:
     def test_rename_data_source_file_outside_source_roots_errors(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """A data entry's metadata filepath escaping the source roots must fail
-        before any write: the value is joined onto reversed_dir and then read
-        and rewritten, so a `../` value would edit a file outside the tree."""
+        """A data entry filepath escaping the source roots fails before any
+        write: it is joined onto reversed_dir and rewritten, so `../` would
+        edit a file outside the tree."""
         from types import SimpleNamespace
 
         import typer as _typer

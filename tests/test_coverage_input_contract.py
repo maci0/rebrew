@@ -42,16 +42,14 @@ def contract():
 
 
 def test_target_must_be_nfc():
-    # Like _path and the verification ids: the digest covers the identity
-    # bytes, so an NFD target (macOS volume spelling) would hash differently
-    # from the NFC target the reader computes.
+    # Like _path and the verification ids, the digest covers identity bytes:
+    # an NFD target (macOS spelling) would hash unlike the reader's NFC one.
     value = contract()
     value["target"] = "cafe\u0301"
     with pytest.raises(CoverageInputError):
         canonical_coverage_input(value)
     value["target"] = "caf\u00e9"
-    # Bare truthiness passed for any non-empty bytes (including a
-    # wrong-encoding canonicalizer): pin the digest the bytes must give.
+    # Pin the digest: truthiness passed any non-empty bytes, wrong encoding included.
     assert (
         coverage_input_digest(value) == hashlib.sha256(canonical_coverage_input(value)).hexdigest()
     )
@@ -130,9 +128,9 @@ def test_real_size_mismatch_projection_is_preserved():
         "reloc_count": result["reloc_count"],
         "result_digest": hashlib.sha256(payload).hexdigest(),
     }
-    # Exact digest, not length: a canonicalizer that dropped ``status`` (or
-    # hashed a constant) would still return 64 hex chars and pass the
-    # forged-count checks below, letting a SIZE_MISMATCH row be relabelled.
+    # Exact digest, not length: dropping ``status`` (or hashing a constant)
+    # still yields 64 hex chars, passes the forged-count checks, and lets a
+    # SIZE_MISMATCH row be relabelled.
     assert (
         verification_records_digest([row])
         == "6df600981df76b3f0cc0a52f326390ea1ac7a88314019e207458a331b952f690"
@@ -161,9 +159,8 @@ def test_real_nonmatch_shapes_preserve_status():
         "reloc_count": 0,
         "result_digest": "b" * 64,
     }
-    # Exact digests: bare truthiness passed for any non-empty string, so a
-    # canonicalizer dropping ``status`` from the hashed row would let a
-    # NEAR_MATCHING (3/4) row be relabelled STUB under the same digest.
+    # Exact digests: with ``status`` dropped from the hash, a NEAR_MATCHING
+    # (3/4) row could be relabelled STUB under the same digest.
     assert (
         verification_records_digest([base])
         == "1460ea384d79a654321132971221c3b388bb12faafa67a5572970eb081d85c3e"
@@ -231,8 +228,7 @@ def test_recorded_worker_comparisons_project_without_losing_status():
             "reloc_count": result["reloc_count"],
             "result_digest": hashlib.sha256(encoded).hexdigest(),
         }
-        # Pinned per-status digest: length alone would pass if ``status``
-        # were dropped from the canonical row, merging all four outcomes.
+        # Per-status digest: dropping ``status`` would merge all four outcomes.
         assert (
             verification_records_digest([row])
             == {
@@ -297,8 +293,8 @@ def test_readset_of_a_project_without_shared_sources_ignores_the_absent_shared_d
     _project_without_shared(tmp_path)
     required = rebrew_coverage_paths(tmp_path, "A")
     assert "src/shared" not in required
-    # An envelope captured before the absent shared_dir was added to the inputs
-    # (rebrew 6.24.0) names exactly these paths and must still verify.
+    # A pre-6.24.0 envelope (no absent shared_dir input) names exactly these
+    # paths and must still verify.
     envelope = contract()
     envelope["readset"] = [
         {**row, "origin": "source"} for row in plan_coverage_readset(tmp_path, "A")
@@ -307,9 +303,8 @@ def test_readset_of_a_project_without_shared_sources_ignores_the_absent_shared_d
 
 
 def test_verification_id_must_be_nfc() -> None:
-    # The digest is computed over the identity bytes: an NFD spelling of
-    # the same id (``cafe`` + U+0301) must not encode to a second digest
-    # for one identity, matching _path's NFC rule for source paths.
+    # NFD (``cafe`` + U+0301) must not yield a second digest for one identity,
+    # matching _path's NFC rule for source paths.
     from rebrew.coverage.input_contract import canonical_verification_records
 
     row = {

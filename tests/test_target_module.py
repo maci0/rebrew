@@ -51,9 +51,9 @@ class TestModuleKeyRoundTrip:
         assert parse_metadata_key(qualified_key(module, 0x1000)) == (module, 0x1000)
 
     def test_empty_module_renders_a_key_the_loader_drops(self) -> None:
-        # qualified_key("") emits a bare ``0xVA`` table; parse_metadata_key only
-        # accepts ``MODULE.0xVA``, so such a write is silently unreadable.
-        # The store writers reject it (see below) rather than losing the data.
+        # qualified_key("") emits a bare ``0xVA`` table, which
+        # parse_metadata_key (``MODULE.0xVA`` only) silently cannot read;
+        # store writers reject it (below) instead of losing data.
         with pytest.raises(ValueError, match="non-empty target module"):
             qualified_key("", 0x1000)
 

@@ -1,4 +1,4 @@
-"""Tests for rebrew.binary.extract — byte extraction, detect_reversed_vas, cmd_list."""
+"""Tests for rebrew.binary.extract: byte extraction, detect_reversed_vas, cmd_list."""
 
 import re
 lazy from pathlib import Path

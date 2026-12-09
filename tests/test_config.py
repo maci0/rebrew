@@ -54,10 +54,9 @@ def _make_project(tmp_path: Path, toml_content: str) -> Path:
     return tmp_path
 
 
-#: ``load_config`` resolves these straight from the environment, so an
-#: ambient value in a developer's shell decides the result of a test that
-#: never mentions it. Cleared for every test in this module; a test that
-#: wants one sets it itself, which ``monkeypatch`` undoes.
+#: ``load_config`` reads these from the environment, so an ambient shell
+#: value would decide tests that never mention it. Cleared for every test
+#: here; a test needing one sets it via ``monkeypatch``.
 _CONFIG_ENV_VARS = (
     "REBREW_CONTAINER_RUNTIME",
     "REBREW_EXTERNAL_LIBS",
@@ -96,9 +95,8 @@ class TestProjectTomlRoundTrip:
     def test_load_project_toml_preserves_crlf(self, tmp_path: Path) -> None:
         """A CRLF project file must round-trip through load/save, not collapse to LF.
 
-        ``load_project_toml`` is the read-modify-write helper behind
-        ``cfg`` edits: a universal-newline read rewrote every CRLF line
-        ending as LF on the next edit, restyling the whole file.
+        ``load_project_toml`` backs ``cfg`` edits; a universal-newline read
+        rewrote every CRLF as LF on the next edit.
         """
         import tomlkit
 
@@ -111,8 +109,8 @@ class TestProjectTomlRoundTrip:
         doc = load_project_toml(path)
         doc["project"]["default_target"] = "main"
         save_project_toml(doc, path)
-        # Existing lines keep CRLF; tomlkit terminates the appended line with
-        # LF (its own convention), which is the only mixed ending here.
+        # Existing lines keep CRLF; tomlkit ends the appended line with LF
+        # (its convention), the only mixed ending.
         assert path.read_bytes() == (
             b'[project]\r\nname = "ok"\r\ndefault_target = "main"\n'
             b'\r\n[targets.main]\r\nbinary = "test.exe"\r\n'
@@ -212,8 +210,8 @@ class TestArchByteOrder:
         assert arch_byte_order("x86_32", "") == "<"
 
     def test_arch_name_alone_names_the_stored_order(self) -> None:
-        """The predicate behind the fallback: the big-endian arches are named,
-        and an arch the tool does not know is little-endian by default."""
+        """The fallback predicate: big-endian arches are named; unknown arches
+        are little-endian."""
         from rebrew.config import arch_is_big_endian
 
         big_endian = ("mips32", "mips64", "ppc32", "ppc64", "sh2")
@@ -227,7 +225,7 @@ class TestArchByteOrder:
 
 
 # ---------------------------------------------------------------------------
-# load_config() — multi-target format
+# load_config(): multi-target format
 # ---------------------------------------------------------------------------
 
 
@@ -355,8 +353,7 @@ arch = "x86_32"
 reversed_dir = "{outside.as_posix()}"
 """
         (root / "rebrew-project.toml").write_text(toml, encoding="utf-8")
-        # A store one level above the project root: the ancestor walk used to
-        # climb here, because nothing bounded it to root, and adopt it.
+        # Store above the project root: the unbounded ancestor walk used to adopt it.
         write_store_fixture(tmp_path / "rebrew-functions.toml", "", encoding="utf-8")
         assert load_config(root).metadata_dir == (tmp_path / "outside").resolve()
 
@@ -414,7 +411,7 @@ reversed_dir = "{outside.as_posix()}"
 
 
 # ---------------------------------------------------------------------------
-# load_config() — edge cases
+# load_config(): edge cases
 # ---------------------------------------------------------------------------
 
 
@@ -467,9 +464,9 @@ binary = "test.exe"
     def test_utf8_bom_prefixed_toml_loads(self, tmp_path: Path) -> None:
         """Notepad-style UTF-8 BOM must not make load_config raise.
 
-        Concrete input: ``EF BB BF`` before ``[project]``.  Plain ``utf-8`` /
-        ``tomllib.load`` on bytes leaves U+FEFF as the first character and
-        both tomllib and tomlkit reject the file.
+        Input: ``EF BB BF`` before ``[project]``. Plain ``utf-8`` /
+        ``tomllib.load`` keeps U+FEFF as first character; tomllib and tomlkit
+        both reject it.
         """
         body = '[project]\ndefault_target = "main"\n\n[targets.main]\nbinary = "test.exe"\n'
         root = tmp_path
@@ -478,9 +475,8 @@ binary = "test.exe"
         assert cfg.target_name == "main"
 
     def test_link_file_align_warns_informational(self, tmp_path: Path) -> None:
-        """link.file_align is parsed but no patch path applies it (FileAlignment
-        needs a relink); the loader must warn instead of accepting a silent
-        no-op."""
+        """link.file_align is parsed but never applied (FileAlignment needs a
+        relink); the loader must warn, not silently no-op."""
         toml = """\
 [project]
 default_target = "main"
@@ -867,8 +863,7 @@ class TestProjectConfig:
     def test_arch_derived_values_track_arch(self) -> None:
         """pointer_size/padding_bytes read the preset table, not a stored copy.
 
-        They used to be fields assigned once at load time, so a hand-built
-        config reported x86_32's layout whatever its arch said.
+        As load-time fields, a hand-built config reported x86_32 layout for any arch.
         """
         cfg = ProjectConfig(root=Path("."), arch="x86_64")
         assert cfg.pointer_size == arch_pointer_size("x86_64") == 8
@@ -1169,9 +1164,8 @@ api_key = "secret-key"
         assert cfg.llm_endpoint == ""
 
     def test_defines_and_shared_dir_are_known_keys(self, tmp_path: Path) -> None:
-        """Documented multi-version keys must not warn as unrecognized —
-        same class of bug as the missing `layout` key (rewriters drop
-        "unknown" tables)."""
+        """Documented multi-version keys must not warn as unrecognized (like
+        the `layout` key bug: rewriters drop "unknown" tables)."""
         import warnings
 
         toml = """\
@@ -1263,7 +1257,7 @@ GAME = ""
         assert cfg.cflags_presets == {"GAME": "", "ZLIB": "/O1"}
 
     def test_recompile_emit_assembly_rejects_stringy_bool(self, tmp_path: Path) -> None:
-        """``bool("false")`` is True — a string must fail load, not silently resolve."""
+        """``bool("false")`` is True; a string must fail load, not silently resolve."""
         toml = """\
 [project]
 default_target = "main"
@@ -1404,10 +1398,9 @@ binary = "test.exe"
     def test_oversized_numeric_limits_clamp(self, tmp_path: Path) -> None:
         """Huge ints clamp at load instead of overflowing float/thread/SQLite.
 
-        ``10**400`` jobs/timeout/concurrency/cache-MiB each crashed a
-        downstream consumer (``float(timeout)``, pool creation, SQLite
-        ``INTEGER``) far from the config that caused it; the loader clamps
-        them like ``recompile_retries`` already did.
+        ``10**400`` jobs/timeout/concurrency/cache-MiB each crashed a distant
+        consumer (``float(timeout)``, pool creation, SQLite ``INTEGER``); the
+        loader clamps them like ``recompile_retries``.
         """
         huge = 10**400
         toml = f"""\
@@ -1428,8 +1421,7 @@ binary = "test.exe"
         root = _make_project(tmp_path, toml)
         with pytest.warns(UserWarning, match=r"Expected at most"):
             cfg = load_config(root)
-        # The 1024 clamp holds at parse; the affinity clamp in load_config
-        # then bounds the loaded default to CPUs this process may run on.
+        # Parse clamps at 1024; load_config then clamps to CPUs this process may use.
         from rebrew.utils import available_cpus
 
         assert cfg.default_jobs == min(MAX_PROJECT_JOBS, available_cpus())
@@ -1443,10 +1435,9 @@ binary = "test.exe"
     ) -> None:
         """``load_config`` clamps default jobs/recompile to CPUs the process may run on.
 
-        A pinned process (``taskset``/cgroup cpuset) must not spawn more
-        pool bands than its cores from the configured default: with
-        affinity reporting 2, a ``jobs = 8`` project loads at 2, while
-        the explicit ``--jobs`` path still wins at its call site.
+        A pinned process (``taskset``/cgroup cpuset) must not spawn more pool
+        bands than cores: with affinity 2, ``jobs = 8`` loads as 2; explicit
+        ``--jobs`` still wins at its call site.
         """
         from rebrew.config import project as project_mod
 
@@ -1479,9 +1470,8 @@ binary = "test.exe"
             cfg.validate()
 
     def test_dead_config_keys_warn(self, tmp_path: Path) -> None:
-        """Reserved/no-op keys ([compiler.profiles]) must warn at load — a user
-        configuring them gets zero effect, so the no-op must be visible, not
-        silent."""
+        """Reserved/no-op keys ([compiler.profiles]) must warn at load: they
+        have no effect."""
         toml = """\
 [project]
 default_target = "main"
@@ -1512,8 +1502,7 @@ typo_field = "oops"
     def test_layout_key_is_recognised(self, tmp_path: Path) -> None:
         """The loader recognizes a target's reference to its layout package.
 
-        Recognizing the key keeps config rewrites from dropping the
-        position-alignment package reference.
+        Otherwise config rewrites drop the position-alignment package reference.
         """
         import warnings
 
@@ -1529,8 +1518,8 @@ layout = {target = "test.exe", image_base = 268435456}
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             load_config(root)
-        # Other warnings (e.g. the absent test binary) are fine; the point is
-        # that `layout` itself must not be called unrecognised.
+        # Other warnings (e.g. absent test binary) are fine; only `layout` must
+        # not be called unrecognised.
         messages = [str(w.message) for w in caught]
         assert not [m for m in messages if "unrecognized" in m and "layout" in m], messages
 
@@ -1751,8 +1740,7 @@ arch = "x86_16"
 profile = "delphi-1.0"
 """
         root = _make_project(tmp_path, toml)
-        # A real (minimal) NE binary so layout detection succeeds silently
-        # (a missing/unparseable binary emits a load-time UserWarning).
+        # Minimal real NE binary: a missing/unparseable one warns at load.
         ne = bytearray(0x300)
         ne[0:2] = b"MZ"
         ne[0x3C:0x40] = (0x100).to_bytes(4, "little")
@@ -1937,8 +1925,7 @@ profile = "msvc-6.0"
 command = "wine CL.EXE"
 """
         root = _make_project(tmp_path, toml)
-        # A valid project has its target binary present; a missing binary now
-        # warns at load time (image_base auto-detection is skipped).
+        # A missing binary warns at load (image_base auto-detection skipped).
         from bin_util import make_pe
 
         (root / "test.exe").write_bytes(make_pe(b"\xc3"))
@@ -2078,9 +2065,9 @@ class TestParseIntList:
 
 
 class TestParseVaRanges:
-    """``targets.<name>.external_ranges`` bands validate at load: a malformed
-    band fails the load before any tool reads ``cfg.external_ranges``
-    (a dropped band would silently re-include library bytes as project work)."""
+    """A malformed ``targets.<name>.external_ranges`` band fails the load before
+    any tool reads ``cfg.external_ranges`` (dropping it would re-include
+    library bytes as project work)."""
 
     def test_hex_and_decimal_bands_parse(self) -> None:
         from rebrew.config import parse_va_ranges
@@ -2271,8 +2258,8 @@ class TestParseStrDict:
 
 
 class TestPosixStyleProfiles:
-    """config.posix_style is the single source of truth for flag routing —
-    watcom (wcc386, -I/-fo=/-zq) must be POSIX-style, not MSVC."""
+    """config.posix_style alone decides flag routing; watcom (wcc386,
+    -I/-fo=/-zq) is POSIX-style, not MSVC."""
 
     def test_posix_profiles(self) -> None:
         posix = (
@@ -2366,8 +2353,8 @@ command = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
     def test_missing_includes_falls_back_to_vendored_mirror(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """A machine with only the compile-only mirrors (no msvc-6.0-win32 master)
-        must resolve includes against toolchain/msvc/6.0-sp6-win32 (SP6) instead of a broken
+        """With only compile-only mirrors (no msvc-6.0-win32 master), includes
+        resolve against toolchain/msvc/6.0-sp6-win32 (SP6), not a broken
         toolchain/msvc/6.0-win32 path."""
         from rebrew import utils as rebrew_utils
 
@@ -2418,9 +2405,8 @@ class TestConfigPublicExports:
 
         required = {"ProjectConfig", "find_root", "load_config", "validate_http_url"}
         assert required <= set(config.__all__)
-        # `getattr(...) is not None` alone also passes for a name only a
-        # lazy module __getattr__ fabricates; requiring the name in the
-        # module dict pins a real attribute.
+        # `getattr` alone passes for names a lazy __getattr__ fabricates;
+        # the module dict check pins a real attribute.
         for name in config.__all__:
             assert getattr(config, name, None) is not None, name
             assert name in vars(config), f"{name} in __all__ but not a module attribute"
@@ -2536,8 +2522,8 @@ profile = "msvc-6.0"
         assert cfg.llm_endpoint == "http://localhost:11434/v1"
         assert cfg.llm_api_key == "env-key"
         assert cfg.llm_model == "qwen-2.5-coder"
-        # An env-named host is the analyst's own, so it is not the untrusted
-        # project endpoint the trust gate refuses to send an env key to.
+        # An env-named host is the analyst's own, not the untrusted project
+        # endpoint the trust gate withholds the env key from.
         assert cfg.llm_endpoint_from_project is False
 
     def test_llm_toml_endpoint_recorded_as_project(
@@ -2604,10 +2590,9 @@ profile = "msvc-6.0"
     ) -> None:
         """The https-or-loopback rule is separate from the project-endpoint opt-in.
 
-        `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` chooses which host a project
-        `[llm].endpoint` may send the env key to; it does not make a plain-http
-        transport safe, so the load still raises. The message has to say so,
-        or the operator sets the opt-in and gets the same error with no hint.
+        `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` lets a project `[llm].endpoint`
+        receive the env key; it does not make plain http safe, so the load
+        still raises, and the message must say so.
         """
         toml = self.BASE_TOML + '\n[llm]\nendpoint = "http://gpu-box.internal:8000/v1"\n'
         root = _make_project(tmp_path, toml)
@@ -2651,8 +2636,8 @@ profile = "msvc-6.0"
     ) -> None:
         """`rebrew cfg effective` reports the LLM ceilings and request budget.
 
-        They are the knobs that decide whether seeding runs and what it can
-        bill, and no other command showed their value.
+        They decide whether seeding runs and what it can bill; no other
+        command shows them.
         """
         root = _make_project(tmp_path, self.BASE_TOML)
         monkeypatch.delenv("REBREW_LLM_MAX_REQUESTS", raising=False)
@@ -2826,8 +2811,8 @@ class TestTargetNameValidation:
     def test_derived_module_agrees_for_both_spellings(self) -> None:
         """NFC deletes the composed letter; NFD must not keep its base.
 
-        Deriving before normalizing stripped the NFD spelling to
-        ``CAFE`` but the NFC one to ``CAF``: one target, two modules.
+        Deriving before normalizing gave NFD ``CAFE`` but NFC ``CAF``: one
+        target, two modules.
         """
         from types import SimpleNamespace
 
@@ -2883,8 +2868,8 @@ class TestTargetNameValidation:
     )
     def test_invisible_or_surrogate_names_rejected(self, bad: str) -> None:
         """A target is an identity (``src/<target>/``, ``coverage-<target>.toml``):
-        an invisible format char makes two targets that render as one, and a
-        lone surrogate cannot encode as UTF-8 for the derived file name."""
+        an invisible format char renders two targets as one; a lone surrogate
+        cannot encode as UTF-8 in the file name."""
         with pytest.raises(ConfigError):
             validate_target_name(bad)
 
@@ -2893,8 +2878,8 @@ class TestTargetNameValidation:
     )
     def test_windows_invalid_names_rejected(self, bad: str) -> None:
         """A target becomes ``src/<target>/`` and ``coverage-<target>.toml``:
-        Win32-invalid chars, a trailing dot, and DOS device stems load on
-        Linux but address a device/ADS or fail outright on Windows."""
+        Win32-invalid chars, a trailing dot, and DOS device stems work on
+        Linux but address a device/ADS or fail on Windows."""
         with pytest.raises(ConfigError):
             validate_target_name(bad)
 
@@ -2943,13 +2928,12 @@ class TestEnvKnobValidators:
     def test_traceparent_and_ssl_and_xvfb_auth_knobs_are_reported(self, tmp_path: Path) -> None:
         """Knobs read outside ``load_config`` still reach ``cfg effective``.
 
-        ``TRACEPARENT`` continues an ops trace and ``SSL_CERT_FILE`` /
-        ``SSL_CERT_DIR`` pin the CA store for the worker's presigned
-        download; ``telemetry.span`` discards a malformed traceparent and
-        ``ssl.create_default_context`` fails the first download, so all
-        three were invisible until the consumer failed.  ``REBREW_XVFB_AUTH``
-        joins them: a relative value can never name the spawned server's
-        ``-auth`` file.
+        ``TRACEPARENT`` continues an ops trace; ``SSL_CERT_FILE`` /
+        ``SSL_CERT_DIR`` pin the CA store for the worker's presigned download.
+        ``telemetry.span`` discards a malformed traceparent and
+        ``ssl.create_default_context`` fails the first download, so all three
+        were invisible until the consumer failed. A relative
+        ``REBREW_XVFB_AUTH`` can never name the spawned server's ``-auth`` file.
         """
         from rebrew.config import env_knob_errors
 
@@ -2974,8 +2958,7 @@ class TestEnvKnobValidators:
     def test_wineprefix_unset_or_absolute_passes(self, tmp_path: Path) -> None:
         from rebrew.config import check_env_wineprefix
 
-        # These return None; asserting the return pins the "no complaint" half
-        # of the knob, which a bare call cannot distinguish from a no-op.
+        # Asserting None pins "no complaint"; a bare call cannot tell it from a no-op.
         assert check_env_wineprefix("") is None
         assert check_env_wineprefix("  ") is None
         assert check_env_wineprefix(str(tmp_path / "prefix")) is None
@@ -2991,9 +2974,8 @@ class TestEnvKnobValidators:
     def test_dir_knob_expands_tilde(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A ``~``-prefixed knob resolves; the shell does not expand it for us.
 
-        ``REBREW_SKILLS_DIR='~/skills'`` in a direnv-managed ``.env`` reaches
-        the process with the tilde literal, so both the check and the path the
-        caller gets back must expand it or a valid directory reads as absent.
+        ``REBREW_SKILLS_DIR='~/skills'`` from a direnv ``.env`` arrives with a
+        literal tilde; the check and the returned path must both expand it.
         """
         from rebrew.config import check_env_dir, env_dir_path
 
@@ -3017,9 +2999,8 @@ class TestEnvKnobValidators:
     def test_dir_knob_resolvers_expand_tilde(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Each point-of-use consumer hands back the expanded path.
 
-        The resolver and the consumer previously disagreed: the check ran on
-        the raw string while the caller kept it, so an accepted ``~`` path was
-        still looked up literally.
+        The check ran on the raw string the caller kept, so an accepted ``~``
+        path was looked up literally.
         """
         from rebrew import skills
         from rebrew.compiler.toolchain_paths import toolchains_repo
@@ -3064,9 +3045,8 @@ class TestEnvKnobValidators:
     def test_toolchain_pin_knob_names_a_registered_profile(self) -> None:
         """`REBREW_TOOLCHAIN` is a profile name, checked before the bridge runs.
 
-        The cmake bridge reads it as a toolchain name, so a typo would
-        otherwise surface as a build failure from inside CMake, where the env
-        var is one of three sources the name can come from.
+        Otherwise a typo surfaces as a build failure inside CMake, where the
+        env var is one of three sources of the name.
         """
         from rebrew.config import check_env_toolchain_pin, env_knob_errors
 
@@ -3081,9 +3061,8 @@ class TestEnvKnobValidators:
     def test_project_endpoint_trust_knob_is_reported(self) -> None:
         """The env-key opt-in is a strict boolean, reported before first use.
 
-        Without a parser here a typo surfaced only inside an LLM seeding call,
-        and `rebrew cfg effective` listed the variable as present with no
-        error next to it.
+        Unparsed, a typo surfaced only inside an LLM seeding call and
+        `rebrew cfg effective` showed no error.
         """
         from rebrew.config import LLM_PROJECT_ENDPOINT_TRUST_ENV, env_knob_errors
 
@@ -3097,9 +3076,9 @@ class TestEnvKnobValidators:
     def test_decompme_api_knob_is_reported(self) -> None:
         """`REBREW_DECOMPME_API` is an http(s) URL, checked before an upload.
 
-        The server that answers issues the scratch claim token, so a typo in
-        the host has to name itself rather than become a connection error from
-        inside the POST.  A blank value is unset, not a bad URL.
+        The answering server issues the scratch claim token, so a host typo
+        must be named, not surface as a POST connection error. Blank means
+        unset.
         """
         from rebrew.config import DECOMPME_API_ENV, env_knob_errors
 
@@ -3133,10 +3112,8 @@ class TestEnvKnobValidators:
     def test_kuna_specs_knob_is_reported(self, tmp_path: Path) -> None:
         """`KUNA_SPECS` is checked like every other directory knob.
 
-        kuna falls back to a rarely-present `/specs/` when the path is
-        unusable, so a mistyped one emptied every `--seed-kuna` seed with
-        nothing naming the typo, and `cfg effective` listed the variable as
-        present with no error beside it.
+        kuna falls back to a rarely-present `/specs/`, so a typo silently
+        emptied every `--seed-kuna` seed and `cfg effective` showed no error.
         """
         from rebrew.config import KUNA_SPECS_ENV, env_knob_errors
 
@@ -3170,9 +3147,8 @@ class TestEnvKnobValidators:
     def test_unset_path_knob_is_not_an_error(self, tmp_path: Path) -> None:
         """A path knob the operator never set stays unvalidated.
 
-        An absent REBREW_TOOLCHAINS_DIR means "the sibling checkout, if there
-        is one": rebrew runs from a snapshot with no sibling, so a knob that
-        defaults to missing must not report a missing default.
+        Absent REBREW_TOOLCHAINS_DIR means "the sibling checkout, if any"; a
+        snapshot has none, so a missing default is not an error.
         """
         from rebrew.config import env_knob_errors
 
@@ -3226,9 +3202,8 @@ class TestEnvKnobValidators:
         # chars are 32 bytes and pass.
         assert not env_knob_errors({"REBREW_OPS_TOKEN": "éàüöâêîôûäëïÿæœç"})
         assert not env_knob_errors({"REBREW_OPS_ALLOWED_HOSTS": "example.com:8080"})
-        # serve folds hosts (casefold + IDNA via fold_host) before the same
-        # regex, so mixed-case and IDN names serve fine and must not be
-        # reported as config errors.
+        # serve folds hosts (casefold + IDNA, fold_host) before this regex, so
+        # mixed-case and IDN names are valid.
         assert not env_knob_errors({"REBREW_OPS_ALLOWED_HOSTS": "EXAMPLE.COM"})
         assert not env_knob_errors({"REBREW_OPS_ALLOWED_HOSTS": "MiXeD.Example.COM:8080"})
         assert not env_knob_errors({"REBREW_RECOMPILE_API_KEY": "abc123"})
@@ -3244,10 +3219,10 @@ class TestEnvKnobValidators:
         ``REBREW_WORKER_MAX_JOBS`` / ``REBREW_WORKER_ADDRESS_COMMENTS`` /
         ``REBREW_PROGRESS_FD`` / ``REBREW_CALL_DEADLINE`` /
         ``REBREW_SKIPPED_RECORDS_FILE`` / ``REBREW_JOB_COMPILE_SOCKET`` /
-        ``REBREW_UNSHARE_SESSIONS`` are set by ``rebrew ops`` on its child
-        commands and read lazily there, so a typo aborted a child mid-call
-        instead of being named by ``cfg effective``.  The strict-replies and
-        Ghidra endpoint knobs are operator-set and read the same way.
+        ``REBREW_UNSHARE_SESSIONS`` are set by ``rebrew ops`` on child commands
+        and read lazily, so a typo aborted a child mid-call unnamed by ``cfg
+        effective``. The operator-set strict-replies and Ghidra endpoint knobs
+        are read the same way.
         """
         from rebrew.config import env_knob_errors
 
@@ -3293,9 +3268,8 @@ class TestEnvKnobValidators:
 
         assert MAX_OPS_CONCURRENCY == MAX_CONCURRENCY
         assert MAX_OPS_DOWNLOAD_BYTES == MAX_DOWNLOAD_BYTES
-        # Each refusal names the knob it rejected: matching on the
-        # message keeps a wrong-knob ConfigError (or a ceiling that
-        # silently moved) from passing as the right refusal.
+        # Match the knob name so a wrong-knob ConfigError (or a moved
+        # ceiling) cannot pass as the right refusal.
         for kwargs, needle in (
             ({"max_jobs": MAX_CONCURRENCY + 1}, "max_jobs"),
             ({"max_download_bytes": MAX_DOWNLOAD_BYTES + 1}, "max_download_bytes"),
@@ -3323,10 +3297,9 @@ class TestEnvKnobValidators:
     def test_remote_compile_internal_knobs_are_reported(self) -> None:
         """Ledger path and attribution JSON are checked before the compile.
 
-        ``current_remote_compiles`` reads both lazily on the first remote
-        compile of a child command; a relative ledger or a malformed
-        attribution aborted there instead of being named by ``cfg
-        effective``, unlike the sibling internal knobs above.
+        ``current_remote_compiles`` reads both lazily at a child's first
+        remote compile; a relative ledger or malformed attribution aborted
+        there, unnamed by ``cfg effective``.
         """
         from rebrew.config import env_knob_errors
 
@@ -3380,10 +3353,10 @@ class TestEnvKnobValidators:
     def test_worker_address_comments_env_is_a_strict_bool(self, monkeypatch: Any) -> None:
         """A mistyped worker flag is refused, not read as on by truthiness.
 
-        ``check_address_comment_pattern`` read the variable with
-        ``os.environ.get(...)`` truthiness, so ``REBREW_WORKER_ADDRESS_COMMENTS=maybe``
-        (or ``=0``) turned the gate on; ``=0`` is now off and ``=maybe`` a
-        ``ConfigError`` naming the knob, like every other boolean env knob.
+        ``check_address_comment_pattern`` used ``os.environ.get(...)``
+        truthiness, so ``REBREW_WORKER_ADDRESS_COMMENTS=maybe`` (or ``=0``)
+        enabled the gate; now ``=0`` is off and ``=maybe`` a ``ConfigError``
+        naming the knob, like other boolean env knobs.
         """
         from rebrew.config import (
             WORKER_ADDRESS_COMMENTS_ENV,
@@ -3407,10 +3380,9 @@ class TestEnvKnobValidators:
         The owner reads ``REBREW_JOB_TOKEN`` / ``REBREW_JOBS_ADDR`` /
         ``REBREW_MANAGED_*`` / ``REBREW_BINARY`` / ``REBREW_DOCKER_BINARY`` /
         ``REBREW_JOB_DOCKER_IMAGE`` / ``REBREW_WORKSPACE`` / ``REBREW_JOB_DIR``
-        directly (``relumea/rebrew-jobs``) and fails
-        fatally on a bad value; without these parsers a ``0.0.0.0`` bind,
-        an out-of-range managed limit, or a relative binary was invisible
-        to ``rebrew cfg effective`` until the owner died.
+        directly (``relumea/rebrew-jobs``) and dies on a bad value; unparsed,
+        a ``0.0.0.0`` bind, out-of-range managed limit, or relative binary
+        was invisible to ``rebrew cfg effective``.
         """
         from rebrew.config import env_knob_errors
 
@@ -3429,8 +3401,8 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_MANAGED_COMPILE_LIMIT": "1000"})
         assert env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "http://example.com"})
         assert env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "https://example.com/path"})
-        # URL shape alone is valid; the dependent-knob rule below is what
-        # rejects a bare URL, so assert on the URL key, not the whole dict.
+        # The URL is valid; the dependent-knob rule rejects a bare one, so
+        # assert the URL key, not the whole dict.
         assert "REBREW_MANAGED_RECOMPILE_URL" not in env_knob_errors(
             {"REBREW_MANAGED_RECOMPILE_URL": "https://example.com"}
         )
@@ -3446,8 +3418,7 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_WORKSPACE": str(tmp_path)})
         assert env_knob_errors({"REBREW_JOB_DIR": "relative/path"})
         assert not env_knob_errors({"REBREW_JOB_DIR": str(tmp_path)})
-        # Dependent knobs: the managed owner requires limit + compilers with
-        # the URL, so a valid URL alone must still name the missing pair.
+        # The managed URL requires limit + compilers; name the missing pair.
         managed = {"REBREW_MANAGED_RECOMPILE_URL": "https://example.com"}
         assert "REBREW_MANAGED_COMPILE_LIMIT" in env_knob_errors(managed)
         assert "REBREW_MANAGED_COMPILERS" in env_knob_errors(managed)
@@ -3468,10 +3439,9 @@ class TestEnvKnobValidators:
         ``GH_TOKEN``/``GITHUB_TOKEN`` feed ``Authorization`` headers on the
         toolchain pin-check path, ``REBREW_EXECUTABLE`` selects the rebrew
         install a generated CMake toolchain runs, and
-        ``RELUMEA_DISPATCH_PROGRESS_FD`` names the ``ops call`` progress
-        sink; none of the three was in the parser registry, so a control
-        character in the token, a relative executable, or an unopened fd
-        was invisible until the consumer failed.
+        ``RELUMEA_DISPATCH_PROGRESS_FD`` names the ``ops call`` progress sink.
+        Unregistered, a control character in the token, a relative
+        executable, or an unopened fd was invisible until the consumer failed.
         """
         from rebrew.config import env_knob_errors
 
@@ -3496,10 +3466,9 @@ class TestEnvKnobValidators:
 
 
 class TestBooleanVocabulary:
-    """``parse_bool`` is the single boolean reader for env knobs and TOML
-    fields, so its vocabulary and its refusal of anything else are the
-    contract: a reader that treats an unknown spelling as true turns one typo
-    into a gate that is silently on."""
+    """``parse_bool`` is the one boolean reader for env knobs and TOML fields;
+    its vocabulary and refusal of anything else are the contract (an unknown
+    spelling read as true silently enables a gate)."""
 
     @pytest.mark.parametrize("raw", ["1", "true", "TRUE", "Yes", " on ", "ye\u017f"])
     def test_every_true_spelling(self, raw: str) -> None:
@@ -3528,9 +3497,8 @@ class TestBooleanVocabulary:
             parse_bool("REBREW_X", raw, default=False)
 
     def test_env_spelling_shares_the_vocabulary(self) -> None:
-        """An env knob and a TOML field spelling truthiness two ways is the
-        bug this function exists to prevent, so the env entry point is the
-        same reader, error included."""
+        """The env entry point is the same reader, error included: env and
+        TOML must not spell truthiness two ways."""
         from rebrew.config import parse_bool, parse_env_bool
 
         assert parse_env_bool("REBREW_X", "off", default=True) is False
@@ -3557,8 +3525,7 @@ class TestEnvIntSpellings:
         check_env_positive_int("5", name="REBREW_X")
         check_env_positive_int(" 5 ", name="REBREW_X")
         check_env_positive_int("0042", name="REBREW_X")
-        # The check itself returns nothing; the parsed value is visible
-        # through the ceiling reader sharing the same decimal parser.
+        # The check returns nothing; the ceiling reader shares its decimal parser.
         assert llm_max_requests("0042") == 42
         assert llm_max_requests(" 5 ") == 5
         with pytest.raises(ConfigError, match="must be >= 1"):
@@ -3741,9 +3708,9 @@ project = "game"
 
 
 class TestMsvc70Layout:
-    """``msvc-7.0`` is VC 7.0 (cl 13.00.9466): the tree ``rebrew toolchain vendor msvc-7.0``
-    assembles from its pinned source (``Vc7/``), never the decomp.me ``msvc7.0`` mirror
-    (``Bin/cl.exe``), which carries the 7.1 compiler (13.10.3077)."""
+    """``msvc-7.0`` is VC 7.0 (cl 13.00.9466): ``rebrew toolchain vendor msvc-7.0``
+    assembles it from pinned source (``Vc7/``), never the decomp.me ``msvc7.0``
+    mirror (``Bin/cl.exe``, the 7.1 compiler 13.10.3077)."""
 
     TOML = """\
 [project]

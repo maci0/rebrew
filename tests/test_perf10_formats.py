@@ -111,9 +111,8 @@ def test_main_refuses_unpinned_current_output(
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Planted slowdown end to end: baseline tight at 1s, current rows
-    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
-    # its verdicts to exit 0 would pass a doubled median unseen.
+    # Planted slowdown: baseline tight at 1s, current rows tight at 2s.
+    # ``--compare`` must exit 1, or a doubled median passes unseen.
     import hashlib
     import platform as _platform
 

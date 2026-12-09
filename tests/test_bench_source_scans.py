@@ -62,12 +62,11 @@ class TestParseCache:
 
 
 def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
-    # A repeat must redo the work and return the full result, not a shortcut:
-    # exact equality, not merely non-emptiness, so an emptied/truncated or
-    # first-variant-only repeat fails instead of reading as a speedup.
-    # Every case in CASES must be pinned here: an unpinned case fell through
-    # to ``first != []`` only, so a workload returning one variant (or an
-    # empty first variant) passed as a speedup.
+    # A repeat must redo the work and return the full result: exact equality,
+    # not non-emptiness, so an emptied/truncated or first-variant-only repeat
+    # fails instead of reading as a speedup. Pin every case in CASES: an
+    # unpinned case fell through to ``first != []``, so a workload returning
+    # one variant (or an empty first variant) passed as a speedup.
     covered = set(_EXPECTED_INNER) | {
         "parse_cache",
         "mask_conventions",
@@ -140,9 +139,9 @@ def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: 
 
 
 def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
-    # Cold claim must travel with the workload: parse_c_source
-    # memoizes per source text, so a direct repeat call without the
-    # main() reset timed memo hits under the cold claim.
+    # Cold claim travels with the workload: parse_c_source memoizes per
+    # source text, so a direct repeat without main()'s reset timed memo
+    # hits under the cold claim.
     import rebrew.c_syntax.parser as parser_mod
 
     run = scans.workload("struct_scan", tmp_path)
@@ -153,10 +152,9 @@ def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
     first_keys = set(memo)
     second_result = run()
     memo_after = getattr(parser_mod._tls, "parse_memo", None)
-    # The second run clears first, then refills from its own parses.
-    # Pin all three: full result, repeat-equal, and memo refilled to
-    # exactly the first run's key set (a run that stopped clearing
-    # would keep accumulating or keep stale entries).
+    # The second run clears, then refills from its own parses. Pin full
+    # result, repeat-equal, and memo refilled to exactly the first run's keys
+    # (a run that stopped clearing would accumulate or keep stale entries).
     assert memo_after is not None
     assert second_result == first_result
     assert set(memo_after) == first_keys
@@ -166,9 +164,9 @@ class TestMainSink:
     def test_main_rejects_workload_empty_on_every_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Emptied on the first run too: repeats matching ``first`` proved
-        # nothing when ``first`` itself was never pinned, and the empty
-        # hash compared equal against itself as a speedup.
+        # Emptied on the first run too: repeats matching an unpinned
+        # ``first`` proved nothing; the empty hash compared equal to itself
+        # as a speedup.
         def _empty_workload(case: str, root: Path) -> Any:
             return list
 
@@ -178,9 +176,8 @@ class TestMainSink:
             scans.main()
 
     def test_main_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Non-empty canned output on every run: repeats matching
-        # ``first`` passed because first itself was unpinned. The
-        # absolute EXPECTED_DIGEST pin refuses it at the first run.
+        # Non-empty canned output every run: repeats matched an unpinned
+        # ``first``. The absolute EXPECTED_DIGEST pin refuses it at run one.
         def _canned(case: str, root: Path) -> Any:
             return lambda: ["canned"]
 

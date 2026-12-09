@@ -390,7 +390,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
     exe_path = shutil.which(exe)
     is_wibo_runner = Path(exe).name == "wibo"
     # A relative command (e.g. toolchain/msvc/1.52-win16/BIN/CL.EXE) resolves against the
-    # project root — do not require it on PATH (msvc-1.52's direct DOSBox
+    # project root; do not require it on PATH (msvc-1.52's direct DOSBox
     # command, or a plugin toolchain's vendored path). ``config_path``
     # normalizes ``\\`` separators, mirroring ``resolve_cl_command``.
     if exe_path is None and exe != "wine" and not is_wibo_runner:
@@ -400,7 +400,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
         if local_exe.exists():
             exe_path = str(local_exe)
         else:
-            # Same install-tools fallback resolve_cl_command uses — a wibo
+            # Same install-tools fallback resolve_cl_command uses: a wibo
             # config has no runner prefix, so exe is the CL.EXE path.
             from rebrew.utils import find_install_tool
 
@@ -419,7 +419,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                 )
 
     if is_wibo_runner and exe_path is None:
-        # `init --install-wibo` writes a relative runner like tools/wibo —
+        # `init --install-wibo` writes a relative runner like tools/wibo:
         # resolve it against the project root, not PATH.
         local = config_path(exe) if config_path(exe).is_absolute() else cfg.root / config_path(exe)
         if local.exists():
@@ -457,7 +457,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                 cl_path = cfg.root / cl_path
             if not cl_path.exists():
                 # Project-local tools/ absent?  Fall back to the rebrew
-                # install's own vendored tree — resolve_cl_command does the
+                # install's own vendored tree; resolve_cl_command does the
                 # same, so a missing symlink is NOT a broken compiler.
                 from rebrew.utils import find_install_tool
 
@@ -478,7 +478,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                     )
 
             # Quick smoke test: try running cl.exe with no args.  Use the
-            # RESOLVED runner path (exe_path) — a relative tools/wibo would be
+            # RESOLVED runner path (exe_path): a relative tools/wibo would be
             # resolved against the process CWD, not cfg.root, and fail from a
             # subdirectory.
             runner_token = exe_path if exe_path else ("wine" if exe == "wine" else exe)
@@ -586,7 +586,7 @@ def check_toolchain_alignment(
 
     Uses the layered toolchain detector (diec -> PDB -> PE metadata -> heuristics) to guess
     what actually built the target and compares it against the configured
-    ``[compiler] profile``.  A mismatch means byte-matching is impossible —
+    ``[compiler] profile``.  A mismatch means byte-matching is impossible:
     the user should switch profiles or document blockers.
     """
     binary = getattr(cfg, "target_binary", None)
@@ -756,7 +756,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
     from rebrew.config.env import pe_runner_name
 
     if pe_runner_name(runner) == "wibo":
-        # `init --install-wibo` writes a relative runner like tools/wibo —
+        # `init --install-wibo` writes a relative runner like tools/wibo:
         # resolve it against the project root (and fall back to the shared
         # wibo cache / PATH).
         if shutil.which(runner):
@@ -782,8 +782,8 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
 
     if pe_runner_name(runner) == "wine":
         # Wine is the compatible default: the docker images run wine
-        # (REBREW_RUNNER defaults to wine) and wibo — while faster and
-        # headless — FAILS on some tools, so rebrew deliberately does not
+        # (REBREW_RUNNER defaults to wine) and wibo, while faster and
+        # headless, FAILS on some tools, so rebrew deliberately does not
         # recommend the switch.  A wibo binary sitting around is reported
         # as an informational note, never as a suggested change.
         from rebrew.wibo import find_wibo
@@ -833,7 +833,7 @@ _DEFAULT_IMAGE_TOOLCHAIN_CHECK = image_toolchain_check
 
 def check_includes(cfg: ProjectConfig) -> CheckResult:
     """Check that the compiler include directory exists."""
-    # A 16-bit target without a bits=16 profile has no usable compile path —
+    # A 16-bit target without a bits=16 profile has no usable compile path:
     # the include dir is moot, same as the compiler check.  The set is the
     # toolchain registry (not a hardcoded name list): exempting only
     # msvc-1.52 told a working borland, watcom, msvc-1.0, or msvc-1.5 project
@@ -1096,7 +1096,7 @@ def check_bin_dir(cfg: ProjectConfig) -> CheckResult:
             status=OK,
             message=str(bin_dir),
         )
-    # Not a failure — it will be created on first compile
+    # Not a failure; it will be created on first compile
     return CheckResult(
         name="Bin directory",
         status=OK,
@@ -1150,7 +1150,7 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
 def check_external_libs(cfg: ProjectConfig) -> CheckResult:
     """Check the external ``.lib`` flag (``targets.<name>.external_libs``).
 
-    The map flags external library code — "not our work": its modules leave
+    The map flags external library code ("not our work"): its modules leave
     the progress accounting, ``rebrew library match`` ingests the archives by
     default, and ``rebrew build cmake-sources`` emits the non-empty specs as
     ``REBREW_EXTERNAL_LIBS`` so the build links the stock archive at build
@@ -1168,7 +1168,7 @@ def check_external_libs(cfg: ProjectConfig) -> CheckResult:
     for mod, spec in sorted(libs.items()):
         s = (spec or "").strip()
         if "/" not in s and "\\" not in s:
-            continue  # bare archive name — resolved by the linker/toolchain
+            continue  # bare archive name, resolved by the linker/toolchain
         p = Path(s)
         if not (p if p.is_absolute() else cfg.root / p).exists():
             missing.append(f"{mod}={s}")
@@ -1304,7 +1304,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
 
     Read-only: this never writes a backup.  A project whose durable
     stores are missing, or whose active backend has no rebrew-side
-    backup command (PostgreSQL), is not restore-ready — the operator
+    backup command (PostgreSQL), is not restore-ready; the operator
     must know that before the tree is lost, not after.
     """
     backend = getattr(cfg, "metadata_backend", "toml")
@@ -1397,7 +1397,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         except MetadataStorageError as exc:
             raise _BackupConfigUnreadable(exc) from exc
 
-    # A backup that was never taken — or whose job quietly stopped —
+    # A backup that was never taken, or whose job quietly stopped,
     # must not read as ready. The in-tree receipt (written only after a
     # verified bundle publishes) is the evidence; its absence or age
     # downgrades this check below, on top of the coverage notes.

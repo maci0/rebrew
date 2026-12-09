@@ -1,4 +1,4 @@
-"""Tests for rebrew.library.gen_flirt_pat — archive parsing and PAT line generation."""
+"""Tests for rebrew.library.gen_flirt_pat: archive parsing and PAT line generation."""
 
 import struct
 from types import SimpleNamespace
@@ -187,7 +187,7 @@ class TestParseArchive:
 
 
 # ---------------------------------------------------------------------------
-# Hypothesis fuzz — ar archive member-size parser on untrusted .lib bytes
+# Hypothesis fuzz: ar archive member-size parser on untrusted .lib bytes
 # ---------------------------------------------------------------------------
 
 
@@ -237,7 +237,7 @@ def _consume_archive(path: Path) -> list[tuple[str, bytes]]:
 
 class TestParseArchiveFuzz:
     def test_random_bytes_no_crash(self, tmp_path: Path) -> None:
-        """Arbitrary .lib bytes: parse yields members or ValueError — never
+        """Arbitrary .lib bytes: parse yields members or ValueError, never
         IndexError/struct.error/UnicodeDecodeError."""
         from contextlib import suppress
 
@@ -277,9 +277,8 @@ class TestParseArchiveFuzz:
 
 
 class TestCrc16Flirt:
-    """IDA's FLIRT CRC16 — must match what sigmake emits and python-flirt
-    verifies.  A wrong variant yields .pat signatures that parse but never
-    match (silent false negatives), which is exactly the bug this pins."""
+    """IDA's FLIRT CRC16, matching sigmake and python-flirt. A wrong variant
+    yields .pat signatures that parse but never match (silent false negatives)."""
 
     def test_empty(self) -> None:
         assert _crc16_flirt(b"") == 0
@@ -397,10 +396,9 @@ class TestBytesToPatLine:
         assert line1 == line2
 
     def test_property_fields_consistent(self) -> None:
-        """Property: for arbitrary code bytes + reloc offsets, the emitted
-        line's fields are internally consistent (lead length, CRC window
-        length truncated before the first tail reloc, total size) and the
-        output is deterministic."""
+        """Property: for any code bytes + reloc offsets, the line's fields are
+        consistent (lead length, CRC window ending before the first tail reloc,
+        total size) and output is deterministic."""
         from hypothesis import given, settings
         from hypothesis import strategies as st
 
@@ -571,9 +569,8 @@ class TestParseCoffObjReal:
     def test_cutting_a_section_reads_each_relocation_a_bounded_number_of_times(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Every function used to walk every relocation (and label) of its section: work
-        grew with functions x relocations (D-engines10-2004).  Each function's relocation
-        and label stay its own."""
+        """Each function walked every relocation and label of its section, so work grew
+        with functions x relocations (D-engines10-2004). Each keeps only its own."""
         from rebrew.library import gen_flirt_pat
         from rebrew.library.gen_flirt_pat import parse_coff_obj
 
@@ -624,7 +621,7 @@ class TestParseCoffObjReal:
         assert name == "_myfunc"
         assert out_code == code
         # DIR32 fixup at 2 covers bytes 2..6 (full 4-byte width, not just
-        # the first byte — LIEF reports size=0 for MSVC6 objects).
+        # the first byte; LIEF reports size=0 for MSVC6 objects).
         assert {2, 3, 4, 5} <= relocs
         assert 6 not in relocs
 
@@ -715,10 +712,9 @@ class TestParseCoffObjReal:
         assert list(parse_coff_obj(bytes(obj))) == [("_myfunc", code, {2}, {}, {})]
 
     def test_static_function_symbols_yielded(self) -> None:
-        """Regression: MSVC marks CRT helpers such as _initterm and
-        _parse_cmdline STATIC, so they never reach the archive symbol index.
-        Yielding only EXTERNAL symbols silently drops them from signatures and
-        makes callers conclude the function is absent from the library."""
+        """Regression: MSVC marks CRT helpers (_initterm, _parse_cmdline) STATIC,
+        so they miss the archive symbol index. Yielding only EXTERNAL symbols
+        dropped them, and callers concluded the library lacks them."""
         from rebrew.library.gen_flirt_pat import parse_coff_obj
 
         # _myfunc (EXTERNAL) at 0, a STATIC helper at 4.
@@ -1038,8 +1034,8 @@ class TestWeakSignatureCli:
 
 
 class TestWeakSignatureBoundary:
-    """The weak rule: literal<16 AND crc_len<8 — a tiny CRC window protects
-    almost nothing."""
+    """The weak rule: literal<16 AND crc_len<8 (a tiny CRC window protects
+    almost nothing)."""
 
     def test_tiny_crc_window_weak(self) -> None:
         from rebrew.library.gen_flirt_pat import is_weak_signature
@@ -1082,7 +1078,7 @@ def _compile_elf_object(tmp_path: Path) -> Path:
             "-fno-asynchronous-unwind-tables",
             # Ubuntu's gcc defaults to -fcf-protection=full (it patches the
             # default), which prepends endbr64 and changes every function's
-            # size — the exact-size assertions below must not depend on the
+            # size; the exact-size assertions below must not depend on the
             # build's defaults.
             "-fcf-protection=none",
             str(src),
@@ -1098,13 +1094,11 @@ def _compile_elf_object(tmp_path: Path) -> Path:
 class TestAlternativeImplementations:
     """One symbol, several members: every implementation must be emitted.
 
-    An archive that ships more than one member defining the same symbol -
-    picolibc's nano-malloc next to its full allocator, newlib's C and assembly
-    ``memcpy`` - contributes one pattern per implementation, because the linker
-    picks one of them and there is no way to know which.  Deduping on the
-    symbol name kept only the first: measured on a picolibc RV32IMAC firmware,
-    the surviving ``malloc`` pattern described a 580-byte function while the
-    linked one was 158 bytes.
+    An archive with several members defining one symbol (picolibc's nano-malloc
+    beside its full allocator, newlib's C and assembly ``memcpy``) contributes
+    one pattern each, since which one the linker picks is unknowable. Deduping
+    by name kept the first: on a picolibc RV32IMAC firmware the kept ``malloc``
+    pattern was 580 bytes, the linked one 158.
     """
 
     @pytest.mark.skipif(not _HAS_GCC, reason="gcc not available")
@@ -1152,7 +1146,7 @@ class TestParseElfObjReal:
         assert "helper_add" in results
         assert "helper_mul" in results
         assert "sum_array" in results
-        # ELF symbol sizes are exact — no next-symbol heuristic.
+        # ELF symbol sizes are exact; no next-symbol heuristic.
         assert len(results["helper_add"][0]) == 4
         # The ext_fn call yields a PLT32 fixup (4 bytes) inside sum_array.
         assert results["sum_array"][1]
@@ -1205,7 +1199,7 @@ class TestParseElfObjReal:
         results = list(parse_elf_obj(b"\x7fELF" + b"\x00" * 40))
         assert len(results) == 1
         relocs = results[0].relocations
-        # Fixup at byte 2 sits inside word 0 — the whole word is masked.
+        # Fixup at byte 2 sits inside word 0; the whole word is masked.
         assert {0, 1, 2, 3} <= relocs
 
     def test_non_mips_uses_reloc_size(self, monkeypatch) -> None:

@@ -1,8 +1,8 @@
-"""Tests for rebrew.toolchain_detect — layered toolchain detection.
+"""Tests for rebrew.toolchain_detect (layered toolchain detection).
 
-Covers the pure helpers and each backend with mocked subprocess/backends
-(the orchestration against real binaries is exercised via `rebrew doctor`'s
-alignment check and the decomp projects).
+Pure helpers and each backend with mocked subprocess/backends; orchestration
+on real binaries runs via `rebrew doctor`'s alignment check and the decomp
+projects.
 """
 
 from __future__ import annotations
@@ -54,8 +54,7 @@ class TestDiecVersionHint:
         assert diec_version_hint([]) == ""
 
     def test_linker_fallback(self) -> None:
-        # explorer.exe on Win2K yields only a Linker record — the era comes
-        # from the linker version.
+        # Win2K explorer.exe has only a Linker record; its version gives the era.
         dets = [{"values": [{"name": "Microsoft Linker", "version": "5.12.9049"}]}]
         assert diec_version_hint(dets) == "MSVC 5.0 (linker 5.12.9049)"
 
@@ -107,7 +106,7 @@ class TestProfileMatches:
         assert aligned is True
 
     def test_watcom_profile_matches_watcom(self) -> None:
-        """Open Watcom now has a profile — doctor alignment must pass."""
+        """Open Watcom has a profile: doctor alignment passes."""
         info = ToolchainInfo(family="watcom")
         aligned, expl = profile_matches_detection("watcom-2.0-win32", info)
         assert aligned is True
@@ -146,9 +145,8 @@ class TestDetectionText:
     def test_no_string_the_detector_writes_holds_an_em_dash(self) -> None:
         """Every evidence line, version hint and explanation is a literal of this module.
 
-        Users read them in the backend's compiler panel, where an em dash and a
-        clause after it read as a dangling aside.  Docstrings and comments are
-        not output.
+        Users read them in the compiler panel, where an em-dash clause reads as
+        a dangling aside. Docstrings and comments are not output.
         """
         import ast
 
@@ -311,8 +309,7 @@ class TestOrchestration:
         monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
 
-        # fake binary parse: write a minimal file; load_binary will fail,
-        # but DIE already decided the family so heuristics are not needed
+        # load_binary fails on this minimal file; DIE already decided the family.
         exe = tmp_path / "prog.exe"
         exe.write_bytes(b"MZ" + b"\x00" * 128)
         monkeypatch.setattr(
@@ -363,9 +360,9 @@ class TestOrchestration:
 
 class TestConfidenceMerge:
     def test_pe_meta_high_not_demoted(self, monkeypatch, tmp_path: Path) -> None:
-        """Merging with ``max()`` on raw strings is lexicographic
-        ('high' < 'low' < 'medium'), so a coarse backend's 'low' demoted the
-        high-confidence PE-meta verdict."""
+        """``max()`` on raw strings is lexicographic ('high' < 'low' <
+        'medium'), so a coarse backend's 'low' demoted the high-confidence
+        PE-meta verdict."""
         exe = tmp_path / "prog.exe"
         exe.write_bytes(b"MZ" + b"\x00" * 64)
         monkeypatch.setattr(
@@ -399,8 +396,8 @@ def _fake_binary(
 ) -> SimpleNamespace:
     """A BinaryInfo-shaped fake for the heuristics backend.
 
-    *text* becomes the .text payload (text_va=0x1000, text_size=len(text))
-    so the codegen/fingerprint scan has bytes to count.
+    *text* is the .text payload (text_va=0x1000, text_size=len(text)) for
+    the codegen/fingerprint scan.
     """
     return SimpleNamespace(
         sections={n: _FakeSection(n) for n in sections},
@@ -497,13 +494,13 @@ class TestHeuristicsFamilies:
 
 class TestNEStringDetection:
     """16-bit NE binaries (unparseable by load_binary) are identified from
-    their embedded strings — e.g. the Borland Delphi 1.0 card game family."""
+    embedded strings, e.g. the Borland Delphi 1.0 card game family."""
 
     def test_ne_delphi_detected_from_strings(self, tmp_path: Path) -> None:
         from rebrew.toolchain_detect import detect_toolchain
 
-        # Minimal MZ+NE header + the Delphi copyright string far into the file
-        # (beyond scan_strings' 256-string cap — exercises the byte scan).
+        # MZ+NE header; the Delphi copyright string sits past scan_strings'
+        # 256-string cap, exercising the byte scan.
         ne = tmp_path / "game.ne"
         data = bytearray(0x4000)
         data[0:2] = b"MZ"
@@ -533,7 +530,7 @@ class TestNEStringDetection:
 
     def test_ne_borland_markers_detected(self, tmp_path: Path, monkeypatch) -> None:
         """A real Borland NE (segments prefixed ``[index\\x00][name]``) is
-        identified from its segment markers — the 16-bit holiday.exe path."""
+        identified from segment markers (the 16-bit holiday.exe path)."""
         from rebrew.toolchain_detect import detect_toolchain
 
         ne = tmp_path / "app.ne"
@@ -562,8 +559,8 @@ class TestNEStringDetection:
         assert "segment markers" in info.version_hint
 
     def test_ne_markerless_with_segments_is_msvc(self, tmp_path: Path, monkeypatch) -> None:
-        """A markerless NE with real segment content (the 16-bit MSVC path —
-        e.g. the original 1991 SkiFree) is reported as MSVC-style."""
+        """A markerless NE with real segment content (16-bit MSVC, e.g. the
+        original 1991 SkiFree) reports MSVC-style."""
         from rebrew.toolchain_detect import detect_toolchain
 
         ne = tmp_path / "app.ne"
@@ -590,8 +587,8 @@ class TestNEStringDetection:
         assert "MSVC" in info.version_hint
 
     def test_16bit_ne_rejects_32bit_profile(self) -> None:
-        """skifree16 regression: msvc-6.0 (32-bit) on a 16-bit NE binary must
-        NOT pass alignment — every function would be COMPILE_ERROR."""
+        """skifree16 regression: msvc-6.0 (32-bit) on a 16-bit NE binary fails
+        alignment (every function would be COMPILE_ERROR)."""
         info = ToolchainInfo(family="msvc", arch="x86_16")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
@@ -603,23 +600,22 @@ class TestNEStringDetection:
         assert aligned is True
 
     def test_32bit_pe_rejects_msvc152(self) -> None:
-        """msvc-1.52 is a 16-bit compiler — it cannot match a 32-bit PE."""
+        """16-bit msvc-1.52 cannot match a 32-bit PE."""
         info = ToolchainInfo(family="msvc", arch="x86_32")
         aligned, expl = profile_matches_detection("msvc-1.52", info)
         assert aligned is False
         assert "msvc-6.0" in (expl or "")
 
     def test_unknown_arch_not_second_guessed(self) -> None:
-        """PE/ELF detection does not set arch — existing projects must not
-        start failing doctor after this change."""
+        """PE/ELF detection sets no arch; existing projects keep passing doctor."""
         info = ToolchainInfo(family="msvc", arch="")
         aligned, _ = profile_matches_detection("msvc-6.0", info)
         assert aligned is True
 
     def test_watcom_32bit_not_rejected(self) -> None:
-        """watcom's wcc386 is a 32-bit compiler — a detected Watcom 32-bit
-        binary must pass alignment (regression: watcom was wrongly in the
-        16-bit-only set, false-failing doctor on Watcom PE targets)."""
+        """wcc386 is 32-bit, so a Watcom 32-bit binary passes alignment
+        (regression: watcom in the 16-bit-only set false-failed doctor on
+        Watcom PE targets)."""
         info = ToolchainInfo(family="watcom", arch="x86_32")
         aligned, expl = profile_matches_detection("watcom-2.0-win32", info)
         assert aligned is True, expl
@@ -687,9 +683,8 @@ class TestCrtLinkage:
 
 
 class TestOptLevelFingerprint:
-    """detect_toolchain must infer MSVC /O1 vs /O2 from wrapper codegen and
-    flag genuinely mixed (per-file /O) builds — a project-wide flag cannot be
-    right for those."""
+    """detect_toolchain infers MSVC /O1 vs /O2 from wrapper codegen and flags
+    mixed per-file /O builds, where no project-wide flag is right."""
 
     @staticmethod
     def _msvc_die() -> ToolchainInfo:
@@ -830,8 +825,8 @@ class TestCodegenCorpusContents:
 class TestCodegenCorpusOptLevel:
     """The packaged ``codegen_corpus.json`` states the rule the functions apply.
 
-    Other detectors pin that file instead of porting the thresholds, so a
-    threshold, pattern or case that changes on one side only fails here.
+    Other detectors pin that file instead of porting thresholds; a one-sided
+    threshold, pattern or case change fails here.
     """
 
     @staticmethod
@@ -874,8 +869,8 @@ class TestCodegenCorpusOptLevel:
 
 
 class TestBackendDisplayName:
-    """User-facing backend names — doctor/analyze must not leak the internal
-    ids ("die" for diec, "pdb", "heuristics")."""
+    """User-facing backend names: doctor/analyze must not leak internal ids
+    ("die" for diec, "pdb", "heuristics")."""
 
     def test_known_backends(self) -> None:
         from rebrew.toolchain_detect import backend_display_name
@@ -912,9 +907,8 @@ class TestBorlandAndWatcomProfileCompat:
 
 
 class TestTc16BuiltBinary:
-    """A real Turbo C++ 3.1 + TLINK-built DOS executable (built under
-    DOSBox with the vendored toolchain) must detect as borlandc and align
-    with the borland-3.1/borland-5.5 profiles."""
+    """A real Turbo C++ 3.1 + TLINK DOS executable (built in DOSBox with the
+    vendored toolchain) detects as borlandc and aligns with borland-3.1/borland-5.5."""
 
     def test_detect_borland_3_1_binary(self) -> None:
         from rebrew.toolchain_detect import detect_toolchain, profile_matches_detection
@@ -930,16 +924,15 @@ class TestTc16BuiltBinary:
         assert info.arch == "x86_16"  # an MZ binary is always 16-bit
         aligned, _ = profile_matches_detection("borland-3.1", info)
         assert aligned is True
-        # borland-5.5 is the 32-bit bcc32 — it cannot byte-match a 16-bit
-        # binary (the arch dimension rejects it), while borland-3.1 can.
+        # borland-5.5 (32-bit bcc32) fails the arch check on 16-bit; borland-3.1 passes.
         aligned, _ = profile_matches_detection("borland-5.5", info)
         assert aligned is False
         aligned, _ = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
 
     def test_detect_lzexe_packed(self) -> None:
-        """An LZEXE-packed MZ reports the packer and warns to unpack first —
-        the family must not be misread from the decompressor stub."""
+        """An LZEXE-packed MZ reports the packer and warns to unpack first;
+        the decompressor stub must not set the family."""
         from rebrew.toolchain_detect import detect_toolchain
 
         packed = Path(__file__).parent / "fixtures" / "tc16_hello_lzexe.exe"
@@ -952,8 +945,8 @@ class TestTc16BuiltBinary:
         assert any("packed with LZEXE" in e for e in info.evidence)
 
     def test_detect_pklite_packed(self) -> None:
-        """A PKLITE-compressed MZ reports the packer (its stub carries the
-        PKWARE banner near the header) so the family is not trusted blindly."""
+        """A PKLITE MZ reports the packer (PKWARE banner near the header), so
+        the family is not trusted blindly."""
         from rebrew.toolchain_detect import detect_toolchain
 
         packed = Path(__file__).parent / "fixtures" / "tc16_hello_pklite.exe"
@@ -969,11 +962,10 @@ class TestTc16BuiltBinary:
 def test_every_msvc6_image_in_the_binary_map_has_a_spec() -> None:
     """A docker image with no spec is invisible to --toolchain.
 
-    Regression: `rebrew/msvc:6.0-win9x-win32` shipped as an image but had no
-    ToolchainSpec, so service-pack sweeps silently covered eight of the nine
-    distinct MSVC6 code generators and the ninth had to be driven through
-    docker by hand.  Its C2.DLL md5 (3c21de2c) matches none of the other
-    eight, so the gap hid a genuinely different backend.
+    Regression: `rebrew/msvc:6.0-win9x-win32` shipped without a
+    ToolchainSpec, so service-pack sweeps silently covered eight of nine
+    MSVC6 code generators; the ninth needed manual docker. Its C2.DLL md5
+    (3c21de2c) matches none of the others: a genuinely different backend.
     """
     from rebrew.compiler.toolchain_data import BUILTIN_TOOLCHAINS, IMAGE_ENTRYPOINTS
 
@@ -1017,8 +1009,8 @@ class TestDiecPath:
             pytest.skip("no diec on PATH")
         link = tmp_path / "link"
         link.symlink_to(Path(__file__).parent / "fixtures", target_is_directory=True)
-        # Resolved path reads: a non-empty detects list of dicts, where an
-        # unresolved symlinked path makes diec print nothing (None here).
+        # The resolved path yields a non-empty list of dicts; an unresolved
+        # symlinked path makes diec print nothing (None).
         dets = run_diec(link / "mini_pe.exe")
         assert dets
         assert all(isinstance(d, dict) for d in dets)
@@ -1063,10 +1055,9 @@ class TestDiecMalformedOutput:
 
 
 class TestLinkerEraHint:
-    """Version-prefix boundaries of the linker fallback: ``7.1`` must win
-    over the generic ``7.`` arm (order is the bug surface), and unknown
-    majors (``12.``) must stay silent rather than guessing an era that
-    then pins the wrong profile."""
+    """Linker-fallback prefix boundaries: ``7.1`` beats the generic ``7.``
+    arm (order is the bug surface); unknown majors (``12.``) stay silent
+    rather than guess an era that pins the wrong profile."""
 
     def test_prefix_table(self) -> None:
         from rebrew.toolchain_detect.diec import linker_era_hint

@@ -1,17 +1,16 @@
 # MSVC 4.x: codegen patterns
 
-MSVC 4.0 / 4.1 / 4.2 (1995–1996, CL 10.00/10.10/10.20).  The last
-real-`div` era. VC 4.1 matched VC 2.0 in the early probe. Later probes
-record differences on specific shapes. Neither corpus records VC 4.0 or 4.2.
+MSVC 4.0 / 4.1 / 4.2 (1995–1996, CL 10.00/10.10/10.20), the last
+real-`div` era. VC 4.1 matched VC 2.0 in the early probe; later probes
+differ on specific shapes. Neither corpus records VC 4.0 or 4.2.
 
 **Profiles:** `msvc-4.0` (4.0, linker 3.0), `msvc-4.1` (4.1, linker 3.10),
-`msvc-4.2` (4.2, linker 4.20).  No Rich header: the linker version names
-the version. The codegen observations below apply to VC 4.1.
+`msvc-4.2` (4.2, linker 4.20).  No Rich header; the linker version names
+the version. Codegen observations below are VC 4.1.
 
 ## Prologue & frame pointer
 
-- The simple `/O2` probes omit the frame pointer and use `[esp+4]` onwards
-  for arguments, as in VC 2.0.
+- Simple `/O2` probes omit the frame pointer; args from `[esp+4]`, as in VC 2.0.
 - Unoptimized: `55 8b ec` frame (smoke `msvc-4.1/t.obj`).
 
 ## Argument passing
@@ -56,13 +55,13 @@ dense jump tables.
 ## 100% unique to this version
 
 - **4.1 is the measured 4.x minor.** Its early probe matched VC 2.0
-  (object sizes 4469/4758 bytes). Later Probe29 samples distinguish them. Shared
-  markers with 2.0: `sub edx,edx` div-zero, real `div`, `cmp
+  (object sizes 4469/4758 bytes); Probe29 distinguishes them. Markers
+  shared with 2.0: `sub edx,edx` div-zero, real `div`, `cmp
   reg,zeroreg`, `fld1` for FP `+1.0`, and the 3-byte shift-by-1
   encoding (`c1 e8 01`/`c1 f8 01`; see [msvc-2.md](msvc-2.md)).
-  **No-op stack pair after `fild`**; `(double)x` emits `fild
-  [esp+4]` followed by `sub esp,4; add esp,4` (`83 ec 04 83 c4 04`,
-  a no-op pair) in VC 2.0/4.x; absent in every later version.
+  **No-op stack pair after `fild`**: `(double)x` emits `fild
+  [esp+4]; sub esp,4; add esp,4` (`83 ec 04 83 c4 04`) in VC 2.0/4.x
+  only.
   Verified in probe4 (`i2d`/`i2f`).  **SEH `fs:[0]` load before the
   frame**: `__try/__except` functions load `mov eax,fs:[0]`
   (`64 a1 00 00 00 00`) BEFORE `push ebp; mov ebp,esp` in VC 2.0/4.x
@@ -72,17 +71,17 @@ dense jump tables.
 
 ## Version deltas
 
-- From VC 2.0: the early probe shares several optimizer patterns. Probe29
-  records codegen differences specific to the tested shapes. CRT changes
-  provide separate linking evidence.
-- To VC 5.0: the big jump; magic-number division arrives, `sub edx,edx`
+- From VC 2.0: early probe shares several optimizer patterns; Probe29
+  records shape-specific differences. CRT changes are separate linking
+  evidence.
+- To VC 5.0 (the big jump): magic-number division arrives, `sub edx,edx`
   becomes `xor edx,edx`, and `cmp reg,zeroreg` becomes `test reg,reg`.
   For the separate Guild constant-hoisting observation, see [RULES.md](../RULES.md) B9.
 
 ## Probe12: static-helper inlining: verified negative
 
-VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
-`/O1` and `/O2`. VC 7.0 inlines all three in Probe12.
+VC 4.1 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
+`/O2`; VC 7.0 inlines all three.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -111,8 +110,8 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 - **Branch-based signed comparison**: Probe15 `_s_lt` (`a < b`) uses
   `mov eax,[esp+4]; cmp [esp+8],eax; mov eax,1; jg`, skipping
-  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`).
-  The comparable VC 5.0+ cases use `setcc`.
+  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`);
+  VC 5.0+ use `setcc`.
 - **shift counts load as BYTES**: `a << b` loads b via `mov cl,
   [esp+8]` (`8a 4c 24 08`) where 5.0+ load the full dword.
 - **stdcall args load in DIRECT order**: `std_add` = `mov eax,
@@ -121,9 +120,9 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe16: 64-bit division: verified
 
-- The corpus has no VC 2.0/4.x i64 rows for Probe16. The later
-  [Probe30 results](#probe30-round-30-era-markers-41) cover VC 2.0
-  and 4.1 conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
+- No VC 2.0/4.x i64 rows for Probe16;
+  [Probe30](#probe30-round-30-era-markers-41) covers VC 2.0/4.1
+  conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors
 
@@ -131,7 +130,7 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (4.x-era)**: matches the C24 `sbb` decomposition. At `/O2`, `_byte_dead`, `_byte_dead2` and `_byte_live2` zero a register with `xor` before the byte load. `_byte_dead2` uses `33 c0 8b 4c 24 04 8a 01`.  See RULES.md C23/C24.
+- **Probe22 (4.x-era)**: C24 `sbb` decomposition; at `/O2`, `_byte_dead`, `_byte_dead2`, `_byte_live2` `xor`-zero a register before the byte load (`_byte_dead2`: `33 c0 8b 4c 24 04 8a 01`).  See RULES.md C23/C24.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)
@@ -182,8 +181,8 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Verification
 
-The corpora record VC 4.1 at `/O1` and `/O2`, including
-`probe_4.1.obj` / `msvc410_O2.obj`. The smoke object is `msvc-4.1/t.obj`.
-The 4.0 and 4.2 profiles are listed for identification.
+Corpora record VC 4.1 at `/O1` and `/O2` (incl. `probe_4.1.obj` /
+`msvc410_O2.obj`); smoke `msvc-4.1/t.obj`. The 4.0 and 4.2 profiles
+are listed for identification only.
 
 See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

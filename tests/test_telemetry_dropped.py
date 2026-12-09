@@ -1,8 +1,7 @@
 """Tests for the telemetry exporter's dropped-span self-monitoring.
 
-A saturated trace exporter must not silently lose traces: the drop is
-counted and logged once, not once per dropped span, which would spam the
-log exactly when the collector is already struggling.
+A saturated exporter must not lose traces silently: drops are counted and
+logged once, not per span (which would spam the log while the collector struggles).
 """
 
 from __future__ import annotations
@@ -65,9 +64,9 @@ def test_failed_export_counts_per_batch_and_logs_once(
 def test_close_waits_for_in_flight_post_before_closing_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A close whose join times out mid-POST must not close the pooled
-    # client under the request: the exporter thread owns create/use, the
-    # closer owns teardown, and ``_client_lock`` serializes the two.
+    # A close whose join times out mid-POST must not close the pooled client
+    # under the request: the exporter thread owns create/use, the closer
+    # teardown, serialized by ``_client_lock``.
     started = threading.Event()
     release = threading.Event()
     closed_during_post: list[bool] = []
@@ -99,8 +98,7 @@ def test_close_waits_for_in_flight_post_before_closing_client(
         assert started.wait(5)
         closer = threading.Thread(target=exporter.close, daemon=True)
         closer.start()
-        # The join times out (0.2s) while the POST is still blocked; the
-        # closer must then wait on the client lock, not close under it.
+        # The join times out (0.2s) mid-POST; the closer waits on the client lock.
         closer.join(2)
         assert closer.is_alive()
         release.set()
@@ -113,8 +111,8 @@ def test_close_waits_for_in_flight_post_before_closing_client(
 
 
 def test_close_does_not_hang_when_thread_dead_and_queue_full() -> None:
-    # An exporter thread that died with a full queue leaves no consumer to
-    # free a slot: the sentinel put must not block close() forever.
+    # A dead exporter with a full queue frees no slot; the sentinel put must
+    # not block close() forever.
     exporter = telemetry._Exporter.__new__(telemetry._Exporter)
     exporter._closed = threading.Event()
     exporter._queue = queue_module.Queue(2)

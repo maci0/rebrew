@@ -128,10 +128,9 @@ def main(
     with reuse_source_bindings(), reuse_bound_sources():
         for number, line in enumerate(split_source_lines(text), start=1):
             try:
-                # safe_shlex_split, not POSIX shlex.split: a plan line
-                # carrying a Windows path (--file=sub\dir\new.c) lost
-                # every backslash under POSIX rules. raise_on_error keeps
-                # an unbalanced quote a refused line, not a silent split.
+                # safe_shlex_split keeps Windows-path backslashes
+                # (--file=sub\dir\new.c) that POSIX shlex.split drops.
+                # raise_on_error refuses a line with an unbalanced quote.
                 arguments = safe_shlex_split(line, comments=True, raise_on_error=True)
             except ValueError as exc:
                 items.append({"line": number, "arguments": [], "error": f"unparsable line: {exc}"})

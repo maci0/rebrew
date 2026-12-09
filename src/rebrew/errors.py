@@ -170,7 +170,7 @@ class RebrewError(Exception):
     a consumer needs to catch "rebrew failed" without enumerating types.
     """
 
-    #: Whether retrying the same call can succeed.  Conservative default —
+    #: Whether retrying the same call can succeed.  Conservative default:
     #: a subclass that cannot distinguish transient from permanent leaves it
     #: ``False`` rather than inviting a retry loop that cannot terminate.
     retryable: bool = False

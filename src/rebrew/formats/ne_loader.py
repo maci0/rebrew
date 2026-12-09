@@ -16,7 +16,7 @@ module reference table + imported names table (Win16 imports).  Exposes
 can operate on 16-bit targets.
 
 References: the NE format documentation in the Windows 3.1 SDK / Wine
-source (``dlls/winedump/ne.c``) — field offsets below follow that layout.
+source (``dlls/winedump/ne.c``); field offsets below follow that layout.
 """
 
 from __future__ import annotations
@@ -100,23 +100,20 @@ class NeSegment:
 #: startup segment begins with a chain of far calls (0x9A).
 _CODE_ANCHORS = frozenset({0x55, 0xC8, 0x9A, 0xE8, 0xEB, 0xE9})
 
-#: Only a near-window miss triggers a whole-segment search on load.
-#: Bound its cost by candidate count and required decode depth per candidate
-#: (at most PROBE_DECODE_INSTRUCTIONS instructions each).
+#: Bounds the whole-segment search a near-window miss triggers: candidate
+#: count, each decoding at most PROBE_DECODE_INSTRUCTIONS instructions.
 PROBE_MAX_CANDIDATES = 512
 PROBE_DECODE_INSTRUCTIONS = 24
 
-#: Bytes of x86-16 a single code segment may decode during the linear sweep.
-#: Each prolog candidate is decoded from its own offset until its epilog, so a
-#: segment of data (or of ``push bp`` bytes) with no ``ret`` in it costs
-#: candidates x segment length; without this budget a 64 KiB segment takes
-#: hours.  A candidate is charged the bytes it decoded: real code hits its
-#: epilog in a few dozen bytes, so a genuine function set never reaches it.
+#: Bytes of x86-16 one code segment may decode during the linear sweep. Each
+#: prolog candidate decodes to its epilog, so a ret-free data segment costs
+#: candidates x length (hours for 64 KiB unbudgeted). Candidates are charged
+#: decoded bytes; real code hits its epilog in a few dozen, never the budget.
 SWEEP_DECODE_BUDGET = 1 << 20
-#: Bytes the sweep may decode per byte of a segment, below :data:`SWEEP_DECODE_BUDGET`: without it a
-#: file of many short ret-free segments decodes each one's length squared.  Unbudgeted, the 428 code
-#: segments of the real NE programs on hand (MSVC 1.52 tools, fixtures) decode at most 7.34x their
-#: length (DISPTEST.EXE SEG59), most under 2x.
+#: Bytes the sweep may decode per segment byte, below :data:`SWEEP_DECODE_BUDGET`; without it many
+#: short ret-free segments each decode length squared. Unbudgeted, the 428 code segments of the real
+#: NE programs on hand (MSVC 1.52 tools, fixtures) decode at most 7.34x their length (DISPTEST.EXE
+#: SEG59), most under 2x.
 SWEEP_DECODE_PER_BYTE = 16
 
 
@@ -132,7 +129,7 @@ def _looks_like_name_string(data: bytes, off: int) -> bool:
 def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) -> bool:
     """Heuristically decide whether a segment holds 16-bit code.
 
-    Borland NE segments are ``[index\\x00][name-string][content]`` — the
+    Borland NE segments are ``[index\\x00][name-string][content]``: the
     leading string is a Delphi unit/app name and the content that follows
     may be code or data.  MSVC 16-bit NE segments start directly with code
     and carry no marker.  When *index* is given and the ``[index\\x00]``
@@ -149,9 +146,8 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     content = file_offset
     if index and has_borland_marker(data, file_offset, index):
         content = file_offset + 2  # Borland [index\x00] marker
-    # ``length`` is the raw u16 from the segment table and a Borland marker
-    # already advanced ``content`` by 2, so the window can come out negative
-    # and read before the start.  Clamp at zero: an empty window is a miss.
+    # ``length`` is the raw u16 and a Borland marker advanced ``content`` by
+    # 2, so the window can go negative; clamp at zero (empty is a miss).
     window = data[content : content + max(min(length - (content - file_offset), 512), 0)]
     if len(window) < 4:
         return False
@@ -165,9 +161,8 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
 
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
 
-    # Near pass: the first code anchor within 128 bytes after the name, the
-    # rule every existing verdict rests on. A miss here falls through to the
-    # deep pass instead of deciding the segment is data.
+    # Near pass: first code anchor within 128 bytes after the name (the rule
+    # existing verdicts rest on). A miss falls through to the deep pass.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
             decoded = list(md.disasm_lite(window[i:], 0))
@@ -178,14 +173,11 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
                 return True
             break
 
-    # Near pass missed: walk the rest of the segment for a function
-    # *prologue*, not for any anchor. Code that starts after a literal pool
-    # or a relocation header never shows a prologue in the first 128 bytes
-    # (offset 0x0997 in one real segment, past 0x1700 in another), and a bare
-    # anchor byte is far too common in data for a whole-segment search: a
-    # candidate has to open with `enter` or with `push bp; mov bp, sp`, decode
-    # for at most PROBE_DECODE_INSTRUCTIONS instructions, and reach a
-    # `ret`/`retf`.
+    # Deep pass: search the rest for a function *prologue* (code after a
+    # literal pool or relocation header starts late: 0x0997 and past 0x1700
+    # in real segments). Bare anchor bytes are too common in data, so a
+    # candidate must open with `enter` or `push bp; mov bp, sp` and reach
+    # `ret`/`retf` within PROBE_DECODE_INSTRUCTIONS instructions.
     segment = data[content : content + max(length - (content - file_offset), 0)]
     tried = 0
     for offset, byte in enumerate(segment):
@@ -245,9 +237,8 @@ def _segment_content_start(raw: bytes, index: int) -> int:
         while _looks_like_name_string(raw, off):
             off += 1 + raw[off]
             if off + 1 >= len(raw):
-                # Truncated length-prefixed name string — the content offset
-                # is unrecoverable; clamp so callers never index past the
-                # segment end (same guard as probe_is_code).
+                # Truncated name string: clamp the unrecoverable content
+                # offset to the segment end (as probe_is_code does).
                 break
         return off
     return 0
@@ -257,7 +248,7 @@ def _is_epilog(mnemonic: str) -> bool:
     """True when *mnemonic* terminates a function body.
 
     ``ret``/``retf`` return to the caller; an unconditional ``jmp`` is a tail
-    call — in a linear sweep it must end the current function or the stream
+    call: in a linear sweep it must end the current function or the stream
     runs through the next function to a distant ret (the 12KB merged spans
     seen on holiday.exe).
     """
@@ -345,13 +336,11 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         candidates: set[int] = {
             m.start() for m in _NE_PROLOG_RE.finditer(raw, content_start) if m.start() < limit
         }
-        # MSVC-style code segments (no Borland ``[index\x00]`` marker) start
-        # directly with a real function — the segment entry — even when it
-        # does not open with a recognizable prolog (16-bit MSVC entry code
-        # begins ``push ds/pop ax/nop/inc bp``).  Forcing a candidate keeps
-        # the entry function from being orphaned.  Borland segments must NOT
-        # get this: the content after their name string can be a far-call
-        # fixup table, and the real function only starts at its own prolog.
+        # MSVC-style segments (no Borland ``[index\x00]`` marker) start with
+        # the entry function even without a recognizable prolog (16-bit MSVC
+        # entry code: ``push ds/pop ax/nop/inc bp``); force a candidate so it
+        # is not orphaned. NOT for Borland: after the name string may sit a
+        # far-call fixup table, and functions start at their own prolog.
         if content_start == 0 and content_start < len(raw) - 3:
             candidates.add(content_start)
         # The program entry and the entry-table entries start functions whatever their bytes look like.
@@ -361,9 +350,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 seeded_vas.add(seg.base_va + off)
         if not candidates:
             continue
-        # Disassemble from each candidate; the function ends at the first
-        # ret/retf that terminates a balanced run (bounded to segment end
-        # and to the segment's decode budget).
+        # Each candidate ends at the first ret/retf closing a balanced run,
+        # bounded by segment end and decode budget.
         budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
         mv = memoryview(raw)
@@ -405,9 +393,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 if chunk < 4096:
                     chunk *= 4
             budget -= size
-            # Keep the function only when the body is credible: a real epilog
-            # (ret/retf) or a long decoded run.  A lone `enter`/`push bp` in
-            # data decodes to 1-2 instructions and is a false positive.
+            # Keep only credible bodies: a ret/retf epilog or a long run. A
+            # lone `enter`/`push bp` in data decodes to 1-2 instructions.
             if not found_epilog and insn_count < 10 and va not in seeded_vas:
                 continue
             if 3 <= size <= len(raw) - start:
@@ -420,13 +407,9 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                         name=f"sub_{va:05x}",
                     )
                 )
-    # De-duplicate overlapping candidates: an inner prolog (a `push bp`/`enter`
-    # inside another function's span) is a likely function boundary — truncate
-    # the outer function to end there instead of dropping the inner one.
-    # The truncation is kept only when the outer body genuinely
-    # ends at a ret/jmp right before the inner prolog — otherwise the
-    # candidate is a false prolog (mid-function push bp) and the outer span
-    # stands.
+    # De-duplicate overlaps: an inner prolog (`push bp`/`enter`) truncates the
+    # outer function there, but only when the outer body ends at a ret/jmp
+    # right before it; otherwise it is a false prolog and the outer span stands.
     funcs.sort(key=lambda f: (f.va, f.size))
     deduped: list[NeFunction] = []
     for f in funcs:
@@ -449,7 +432,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 prev.size = f.va - prev.va
                 deduped.append(f)
                 continue
-            # False prolog / unclear boundary — keep the outer span, drop f.
+            # False prolog / unclear boundary, keep the outer span, drop f.
             continue
         deduped.append(f)
     return deduped
@@ -523,7 +506,7 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
     h = ne_offset
     sector = header.sector_size
     # Cap table walks: a corrupt segment_count of 0xFFFF must not hang or
-    # raise a raw ``struct.error`` past EOF — raise NeParseError instead.
+    # raise a raw ``struct.error`` past EOF, raise NeParseError instead.
     table_start = h + header.segment_table_offset
     max_by_bytes = max(0, (len(data) - table_start) // 8)
     if header.segment_count > max_by_bytes:
@@ -543,9 +526,8 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
                     length=(length or 0x10000) if sector_off else 0,
                     flags=flags,
                     min_allocation=min_alloc or 0x10000,
-                    # Sector offset 0 means the segment is not present in the file
-                    # (allocated zero-filled at load); reading offset 0 would
-                    # report the MZ/NE header as the segment's content.
+                    # Sector offset 0: not in the file (zero-filled at load);
+                    # reading offset 0 would return the MZ/NE header.
                     on_disk=sector_off != 0,
                 )
             )
@@ -577,16 +559,16 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
 
     The module reference table holds offsets into the imported names table
     (Pascal strings = module names).  The import table follows the entry
-    table: per module, a uint16 count then that many uint16 entries — bit 15
+    table: per module, a uint16 count then that many uint16 entries; bit 15
     set = import by name (low 15 bits = offset into the imported names table),
     clear = import by ordinal (the value itself).
 
     The per-import detail is best-effort: Borland and MSVC 16-bit linkers
     emit different layouts and some binaries carry no classic import table at
     all (Win16 imports then flow through entry-table entries + segment
-    thunks).  A malformed or implausible block — a count that is not a
+    thunks).  A malformed or implausible block (a count that is not a
     sane value, or by-name offsets that do not resolve to printable Pascal
-    strings — degrades to the module list only rather than fabricating
+    strings) degrades to the module list only rather than fabricating
     ordinal garbage.
     """
     h = ne_offset
@@ -610,7 +592,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
             name, _ = _pascal_string(data, impnames + name_off)
             modules.append(NeImportModule(module=name))
     except struct.error, IndexError:
-        # A malformed module reference table must not propagate — the import
+        # A malformed module reference table must not propagate, the import
         # detail below is already best-effort, so degrade to no module names.
         modules = []
 
@@ -636,10 +618,8 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
             pos += 2
             if count == 0xFFFF:
                 break  # table terminator
-            # A plausible per-module import count; larger values mean this
-            # region is not an import table (observed on MSVC-built NEs like
-            # the 1991 SkiFree, where the bytes after the entry table are the
-            # non-resident name table instead).
+            # Larger counts mean this is no import table (MSVC-built NEs such
+            # as 1991 SkiFree have the non-resident name table here).
             if not (0 < count <= 0x1000) or pos + count * 2 > len(data):
                 break
             for _ in range(count):
@@ -653,7 +633,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
                 else:
                     mod.imports.append(NeImport(ordinal=v))
     except struct.error, IndexError, ValueError:
-        # Malformed/misplaced import table — keep the module names we have.
+        # Malformed/misplaced import table, keep the module names we have.
         for mod in modules:
             mod.imports.clear()
     return modules
@@ -663,9 +643,9 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
     """Parse the resident name table (named exports: name + ordinal)."""
     h = ne_offset
     pos = h + header.resident_names_offset
-    # The resident name table ends at the next table after it (module ref →
-    # imported names → entry table); fall back to the file length when the
-    # linker left the later offsets zero (import-free binaries).
+    # The resident name table ends at the next table (module ref, imported
+    # names, entry table), else at file length when those offsets are zero
+    # (import-free binaries).
     candidates = [
         header.module_ref_table_offset,
         header.imported_names_offset,
@@ -733,9 +713,8 @@ def load_ne_binary(path: Path) -> BinaryInfo:
     code_size = 0
     code_raw_offset: int | None = None
     for seg in segments:
-        # Clamp at zero: a corrupt segment table can point past EOF, which
-        # would otherwise yield a negative raw_size that poisons downstream
-        # byte-extraction and coverage math.
+        # Clamp at zero: a segment past EOF would give a negative raw_size,
+        # poisoning byte extraction and coverage math.
         raw_on_disk = max(0, len(data) - seg.file_offset)
         raw_size = 0 if (seg.is_iterated or not seg.on_disk) else min(seg.length, raw_on_disk)
         # The segment table states the type; iterated or absent bytes have no raw form.

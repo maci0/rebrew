@@ -8,6 +8,6 @@ Externals (the only allowed imports from other Rebrew packages): `compiler.toolc
 
 ## Contracts
 
-- **Hints, not verdicts.** Detection signals are heuristic evidence; keep `detect_toolchain` non-raising on unreadable or unrecognized inputs.
-- **Snapshot coherence.** Readers consume `detection_tables()` as a single generation; writers republish through `refresh_detection_tables()` under its lock.
-- **CLI ownership.** This package provides detection helpers. The toolchain and doctor commands that use them live in `toolchain_cli/` and `doctor/`.
+- **Hints, not verdicts.** Signals are heuristic; `detect_toolchain` never raises on unreadable or unrecognized inputs.
+- **Snapshot coherence.** Readers use one `detection_tables()` generation; writers republish via `refresh_detection_tables()` under its lock.
+- **CLI ownership.** Helpers only; the toolchain and doctor commands live in `toolchain_cli/` and `doctor/`.

@@ -67,10 +67,10 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             raise ValueError("native inventory has duplicate addresses or negative extents")
         rows[va] = inventory_size
     starts = sorted(rows)
-    # Prefix max reach: starts[i] is a container of va only while some earlier
-    # start reaches va, so scanning back from the predecessor stops at the
-    # first index whose prefix max (largest reach up to i) no longer reaches
-    # va.  Interior starts already sorted, so containers stay ascending.
+    # Prefix max reach: starts[i] contains va only while some earlier start
+    # reaches va, so scanning back from the predecessor stops at the first
+    # index whose prefix max (largest reach up to i) no longer reaches va.
+    # Interior starts are sorted, so containers stay ascending.
     prefix_reach: list[int] = []
     reach = -1
     for start in starts:
@@ -180,12 +180,11 @@ def repair_inventory_extents(
     """
     # Retirement receipts return complete original rows; source identity and
     # earned verdicts remain in their separate metadata owner.
-    # Single wall-clock seam: callers supplying *now* get byte-identical
-    # replays; default reads the clock once per invocation.  stamp_now
-    # normalizes a zone-less *now* to UTC and converts any other offset to
-    # +00:00, so extent_history never carries an offset-less stamp (which
-    # sorts after every aware stamp of the same wall time) or a frozen
-    # foreign offset for the same instant.
+    # Single wall-clock seam: a supplied *now* gives byte-identical replays;
+    # default reads the clock once per call.  stamp_now makes a zone-less
+    # *now* UTC and converts other offsets to +00:00, so extent_history never
+    # holds an offset-less stamp (sorts after aware stamps of the same wall
+    # time) or a foreign offset for the same instant.
     changed_at = stamp_now(now)
     merge_list = _validate_merges(list(merges or []))
     retire_list = list(retire or [])
@@ -216,10 +215,10 @@ def repair_inventory_extents(
     if not isinstance(add_missing, bool):
         raise ValueError("add_missing must be a Boolean")
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
-    # ``prepare`` runs twice on the write path (preview, then under the lock);
-    # reuse the hash across those calls only while the stat identity holds.
-    # The end-of-prepare check below always re-hashes fresh, so a same-tick
-    # rewrite restoring mtime/ctime cannot slip past on the memo alone.
+    # ``prepare`` runs twice on writes (preview, then under the lock); reuse
+    # the hash only while stat identity holds.  The end-of-prepare check always
+    # re-hashes, so a same-tick rewrite restoring mtime/ctime cannot pass on
+    # the memo.
     binary_hash_memo: list[tuple[tuple[int, int, int, int], str]] = []
 
     def _binary_hash(stat_identity: tuple[int, int, int, int]) -> str:
@@ -243,9 +242,9 @@ def repair_inventory_extents(
             )
         )
         inventory_hash = hashlib.sha256(raw).hexdigest()
-        # ``replace_lone_surrogates``: a non-UTF-8 path component arrives as
-        # surrogateescape code points that ``msgspec`` refuses; the digest
-        # only needs a stable spelling of the path, never a reopened one.
+        # ``replace_lone_surrogates``: ``msgspec`` refuses surrogateescape
+        # code points from non-UTF-8 paths; the digest needs only a stable
+        # spelling, never a reopenable one.
         digest = hashlib.sha256(
             msgspec.json.encode(
                 {
@@ -286,8 +285,8 @@ def repair_inventory_extents(
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
                 # restart): converge only when a retained row's
-                # extent_history records retiring this address, so a
-                # mistyped address inside some extent is still refused.
+                # extent_history records retiring this address; a mistyped
+                # address inside an extent is still refused.
                 if any(
                     isinstance(history, list)
                     and any(
@@ -338,9 +337,9 @@ def repair_inventory_extents(
                 raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
             if tail_va not in rows:
                 # Replayed merge (retry after lost response, crash-restart):
-                # the tail row is already absorbed into the head's extent
-                # history. Converge as already-applied instead of failing,
-                # matching update_source_status / change_source_binding.
+                # tail already absorbed into the head's extent history.
+                # Converge as applied, like update_source_status /
+                # change_source_binding.
                 head_history = rows[head_va].get("extent_history", [])
                 if isinstance(head_history, list) and any(
                     isinstance(item, dict)
@@ -452,9 +451,8 @@ def repair_inventory_extents(
         starts = sorted(rows)
         following = dict(zip(starts, [*starts[1:], None], strict=True))
         # Prefix-max of effective ends (admitted rows use their update size)
-        # so the unknown-overlap check below is O(log n) per admission
-        # instead of rescanning every row. Successors past va are already
-        # excluded by the next-start check, leaving only predecessors.
+        # makes the unknown-overlap check O(log n) per admission. The
+        # next-start check already excludes successors, leaving predecessors.
         _prefix_end: list[int] = []
         _running = -1
         for _sva in starts:

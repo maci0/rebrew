@@ -86,9 +86,8 @@ def test_annotate_binds_pointer_to_array(tmp_path: Path) -> None:
 def test_annotate_binds_pointer_array(tmp_path: Path) -> None:
     """``extern int *table[4]`` and ``extern int (*rows[4])`` declare those names.
 
-    The star is glued to the name, or the brackets sit inside the
-    parentheses, so neither row was bound. ``(counts[4])`` is the same
-    array without a star.
+    A star glued to the name, or brackets inside the parentheses, left
+    both rows unbound. ``(counts[4])`` is the same array without a star.
     """
     src = tmp_path / "src"
     src.mkdir()
@@ -110,9 +109,9 @@ def test_annotate_binds_pointer_array(tmp_path: Path) -> None:
 def test_annotate_binds_cdecl_pointer_array(tmp_path: Path) -> None:
     """``extern int (__cdecl *table[2])[3]`` declares ``table``.
 
-    ``__cdecl`` sat before the star, so the row was never bound.
-    ``const`` between the star and the name is the same declaration.
-    ``void (*cbs[4])(int)`` declares ``cbs``.
+    ``__cdecl`` before the star left the row unbound. ``const`` between
+    star and name is the same declaration; ``void (*cbs[4])(int)``
+    declares ``cbs``.
     """
     src = tmp_path / "src"
     src.mkdir()
@@ -172,8 +171,8 @@ def test_annotate_writes_and_skips_existing(tmp_path: Path) -> None:
     )
     per_file, skipped = annotate_globals(src, meta, dry_run=False)
     text = (src / "mod.c").read_text()
-    # The existing GLOBAL line is migrated off the source. g_b had no marker,
-    # so this pass binds its file and does not insert a line.
+    # The GLOBAL line migrates off the source; unmarked g_b gets its file
+    # bound, no line inserted.
     assert per_file == {"mod.c": 2}
     assert skipped == 0
     assert "// GLOBAL:" not in text
@@ -189,7 +188,7 @@ def test_annotate_writes_and_skips_existing(tmp_path: Path) -> None:
     assert bound["kind"] == "GLOBAL"
     assert bound["file"] == "src/mod.c"
 
-    # Rerun must be completely idempotent (0 files modified, text unchanged)
+    # Rerun is idempotent: 0 files modified, text unchanged.
     per_file, skipped = annotate_globals(src, meta, dry_run=False)
     assert per_file == {}
     assert skipped == 0
@@ -223,9 +222,9 @@ def test_annotate_skips_block_comment_markers(tmp_path: Path) -> None:
 
 
 def test_annotate_reports_skipped_unnamed(tmp_path: Path) -> None:
-    """Metadata entries without a `name` cannot anchor a marker — the run
-    must report how many were skipped instead of a silent 0-marker no-op
-    (regression: notepad's 31 data symbols are all unnamed)."""
+    """Entries without a `name` cannot anchor a marker; the run reports the skip count, not a silent 0-marker no-op.
+
+    Regression: notepad's 31 data symbols are all unnamed."""
     src = tmp_path / "src"
     src.mkdir()
     (src / "mod.c").write_text("int g_a;\n", encoding="utf-8")
@@ -241,8 +240,7 @@ def test_annotate_reports_skipped_unnamed(tmp_path: Path) -> None:
 
 
 def test_annotate_uses_configured_source_ext(tmp_path: Path) -> None:
-    """Discovery follows ``cfg.source_ext``; a raw ``rglob("*.c")`` missed
-    ``.cpp`` sources (and the shared-sources root)."""
+    """Discovery follows ``cfg.source_ext``; a raw ``rglob("*.c")`` missed ``.cpp`` sources and the shared-sources root."""
     from types import SimpleNamespace
 
     src = tmp_path / "src"
@@ -307,11 +305,10 @@ def test_cli_data_annotation_uses_the_selected_targets_file_scope(tmp_path, monk
 def test_gen_header_skips_non_c_identifiers(tmp_path) -> None:
     """A decorated import symbol is valid metadata but cannot be used as a C identifier.
 
-    `__imp__GetLocalTime@4` names an IAT slot perfectly well, but the generated
-    header is compiled, so emitting `extern void* __imp__GetLocalTime@4;` breaks
-    every TU that includes it.  This is the real shape from guild-rebrew's
-    crt_imports.c: a `// DATA:` marker with no declaration under it, whose name
-    comes from the metadata.
+    `__imp__GetLocalTime@4` names an IAT slot, but the header is compiled:
+    `extern void* __imp__GetLocalTime@4;` breaks every including TU. Real shape
+    from guild-rebrew's crt_imports.c: a `// DATA:` marker with no declaration
+    under it, named from metadata.
     """
     from types import SimpleNamespace
 
@@ -348,9 +345,10 @@ def test_gen_header_skips_non_c_identifiers(tmp_path) -> None:
 def test_gen_header_drops_type_that_ends_the_declaration(tmp_path) -> None:
     """A metadata type reaching the header must stay inside the declaration.
 
-    A global record can arrive from a BinSync state written elsewhere, and the
-    generated header is compiled: a `;` or `{` in the type would end the
-    extern and start top-level code.
+    Records can come from a BinSync state written elsewhere, and the header is
+    compiled: a `;` or `{` in the type would end the extern and start
+    top-level code.
+
     """
     from types import SimpleNamespace
 

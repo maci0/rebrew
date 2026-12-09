@@ -170,10 +170,9 @@ class TestRawOrganizationCheck:
             == max(len(before_data), len(after_data)) - row["same_bytes"]
         )
 
-        # Short section: a single changed byte in a 1B-equivalent window
-        # (here the first byte of a section whose tail is padding) must
-        # still move the count by one — a lanes-only final reduction
-        # would hide it.
+        # Short section: one changed byte in a 1B-equivalent window (first
+        # byte, padded tail) must move the count by one; a lanes-only final
+        # reduction would hide it.
         short_before = append_pe_section(code, ".data", b"\x01" + bytes(511))
         short_after = append_pe_section(code, ".data", b"\x02" + bytes(511))
         before.write_bytes(short_before)

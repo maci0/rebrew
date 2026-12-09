@@ -1,4 +1,4 @@
-"""Compiler flag primitives — compatible with decomp.me's flag format.
+"""Compiler flag primitives, compatible with decomp.me's flag format.
 
 FlagSet:  mutually exclusive options (pick one or none)
 Checkbox: optional toggle (on or off)

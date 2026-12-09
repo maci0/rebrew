@@ -45,11 +45,9 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Planted slowdown end to end: baseline tight at 1s, current row
-    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
-    # its verdicts to exit 0 would pass a doubled median unseen (the
-    # hotpaths runner pins this through ``main``; this runner shares
-    # the verdict code but wires its own exit path).
+    # Planted slowdown: baseline tight at 1s, current row tight at 2s.
+    # ``--compare`` must exit 1, or a doubled median passes unseen. This
+    # runner shares the hotpaths verdict code but wires its own exit path.
     import hashlib
     import platform as _platform
 
@@ -115,9 +113,8 @@ def _once(
         if reset is not None:
             reset()
         fn()
-    # Plausible paired timing so ``main``'s current-row validation sees a
-    # timed row; a timing-free stub read as a pass through exit 0/[None].
-    # Sample count mirrors ``runs`` like the real ``measure``.
+    # Plausible timing so ``main`` validates a timed row (a timing-free stub
+    # passed as exit 0/[None]); sample count mirrors ``runs`` like ``measure``.
     samples = [1.0] * runs
     return {
         "cache_state": cache_state,
@@ -152,10 +149,9 @@ class TestBenchmarkInputs:
     def test_depgraph_reset_clears_anchor_cache_per_sample(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Cold claim needs the anchor cache dropped too: parse-only clears
-        # left repeats reading anchor hits (92ms vs 117ms full clear), so
-        # an anchor-bind regression passed flat. Reset must clear anchors
-        # before every timed sample.
+        # A cold claim must clear anchors before every timed sample: parse-only
+        # clears left anchor hits (92ms vs 117ms full clear), hiding
+        # anchor-bind regressions.
         import rebrew.metadata.anchors as anchors_mod
 
         calls = {"n": 0}
@@ -190,8 +186,8 @@ class TestBenchmarkInputs:
     def test_depgraph_rejects_right_counts_wrong_edges(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Counts-only pins passed a graph build returning the right sizes
-        # over placeholder edges. The content digest must refuse it.
+        # Right sizes over placeholder edges pass counts-only pins; the
+        # content digest must refuse them.
         import rebrew.depgraph as depgraph_mod
 
         orig = depgraph_mod.build_graph
@@ -209,9 +205,8 @@ class TestBenchmarkInputs:
             bench.bench_depgraph_build()
 
     def test_struct_rejects_right_counts_wrong_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Likewise: a synthesizer returning constant text keeps every
-        # count (rendered still increments per call) while doing no
-        # recovery work. The synthesized-text digest must refuse it.
+        # Constant synthesized text keeps every count while doing no
+        # recovery; the synthesized-text digest must refuse it.
         import rebrew.c_syntax.struct_recover as recover_mod
 
         monkeypatch.setattr(recover_mod, "synthesize_struct", lambda name, offsets: "struct {};\n")

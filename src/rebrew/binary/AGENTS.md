@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- Library (non-command) modules cannot import command modules, including inside function bodies.
+- Library (non-command) modules never import command modules, even inside function bodies.

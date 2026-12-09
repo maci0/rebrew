@@ -1,16 +1,16 @@
 # GA Mutation Engine Reference
 
-The genetic algorithm (GA) explores MSVC6 code generation with
-**128 built-in C source mutation operators**.  Each mutation transforms syntactically valid
-C89 source into a candidate. The GA compiles the candidate with the configured
-backend and scores its function bytes against the target.
+The genetic algorithm (GA) explores MSVC6 code generation with **128 built-in C
+source mutation operators**. Each transforms syntactically valid C89 source into
+a candidate, which the GA compiles with the configured backend and scores by
+function bytes against the target.
 
 Operators live in [`mutations/`](../src/rebrew/matcher/mutations/) (`basic`,
-`structural`, `advanced`, `enhancements`, `pragmas`) and are assembled into
-`ALL_MUTATIONS` by [`matcher/mutator.py`](../src/rebrew/matcher/mutator.py); they are
-driven by [tree-sitter](https://tree-sitter.github.io/) AST queries (new
-operators must stay tree-sitter-only); a few older ops still use regex for
-multi-statement patterns that predate the query migration.
+`structural`, `advanced`, `enhancements`, `pragmas`), assembled into
+`ALL_MUTATIONS` by [`matcher/mutator.py`](../src/rebrew/matcher/mutator.py).
+They use [tree-sitter](https://tree-sitter.github.io/) AST queries (new
+operators must be tree-sitter-only); a few older ops keep regex for
+multi-statement patterns predating the query migration.
 
 ---
 
@@ -43,33 +43,33 @@ Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
 
 ### Key mechanics
 
-- **Population**: Pool of candidates (default 64) evolved over generations
-- **Selection**: The top `elitism` distinct candidates carry over unchanged, and a child already in the next generation is dropped; parents are drawn by tournament (best of 3) from the whole scored population, so breeding is not bottlenecked on the elite
-- **Mutation**: A selected child receives [one or more mutations](#multi-mutation). The per-child rate rises 0.05 per generation without a new best, up to +0.25 and never past 0.95
-- **Crossover**: Line-level: a prefix of one parent joined to a suffix of the other at a cut where their lines align (rapidfuzz `LCSseq`), so a changed line count never drops or repeats a line
-- **Scope**: Mutations query only the target function, located afresh in each source
-- **Stagnation**: After half the stagnation budget (20 generations by default) without improvement, a quarter of the population is reseeded from the seed, at most twice per run; the run stops after 40 flat generations
-- **Caching**: Same-run memo is an in-memory dict. Native (image-less) toolchains also reuse the shared compile cache (`.rebrew/compile_cache/`) across runs; image-backed candidates compile in a fresh directory and skip it.
+- **Population**: candidate pool (default 64) evolved over generations
+- **Selection**: the top `elitism` distinct candidates carry over unchanged; a child already in the next generation is dropped. Parents are drawn by tournament (best of 3) from the whole scored population, so breeding is not bottlenecked on the elite
+- **Mutation**: a selected child receives [one or more mutations](#multi-mutation). The per-child rate rises 0.05 per generation without a new best, up to +0.25, never past 0.95
+- **Crossover**: line-level: one parent's prefix joined to the other's suffix at a cut where their lines align (rapidfuzz `LCSseq`), so a changed line count never drops or repeats a line
+- **Scope**: mutations query only the target function, located afresh in each source
+- **Stagnation**: after half the stagnation budget (20 generations by default) without improvement, a quarter of the population is reseeded from the seed, at most twice per run; the run stops after 40 flat generations
+- **Caching**: the same-run memo is an in-memory dict. Native (image-less) toolchains also reuse the shared compile cache (`.rebrew/compile_cache/`) across runs; image-backed candidates compile in a fresh directory and skip it.
 
 ### Measuring a change to the GA loop
 
-Judge a change by recovery, not by one run. Take functions that already match, apply a few seeded `mutate_code` steps to each, keep only perturbations that still compile but miss, save them, and run `BinaryMatchingGA` on every saved seed with the old and the new code: same `rng_seed`, population, generations, and flags, `compile_cache=None`. Compare the best score and whether and when each run reached `EXACT_SCORE_THRESHOLD`, over at least three seeds: across seeds, one version's best on a hard function varied 2–11×.
+Judge a change by recovery, not one run. Take already-matching functions, apply a few seeded `mutate_code` steps to each, keep and save perturbations that compile but miss, then run `BinaryMatchingGA` on every saved seed with old and new code: same `rng_seed`, population, generations, flags, `compile_cache=None`. Compare best score and whether and when each run reached `EXACT_SCORE_THRESHOLD`, over at least three seeds: across seeds, one version's best on a hard function varied 2–11×.
 
-Measured for the 2.7.0 scope, crossover, elite, and operator fixes (guild-rebrew `server.dll`, msvc-6.0-sp6, 8 functions of 97–197 bytes, 3 perturbation steps, population 32, 30 generations; the seed-1 run of the new code predates the byte-offset scope fix): 4 functions recovered on seed 1 in generation 0 with both versions, except one that took the old code 1 generation; on the 4 harder ones over seeds 1–3, each version won 5 of 12 pairs (2 ties) and each reached 2 exact recoveries. No change in search quality is measurable at that size; the fixes rest on their correctness tests.
+Measured for the 2.7.0 scope, crossover, elite, and operator fixes (guild-rebrew `server.dll`, msvc-6.0-sp6, 8 functions of 97–197 bytes, 3 perturbation steps, population 32, 30 generations; the new code's seed-1 run predates the byte-offset scope fix): on seed 1, 4 functions recovered in generation 0 with both versions, except one that took the old code 1 generation; on the 4 harder ones over seeds 1–3, each version won 5 of 12 pairs (2 ties) and reached 2 exact recoveries. No search-quality change is measurable at that size; the fixes rest on their correctness tests.
 
 ---
 
 ## Mutation Categories
 
-The tables group search operators by the code generation they target.
-A byte score measures agreement with the target. Review candidate behavior
-before using a transform as a source refactor. For example, replacing a
-conditional assignment with `&=` can change which bits survive.
+Tables group search operators by targeted code generation. A byte score
+measures agreement with the target; review candidate behavior before using a
+transform as a source refactor (e.g. replacing a conditional assignment with
+`&=` can change which bits survive).
 
 ### 1. Commutative & Logic Rewriting
 
-These mutations exploit MSVC6's noncommutative codegen: swapping operands
-changes register allocation and instruction selection.
+MSVC6 codegen is noncommutative: swapping operands changes register allocation
+and instruction selection.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -88,8 +88,8 @@ changes register allocation and instruction selection.
 
 ### 2. Comparison & Boolean
 
-Small changes to comparison idioms that produce different instruction
-sequences (e.g. `test` vs `cmp`, `setz` vs `setnz`).
+Comparison idiom changes that yield different instruction sequences (e.g.
+`test` vs `cmp`, `setz` vs `setnz`).
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -101,8 +101,7 @@ sequences (e.g. `test` vs `cmp`, `setz` vs `setnz`).
 
 ### 3. Control Flow
 
-Structural changes to branches and gotos that affect MSVC6's basic block
-layout and jump threading.
+Branch and goto changes affecting MSVC6 basic block layout and jump threading.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -118,9 +117,9 @@ layout and jump threading.
 
 ### 4. Loop Transforms
 
-Different loop forms produce different prolog/test/branch patterns.
-MSVC6 generates measurably different code for `while` vs `do-while` vs
-`for` vs loops with/without `break`.
+Loop forms produce different prolog/test/branch patterns; MSVC6 emits
+measurably different code for `while`, `do-while`, `for`, and loops with or
+without `break`.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -135,8 +134,8 @@ MSVC6 generates measurably different code for `while` vs `do-while` vs
 
 ### 5. Ternary & Branch Folding
 
-Changing between `? :` and `if/else` can change branch layout. MSVC6
-can use branchless arithmetic such as `sbb` for some constant selections.
+Switching between `? :` and `if/else` can change branch layout; MSVC6 can use
+branchless arithmetic such as `sbb` for some constant selections.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -149,8 +148,7 @@ can use branchless arithmetic such as `sbb` for some constant selections.
 
 ### 6. Cast & Type Manipulation
 
-Type changes affect register width, sign extension, and zero extension
-in MSVC6's codegen.
+Type changes affect register width, sign extension, and zero extension.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -164,8 +162,7 @@ in MSVC6's codegen.
 
 ### 7. Variable Layout & Declaration Order
 
-Swapping declarations can change which variable gets which `[ebp-N]`
-stack offset.
+Swapping declarations can change which variable gets which `[ebp-N]` offset.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -177,8 +174,7 @@ stack offset.
 
 ### 8. Expression Rewriting
 
-Algebraically equivalent rewrites that produce different instruction
-sequences.
+Algebraically equivalent rewrites yielding different instruction sequences.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -194,7 +190,7 @@ sequences.
 
 ### 9. Pointer & Array Access
 
-Different pointer/array idioms map to different x86 addressing modes
+Pointer/array idioms map to different x86 addressing modes
 (`[base + index*scale + disp]`).
 
 | Mutation | Transform | MSVC6 Rationale |
@@ -207,8 +203,7 @@ Different pointer/array idioms map to different x86 addressing modes
 
 ### 10. Calling Convention & Parameters
 
-Function call mechanics directly affect prologue/epilogue code and
-parameter passing.
+Call mechanics directly affect prologue/epilogue code and parameter passing.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -221,8 +216,8 @@ parameter passing.
 
 ### 11. Stack Frame Manipulation (MSVC6-specific)
 
-MSVC6 has specific thresholds for stack frame decisions: adding or
-removing stack variables can push past these thresholds.
+MSVC6 has stack frame decision thresholds; adding or removing stack variables
+can cross them.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -233,8 +228,7 @@ removing stack variables can push past these thresholds.
 
 ### 12. Register Pressure (MSVC6-specific)
 
-MSVC6's register allocator has specific, exploitable behaviors around
-`volatile` and `register` keywords.
+MSVC6's register allocator has exploitable `volatile` and `register` behaviors.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -250,7 +244,7 @@ MSVC6's register allocator has specific, exploitable behaviors around
 
 ### 13. Zero-Extension Patterns (MSVC6-specific)
 
-Specific tricks for byte-width zero-extension that MSVC6 uses.
+Byte-width zero-extension tricks MSVC6 uses.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -259,8 +253,8 @@ Specific tricks for byte-width zero-extension that MSVC6 uses.
 
 ### 14. Branch Merging (MSVC6-specific)
 
-Moving code between if/else branches and surrounding context changes
-how MSVC6 merges or splits return paths.
+Moving code between if/else branches and surrounding context changes how MSVC6
+merges or splits return paths.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -269,8 +263,7 @@ how MSVC6 merges or splits return paths.
 
 ### 15. Temporary Variables & Aliasing
 
-Introducing or removing temporaries changes the register allocator's
-view of value lifetimes.
+Adding or removing temporaries changes the allocator's view of value lifetimes.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -281,7 +274,7 @@ view of value lifetimes.
 
 ### 16. Accumulator & Return Patterns
 
-Different ways to structure "check and return" patterns.
+Ways to structure "check and return" patterns.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -290,8 +283,8 @@ Different ways to structure "check and return" patterns.
 
 ### 17. Switch/Case Transforms
 
-MSVC6 generates very different code for `switch` statements depending on
-case density, ordering, and structure.
+MSVC6 `switch` codegen varies sharply with case density, ordering, and
+structure.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -305,7 +298,7 @@ case density, ordering, and structure.
 
 ### 18. Condition Splitting & Merging
 
-Structural transforms on compound boolean conditions.
+Transforms on compound boolean conditions.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -326,8 +319,8 @@ Structural transforms on compound boolean conditions.
 
 ### 20. MSVC6 Codegen Quirks
 
-Targeted mutations for specific MSVC6 code generation behaviors: De Morgan branch
-inversion, stack frame padding, and argument evaluation order.
+Targeted MSVC6 codegen behaviors: De Morgan branch inversion, stack frame
+padding, argument evaluation order.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -335,16 +328,15 @@ inversion, stack frame padding, and argument evaluation order.
 | `mut_dummy_stack_vars` | Insert `volatile int __pad_N = 0;` at function top | Grows stack frame past MSVC6 alignment thresholds (4/8/12/16/20/24/32/48/64 bytes), changing prologue strategy between `push ecx`/`push edx` and `sub esp, N` |
 | `mut_extract_complex_args` | `F(g(x), a+b)` → `tmp1 = g(x); F(tmp1, a+b);` | Extracting nested calls and complex expressions from function arguments changes C evaluation order, which MSVC6 respects strictly: affects which value is in which register at the `push` sequence |
 
-> Note: `mut_loop_convert` was removed. It duplicated
-> `mut_while_to_dowhile`/`mut_for_to_while`/`mut_while_to_for` while its
+> Note: `mut_loop_convert` was removed: it duplicated
+> `mut_while_to_dowhile`/`mut_for_to_while`/`mut_while_to_for`, and its
 > do-while → while branch silently changed semantics.
 
 ---
 
 ### 21. Constant Tuning
 
-Adjust numeric literals (field offsets, sizes, magic numbers) by small
-deltas.
+Adjust numeric literals (field offsets, sizes, magic numbers) by small deltas.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -355,13 +347,12 @@ deltas.
 
 ### 22. Pragma levers (`#pragma optimize` / `intrinsic` / `check_stack` / `auto_inline`)
 
-Source-level pragmas that change a single function's codegen: switches
-that compiler flags cannot reach, and a distinct search dimension for the
-GA (flags are per-compile; pragmas are per-function and co-exist with any
-flag set).
+Source-level pragmas changing one function's codegen: switches compiler flags
+cannot reach, and a separate GA search dimension (flags are per-compile;
+pragmas are per-function and coexist with any flag set).
 
-**Research basis** (MSVC 6.0 documentation; `#pragma optimize("", off)` is
-used in ~24k GitHub repos, a staple of MSVC decompilation):
+**Research basis** (MSVC 6.0 documentation; `#pragma optimize("", off)`, a
+staple of MSVC decompilation, appears in ~24k GitHub repos):
 
 | Operator | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -373,40 +364,40 @@ used in ~24k GitHub repos, a staple of MSVC decompilation):
 | `mut_add_auto_inline_pragma` | wraps the function in `#pragma auto_inline(off)` … `#pragma auto_inline(on)` | `auto_inline(off)` stops MSVC from auto-inlining functions **defined after the pragma** into their callers.  In the usual single-function compile the target has no callers, so it only bites when the TU defines helper stubs the function calls (the classic DllMain shape: entry point + `sub_XXXX` shims), without it MSVC inlines the helpers into the target, with it the calls stay `call` instructions.  The closing `("on")` restores auto-inlining for any following code. |
 | `mut_remove_auto_inline_pragma` | strips an existing `#pragma auto_inline(...)` wrapper | Reverts the above; the two form an add/remove pair. |
 
-**Why pragma mutations stay with the body**: `split_preamble_body` keeps
+**Why pragma mutations stay with the body**: `split_preamble_body` attaches
 function-level pragmas (`optimize`/`intrinsic`/`function`/`check_stack`/
-`auto_inline`) attached to the function body rather than the file preamble,
-so add/remove mutations see the full wrapper; a removed pragma can never
-linger invisible in the preamble.  File-level pragmas (`pack`, `warning`,
-`once`) still belong to the preamble.
+`auto_inline`) to the function body, not the file preamble, so add/remove
+mutations see the full wrapper and a removed pragma never lingers invisibly in
+the preamble. File-level pragmas (`pack`, `warning`, `once`) stay in the
+preamble.
 
 **Documented, deliberately not mutated**:
 
-- `#pragma pack`: changes struct member offsets; it is data layout, lives
-  in headers/preamble, and affects all functions that touch the struct.
+- `#pragma pack`: changes struct member offsets; it is data layout, lives in
+  headers/preamble, and affects every function touching the struct.
 - `#pragma inline_depth` / `#pragma inline_recursion`: control *callers'*
   inlining depth of this function, not its own bytes; useless for
-  per-function byte matching (`auto_inline` *is* mutated; placed before
-  helper stubs in the same TU it stops them from being inlined INTO the
-  target, a real codegen lever).
-- `#pragma code_seg` / `#pragma data_seg`: section placement only; the
-  function's bytes are unchanged.
-- `#pragma function(...)`: the intrinsic inverse; rare in matching
-  practice, and `mut_remove_intrinsic_pragma` covers the frequent direction.
+  per-function byte matching (`auto_inline` *is* mutated: placed before helper
+  stubs in the same TU, it stops them being inlined INTO the target, a real
+  codegen lever).
+- `#pragma code_seg` / `#pragma data_seg`: section placement only; bytes
+  unchanged.
+- `#pragma function(...)`: the intrinsic inverse; rare in matching, and
+  `mut_remove_intrinsic_pragma` covers the frequent direction.
 
-**Toolchain note**: MSVC 6 accepts all the above.  mingw-16.2.0 (posix)
-ignores them with a warning. The GA does not filter them by flag style, so on
-posix targets they can still be selected and spend attempts and compiles
-without changing codegen.
+**Toolchain note**: MSVC 6 accepts all the above; mingw-16.2.0 (posix) ignores
+them with a warning. The GA does not filter them by flag style, so on posix
+targets they can still be selected, spending attempts and compiles without
+changing codegen.
 
 ---
 
 ### 23. C-shape levers from a real 2002 build
 
-Five operators taken from measured findings in the *Europa 1400: The Guild*
-`server.dll` reconstruction (a `/O2 /MT /Gd` MSVC6 build), where each shape
-was shown to change codegen without changing what the C computes.  They are
-the levers that a register-only diff otherwise leaves unreachable.
+Five operators from measured findings in the *Europa 1400: The Guild*
+`server.dll` reconstruction (a `/O2 /MT /Gd` MSVC6 build), each shown to change
+codegen without changing what the C computes: levers a register-only diff
+otherwise leaves unreachable.
 
 | Operator | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -416,24 +407,23 @@ the levers that a register-only diff otherwise leaves unreachable.
 | `mut_home_byte_in_param_slot` | `unsigned char b; ... b ...` → `((unsigned char*)&arg)[0 or 1]` | A byte that must survive across a loop has no register home, so it gets a fresh spill dword and the frame grows by four.  A parameter the body no longer reads already owns a dead slot, and its spare bytes are legal homes.  Byte 2 loses the frame instead, so only bytes 0 and 1 are used. |
 | `mut_call_prototype_view` | `f(a, b)` → `((int (*)(int, unsigned char)) f)(a, b)` | The caller-side prototype decides how an argument is materialized: a raw byte load for `unsigned char`, `movsx` for `char`, `xor` plus a byte load for an explicit cast.  Reproduces a prototype view the callee's current definition no longer declares.  Argument types are inferred, so a wrong guess costs one failed compile. |
 
-`mut_walk_in_parameter` and `mut_home_byte_in_param_slot` both remove a
-declaration, so they fire only when nothing declares after it in the same
-block (a statement ahead of a declaration is `error C2143`).  The byte home
-additionally requires a parameter the body never reads, so the rewritten slot
-cannot change an observable value.
+`mut_walk_in_parameter` and `mut_home_byte_in_param_slot` remove a declaration,
+so they fire only when nothing is declared after it in the same block (a
+statement before a declaration is `error C2143`). The byte home also requires a
+parameter the body never reads, so the rewritten slot cannot change an
+observable value.
 
-The first two were probed against the real toolchain and moved the object; the
-last three compiled but produced byte-identical objects on the minimal probe
-shapes.  They are context-dependent levers, not general rewrites: expect them
-to bite only on a function already near a register or frame boundary.
+The first two, probed against the real toolchain, moved the object; the last
+three compiled but gave byte-identical objects on the minimal probe shapes.
+They are context-dependent levers, not general rewrites: expect them to bite
+only on a function already near a register or frame boundary.
 
 ---
 
 ## Discovery Origins
 
-Many mutations were discovered through manual decompilation of real MSVC6
-binaries.  The table below traces each discovery to the function that
-inspired it.
+Many mutations came from manual decompilation of real MSVC6 binaries; the
+table traces each to its inspiring function.
 
 | Function | Problem | Mutation | Result |
 |----------|---------|----------|--------|
@@ -447,13 +437,11 @@ inspired it.
 
 ## Mutation Selection
 
-By default, `mutate_code()` picks uniformly at random from `ALL_MUTATIONS`.
-You can bias selection via the `mutation_weights` parameter. Set
-`track_mutation=True` to return both the source and mutation name; otherwise
-`mutate_code()` returns only the source string. After 10 failed attempts, it
-returns the original source; tracking returns `(source, "none")`.
-`quick_validate` rejects obvious syntax errors; the compiler still checks the
-candidate.
+`mutate_code()` picks uniformly from `ALL_MUTATIONS` by default; bias it with
+`mutation_weights`. `track_mutation=True` returns source and mutation name;
+otherwise only the source string. After 10 failed attempts it returns the
+original source (tracked: `(source, "none")`). `quick_validate` rejects obvious
+syntax errors; the compiler still checks the candidate.
 
 ```python
 from random import Random
@@ -468,8 +456,8 @@ mutated, name = mutate_code(source, rng, track_mutation=True, mutation_weights=w
 
 ### Multi-Mutation
 
-When a child is selected for mutation, it has a 35% chance of receiving
-two or three chained mutations. Otherwise it receives one.
+A child selected for mutation has a 35% chance of two or three chained
+mutations; otherwise it gets one.
 
 ---
 
@@ -480,30 +468,28 @@ See the Mutations section of [`src/rebrew/matcher/AGENTS.md`](../src/rebrew/matc
 
 ## Revertible-effect tracking (inverse machinery)
 
-Beyond the operators, `matcher/mutator.py` exposes framework-level inverse support
+`matcher/mutator.py` also exposes framework-level inverse support
 (`MutationLog`, `mutate_chain`) implementing the revertible-effects model of
 the Cordis paper ("A Programming Paradigm for Spatiotemporal Composability",
-§3.1): every applied mutation records its inverse (the pre-mutation source,
-captured at the point of application), inverses accumulate in reverse order
-(LIFO), and each inverse fires at most once. After `mutate_chain(src, rng)`,
-`log.undo_all()` restores the original bytes if the log holds an inverse.
-An empty log returns `None`.
+§3.1): each applied mutation records its inverse (the pre-mutation source,
+captured at application), inverses accumulate LIFO, and each fires at most
+once. After `mutate_chain(src, rng)`, `log.undo_all()` restores the original
+bytes if the log holds an inverse; an empty log returns `None`.
 
-- `MutationLog.apply(src, rng, mutation_weights=...)`: mutate and record
-  the inverse; returns `(mutated, name)`.
-- `MutationLog.undo()` / `undo_all()`: revert the last / all mutations
-  (LIFO); returns the restored source, `None` when the log is empty.
-- `mutate_chain(src, rng, max_steps=..., guard=...)`: apply up to
-  `max_steps` mutations; an optional `guard(current_src) -> bool` checked
-  before each step stops the chain at a step boundary (the paper's
-  step-boundary interruption, §4.3.2).
+- `MutationLog.apply(src, rng, mutation_weights=...)`: mutate and record the
+  inverse; returns `(mutated, name)`.
+- `MutationLog.undo()` / `undo_all()`: revert the last / all mutations (LIFO);
+  returns the restored source, `None` when the log is empty.
+- `mutate_chain(src, rng, max_steps=..., guard=...)`: apply up to `max_steps`
+  mutations; an optional `guard(current_src) -> bool`, checked before each
+  step, stops the chain at a step boundary (the paper's step-boundary
+  interruption, §4.3.2).
 
-The inverse is generic (framework-level) rather than per-operator: it
-restores the exact pre-mutation text, which satisfies the witness condition
-of the paper's Definition 8 for every operator without changing any
-`mut_*` signature.  The GA's evolution loop builds each child from immutable
-parent strings (a tournament pick, or a crossover of two), so rollback there
-is equivalent to keeping the parent; the log machinery is for code that chains mutations on a
-live buffer and needs to unwind them.
+The inverse is generic, not per-operator: restoring the exact pre-mutation
+text satisfies the witness condition of the paper's Definition 8 for every
+operator without changing any `mut_*` signature. The GA loop builds each child
+from immutable parent strings (a tournament pick or a crossover of two), so
+rollback there equals keeping the parent; the log is for code that chains
+mutations on a live buffer and needs to unwind them.
 
 ---

@@ -31,8 +31,8 @@ class TestScore:
     def test_total_is_derived_from_components(self) -> None:
         """``total`` is the weighted sum, not an independently settable field.
 
-        A stored total could disagree with the five components it summarizes,
-        and ``EXACT_SCORE_THRESHOLD`` reads it, so it is computed.
+        ``EXACT_SCORE_THRESHOLD`` reads it, so it is computed: a stored total
+        could disagree with its five components.
         """
         s = Score(
             length_diff=2,

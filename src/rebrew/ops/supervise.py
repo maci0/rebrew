@@ -151,10 +151,10 @@ POLL_SECONDS = 0.5
 #: Seconds a child's own deadline comes before the worker's, and the worker waits
 #: after ``SIGTERM`` before ``SIGKILL``: time to stop a command the child started.
 CHILD_STOP_SECONDS = 2
-#: Bounded wait for the capabilities probe child.  The probe only sets rlimits
-#: and reserves address space, so a child that has not answered within this
-#: window is wedged: terminate it and report supervision unavailable rather
-#: than parking the worker's startup (or first supervised call) forever.
+#: Wait bound for the capabilities probe child.  The probe only sets rlimits and
+#: reserves address space, so a child silent past this is wedged: terminate it and
+#: report supervision unavailable instead of blocking worker startup (or the first
+#: supervised call) forever.
 PROBE_TIMEOUT_SECONDS = 30.0
 
 
@@ -930,7 +930,7 @@ def _child_main(
     }
     # Raising its own score needs no privilege; commands the child starts inherit it.  Best
     # effort only: a kernel or policy that denies the write (even of 0) must not refuse the
-    # call or kill the child — the ceilings, not the OOM score, bound the child.
+    # call or kill the child: the ceilings, not the OOM score, bound the child.
     if OOM_SCORE_ADJ.exists():
         with contextlib.suppress(OSError):
             OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")

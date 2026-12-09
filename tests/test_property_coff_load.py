@@ -122,10 +122,9 @@ class TestObjectArchFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
     def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
-        # Pin the arch to the closed map object_arch documents: any
-        # non-empty str passes a type check, so a machine mis-map (e.g.
-        # ARM64 labelled "arm32") would slip through.  Seed tests above
-        # pin the two fixture mappings exactly.
+        # Pin the arch to object_arch's documented closed map: a type check
+        # passes a mis-map (ARM64 labelled "arm32"). Seed tests above pin
+        # the two fixture mappings exactly.
         from rebrew.formats.binary_loader import _arch_maps
 
         known_arches = set(_arch_maps()[0].values()) | set(_arch_maps()[1].values())

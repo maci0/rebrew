@@ -18,15 +18,13 @@ from rebrew.theme import LIGHT, TERMINAL, TOKENS
 TEXT_FLOOR = 4.5
 NONTEXT_FLOOR = 3.0
 
-#: Text colours, against every surface they are painted on.  ``hover`` and
-#: ``pressed`` are surfaces for a row or a button the pointer is on, so body
-#: text and borders are painted on them too, not only on the two resting
+#: Text colours against every surface they are painted on, including the
+#: ``hover``/``pressed`` surfaces under the pointer, not only the two resting
 #: backgrounds.
 _TEXT_ROLES = {
     "ink": ("surface", "sunken", "hover", "pressed"),
-    # The card label, the hint lines and the pager links are all painted on
-    # the hover and pressed surfaces too: a status card repaints under the
-    # pointer, and its label rides along.
+    # Card labels, hint lines and pager links also sit on hover/pressed: a
+    # status card repaints under the pointer with its label.
     "muted": ("surface", "sunken", "hover", "pressed"),
     "faint": ("surface", "sunken", "hover", "pressed"),
     "accent": ("surface", "sunken", "hover", "pressed"),
@@ -39,7 +37,7 @@ _TEXT_ROLES = {
 
 #: Borders and the focus ring, which 1.4.11 holds to the non-text floor.
 #: ``accent-soft`` is the report's focus outline on the dark header, where the
-#: accent itself has no contrast left to spend.
+#: accent has no contrast left.
 _NONTEXT_ROLES = {
     "line": ("surface", "sunken", "hover", "pressed"),
     "line-hi": ("surface", "sunken"),
@@ -301,17 +299,15 @@ class TestTokenCoverage:
         assert not unpinned, f"colour tokens with no contrast floor: {sorted(unpinned)}"
 
 
-#: The neutral ladder, darkest first: a stub is written down, an unknown is
-#: not. The marks are meant to be a step apart, not to be told apart by hue,
-#: so the separation gate below leaves them out.
+#: The neutral ladder, darkest first (a stub is written down, an unknown is
+#: not). Steps apart, not hue-distinct, so the separation gate skips them.
 _STATUS_LADDER = ("STUB", "SKIP", "UNKNOWN")
 
 #: CIE76 distance under which two loud marks read as the same swatch.
 STATUS_SEPARATION_FLOOR = 18.0
 
-#: Distance a mark must keep from the accent, which is reserved for links and
-#: focus rings. RELOC was a sky blue 35 away before the retune, which is the
-#: same neighbourhood a reader cannot act on.
+#: Minimum distance from the accent (reserved for links and focus rings).
+#: Before the retune RELOC was a sky blue 35 away: indistinguishable to a reader.
 STATUS_ACCENT_FLOOR = 50.0
 
 

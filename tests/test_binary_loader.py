@@ -1,4 +1,4 @@
-"""Tests for rebrew.formats.binary_loader — data classes and format detection."""
+"""Tests for rebrew.formats.binary_loader: data classes and format detection."""
 
 from pathlib import Path
 
@@ -861,7 +861,7 @@ class TestLoadBinaryCache:
 
 
 class TestMalformedInputRobustness:
-    """Arbitrary bytes must never crash load_binary — a clean ValueError /
+    """Arbitrary bytes must never crash load_binary: a clean ValueError /
     FileNotFoundError, or a usable BinaryInfo (LIEF leniency on partial
     headers)."""
 
@@ -889,7 +889,7 @@ class TestMalformedInputRobustness:
                 load_binary(p)
             return
         info = load_binary(p)
-        # LIEF tolerates the truncated ELF header — the result must be
+        # LIEF tolerates the truncated ELF header: the result must be
         # usable, with its empty shape pinned so a loader that fabricates
         # a section or address from zeroed header bytes cannot pass here.
         # A regression that rejects the truncated ELF instead would skip
@@ -987,7 +987,7 @@ class TestNEDetection:
 
     def test_load_binary_parses_ne(self, tmp_path: Path) -> None:
         """A minimal NE loads as format='ne' with parsed tables (the old
-        behavior rejected NE outright — the 16-bit path is now supported)."""
+        behavior rejected NE outright; the 16-bit path is now supported)."""
         from rebrew.formats.binary_loader import load_binary
         from rebrew.formats.binary_model import BinaryInfo
 
@@ -999,8 +999,8 @@ class TestNEDetection:
 
 
 class TestFunctionExtentFromDisasm:
-    """function_extent_from_disasm finds the authoritative function end —
-    the disassembly terminator — independent of discovery-derived sizes."""
+    """function_extent_from_disasm finds the authoritative function end:
+    the disassembly terminator, independent of discovery-derived sizes."""
 
     @pytest.mark.parametrize(("operation", "opcode"), [("ret", "0800e003"), ("jmp", "00080008")])
     def test_mips_needs_the_entire_delay_slot(
@@ -1133,7 +1133,7 @@ class TestFunctionExtentFromDisasm:
 
 
 def test_mz_extent_uses_16bit_disasm() -> None:
-    """function_extent_from_disasm must disassemble MZ code in 16-bit mode —
+    """function_extent_from_disasm must disassemble MZ code in 16-bit mode:
     parsing it as 32-bit mis-decodes instructions and truncates the extent
     at a bogus early `ret` (a DOS function's real `ret N` epilogue is
     reached only in 16-bit mode)."""
@@ -1142,7 +1142,7 @@ def test_mz_extent_uses_16bit_disasm() -> None:
     fixture = Path(__file__).parent / "fixtures" / "tc16_hello.exe"
     # `add` at VA 0x291 is 13 bytes; the `eb 00` jmp idiom (offset 9) is
     # the first terminator the walk sees, so the extent is conservatively
-    # 11 (kind jmp) — a sane 16-bit result.  The 32-bit misparse that this
+    # 11 (kind jmp): a sane 16-bit result.  The 32-bit misparse that this
     # fix prevents decoded the same bytes into a bogus early `ret` (the
     # regression this test guards against).
     extent = function_extent_from_disasm(fixture, 0x291, with_kind=True)
@@ -1151,7 +1151,7 @@ def test_mz_extent_uses_16bit_disasm() -> None:
 
 def test_mz_file_size_exact_512_multiple(tmp_path: Path) -> None:
     """An MZ whose size is an exact multiple of 512 (cblp == 0) must not
-    undercount by one page — cp=2/cblp=0 means a full 1024-byte file, not
+    undercount by one page: cp=2/cblp=0 means a full 1024-byte file, not
     512."""
     import struct
 
@@ -1246,7 +1246,7 @@ class TestLiefLoggingSilenced:
 
         import rebrew.formats.binary_loader as bl
 
-        # Silencing happens on first LIEF use (import is deferred) — touch
+        # Silencing happens on first LIEF use (import is deferred): touch
         # the lazy alias to force it, then check the level.
         assert bl.lief is lief
         assert lief.logging.get_level() == lief.logging.LEVEL.OFF

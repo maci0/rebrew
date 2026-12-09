@@ -60,20 +60,18 @@ from rebrew.coverage.dashboard_assets import APP_JS_VERSION, CACHE_IMMUTABLE, CA
 from rebrew.coverage.toml import render_coverage_toml
 from rebrew.workspace import VA_MAX
 
-#: The characters that must never reach a response body: the reordering and
-#: hiding controls, the zero-width joiners, and the BOM.  Spelled out as
-#: escapes rather than imported from the scrubber, so the assertion stays
-#: independent of the set the scrubber happens to use and stays reviewable.
+#: Characters that must never reach a response body: reordering and hiding
+#: controls, zero-width joiners, the BOM. Spelled as escapes, not imported
+#: from the scrubber, so the assertion stays independent and reviewable.
 _INVISIBLE = (
     "\u00ad\u180e\u200b\u200c"
     "\u200d\u200e\u200f\u202a\u202b\u202c\u202d"
     "\u202e\u2060\u2061\u2062\u2063\u2064\u2066\u2067"
     "\u2068\u2069\ufeff"
 )
-#: Every codepoint a request byte sequence can spell: NUL, the C0 and C1
-#: control blocks, ASCII, Latin-1, and the bidi controls above.  Bounded by
-#: hand because the full Unicode range makes generation slow enough to trip
-#: Hypothesis's own health check.
+#: Every codepoint a request byte sequence can spell: NUL, C0/C1 controls,
+#: ASCII, Latin-1, and the bidi controls above. Bounded by hand: full
+#: Unicode slows generation enough to trip Hypothesis's health check.
 _CHARS = st.characters(min_codepoint=0, max_codepoint=0x2FF) | st.sampled_from(_INVISIBLE)
 #: Header values are bounded so a run stays inside a normal test budget while
 #: still reaching far past any real request line.
@@ -393,12 +391,10 @@ class TestConditionalRequests:
             # equals an empty etag; a listed value never does.
             assert matched == ("" in [part.strip() for part in header.split(",")])
             return
-        # Value-based, token-exact: a match requires a comma token equal to
-        # the etag, or equal once a leading ``W/`` is stripped from either
-        # side (RFC 9110 weak comparison).  Pinning the equivalence -- not
-        # just ``isinstance(bool)`` -- catches an always-True/always-False
-        # helper and a substring (non-token) match, either of which would
-        # 304 a stale body or re-send a fresh one on every revalidation.
+        # Token-exact: a match needs a comma token equal to the etag, either
+        # side's leading ``W/`` stripped (RFC 9110 weak comparison). Pinning
+        # the equivalence, not ``isinstance(bool)``, catches a constant or
+        # substring match, which would 304 a stale body or always re-send.
         tokens = [part.strip() for part in header.split(",")]
         expected = any(
             token == etag
@@ -440,9 +436,9 @@ class TestHostAllowList:
         allowed = allowed_hosts_for("127.0.0.1", 8080)
         header = f"{host}:{port}"
         # Anything not minted for this exact bind is a rebinding attempt.
-        # Assert the equivalence outright: guarding on "host at 8080 not in
-        # allowed" skipped loopback hosts at other ports entirely, since
-        # 127.0.0.1:8080 is always minted for a 127.0.0.1:8080 bind.
+        # Assert the equivalence outright: a "host at 8080 not in allowed"
+        # guard skipped loopback hosts at other ports, since 127.0.0.1:8080
+        # is always minted for a 127.0.0.1:8080 bind.
         assert _host_allowed(header, allowed) == (header.lower() in allowed)
 
     @given(
@@ -481,10 +477,9 @@ class TestResponseTagging:
     @given(query=_REQUEST_TEXT, name=st.sampled_from(["target", "q", "module"]))
     @settings(max_examples=200)
     def test_query_scope_is_a_function_of_the_query(self, query: str, name: str) -> None:  # type: ignore[misc]
-        # ``f(q) == f(q)`` passes for a constant tag too, which would merge
-        # every representation under one ETag: pin the exact truncated
-        # sha256 the implementation documents, and a second draw must not
-        # reuse the first draw's tag when the query differs by ``name``.
+        # ``f(q) == f(q)`` passes a constant tag (one ETag for every
+        # representation): pin the documented truncated sha256, and a query
+        # differing by ``name`` must not reuse the first tag.
         expected = (
             ""
             if not query
@@ -589,10 +584,8 @@ class TestRouter:
     def test_target_scoped_routes_never_leak_rows_for_a_blank_target(  # type: ignore[misc]
         self, dashboard: Dashboard, path: str, query: dict[str, list[str]]
     ) -> None:
-        # A blank target is a missing one, so the route answers 400 rather
-        # than falling through to an unfiltered query.  The first value is
-        # what `_opt_query` reads, and there is one to read only if the list
-        # is non-empty.
+        # A blank target is missing: the route answers 400, not an
+        # unfiltered query. `_opt_query` reads the first value, if any.
         first = next(iter(query.get("target", [])), None)
         assume(first is None or not first.strip())
         status, _, body = dashboard.handle("GET", path, query)
@@ -643,9 +636,8 @@ class TestRouter:
         assert 0 < payload["limit"] <= _MAX_LIMIT
         assert 0 <= payload["offset"] <= VA_MAX
         assert len(payload[_ROW_KEY[path]]) <= payload["limit"]
-        # The requested limit is honoured up to the cap, and the offset
-        # echoes back clamped: returning the default/default for every
-        # request would satisfy the bounds above while breaking paging.
+        # Limit honoured up to the cap, offset echoed clamped: constant
+        # defaults would satisfy the bounds above but break paging.
         if limit > 0:
             assert payload["limit"] == min(limit, _MAX_LIMIT)
         assert payload["offset"] == min(max(offset, 0), VA_MAX)

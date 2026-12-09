@@ -380,8 +380,8 @@ def test_external_compilation_source_can_own_data(tmp_path: Path) -> None:
 def test_compilation_source_outside_the_project_or_not_a_file_is_not_read(
     tmp_path: Path, where: str
 ) -> None:
-    """The compile database is a project file: an entry naming a file outside the project
-    (another project's source) or a FIFO in it is not opened (D-engines10-1801)."""
+    """Compile-database entries naming a file outside the project or a FIFO in it are not opened (D-engines10-1801)."""
+
     import json
     import os
 

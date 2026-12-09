@@ -125,9 +125,8 @@ class TestMatchAllTargets:
 
         monkeypatch.setattr("rebrew.matching.cli.run_all", _fake_run_all)
         result = CliRunner().invoke(app, ["batch", "--all-targets", "--json"])
-        # Documented exit contract: 1 = no match found — a batch with any
-        # failed stub is not a success (previously always exited 0, a false
-        # green for CI gates).
+        # Documented exit contract: 1 = no match; a failed stub fails the batch
+        # (exit 0 would be a false green for CI gates).
         assert result.exit_code == 1
         assert calls == ["server_dll", "client_exe"]
 

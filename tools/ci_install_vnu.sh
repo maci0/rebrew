@@ -20,10 +20,9 @@ RETRY_BASE_DELAY_SECONDS=5
 dest="${1:-${REBREW_VNU_DIR:-${HOME}/.cache/rebrew/vnu}}"
 bin_dir="${dest}/vnu-runtime-image/bin"
 
-# Refuse a dest that could turn the rm -rf below into deleting the caller:
-# empty, root, $HOME itself, or any path whose basename is not this tool.
-# The explicit arg and REBREW_VNU_DIR are operator-chosen, but a typo
-# ("REBREW_VNU_DIR=$HOME") must not widen into wiping a home tree.
+# Refuse a dest the rm -rf below could turn against the caller: empty, root,
+# $HOME, or a basename other than this tool. Operator-chosen arg or
+# REBREW_VNU_DIR, but a typo ("REBREW_VNU_DIR=$HOME") must not wipe a home tree.
 if [[ -z "${dest}" || "${dest}" == "/" || "${dest}" == "${HOME}" ]] \
   || [[ "$(basename -- "${dest}")" != "vnu" ]]; then
   echo "refusing dest that is not a vnu install dir: '${dest}'" >&2

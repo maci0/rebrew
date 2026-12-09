@@ -372,11 +372,8 @@ def inline_g_literal_uses(
             result.skipped[name] = res
             continue
         literals[name] = res[1]
-    # One word-token scan answers every resolved name.  The old loop ran
-    # ``_word_re(name).finditer(text)`` once per resolved name, so a file
-    # with N globals paid N full scans and N compiled patterns for the
-    # same text.  The walk skips masked bytes (comments, literals, asm)
-    # the same way the per-name pass did.
+    # One word-token scan answers every resolved name, skipping masked bytes
+    # (comments, literals, asm).
     if literals:
         wanted = set(literals)
         for m in _WORD_TOKEN_RE.finditer(text):
@@ -483,10 +480,9 @@ def define_remaining_strings(
 
     owner: dict[str, Path] = {}
     use_lines = {f: real_use_lines(text) for f, text in texts.items()}
-    # One pass over every file's real-use lines: count token hits per file.
-    # The previous loop compiled a fresh ``\\b{tok}\\b`` regex per token and
-    # rescanned every file (O(tokens × files × lines)); projects with hundreds
-    # of string placeholders paid that on every ``rebrew source inline-strings`` run.
+    # One pass over every file's real-use lines counts token hits per file,
+    # instead of one ``\\b{tok}\\b`` regex and full rescan per token
+    # (O(tokens × files × lines)).
     tok_counts: dict[str, dict[Path, int]] = defaultdict(lambda: defaultdict(int))
     for f, lines in use_lines.items():
         for ln in lines:
@@ -978,7 +974,7 @@ def _run_named_locked(
     # One cache for every target: each other is read/parsed once, not once
     # per (target, name).  Writes are applied per target below, so a later
     # target must not see stale text for an earlier target it lists as an
-    # other — drop that entry's cache slot when its file is rewritten by
+    # other: drop that entry's cache slot when its file is rewritten by
     # clearing parses (text() re-reads only after eviction); targets are
     # processed in order and each target's own text is read fresh above.
     cache = _OtherSourceCache(prefix)

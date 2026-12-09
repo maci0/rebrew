@@ -26,13 +26,11 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-#: Label for a global whose section name is empty, in both the emitted header
-#: and the returned report, so a caller can match one against the other.
+#: Label for an empty section name, shared by the header and the report.
 _UNKNOWN_SECTION_LABEL = "(unknown section)"
-#: A C type spelled out in metadata: word chars, whitespace, and the
-#: declarator punctuation only. A quote is a ``sizeof`` literal
-#: (``sizeof(L"hi")``, ``sizeof(L'A')``). ``;``, braces, ``#``, and
-#: ``\`` stay out: those end the declaration or escape into one.
+#: A metadata C type: word chars, whitespace and declarator punctuation; quotes
+#: for ``sizeof`` literals (``sizeof(L"hi")``, ``sizeof(L'A')``). ``;``,
+#: braces, ``#`` and ``\`` are excluded: they end or escape the declaration.
 _SAFE_TYPE_RE = re.compile(r"""\A[A-Za-z0-9_ \t*(),[\]'"]+\Z""")
 
 
@@ -146,10 +144,9 @@ def _abstract_declarator_insert_pos(
     prefix_len = len(prefix.encode("utf-8", errors="surrogateescape"))
     in_paren = False
     cur = declarator
-    # Each descent moves to a strict child, so the step count is bounded by
-    # the declarator depth; the cap makes a malformed cyclic tree fail fast
-    # instead of spinning (tree-sitter trees are acyclic, this is a guard).
-    # tree-sitter 0.27 dropped ``Node.depth``; count parents instead.
+    # Cap descents at the declarator depth so a malformed cyclic tree fails
+    # fast (a guard; tree-sitter trees are acyclic). tree-sitter 0.27 dropped
+    # ``Node.depth``, so count parents.
     _depth = 0
     _node = declarator
     while _node.parent is not None:
@@ -183,25 +180,19 @@ def _abstract_declarator_insert_pos(
 def _emit_extern_decl(row: dict[str, Any]) -> str | None:
     """Format an `extern` declaration honoring an explicit `type` when given.
 
-    Returns `None` when no type is specified: an untyped global is left out
-    of the header rather than guessed at.
-    A metadata type carries its pointer/array-ness in the string, but the
-    declarator still has to be assembled around the *name*: `struct T[18] x`
-    and `void (*)(int) x` are not C, while `struct T x[18]` and
-    `void (*x)(int)` are.  Measured on a project whose header was generated
-    this way and never compiled, because nothing included it.
+    Returns `None` for an untyped global (left out, not guessed). The
+    declarator is assembled around *name*: `struct T x[18]` and
+    `void (*x)(int)`, not `struct T[18] x` or `void (*)(int) x` (seen in a
+    generated header nothing included, so it never compiled).
     """
     type_str = (row.get("type") or "").strip()
     name = row["name"]
     if not type_str:
-        # No declared type: the global stays with the TU that declares it.
-        # `char` would be a guess, and a wrong guess is a compile error the
-        # moment the header is included next to the real declaration.
+        # No type: leave it to its declaring TU; a guessed `char` conflicts
+        # with the real declaration.
         return None
-    # The type arrives from metadata, which can be synced from a BinSync
-    # state written elsewhere.  Only declarator characters may reach a
-    # compiled header: a `;`, `{`, `}` or `#` would end the declaration and
-    # start top-level code.
+    # Metadata types may come from external BinSync state; only declarator
+    # characters reach the header (`;`, `{`, `}`, `#` would start top-level code).
     if not _SAFE_TYPE_RE.match(type_str):
         return None
     inserted = _abstract_declarator_insert_pos(type_str)
@@ -291,9 +282,8 @@ def data_field_updates(
     return updates, list(rows.values())
 
 
-#: Recorded storage kinds a compiler literal at the same VA may replace. A
-#: named object is refined to the literal the build emits there; an alias,
-#: span, or import slot describes a different relationship and is reported.
+#: Storage kinds a compiler literal at the same VA may replace (an object is
+#: refined to the literal); an alias, span or import slot is reported instead.
 _LITERAL_REPLACEABLE_KINDS = ("", "object", "literal")
 
 
@@ -381,15 +371,12 @@ def _source_decls_by_va(
 ) -> dict[int, tuple[str, str]]:
     """Index VA → ``(name, type)`` from VA-anchored source declarations.
 
-    Sources are authoritative for the header: their spelling is the one that
-    compiles to matching bytes, while the metadata type is a guess that can
-    be wrong (e.g. ``float`` for a ``double`` constant).  Only lines carrying
-    an explicit VA comment participate, so unanchored decls never leak across
-    globals. Tree-sitter parses each declaration; declarations it cannot
-    parse contribute no type.
+    Sources are authoritative: their spelling compiles to matching bytes,
+    while metadata types can be wrong (``float`` for a ``double`` constant).
+    Only lines with an explicit VA comment count, so unanchored decls never
+    leak across globals; unparseable declarations contribute no type.
 
-    *extra_files* are scanned in addition to *src_dir* (e.g. the stub TU,
-    which lives outside the reversed tree but holds real bindings).
+    *extra_files* are also scanned (e.g. the stub TU outside the reversed tree).
     """
     from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.source.discovery import iter_sources
@@ -410,8 +397,7 @@ def _source_decls_by_va(
         try:
             text, _ = read_source_text(cfile)
         except OSError as exc:
-            # The generated header is derived from these decls, so a skipped
-            # file silently drops its globals from it; name the file instead.
+            # A skipped file drops its globals from the header; name it.
             log.warning("skipping unreadable source %s: %s", cfile, exc)
             continue
         for line in split_source_lines(text):
@@ -474,19 +460,15 @@ def gen_globals_header(
     target_module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir
     metadata = load_data_metadata(metadata_dir, deepcopy=False)
-    # Read the store once per walk. Otherwise read_source_bindings repeats
-    # resolution and fingerprinting per source.
+    # Read the store once, not per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
-    # Sources are authoritative for the emitted name and type: a
-    # VA-anchored declaration in the tree beats the metadata guess.
-    # The stub TU (src/link_stubs.c) is compiled into the link but lives
-    # outside reversed_dir, so scan it too: stub-held globals (e.g. .rdata
-    # constants owned by the rdata_restore blob) have their bindings and
-    # VA-anchored declarations only there.
+    # VA-anchored source declarations beat metadata for name and type. Scan
+    # the stub TU (src/link_stubs.c, linked but outside reversed_dir) too:
+    # stub-held globals (e.g. .rdata constants of the rdata_restore blob) are
+    # bound and declared only there.
     stub_path = cfg.root / "src" / "link_stubs.c"
-    # One tree walk for both passes: _source_decls_by_va and the binding
-    # scan below iterate the same src_dir sources.
+    # One tree walk for _source_decls_by_va and the binding scan.
     header_sources = sorted(iter_sources(src_dir, cfg)) if src_dir.exists() else []
     source_decls = _source_decls_by_va(
         src_dir, cfg, extra_files=[stub_path], scanned=header_sources
@@ -519,37 +501,30 @@ def gen_globals_header(
             sk = (ann.module, va)
             se = metadata.get(sk, {})
 
-            # Prefer the VA-anchored source declaration (authoritative: the
-            # spelling that compiles to matching bytes); then the annotation
-            # name; then the metadata name; then address-based.
+            # Name priority: VA-anchored source declaration, annotation,
+            # metadata, address.
             src_name = source_names.get(va, "")
             if src_name:
                 raw_name = src_name
             elif ann.name:
                 raw_name = ann.name
             elif str(se.get("name", "")):
-                # A metadata name is already the C name: `_FPinit`, `_osver` and
-                # the `__sbh_*` family are the real identifiers, not decorated.
+                # Metadata names are C names (`_FPinit`, `_osver`, `__sbh_*`), not decorated.
                 raw_name = str(se["name"])
             else:
-                # Only a bare object-file symbol carries the compiler's leading
-                # underscore; strip that one.
+                # Strip the compiler's leading underscore from an object-file symbol.
                 raw_name = ann.symbol or ""
                 if raw_name.startswith("_"):
                     raw_name = raw_name[1:]
             name = raw_name or f"g_{va:08x}"
 
-            # The header is compiled, so a name that is not a C identifier
-            # cannot go in it.  Decorated import symbols are the real case:
-            # `__imp__GetLocalTime@4` is a perfectly good metadata name for an
-            # IAT slot and an instant syntax error in C.  Those slots are
-            # supplied by the import library anyway, so skip rather than emit
-            # something that will not compile.
+            # Skip non-C identifiers, e.g. IAT slot `__imp__GetLocalTime@4`
+            # (the import library supplies it; in C it is a syntax error).
             if not is_safe_c_ident(name):
                 continue
 
             section = ann.section or str(se.get("section", ""))
-            # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
+            # try_parse_int: int() truncates a hand-edited float size (12.9 -> 12).
             size = ann.size or try_parse_int(se.get("size", 0) or 0) or 0
             note = str(se.get("note", ""))
             type_str = source_types.get(va) or str(se.get("type", ""))
@@ -586,9 +561,7 @@ def gen_globals_header(
     ]
 
     def _emit_section(label: str, items: list[dict[str, Any]]) -> None:
-        # A section name and a note are both free text, and ``*/`` in either
-        # closes the enclosing comment early and puts the rest of the line
-        # into the header body as C the next compile builds.
+        # Sanitize free text: ``*/`` would end the comment and leak C into the header.
         header_lines.append(f"/* {c_comment_safe(label)} */")
         for row in items:
             note_parts = [f"0x{row['va']:08X}"]
@@ -618,9 +591,7 @@ def gen_globals_header(
     out = out_path if out_path is not None else src_dir / "rebrew_globals.h"
     content = "\n".join(header_lines)
 
-    # Idempotency: regeneration only bumps the "Generated:" timestamp —
-    # skip the write when the body is otherwise identical to avoid
-    # needless git churn on every run.
+    # Skip the write when only the "Generated:" timestamp would change (no git churn).
     is_identical = False
     if out.exists():
         try:

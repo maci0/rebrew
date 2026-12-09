@@ -43,10 +43,9 @@ class NeImage:
     """Physical NE image. Segment indices here are zero-based, selectors are one-based."""
 
     def __init__(self, path: Path) -> None:
-        # Same 512 MiB cap as ``BinaryInfo.data``: ``WindowIndex`` keeps
-        # fixed-width position lanes over the image, and an unbounded read
-        # here let a >4 GiB file wrap those lanes into wrong matches
-        # (and pull gigabytes into memory) instead of refusing.
+        # Same 512 MiB cap as ``BinaryInfo.data``: unbounded, a >4 GiB file
+        # wrapped ``WindowIndex``'s fixed-width position lanes into wrong
+        # matches (and loaded gigabytes) instead of refusing.
         from rebrew.formats.binary_model import MAX_BINARY_SIZE
 
         size = path.stat().st_size
@@ -110,12 +109,11 @@ class NeImage:
         return records
 
 
-#: Two primes below 2**32, so a residue times a residue stays below 2**64 in uint64 arithmetic.
-#: A window's key is its polynomial hash modulo each, under fixed bases: a fixed
-#: base modulo 2**64 collides on chosen input (Thue-Morse strings), but these
-#: keys are residues modulo two distinct primes, and every match is verified
-#: against the bytes. Fixed bases keep one run replayable byte-for-byte; the
-#: verification loop is what carries correctness, not base entropy.
+#: Two primes below 2**32, so a residue product fits uint64. A window's key is
+#: its polynomial hash modulo each under fixed bases (modulo 2**64 a fixed base
+#: collides on Thue-Morse strings; two prime moduli do not share that flaw).
+#: Every match is verified against the bytes, which carries correctness; fixed
+#: bases keep runs replayable byte-for-byte.
 _WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
 _WINDOW_HASH_BASES = (257, 263)
 
@@ -143,17 +141,14 @@ def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarra
     for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
         p = np.uint64(prime)
         # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
-        # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64
-        # while len(image) * prime < 2**64 (terms are residues below each prime).
-        # Past that the uint64 cumsum wraps and window sums read wrong, so
-        # reduce periodically instead of letting the wrap stand.
+        # hash sum(d[i + m] * base**(window - 1 - m)). The running sum fits uint64 only
+        # while len(image) * prime < 2**64; past that the cumsum wraps, so reduce periodically.
         running = _powers(pow(base, -1, prime), len(image), prime)
         running *= data
         running %= p
         if len(image) * prime >= 2**64:
-            # Chunk the cumsum: reduce each block modulo p before it can
-            # wrap, carrying the residue forward. Block bound keeps every
-            # partial sum below 2**64 with room for the carry.
+            # Reduce each cumsum block modulo p before it can wrap, carrying
+            # the residue; the block bound leaves room for the carry.
             block = max(1, (2**64 - 1) // (2 * prime))
             carry = np.uint64(0)
             for off in range(0, len(running), block):
@@ -162,9 +157,8 @@ def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarra
                 chunk += carry
                 chunk %= p
                 carry = chunk[-1].copy()
-            # ``running`` now holds prefix sums modulo p; window differences
-            # below are taken modulo p as well, so wrap-around differences
-            # (negative in integers) reduce correctly.
+            # ``running`` holds prefix sums modulo p; window differences are
+            # also taken modulo p, so negative differences reduce correctly.
         else:
             np.cumsum(running, out=running)
         sums = running[window - 1 :].copy()
@@ -207,12 +201,9 @@ class WindowIndex:
             self._ranked = np.empty(0, dtype=np.uint64)
         else:
             keys = _window_keys(image, window, self._bases)
-            # uint64 positions, not uint32: ``NeImage`` reads are capped at
-            # 512 MiB, but ``WindowIndex`` also takes raw ``bytes`` from
-            # callers with no cap (fuzz/catalog lanes), where a >4 GiB image
-            # would wrap uint32 positions onto the wrong windows. The wider
-            # lane costs one extra word per window and never wraps below
-            # 2**64 bytes.
+            # uint64 positions: ``NeImage`` caps reads at 512 MiB, but uncapped
+            # ``bytes`` callers (fuzz/catalog lanes) could pass >4 GiB and wrap
+            # uint32 onto wrong windows. Costs one word per window.
             self._order = np.argsort(keys, kind="stable").astype(np.uint64)
             self._ranked = keys[self._order]
             del keys
@@ -234,8 +225,7 @@ class WindowIndex:
         raw = np.frombuffer(data, dtype=np.uint8)
         # changes[k]: how many of raw[1..k] differ from the byte before; a window with
         # none inside is one repeated byte c, and occurs iff the image has a run of c that long.
-        # int64, not int32: a batch past 2 GiB wrapped the counter negative,
-        # so a non-constant window read as constant (and vice versa).
+        # int64: past 2 GiB an int32 counter wrapped negative and misread constancy.
         changes = np.zeros(len(raw), dtype=np.int64)
         np.cumsum(raw[1:] != raw[:-1], out=changes[1:])
         constant = changes[window - 1 : window - 1 + count] == changes[:count]
@@ -412,10 +402,9 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
         raw = ne.seg_bytes(segment.index - 1)
         direct: dict[int, tuple[int, int] | None] = {}
         chained: dict[int, tuple[int, int] | None] = {}
-        # (kind, word) -> the record values that walked on from it, at most two.  A record
-        # whose values already walked from a word would claim the rest of the chain again
-        # with the same results; past a word two different values walked, every chained
-        # claim is a conflict already.  Each word is walked at most twice per kind.
+        # (kind, word) -> record values that walked on from it, at most two. Repeating a
+        # walked value re-claims the same chain; once two values walked, every further
+        # chained claim is already a conflict. So each word is walked at most twice per kind.
         walked: dict[tuple[int, int], set[tuple[int, int]]] = {}
         for location, fixup in records:
             kind = fixup.address_type & 0xF

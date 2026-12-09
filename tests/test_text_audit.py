@@ -1,11 +1,10 @@
 """Tests for ``rebrew.text_audit`` and .text placement against source anchors.
 
-The link pipeline is faked at the ``rebrew.data.layout`` boundary (link
-objects + per-object symbol offsets) so the tests exercise the placement
-arithmetic: per-TU .text contributions accumulate in link order onto the
-built ``.text`` base VA, then each function's computed VA is compared with
-its marker expectation.  The export-fallback path runs against a real
-LIEF-parseable minimal PE from ``bin_util``.
+The link pipeline is faked at ``rebrew.data.layout`` (link objects +
+per-object symbol offsets) to test placement arithmetic: per-TU .text
+contributions accumulate in link order onto the built ``.text`` base VA, and
+each computed VA is compared with its marker. The export fallback runs against
+a real LIEF-parseable minimal PE from ``bin_util``.
 """
 
 from __future__ import annotations
@@ -152,9 +151,8 @@ class TestTextAuditCli:
         from rebrew.text_audit import app
 
         monkeypatch.chdir(_project(tmp_path))
-        # Wide terminal: Rich wraps at terminal width, which varies by
-        # environment (e.g. under pytest-xdist) and can split the path
-        # mid-path with a space no normalization can rejoin.
+        # Wide terminal: Rich wraps at a per-environment width (e.g. under
+        # pytest-xdist) and can split the path with an unrejoinable space.
         monkeypatch.setenv("COLUMNS", "200")
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 2
@@ -284,7 +282,7 @@ class TestTextAuditCli:
 
         monkeypatch.chdir(_project(tmp_path, {"a.c": _TWO_FUNCS_C, "b.c": _TWO_FILES_B}))
         (tmp_path / "build" / "game").write_bytes(b"MZ")
-        # beta has no .text symbol in the build — MISSING, not misplaced.
+        # beta has no .text symbol in the build: MISSING, not misplaced.
         _patch_layout(monkeypatch, objects=[(0x20, {"alpha": 0})])
         result = CliRunner().invoke(app, ["--json"])
         assert result.exit_code == 1

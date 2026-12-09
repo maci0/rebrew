@@ -226,10 +226,9 @@ class TestScoreAligned:
         scattered, scattered_visits = score_of(b"scattered")
         deleted, deleted_visits = score_of(b"deleted")
         assert scattered > deleted > 0.0
-        # Half the stream is the repeated opcode "mov". difflib's index walk
-        # reads every copy on both sides for one longest-match pass, and the
-        # scattered candidate needs one such pass per isolated mov. The visit
-        # counter is token positions read, so it does not move with load.
+        # Half the stream is "mov". difflib's index walk reads every copy on
+        # both sides per longest-match pass, and the scattered candidate needs
+        # one pass per isolated mov. The counter (token positions read) ignores load.
         quadratic_pass = 1100 * 1100
         assert scattered_visits < quadratic_pass
         assert deleted_visits < quadratic_pass
@@ -368,11 +367,10 @@ class TestClimb:
     def test_passes_below_one_is_rejected_not_a_silent_no_search(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        # range(passes) with passes<=0 never sweeps: the CLI would compile
-        # a baseline, spend a toolchain run, then report 0 moves as done.
-        # Invoke main() directly: climb's app is a group-style callback that
-        # cannot parse positional-then-option (see run_standalone), so
-        # CliRunner on the app never reaches the option at all.
+        # passes<=0 never sweeps: the CLI would compile a baseline, spend a
+        # toolchain run, and report 0 moves as done. Invoke main() directly:
+        # climb's group-style callback cannot parse positional-then-option
+        # (see run_standalone), so CliRunner never reaches the option.
         from types import SimpleNamespace
 
         import typer

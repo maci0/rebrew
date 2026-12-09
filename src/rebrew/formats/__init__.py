@@ -1,4 +1,4 @@
-"""formats — executable, object and archive file parsers.
+"""formats: executable, object and archive file parsers.
 
 `binary_loader.py` loads a target image into the `binary_model.py` types
 (PE/ELF/Mach-O through LIEF, NE through `ne_loader.py`); the PE, OMF, LZEXE,

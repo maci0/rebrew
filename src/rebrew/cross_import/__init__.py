@@ -595,8 +595,8 @@ def main(
 
     matches = cross_match(dest_sigs, src_sigs, min_score=min_score, min_gap=min_gap)
 
-    # Destination VA -> (status, filepath) for choosing the write target and
-    # the destination canonical sizes for the rewritten binding.
+    # Destination VA -> (status, filepath) picks the write target; entries give
+    # the rewritten binding's canonical sizes.
     statuses = annotations_by_va(cfg)
     entries = registry(cfg)
 
@@ -608,8 +608,8 @@ def main(
             cache = get_project_cache(cfg)
         except OSError:
             cache = None
-    # Verification masks a typed relocation only when it can resolve the symbol,
-    # as `rebrew test` and `verify` do; build the destination's map once.
+    # Verification masks a typed relocation only if it resolves the symbol (as
+    # `rebrew test` and `verify` do); build the destination map once.
     name_to_va: dict[str, int] | None = None
     if not dry_run:
         from rebrew.compare.coff_reloc import CatalogScanError, build_name_to_va
@@ -622,9 +622,7 @@ def main(
     results: list[dict[str, Any]] = []
     matched_vas = set(matches)
     statuses_src = annotations_by_va(cfg_src)
-    # Sizeless refusals: the registry has no size and the disassembler
-    # cannot derive one — surface the guidance instead of silently
-    # dropping the function from every match.
+    # Sizeless refusals (no registry or disassembler size): report guidance, not a silent drop.
     _disasm_sized, refused = sizeless_dest_vas(cfg, only_va=only_va)
     disasm_sized = {
         va
@@ -639,18 +637,15 @@ def main(
         and (only_va is None or va == only_va)
         and va not in dest_bytes
     ]
-    # A source file is ONE function body: importing it at several destination
-    # VAs records several rows on that one body, which only works when the
-    # destinations really are byte-identical copies.  When they are not, the
-    # extra rows are guaranteed mismatches on a shared body (guild-rebrew:
-    # one GOLD function was recorded at GOLDTL 0x659fbf and
-    # 0x6508a3 with 9- and 11-byte spans).  Import the best-scoring match per
-    # source file; further destination VAs need a deliberate twin.
+    # A source file is ONE body; several destination VAs on it only work for
+    # byte-identical copies, else extra rows are certain mismatches
+    # (guild-rebrew: one GOLD function recorded at GOLDTL 0x659fbf and 0x6508a3
+    # with 9- and 11-byte spans). Import the best match per source file;
+    # further destination VAs need a deliberate twin.
     imported_src_files: dict[str, str] = {}
     non_skipped = sum(1 for r in results if not r["action"].startswith("skipped"))
     for dst_va in sorted(dest_bytes):
-        # Budget BEFORE importing: the old post-import guard ran with the
-        # first import already appended, so ``--limit 0`` still imported one.
+        # Check the budget before importing, so ``--limit 0`` imports none.
         if limit is not None and non_skipped >= limit:
             break
         if dst_va not in matched_vas:
@@ -680,8 +675,7 @@ def main(
             dst_size = len(dest_bytes[dst_va])
             disasm_size = dst_size
         else:
-            # A stale registry size would verify only a prefix of a body the
-            # matcher already matched in full (see import_size).
+            # A stale registry size would verify only a prefix (see import_size).
             dst_size = import_size(dst_size, src_bytes.get(src_va))
         if not src_file:
             results.append(
@@ -724,11 +718,9 @@ def main(
                 non_skipped += 1
             continue
         if shared and getattr(cfg_src, "shared_dir", None) is not None:
-            # The shared tree only works when the file lives under the shared
-            # root. Auto-promote a per-target source there first so the
-            # recorded row names the one file every target scans. An existing
-            # shared copy still goes through this call: it may be a move whose
-            # metadata publication was interrupted.
+            # Auto-promote a per-target source under the shared root so the row
+            # names the file every target scans. Existing shared copies go
+            # through too (a move's metadata publication may have been interrupted).
             promo = promote_to_shared(cfg_src, src_file, dry_run=dry_run)
             if promo["action"] == "error":
                 promo.update(
@@ -767,9 +759,8 @@ def main(
                 )
             )
         except ValueError as exc:
-            # One unsuitable donor (for example a definition inside a target
-            # #if block) must not abort the batch: report it as a row and keep
-            # matching the remaining candidates.
+            # One unsuitable donor (e.g. a definition inside a target #if) is a
+            # row, not a batch abort.
             results.append(
                 {
                     "dst_va": f"0x{dst_va:08x}",
@@ -786,10 +777,9 @@ def main(
             )
             continue
         res["score"] = score
-        # The question this command answers is "is this code already reversed
-        # somewhere, and where?".  The destination path alone cannot answer it
-        # in a unified tree (both are often the same file), so every row names
-        # the SOURCE function, its file and its earned STATUS.
+        # Rows answer "is this already reversed, and where?": in a unified tree
+        # the destination path is often the same file, so name the SOURCE
+        # function's file and earned STATUS.
         res["src_file"] = src_file
         res["src_status"] = src_status
         res["dst_status"] = dst_status
@@ -816,9 +806,7 @@ def main(
 
     skipped = sum(1 for r in results if r["action"].startswith("skipped"))
     if candidates_only:
-        # A "find what is already reversed elsewhere" run has four thousand
-        # destination functions and a handful of findings: the per-function
-        # "no match" rows are noise in both the table and the JSON.
+        # Drop per-function "no match" rows: thousands of them, a handful of findings.
         results = [r for r in results if not r["action"].startswith("skipped")]
 
     if json_output:

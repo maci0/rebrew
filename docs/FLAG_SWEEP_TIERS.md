@@ -1,14 +1,13 @@
 # Flag-Sweep Tiers
 
-`rebrew match flags` (and `rebrew match batch --algorithm flags`)
-compiles a function across the configured profile's flag grid and reports the
-best-matching variant. The MSVC6 grid below is tiered by coverage against
-runtime; its two largest tiers are sampled (see below).
+`rebrew match flags` (and `rebrew match batch --algorithm flags`) compiles a
+function across the configured profile's flag grid and reports the best
+variant. The MSVC6 grid below is tiered by coverage against runtime; its two
+largest tiers are sampled.
 
-In `src/rebrew/flag_data.py`, `MSVC_SWEEP_TIERS` maps each tier name to a list
-of `MSVC6_FLAGS` axis IDs.  Each axis is either a `FlagSet` (one listed flag or none) or a `Checkbox`
-(on/off). A `FlagSet` with N listed flags contributes N + 1 choices, including
-the empty choice; total combinations multiply.
+`MSVC_SWEEP_TIERS` (`src/rebrew/flag_data.py`) maps each tier name to
+`MSVC6_FLAGS` axis IDs. An axis is a `FlagSet` (one listed flag or none: N
+flags give N + 1 choices) or a `Checkbox` (on/off); combinations multiply.
 
 ## Tier Reference
 
@@ -25,18 +24,17 @@ six ids for `normal` and ten for `thorough`; the extra id, `msvc_fp`
 (`/fp:*`), exists only in `COMMON_MSVC_FLAGS`, so it contributes no choice
 under MSVC6 but multiplies the 7.x counts (21,504 and 1,032,192).
 
-`thorough` and `full` are too large to materialize as a full set (~400 MB):
-`generate_flag_combinations` stride-samples the product stream down to a
-100,000-combination memory bound (51,610 and 95,280 respectively; the
-stride is bumped until it is coprime to every axis length so no flag value
-is silently dropped), so the columns above are the full product counts, not
-what actually compiles. Runtime figures are sized from the sampled count, not
-the product count.
+`thorough` and `full` are too large to materialize (~400 MB):
+`generate_flag_combinations` stride-samples the product stream to a
+100,000-combination memory bound (51,610 and 95,280 respectively; the stride is
+bumped until coprime to every axis length so no flag value is dropped). The
+columns above are full product counts, not what compiles; runtimes are sized
+from the sampled count.
 
 ## Axes per Tier
 
 ### `quick`
-Covers the highest-impact code-generation knobs.
+Highest-impact code-generation knobs.
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -45,7 +43,7 @@ Covers the highest-impact code-generation knobs.
 | `msvc_callconv` | `/Gd` `/Gr` `/Gz` |
 
 ### `targeted`
-Adds frame-pointer and floating-point consistency toggles to the `quick` set.
+Adds frame-pointer and floating-point consistency toggles to `quick`.
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -56,10 +54,10 @@ Adds frame-pointer and floating-point consistency toggles to the `quick` set.
 | `msvc_fp_consistency` | `/Op` (checkbox) |
 
 ### `normal`
-Replaces `msvc_fpo`/`msvc_fp_consistency` with the runtime-library and
-inlining axes. Try it after `targeted` when those flags might affect the match.
-Under MSVC6 the listed `msvc_fp` axis resolves to nothing (see note ¹ above);
-it is shown here because 7.x profiles sweep it.
+Replaces `msvc_fpo`/`msvc_fp_consistency` with runtime-library and inlining
+axes; try after `targeted` when those might affect the match. Under MSVC6
+`msvc_fp` resolves to nothing (note ¹); it is listed because 7.x profiles sweep
+it.
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -72,7 +70,7 @@ it is shown here because 7.x profiles sweep it.
 
 ### `thorough`
 Adds struct alignment, C++ exception handling, stack checking, and runtime
-debug checks on top of `normal` (including `msvc_fp`, as above).
+debug checks to `normal` (including `msvc_fp`).
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -88,9 +86,9 @@ debug checks on top of `normal` (including `msvc_fp`, as above).
 | `msvc_runtime_debug_checks` | `/GZ` (checkbox) |
 
 ### `full`
-All 13 MSVC6 axes: includes C++ mode (`/TP`), RTTI (`/GR`), and
-floating-point axes (`msvc_fpo`, `msvc_fp_consistency`) from `targeted`.
-See the [sampling limits](#tier-reference) above for the actual run size.
+All 13 MSVC6 axes: adds C++ mode (`/TP`), RTTI (`/GR`), and the `targeted`
+floating-point axes (`msvc_fpo`, `msvc_fp_consistency`). Actual run size:
+[sampling limits](#tier-reference).
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -124,45 +122,40 @@ rebrew match flags src/game_dll/my_func.c --tier full
 rebrew match batch --improve --fix-cflags --algorithm flags
 ```
 
-See the [flag reference](CLI.md#rebrew-match-flags) for command options and
-the [matching workflow](../src/rebrew/agent-skills/rebrew-matching/SKILL.md)
-for choosing between a flag sweep and a source search.
+Command options: [flag reference](CLI.md#rebrew-match-flags). Choosing a flag
+sweep versus a source search:
+[matching workflow](../src/rebrew/agent-skills/rebrew-matching/SKILL.md).
 
 ## Non-MSVC6 sweep grids
 
-The tier table above lists the MSVC6 axes (`MSVC6_FLAGS`). Single-profile
-sweeps select axes and tiers for the configured compiler profile.
-`MSVC_SWEEP_TIERS` is shared with the 7.x-and-later flag set
-(`COMMON_MSVC_FLAGS`), where `normal` and `thorough` also resolve `msvc_fp`
-(`/fp:*`): an id that `MSVC6_FLAGS` does not carry, so it contributes nothing
-there.  The toolchain sweep (`rebrew match toolchains --flags`) enumerates
-the image-backed **MSVC** toolchains (`--toolchains`/`--exclude-toolchains`
-filter by profile name or version prefix, e.g. `msvc-6.0,6.0,win16`). The
-non-MSVC6 grids below are selected per profile.
+Single-profile sweeps select axes and tiers for the configured profile.
+`MSVC_SWEEP_TIERS` is shared with the 7.x-and-later set (`COMMON_MSVC_FLAGS`),
+where `normal` and `thorough` also resolve `msvc_fp` (`/fp:*`), an id absent
+from `MSVC6_FLAGS`. The toolchain sweep (`rebrew match toolchains --flags`)
+enumerates image-backed **MSVC** toolchains (`--toolchains` /
+`--exclude-toolchains` filter by profile name or version prefix, e.g.
+`msvc-6.0,6.0,win16`).
 
 ### MSVC 1.52 (16-bit)
 
-`rebrew match flags src/game/my_func.c --tier targeted` in a project
-configured with `msvc-1.52`
-sweeps the 16-bit CL flags (`/Od /O1 /O2 /Ox` opt, `/AS /AM /AC /AL`
+`rebrew match flags src/game/my_func.c --tier targeted` in a `msvc-1.52`
+project sweeps 16-bit CL flags (`/Od /O1 /O2 /Ox` opt, `/AS /AM /AC /AL`
 **memory models**, `/G2 /G3` codegen, `/Aw /Au` far-data, `/Gs`/`/Za`
-toggles): quick=25, targeted=75, normal=450, thorough=900 combinations.
-The memory-model axis is essential: 16-bit Windows games are typically
-built far-code (`/AM` medium: `retf` + `lcall`/`ljmp` patch slots); see
-[OMF_NOTES.md](OMF_NOTES.md).  Compiled objects are 16-bit OMF, decoded by
-the built-in `omf16` parser (objconv crashes on them); 16-bit NE targets
-are scored the same way as PE ones.  Verified end-to-end against the
-skifree16 NE target: 75 combos compile through the DOSBox image and
-produce structural-similarity reports.
+toggles): quick=25, targeted=75, normal=450, thorough=900 combinations. The
+memory-model axis is essential: 16-bit Windows games are typically far-code
+(`/AM` medium: `retf` + `lcall`/`ljmp` patch slots); see
+[OMF_NOTES.md](OMF_NOTES.md). Compiled objects are 16-bit OMF, decoded by the
+built-in `omf16` parser (objconv crashes on them); 16-bit NE targets score like
+PE ones. Verified end-to-end on the skifree16 NE target: 75 combos compile
+through the DOSBox image and produce structural-similarity reports.
 
 ### Watcom / Borland (CLI sweep)
 
 `flag_data.py` also carries Open Watcom (`-os/-ot/-ol/-ox` optimization,
-`-3..-6` codegen, `-zp` packing, `-mf`/`-fpc` toggles) and Borland
-Turbo C++ 3.1 / bcc32 (`-O1/-O2/-Od`, `-K`, `-Z`) grids, and these are
-reachable from the CLI: `WATCOM_SWEEP_TIERS` and `BORLAND_SWEEP_TIERS` are
-registered per profile in `matcher/compiler.py` (as are
-`GCC_SWEEP_TIERS` for the GCC/MinGW/Clang profiles and `MSVC152_SWEEP_TIERS`
-for `msvc-1.52`).  `flag_sweep` refuses a posix-style profile only when that
-profile has no entry in the tier map; a packaged posix profile that declares
-no flag sets still fails loudly rather than sweeping the GCC fallback.
+`-3..-6` codegen, `-zp` packing, `-mf`/`-fpc` toggles) and Borland Turbo C++
+3.1 / bcc32 (`-O1/-O2/-Od`, `-K`, `-Z`) grids, reachable from the CLI:
+`matcher/compiler.py` registers `WATCOM_SWEEP_TIERS` and `BORLAND_SWEEP_TIERS`
+per profile (plus `GCC_SWEEP_TIERS` for GCC/MinGW/Clang and
+`MSVC152_SWEEP_TIERS` for `msvc-1.52`). `flag_sweep` refuses a posix-style
+profile only when it has no tier-map entry; a packaged posix profile declaring
+no flag sets still fails loudly instead of sweeping the GCC fallback.

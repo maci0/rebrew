@@ -1,9 +1,8 @@
 # Zig (`zig cc`): codegen patterns
 
-Zig's `zig cc` probes target 32-bit Windows GNU. The corpus records
-LLVM code generation, which differs from MinGW GCC in several shapes.
-These differences identify compiler-family behavior; they do not establish
-a fingerprint unique to Zig among LLVM frontends.
+The `zig cc` probes target 32-bit Windows GNU. The corpus records LLVM
+codegen, which differs from MinGW GCC in several shapes: compiler-family
+behavior, not a fingerprint unique to Zig among LLVM frontends.
 
 **Structural comparison profile:** `mingw-16.2.0` (GCC).
 The probe results below cover Zig 0.16.0.
@@ -46,19 +45,18 @@ The probe results below cover Zig 0.16.0.
 
 ## Probe13 re-verification: claim stands
 
-`probe13.c` compiled with `zig cc -target x86-windows-gnu -O2` (zig
-0.16.0): the object differs from the MinGW GCC one per-function
-(different register allocation, `55 89 e5` frame prologues, `0f 1f`
-nops) but shares every probe13 family shape; libcall strlen, signed
+`probe13.c` with `zig cc -target x86-windows-gnu -O2` (zig 0.16.0)
+differs from MinGW GCC per function (register allocation, `55 89 e5`
+prologues, `0f 1f` nops) but shares every probe13 family shape: libcall strlen, signed
 `char` (`shr al,7` in `c_cmp`), `movzx` for unsigned-char sums,
 EAX:EDX 8-byte struct returns.
 
 ## Probe14 re-verification: first byte-level divergences, still not Zig markers
 
-`probe14.c` (zig 0.16.0, -O2): 64-byte memcpy inlines as
-eight 8-byte `movsd` SSE loads/stores (`f2 0f 10 … f2 0f 11 …`) where MinGW
-GCC emits a register-block copy. Probe14 shows a difference in copy
-strategy beyond the register and frame differences in Probe13. Zig also uses
+`probe14.c` (zig 0.16.0, -O2): 64-byte memcpy inlines as eight 8-byte
+`movsd` SSE loads/stores (`f2 0f 10 … f2 0f 11 …`) where MinGW GCC emits
+a register-block copy, a copy-strategy difference beyond Probe13's
+register and frame ones. Zig also uses
 `cmov` for `a ? 7 : 13` (shared with VC 11.0), `shld` for 64-bit
 shifts (shared with MSVC 7.0+/GCC/bcc32), and `inc eax` (`40`) for
 `g_counter++` (like non-8.0 MSVC, unlike GCC's `83 c0 01`).
@@ -70,9 +68,9 @@ ebp,esp; push esi; sub esp,0x40`; no cookie load/xor, unlike MSVC
 8.0+'s `/GS`); wide-literal sums folded (`mov eax,0x83` like
 MSVC 7.0+/GCC); setcc compares in memory (`cmp ecx,[ebp+0xc]; setl
 al` like MSVC 8.0+/GCC); stdcall args load in reverse order (`mov
-eax,[ebp+0xc]` first; shared with MSVC 5.0–9.0).  Every probe15
-divergence from MinGW GCC is an LLVM-family trait, not a Zig
-identifier: the claim stands.
+eax,[ebp+0xc]` first; shared with MSVC 5.0–9.0). Every probe15
+divergence from MinGW GCC is an LLVM-family trait, not a Zig identifier:
+the claim stands.
 
 ## Probe16 re-verification: claim stands
 
@@ -118,9 +116,9 @@ zig-vs-gcc byte marker in either dimension.
 - **zig keeps `ebp` frames at /O2** (`55 89 e5 … 5d c3`) and emits
   `cmov` for min/max (`39 c1 0f 4c c1`, like gcc/11.0), SSE2 FP
   (cvttsd2si/comisd/xorpd; the 11.0-family FP), magic division with
-  `imul` staging (`ba 93 24 49 92 89 c8 f7 ea`), `0f 1f` nops.  The
-  ebp + SSE2 + imul-staged magic combination is observed in these Zig
-  probes; it is not proven unique to Zig.  See RULES.md C39/D12.
+  `imul` staging (`ba 93 24 49 92 89 c8 f7 ea`), `0f 1f` nops. The
+  ebp + SSE2 + imul-staged magic combination is observed here, not
+  proven unique to Zig.  See RULES.md C39/D12.
 
 ## Probe30: round-30 markers (Zig 0.16)
 

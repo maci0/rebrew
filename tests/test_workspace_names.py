@@ -8,9 +8,9 @@ import pytest
 
 from rebrew.workspace.names import PLACEHOLDER_NAME_PATTERN, is_placeholder_name
 
-#: Generated labels: one per alternative of the pattern, plus the decorated
-#: and rebrew-generated spellings each consumer relied on before the rules
-#: were merged (BinSync import, lint W023, the dependency graph).
+#: Generated labels: one per pattern alternative, plus decorated and
+#: rebrew-generated spellings each pre-merge consumer relied on (BinSync
+#: import, lint W023, dependency graph).
 PLACEHOLDERS = [
     "",
     "fcn",

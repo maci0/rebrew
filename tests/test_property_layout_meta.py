@@ -63,9 +63,9 @@ def pkg_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("layout_meta_fuzz")
 
 
-#: RVA/size fields the walker branches on: the section table and the 16 data
-#: directories.  Patching the whole header span instead rejects ~2/3 of the
-#: drawn images at ``pe_header`` and the success paths never get reached.
+#: RVA/size fields the walker branches on: the section table and 16 data
+#: directories. Patching the whole header rejects ~2/3 of draws at
+#: ``pe_header``, starving the success paths.
 _HOT_SPANS: list[tuple[int, int]] = []
 #: Index of the data-directory span in ``_HOT_SPANS`` (the branch fields).
 _DATA_DIR_SPAN = 1

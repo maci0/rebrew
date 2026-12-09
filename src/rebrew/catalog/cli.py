@@ -123,9 +123,9 @@ def run_catalog(
         from rebrew.present import ratio_bar
 
         if progress.total_text_bytes > 0:
-            # Same figure, same words, as `rebrew status`. Identified below
-            # counts every annotated function, stubs included. The code account
-            # is matched functions, identified libraries, and alignment padding.
+            # Same figure and words as `rebrew status`. Identified counts every
+            # annotated function, stubs included; the code account is matched
+            # functions, identified libraries, and alignment padding.
             from rebrew.status import CODE_ACCOUNT_CAPTION, code_account_headline
 
             accounted = progress.accounted_text_bytes
@@ -154,9 +154,9 @@ def run_catalog(
         text_sec = data.get("sections", {}).get(".text")
         text_va = text_sec.get("va") if text_sec is not None else None
         if text_va is None or (text_va == 0 and text_size == 0):
-            # Sections are empty when the binary is missing or failed to load
-            # (grid.py logs that).  Overwriting here would replace every
-            # existing label with [], so an existing file is left alone.
+            # Empty sections mean the binary is missing or failed to load
+            # (grid.py logs it); leave an existing file rather than replace
+            # every label with [].
             if labels_path.exists():
                 log.warning(
                     "no .text section data for %s; keeping the existing %s",
@@ -190,9 +190,8 @@ def run_catalog(
         from rebrew.metadata.bindings import grow_function_extent
         from rebrew.utils import rel_display_path
 
-        # The pipeline scan already parsed every source file and entries
-        # carry filepath/size/module, so reuse them instead of re-walking
-        # the tree and re-parsing stale files (one full walk + parse saved).
+        # Reuse the pipeline scan's entries (filepath/size/module) instead of
+        # re-walking and re-parsing the tree.
         stale: list[Any] = []
         for e in entries:
             reg = registry.get(e["va"])
@@ -289,10 +288,9 @@ def main(
             )
 
     if export_ghidra:
-        # --export-ghidra prints interactive instructions and emits NO JSON
-        # document — combining it with --json would produce zero stdout,
-        # breaking the JSON contract.  Refuse up front like
-        # the --fix-sizes --json guard above.
+        # --export-ghidra prints instructions, no JSON, so with --json stdout
+        # would be empty, breaking the JSON contract.  Refuse up front like
+        # the --fix-sizes --json guard.
         if json_output:
             error_exit(
                 "--export-ghidra prints instructions and produces no data — "

@@ -111,8 +111,7 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
     assert result.returncode == 0, result.stdout
     exec_reply = json.loads(result.stdout)
     exec_result = exec_reply["result"]
-    # Pin the exact finding, not just non-emptiness: a scan that reported a
-    # spurious extra rule (or the wrong file) would still satisfy count>0.
+    # Pin the exact finding: a spurious rule or wrong file still satisfies count>0.
     assert exec_result["count"] == len(exec_result["findings"]) == 1, exec_result
     assert exec_result["findings"][0]["rule"] == "unbounded-copy"
     assert exec_result["findings"][0]["file"] == "src/mini/vulnerable.c"
@@ -244,9 +243,8 @@ def test_refuses_parser_import_failure_during_scan(
 
     monkeypatch.setattr(scanner, "parse_c_source", unavailable)
     status, reply = _call(config, req)
-    # Same contract as the disappearing-parser case: the scan cannot run,
-    # so the refusal is the 500 engine error naming the unavailable
-    # parser, never a 400 blaming the snapshot or a 200 with no findings.
+    # As with the disappearing parser: a 500 engine error naming the parser,
+    # never a 400 blaming the snapshot or a 200 with no findings.
     assert status == 500, reply
     assert reply["error"] == "engine-error", reply
     assert "tree-sitter C parser is unavailable" in reply["detail"], reply

@@ -1,4 +1,4 @@
-"""Tests for rebrew blocker CLI — programmatic BLOCKER writer."""
+"""Tests for the rebrew blocker CLI, the programmatic BLOCKER writer."""
 
 lazy from pathlib import Path
 

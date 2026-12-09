@@ -43,9 +43,9 @@ from rebrew.config import (
 )
 from rebrew.utils import console
 
-#: Each rejected entry emits a ``ConfigWarning`` and a stderr line, which is
-#: the correct user-facing behaviour but drowns a fuzz run that rejects most
-#: of what it draws.  The harness asserts the parsed result, not the wording.
+#: Each rejected entry emits a ``ConfigWarning`` and a stderr line, correct
+#: for users but noise in a fuzz run that rejects most draws. The harness
+#: asserts the parsed result, not the wording.
 pytestmark = pytest.mark.filterwarnings("ignore::rebrew.config.ConfigWarning")
 
 

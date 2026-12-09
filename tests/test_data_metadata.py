@@ -124,7 +124,7 @@ class TestSetDataField:
         assert entry["size"] == 256
 
     def test_file_left_readonly(self, tmp_path: Path) -> None:
-        """Repeated updates leave rebrew-data.toml at mode 0444 after each write."""
+        """rebrew-data.toml is mode 0444 after each write."""
         set_data_field(tmp_path, 0x10025000, "size", 256, "SERVER")
         path = tmp_path / "rebrew-data.toml"
         assert path.exists()
@@ -134,7 +134,7 @@ class TestSetDataField:
         assert (path.stat().st_mode & 0o777) == 0o444
 
     def test_same_value_is_noop(self, tmp_path: Path) -> None:
-        """Re-setting an unchanged field must not rewrite rebrew-data.toml."""
+        """Re-setting an unchanged field does not rewrite rebrew-data.toml."""
         set_data_field(tmp_path, 0x10025000, "size", 256, "SERVER")
         path = tmp_path / "rebrew-data.toml"
         before = path.read_bytes()
@@ -149,9 +149,9 @@ class TestSetDataField:
         assert get_data_entry(tmp_path, 0x10025000, "SERVER")["size"] == 256
 
     def test_lone_surrogate_name_does_not_abort_the_write(self, tmp_path: Path) -> None:
-        """The data store shares ``toml_safe`` with the function store, so a
-        legacy cp1252 global name decoded with ``surrogateescape`` used to
-        abort the whole write with ``UnicodeEncodeError``."""
+        """A cp1252 name decoded with ``surrogateescape`` no longer aborts the write with ``UnicodeEncodeError``.
+
+        The data store shares ``toml_safe`` with the function store."""
         set_data_field(tmp_path, 0x10025000, "name", "Caf\udce9", "SERVER")
         assert get_data_entry(tmp_path, 0x10025000, "SERVER")["name"] == "Caf�"
 
@@ -170,9 +170,9 @@ class TestSetDataField:
         assert get_data_entry(tmp_path, 0x10025000, "SERVER")["size"] == 256
 
     def test_updates_non_canonical_key_in_place(self, tmp_path: Path) -> None:
-        """The store may spell a key SERVER.0x24000 while the writer's
-        canonical form is SERVER.0x00024000; the loader parses both to one
-        (module, va), so a second table would split the entry's fields."""
+        """A stored SERVER.0x24000 key is updated in place, not split from canonical SERVER.0x00024000.
+
+        The loader parses both to one (module, va)."""
         path = tmp_path / DATA_METADATA_FILENAME
         write_store_fixture(
             path, 'format = 2\n["SERVER.0x24000"]\nname = "g_iat_region"\n', encoding="utf-8"
@@ -456,7 +456,7 @@ class TestDataMetadataCache:
         )
         f = tmp_path / "rebrew-data.toml"
         write_store_fixture(f, 'format = 2\n["SERVER.0x1000"]\nsize = 4\n', encoding="utf-8")
-        # First load parses; a second unchanged load must hit the cache.
+        # Second unchanged load hits the cache.
         dm.load_data_metadata(tmp_path)
         dm.load_data_metadata(tmp_path)
         assert len(parse_calls) == 1
@@ -470,7 +470,7 @@ class TestDataMetadataCache:
     def test_deleted_store_is_dropped_from_the_cache(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A removed rebrew-data.toml must not stay pinned in the process cache."""
+        """A removed rebrew-data.toml does not stay pinned in the process cache."""
         from rebrew.metadata import data as dm
 
         dm._data_metadata_cache.clear()
@@ -488,15 +488,13 @@ class TestDataMetadataCache:
 
 class TestMetadataFieldsAndScalarEntries:
     def test_type_is_a_known_field(self) -> None:
-        """`type` is written by `data set --type` and binsync import/overlay,
-        and listed in _CANONICAL_ORDER; the field set must include it."""
+        """`type` (written by `data set --type` and binsync import/overlay, in _CANONICAL_ORDER) is a known field."""
         from rebrew.metadata.data import DATA_METADATA_FIELDS
 
         assert "TYPE" in DATA_METADATA_FIELDS
 
     def test_set_field_on_scalar_entry_fails_loud(self, tmp_path: Path) -> None:
-        """A scalar at the entry key (which the loader tolerates by skipping)
-        must produce a clear ValueError, not a TypeError from indexing it."""
+        """A scalar at the entry key (skipped by the loader) raises ValueError, not an indexing TypeError."""
         import pytest
 
         from rebrew.metadata.data import set_data_field
@@ -511,8 +509,7 @@ class TestMetadataFieldsAndScalarEntries:
 
 
 class TestDataProvenance:
-    """A data verdict must name the tool that measured it: the coverage
-    document's `verify_results[]` row is derived and gitignored."""
+    """A data verdict names its measuring tool; the coverage document's `verify_results[]` row is derived and gitignored."""
 
     def test_status_write_records_provenance(self, tmp_path: Path) -> None:
         set_data_field(tmp_path, 0x10025000, "status", "DRIFT", "SERVER", updated_by="verify")
@@ -547,8 +544,8 @@ class TestDataProvenance:
         assert entry["updated_at"] == first
 
     def test_provenance_pair_is_ownable_fields(self, tmp_path: Path) -> None:
-        """The stamp is storable data, not a comment, and an unknown key still
-        raises — the field gate is not loosened by the pair."""
+        """The stamp is storable data, not a comment; unknown keys still raise."""
+
         import pytest
 
         assert {"UPDATED_BY", "UPDATED_AT"} <= DATA_METADATA_FIELDS

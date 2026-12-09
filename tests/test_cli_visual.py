@@ -17,9 +17,8 @@ from rebrew.present import BAR_WIDTH, bar_plain, count_column, filled_cells, rat
 
 
 def test_no_color_disables_stdout_consoles() -> None:
-    # --no-color/NO_COLOR must strip ANSI from piped stdout (--version,
-    # skills show) as well as stderr, or a screen reader braille display
-    # hears escape soup on those surfaces.
+    # --no-color/NO_COLOR strips ANSI from piped stdout (--version, skills
+    # show) and stderr; otherwise screen readers get escape codes.
     from rebrew.cli import disable_color
     from rebrew.utils import STDOUT_CONSOLES, make_stdout_console
 
@@ -32,9 +31,9 @@ def test_no_color_disables_stdout_consoles() -> None:
 def test_configure_rich_utils_wraps_once_under_concurrency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Help/error hooks call _configure_rich_utils from whichever thread
-    # formats first; racing threads must not stack rich_format_error hooks
-    # (each layer would re-enter _write_error for one error).
+    # Help/error hooks call _configure_rich_utils from whichever thread formats
+    # first; racing threads must not stack rich_format_error hooks (each would
+    # re-enter _write_error for one error).
     import threading
 
     from thread_util import join_all
@@ -110,9 +109,8 @@ def test_large_magnitudes_do_not_overflow_before_division() -> None:
 
 
 def test_filled_cells_float_exact_share_does_not_truncate() -> None:
-    # 100 * (29.0 / 100.0) is 28.999... in binary float; int() filled 28
-    # cells for an exact 29% share. The float lane floors the exact
-    # quotient instead.
+    # 100 * (29.0 / 100.0) is 28.999... in float; int() filled 28 cells for
+    # an exact 29%. The float lane floors the exact quotient.
     assert filled_cells(29.0, 100.0, width=100) == 29
     assert filled_cells(57.0, 100.0, width=100) == 57
 
@@ -163,10 +161,9 @@ def test_filled_cells_custom_width() -> None:
 
 
 def test_bar_rejects_invalid_width_without_crashing() -> None:
-    # filled_cells guards a bool / non-int / non-positive width to 0 cells;
-    # bar_plain and ratio_bar must agree instead of crashing on width-filled.
-    # The invalid widths are the point: cast through Any so the deliberately
-    # out-of-contract call stays visible without a type: ignore.
+    # filled_cells maps a bool / non-int / non-positive width to 0 cells;
+    # bar_plain and ratio_bar must agree, not crash on width-filled. Invalid
+    # widths are cast through Any to keep the out-of-contract call visible.
     bad_widths: list[Any] = [2.5, True]
     assert all(isinstance(width, (float, bool)) for width in bad_widths)
     assert bar_plain(1, 2, width=bad_widths[0]) == ""
@@ -297,9 +294,8 @@ def test_data_summary_bar_matches_section(monkeypatch: pytest.MonkeyPatch) -> No
     render_summary(console, scan, {".data": {"va": 0x1000, "size": 256}})
     out = buf.getvalue()
     assert "/home/" not in out
-    # floor_pct: 4 of 256 bytes is 1.5625%, and progress figures must not
-    # round up, so a partly-covered section never reads as more covered
-    # than it is: the table and the bar line both report 1.5%.
+    # floor_pct: 4 of 256 bytes is 1.5625%; progress never rounds up, so
+    # the table and bar line both report 1.5%.
     assert "1.5%" in out
     assert "Annotated %" in out
     assert "% Coverage" not in out

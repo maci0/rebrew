@@ -550,9 +550,8 @@ class TestCompileSource:
         assert "attempt 1/3" in lines[0] and "attempt 2/3" in lines[1]
         assert "http 502" in lines[0]
         assert "retrying in 0.25s" in lines[0] and "retrying in 0.50s" in lines[1]
-        # The exhausted run closes with its own record: the two above only
-        # say a retry is coming, so without this the log ends mid-sequence and
-        # a run that gave up is indistinguishable from one still waiting.
+        # The exhausted run closes with its own record; otherwise a run that
+        # gave up looks like one still waiting for the announced retry.
         assert "gave up after 3 attempt(s)" in lines[2]
         assert "http 502" in lines[2]
 
@@ -1697,11 +1696,9 @@ class TestServicePacing:
         """``-0000`` parses naive; an HTTP-date is GMT, so the wait stands."""
         from datetime import UTC, datetime
 
-        # Freeze time.time() in the client module: the date is 120s ahead
-        # of frozen now, so the wait is exactly 120.0 for every zone
-        # spelling. A real-clock bound admits any wait in (100, 120]
-        # and cannot tell a GMT-reading bug (off by the local offset)
-        # from scheduling delay.
+        # Freeze the client's time.time(): the date is 120s ahead, so the wait
+        # is exactly 120.0 for every zone spelling. A real-clock bound cannot
+        # tell a GMT-reading bug (off by the local offset) from scheduling delay.
         import rebrew.compiler.recompile_client as rc
         from rebrew.compiler.recompile_client import _retry_after
 

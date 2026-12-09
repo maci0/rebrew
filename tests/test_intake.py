@@ -1,4 +1,4 @@
-"""Tests for rebrew.intake — one-shot binary onboarding."""
+"""Tests for rebrew.intake: one-shot binary onboarding."""
 
 from __future__ import annotations
 
@@ -62,8 +62,7 @@ class TestIntake:
         assert data["dry_run"] is True
         assert data["profile"] == "msvc-6.0"
         assert data["family"] == "msvc"
-        # The preview now runs the discoverers (read-only) so the user sees the real
-        # function count before committing to the onboarding.
+        # The preview runs the discoverers (read-only) to show the real function count.
         assert data["function_count"] == 2
         # The preview stops at enumeration, so the documented subset is unknown
         # until a real run: null says that, a 0 would read as "none of them".
@@ -108,8 +107,8 @@ class TestIntake:
         meta = (tmp_path / "rebrew-functions.toml").read_text()
         assert "blocker" in meta
         assert 'status = "STUB"' in meta
-        # documented stubs carry the disassembly-derived SIZE so rebrew test
-        # can run on them (a size-less stub is untestable + reports MISSING_SIZE)
+        # Documented stubs carry the disassembly-derived SIZE so rebrew test can
+        # run them (a size-less stub reports MISSING_SIZE).
         assert "size = 32" in meta
         assert "size = 8" in meta
         # binary copied
@@ -230,7 +229,7 @@ class TestIntake:
     def test_docker_toolchain_message_when_link_missing(self, tmp_path: Path, monkeypatch) -> None:
         """A docker-backed profile with no tools/ symlink must say the image
         is the toolchain (with the build command), not 'symlink tools/ yourself'
-        — the first-run message a new user actually acts on."""
+        (the first-run message a new user acts on)."""
         from typer.testing import CliRunner
 
         import rebrew.app.main as main_mod
@@ -254,7 +253,7 @@ class TestIntake:
 
     def test_empty_discovery_fails(self, tmp_path: Path, monkeypatch) -> None:
         """Regression: no discoverer finding functions must not be
-        reported as a successful 'Intake complete: functions: 0' — onboarding
+        reported as a successful 'Intake complete: functions: 0'; onboarding
         with an empty function list is useless and misleading."""
         from typer.testing import CliRunner
 
@@ -278,7 +277,7 @@ class TestIntake:
     def test_rediscovery_prunes_stale_stubs(self, tmp_path: Path, monkeypatch) -> None:
         """Regression: re-running intake after the function list changes must
         remove auto-generated stubs (and their metadata) for functions that no
-        longer exist — otherwise status totals inflate (observed on the 16-bit
+        longer exist; otherwise status totals inflate (observed on the 16-bit
         SkiFree NE re-onboarding: 233 orphaned stubs from a broken first run)."""
         from typer.testing import CliRunner
 
@@ -434,7 +433,7 @@ class TestIntake:
     ) -> None:
         """Regression: re-running intake must NOT demote a function the user
         has matched (EXACT/RELOC/NEAR_MATCHING → STUB) nor clobber a
-        user-written BLOCKER — the old classify_all wrote STUB + auto blocker
+        user-written BLOCKER; the old classify_all wrote STUB + auto blocker
         for every function on every re-run, silently resetting the corpus."""
         from typer.testing import CliRunner
 
@@ -456,7 +455,7 @@ class TestIntake:
         assert out1.exit_code == 0, out1.output
 
         # User matches one function (RELOC) and hand-writes a BLOCKER on the
-        # other — both must survive a re-run.
+        # other; both must survive a re-run.
         from rebrew.metadata.functions import update_source_status
 
         update_source_status(tmp_path / "src", "RELOC", "game", 0x401000)
@@ -527,7 +526,7 @@ class TestSuggestProfile:
 
 
 class TestSuggestProfile16Bit:
-    """intake must pick the msvc-1.52 (DOSBox) profile for 16-bit NE targets —
+    """intake must pick the msvc-1.52 (DOSBox) profile for 16-bit NE targets:
     a 32-bit msvc-6.0 profile would produce a project that fails doctor."""
 
     def test_ne_routes_to_msvc152(self, monkeypatch) -> None:
@@ -653,7 +652,7 @@ class TestWatcomLink:
 
 class TestSuggestProfileBorland:
     """intake's profile suggestion now shares the detector's
-    family→profile mapping — a Borland DOS binary must suggest borland-3.1 (was
+    family→profile mapping: a Borland DOS binary must suggest borland-3.1 (was
     wrongly defaulting to msvc-6.0 before the unification)."""
 
     def test_borlandc_suggests_borland_3_1_from_real_exe(self) -> None:

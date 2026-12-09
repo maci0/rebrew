@@ -192,10 +192,9 @@ def _elf_image(tmp_path: Path, kind: lief.ELF.Relocation.TYPE) -> BinaryInfo:
 
 
 class TestSpansInRange:
-    """``spans_in_range`` is the bisection shortcut every span consumer
-    trusts: an off-by-one at either window edge, or a predecessor span
-    reaching into the window that bisection skips, silently masks or
-    invents relocated bytes in function comparisons."""
+    """Every span consumer trusts ``spans_in_range`` bisection: an off-by-one
+    at a window edge, or a skipped predecessor span reaching into the window,
+    silently masks or invents relocated bytes in function comparisons."""
 
     @staticmethod
     def _query(spans: list[tuple[int, int]], va: int, size: int) -> list[int]:

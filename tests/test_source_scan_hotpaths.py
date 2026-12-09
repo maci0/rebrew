@@ -166,10 +166,10 @@ class TestSourceCoordinates:
 class TestBenchmarkInputs:
     @pytest.mark.parametrize("case", CASES)
     def test_workload_runs_and_returns_results(self, case: str, tmp_path: Path) -> None:
-        # A bare ``assert result`` passes on zeroed/emptied workloads
-        # (``[0, 0]``, ``[{}]``), so a scan that stops finding anything
-        # still reads as a speedup. Pin each case's shape and first/last
-        # hit: the input sizes are fixed in bench_source_scans.workload.
+        # A bare ``assert result`` passes on zeroed/emptied workloads (``[0, 0]``,
+        # ``[{}]``), so a scan finding nothing reads as a speedup. Pin each
+        # case's shape and first/last hit (sizes fixed in
+        # bench_source_scans.workload).
         result = workload(case, tmp_path)()
         if case == "parse_cache":
             assert result == [501] * 200

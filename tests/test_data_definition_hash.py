@@ -9,11 +9,11 @@ def test_definition_hash_covers_placement_fields() -> None:
     """A stored verdict is stale once its placement changes, not only its extent."""
     base = {"size": 4, "type": "int", "section": ".data", "name": "g", "note": "kept"}
     measured = data_definition_hash("SERVER", 0x1000, base)
-    # A label and a note are not what the verdict measured.
+    # The verdict did not measure the label or note.
     assert data_definition_hash("SERVER", 0x1000, {**base, "name": "other"}) == measured
     assert data_definition_hash("SERVER", 0x1000, {**base, "note": "edited"}) == measured
-    # The fields that decide where the bytes are placed move the hash, so a
-    # reader comparing a stored definition_hash treats the old verdict as stale.
+    # Placement fields move the hash, so a stored definition_hash goes stale.
+
     for field, value in (
         ("storage_kind", "alias"),
         ("backing", "g_root"),

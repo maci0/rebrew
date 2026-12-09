@@ -50,11 +50,9 @@ _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 _SAFE_SKILL_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _FIRST_SENTENCE_RE = re.compile(r"(?<=\. )")
 
-#: Warn once per distinct bad value when REBREW_SKILLS_DIR points at a
-#: missing dir (a typo'd env var otherwise silently yields packaged-only
-#: skills).  Keyed on the value: a long-lived process whose env is repointed
-#: at a second bad directory must warn for that one too, not stay silent
-#: behind the first.  Holds one value, so it cannot grow.
+#: Last bad REBREW_SKILLS_DIR value warned about (a missing dir otherwise
+#: silently yields packaged-only skills).  Keyed on the value so repointing to a
+#: second bad directory warns again.  Holds one value, so it cannot grow.
 _missing_dir_warned: str | None = None
 _missing_dir_warned_lock = threading.Lock()
 

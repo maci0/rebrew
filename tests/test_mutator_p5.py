@@ -74,7 +74,7 @@ class TestCommuteGeneralArith:
         src = "void f() {\n    *lpDest = (WORD)((w >> 8) + (w << 8));\n}"
         res = mut_commute_add_general(src, _rng())
         assert res is not None
-        # The swap should put (w << 8) before (w >> 8); both occur in src.
+        # The swap puts (w << 8) before (w >> 8); both occur in src.
         assert res.index("(w << 8)") < res.index("(w >> 8)"), res
 
     def test_swap_complex_mul(self) -> None:
@@ -98,8 +98,7 @@ class TestInjectBlockRegister:
     def test_wrap_loop_body(self) -> None:
         src = "void f() {\n    while (x) {\n        a = 1;\n    }\n}"
         res = mut_inject_block_register(src, _rng())
-        # Exact output: `a = 1;` is in src too, so substring-only asserts
-        # would pass an identity (return-src) mutator.
+        # Exact: `a = 1;` is in src, so substrings pass an identity mutator.
         assert res == (
             "void f() {\n    while (x) {\n        register int _reg_81;\n"
             "        a = 1;\n    \n    }\n}"
@@ -142,8 +141,8 @@ class TestRetypeLocalEquiv:
     def test_retypes_local(self, decl: str, expected: str) -> None:
         src = f"void f() {{\n    {decl}\n    count = 0;\n}}"
         res = mut_retype_local_equiv(src, _rng())
-        # Exact output: `expected in res` alone also holds for an identity
-        # result on the register case partial retype; pin old type removal.
+        # Exact: `expected in res` holds for identity on the register-case
+        # partial retype; pin old type removal.
         assert res == f"void f() {{\n    {expected};\n    count = 0;\n}}", res
 
     def test_unsupported_type_no_match(self) -> None:
@@ -161,7 +160,7 @@ class TestZeroToBitand:
     def test_forward(self) -> None:
         src = "void f() {\n    x = 0;\n}"
         res = mut_zero_to_bitand(src, _rng())
-        # Exact output: "x = 0;" substring check on reverse would pass identity.
+        # Exact: an "x = 0;" substring on reverse passes identity.
         assert res == "void f() {\n    x &= 0;\n}", res
 
     def test_reverse(self) -> None:
@@ -172,7 +171,7 @@ class TestZeroToBitand:
     def test_skips_for_init(self) -> None:
         src = "void f() {\n    for (i = 0; i < 10; i++) {\n        a = 1;\n    }\n}"
         res = mut_zero_to_bitand(src, _rng())
-        # for-loop initializer should be skipped — no candidates
+        # for-loop initializer skipped: no candidates
         assert res is None
 
 
@@ -207,15 +206,14 @@ class TestInjectDummyRegisters:
     def test_injects_register_int(self) -> None:
         src = "int foo(int a, int b) {\n    return a + b;\n}"
         res = mut_inject_dummy_registers(src, random.Random(42))
-        # Exact output: substring asserts would pass a mutator that
-        # returned src unchanged (no dummy register injected).
+        # Exact: substrings pass unchanged src (no dummy register).
         assert res == (
             "int foo(int a, int b) {\n    register int _dummy_reg_94 = 0;\n    return a + b;\n}"
         ), res
 
     def test_injects_1_to_3_declarations(self) -> None:
         src = "int foo(int a) {\n    return a;\n}"
-        # Run several seeds and check we get varying counts
+        # Counts vary across seeds
         counts: set[int] = set()
         applied = 0
         for seed in range(100):
@@ -227,7 +225,7 @@ class TestInjectDummyRegisters:
             assert 1 <= n <= 3
             counts.add(n)
         assert applied >= 50, f"expected most seeds to apply, got {applied}/100"
-        # With 100 seeds we should see at least 2 different counts
+        # 100 seeds yield at least 2 counts
         assert len(counts) >= 2
 
     def test_no_duplicate_names(self) -> None:
@@ -245,10 +243,9 @@ class TestInjectDummyRegisters:
 
     def test_skips_if_name_collision(self) -> None:
         src = "int foo() {\n    register int _dummy_reg_42 = 0;\n    return 0;\n}"
-        # Seed 42 draws _dummy_reg_94 (no collision with the existing
-        # _dummy_reg_42), so the mutation applies; a production change that
-        # returned None or re-emitted _dummy_reg_42 must fail here, not pass
-        # through the old either/or guard.
+        # Seed 42 draws _dummy_reg_94 (no collision with existing
+        # _dummy_reg_42), so the mutation applies; returning None or
+        # re-emitting _dummy_reg_42 must fail, not pass an either/or guard.
         res = mut_inject_dummy_registers(src, random.Random(42))
         assert res == (
             "int foo() {\n"
@@ -283,10 +280,9 @@ class TestMutDummyStackVars:
     def test_injected_size_matches_volatile_char_array(self) -> None:
         from rebrew.matcher.mutator import mut_dummy_stack_vars, quick_validate
 
-        # Force a non-4 size by exhausting seed 0..99 for the 4-byte path:
-        # _STACK_PAD_SIZES contains exactly one 4; assert any non-int
-        # declaration carries the [N] array plus a first-element write placed
-        # where C89 allows a statement (after the block's declarations).
+        # Seeds 0..99 force a non-4 size (_STACK_PAD_SIZES has one 4); any
+        # non-int declaration carries [N] plus a first-element write where
+        # C89 allows a statement (after the block's declarations).
         src = "int foo(void) { return 1; }\n"
         seen = set()
         for seed in range(300):

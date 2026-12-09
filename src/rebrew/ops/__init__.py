@@ -1368,10 +1368,9 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
         if name in COMPILING_OPS:
             remote_compile = answer["remote_compile"]
         if _has_lone_surrogate(answer):
-            # A disk-derived name with non-UTF-8 bytes (surrogateescape)
-            # would round-trip through stdlib json as a ``\udcXX`` escape
-            # the msgspec client refuses as malformed; fail as a 500 here,
-            # where the log line names the op, not as a client decode error.
+            # A non-UTF-8 disk name (surrogateescape) becomes a ``\udcXX``
+            # escape the msgspec client rejects; fail as 500 here, where the
+            # log names the op, not as a client decode error.
             raise ValueError("answer carries a lone surrogate")
         reply = json.dumps(answer, allow_nan=False).encode("utf-8")
     except OpsError as exc:
@@ -1379,9 +1378,8 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
         if exc.retry_after is not None and headers is not None:
             headers["Retry-After"] = str(exc.retry_after)
         # A 5xx refusal is a server failure with no exception attached (a
-        # download timing out, a child command dying): without one line the
-        # operator holding the refusal has only the fixed detail to go on.
-        # 4xx refusals are the caller's diagnosis, already in the wire body.
+        # download timeout, a dead child command); log it, since the fixed
+        # detail is all the operator has. 4xx diagnoses are in the wire body.
         if exc.status >= 500:
             logger.exception(
                 "%s %s refused (%d) trace_id=%s", request_id(), name, exc.status, trace_id()
@@ -1497,12 +1495,11 @@ def call_command(
         max_jobs,
     )
     body = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
-    # read(MAX+1) lets dispatch answer over-limit input with 413; truncating
-    # here would turn it into a 400 "not JSON" for the same client mistake
-    # the HTTP transport answers 413.
-    # A caller cancels with SIGTERM to this process's group. The child commands
-    # run in their own sessions, so the call unwinds instead of dying: the
-    # child's process tree is stopped and the retained snapshot removed.
+    # read(MAX+1) lets dispatch answer over-limit input 413, as HTTP does;
+    # truncating would make it a 400 "not JSON".
+    # A caller cancels with SIGTERM to this process's group. Child commands run
+    # in their own sessions, so the call unwinds: the child's process tree is
+    # stopped and the retained snapshot removed.
     sigterm = getattr(signal, "SIGTERM", None)
     previous = signal.signal(sigterm, _exit_on_signal) if sigterm is not None else None
     progress = PROGRESS_VAR.set(_descriptor_progress())
@@ -1660,10 +1657,9 @@ def serve_command(
     def stop(_signum: int, _frame: Any) -> None:
         server.request_stop()
 
-    # SIGTERM is never delivered on Windows; Ctrl+C raises KeyboardInterrupt
-    # instead, which serve_forever propagates as the shutdown path. Mirror
-    # climb.py's getattr guard so a platform without SIGTERM does not raise
-    # AttributeError on startup.
+    # Windows never delivers SIGTERM; Ctrl+C raises KeyboardInterrupt, which
+    # serve_forever propagates as shutdown. climb.py's getattr guard avoids
+    # AttributeError at startup where SIGTERM is missing.
     sigterm = getattr(signal, "SIGTERM", None)
     previous = signal.signal(sigterm, stop) if sigterm is not None else None
     restore_log = attach_server_log_handler()
@@ -1671,9 +1667,8 @@ def serve_command(
         server.serve_forever()
     finally:
         server.server_close()
-        # drain's leftover is the one shutdown number nobody else reports:
-        # calls still in flight when the bound ran out are closed mid-answer
-        # by the exiting process, so name how many instead of discarding it.
+        # Report calls still in flight when the drain bound ran out (closed
+        # mid-answer by the exiting process); nothing else reports them.
         if (left := server.drain(SERVE_DRAIN_SECONDS)) > 0:
             logger.warning(
                 "ops serve stopped with %d call(s) still in flight after %.0fs drain",

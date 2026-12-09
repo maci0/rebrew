@@ -237,9 +237,8 @@ class TestFindings:
         assert len(findings[0]["snippet"]) == _SNIPPET_MAX_CHARS
 
     def test_syntax_error_does_not_raise(self) -> None:
-        # Tree-sitter still yields a (partial) tree on syntax errors, so
-        # recognizable callees remain reportable — the contract is no raise
-        # and a well-shaped findings list, not an empty one.
+        # Tree-sitter yields a partial tree on syntax errors, so recognizable
+        # callees stay reportable: no raise and a well-shaped list, not an empty one.
         findings = scan_source("void broken( {\n    strcpy(x);\n", file="bad.c")
         assert isinstance(findings, list)
         for finding in findings:

@@ -90,7 +90,7 @@ def main(
         error_exit(str(exc), json_mode=json_output)
 
     rels = [p.relative_to(cfg.root).as_posix() for p in own]
-    # Config order IS link order ("link it at the right place" — e.g. a
+    # Config order IS link order ("link it at the right place", e.g. a
     # static LIBCMT last), so dedupe without sorting.
     external: list[str] = []
     for spec in (getattr(cfg, "external_libs", None) or {}).values():

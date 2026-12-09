@@ -624,13 +624,11 @@ def llm_config(cfg: Any) -> dict[str, str] | None:
     # REBREW_LLM_MAX_TOKENS, REBREW_LLM_TIMEOUT, or model fails before the
     # first HTTP call.
     #
-    # Publish first: the three helpers below then enforce the value
-    # load_config already resolved (the env override over the [llm] TOML
-    # field) instead of re-reading os.environ, which is what let a project
-    # that pinned [llm] max_requests / max_tokens / timeout run on the
-    # defaults while `rebrew cfg effective` reported the pinned numbers.  With
-    # no config loaded the calls still fall through to the env parse, so a
-    # hand-built cfg missing the fields is validated as before.
+    # Publish first so the helpers below enforce load_config's resolved value
+    # (env over [llm] TOML) rather than re-reading os.environ, which ran pinned
+    # [llm] max_requests / max_tokens / timeout on defaults while `rebrew cfg
+    # effective` showed the pins. Without loaded config they still parse the
+    # env, so a hand-built cfg missing the fields is validated as before.
     _publish_budget(cfg)
     _max_requests()
     _max_tokens()
@@ -740,9 +738,8 @@ def _request_token_ceiling(source: str, count: int) -> int:
     prompt_chars = len(_SYSTEM_PROMPT.format(count=count)) + len(
         _USER_PROMPT.format(source=_sanitize_source(source))
     )
-    # Ceil, not floor: a partial token is still billed. Flooring under-
-    # reserved by up to one token per request, letting cumulative billed
-    # tokens exceed the configured budget the reservation exists to enforce.
+    # Ceil: a partial token is billed, and flooring let cumulative billed
+    # tokens exceed the configured budget.
     return -(-prompt_chars // _CHARS_PER_TOKEN) + _completion_token_cap(count)
 
 
@@ -1429,11 +1426,9 @@ def _request(
     seeds: list[str] = []
     blocks = extract_seeds(text)
     checked = blocks[:_MAX_SEED_ATTEMPTS]
-    # Blocks the gate actually parsed.  The stop below fires as soon as the
-    # requested count is met, so ``len(checked)`` overstates how many candidates
-    # were judged: a body of 16 blocks asked for 2 seeds is gated twice and
-    # never checked again, and the leftover must not be reported as rejections
-    # the model is judged on.
+    # Blocks actually gated. The loop stops once count is met, so
+    # ``len(checked)`` overstates: 16 blocks asked for 2 seeds gate twice, and
+    # the unread rest must not be reported as model rejections.
     examined = 0
     for s in checked:
         # Only count seeds are ever returned, so stop once they are found
@@ -1443,10 +1438,9 @@ def _request(
         examined += 1
         if _accepts_seed(s, expect, seen):
             seeds.append(s)
-    # Recorded here, not at the HTTP boundary: the run summary reports what the
-    # spend bought, and the gate verdict is only known once the loop is done.
-    # Both are safe to reach — ``valid_c_source`` swallows its own failures —
-    # so a request that reaches here always produces exactly one record.
+    # Recorded here, not at the HTTP boundary: the summary reports what the
+    # spend bought, known only after the gate loop. ``valid_c_source``
+    # swallows its own failures, so each request yields exactly one record.
     _log_usage(
         data,
         model,
@@ -1476,7 +1470,7 @@ def _request(
 # connection, TLS failure, unreachable proxy, or connect/pool timeout.  Each
 # sent no prompt, so re-sending costs no tokens.  Everything else stays
 # single-shot: a response arrived or generation may have started, so a second
-# attempt is real spend — a read timeout, a dropped body, a 5xx after
+# attempt is real spend: a read timeout, a dropped body, a 5xx after
 # generation, the overload statuses of ``_NO_RETRY_HTTP``, a malformed body.
 
 
@@ -1584,11 +1578,10 @@ def request_seeds(
     try:
         conf = llm_config(cfg)
     except ValueError as exc:
-        # A bad endpoint, unpinned model, or unparsable budget is a
-        # configuration error, not an outage.  Naming it loudly and seeding
-        # nothing beats aborting a GA that has already burned hours of Wine
-        # compiles over a config line.  The text quotes the offending value,
-        # so it is sanitized like any other provider-controlled string.
+        # A bad endpoint, unpinned model, or unparsable budget is a config
+        # error: name it loudly and seed nothing rather than abort a GA hours
+        # into Wine compiles. The text quotes the value, so it is sanitized
+        # like provider-controlled strings.
         logger.warning(
             "LLM seeding misconfigured: %s — GA continues without seeds",
             sanitize_log_value(exc),
@@ -1685,9 +1678,8 @@ def _request_seed_answer(
             # or a singleflight waiter cannot buy the same prompt again.
             _record_attempt(model, time.monotonic() - _started, billed_ceiling=billed_ceiling)
             _cache_seeds(key, [])
-        # --seed-llm was explicitly requested; a silent empty result hides a
-        # misconfigured endpoint/key.  Warn so the user knows seeds were asked
-        # for but never arrived (still return [] — the GA must run unchanged).
+        # --seed-llm was requested; warn so a misconfigured endpoint/key is
+        # not hidden (still return []: the GA runs unchanged).
         status = _http_status(exc)
         # The message can embed provider-controlled text (a JSON decode error
         # quotes the body), so it gets the same log sanitizing as response

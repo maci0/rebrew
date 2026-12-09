@@ -1,45 +1,40 @@
 """public_surface.py — the public import surface of ``rebrew``, read from the AST.
 
 CONTRIBUTING.md keeps the import surface unfrozen: a removal, move, or
-signature change there ships in a minor with a ``**Breaking:**`` entry.
-``tests/test_public_surface.py`` checks for moved helpers that previously
-went unflagged. It compares two trees without loading optional extras or
-running package code.
+signature change ships in a minor with a ``**Breaking:**`` entry.
+``tests/test_public_surface.py`` uses this to flag moved helpers, comparing
+two trees without loading optional extras or running package code.
 
-A name is part of the surface when it is
+A name is on the surface when it is
 
-- a module-level function, class, type alias, or constant whose name does not
-  start with ``_``,
-- a public method or public class attribute of a public class, or
-- an intra-package re-export, in either spelling this tree uses
-  (``from .x import y`` and ``from rebrew.x import y``), plus every import in an
-  ``__init__.py`` that names a sibling — the accidental public API path, since
-  a name the package defines elsewhere is still importable from here.  A
-  re-export carries the origin's descriptor, so moving a definition into a
-  sibling that keeps importing it changes no import path and reads as no
-  change; a third-party or stdlib import is not a re-export, because that name
-  is not rebrew's to move.
+- a module-level function, class, type alias, or constant not starting with
+  ``_``,
+- a public method or class attribute of a public class, or
+- an intra-package re-export (``from .x import y`` or
+  ``from rebrew.x import y``), plus every sibling import in an
+  ``__init__.py`` (the accidental public API path). A re-export carries the
+  origin's descriptor, so moving a definition into a sibling that keeps
+  importing it reads as no change. Third-party and stdlib imports are not
+  re-exports: those names are not rebrew's to move.
 
-Descriptors are compared as text, so a changed default, a dropped parameter, a
-reordered argument, a new base class, and a changed constant all read as a
-change rather than as the same name.  A default written as a module constant
-(``max_size: int = NO_MAX_SIZE``) is resolved to that constant's value first:
-naming it is not a signature change, while a value that moved is.  Two
-value-preserving spellings read as the same name for the same reason: a keyword
-argument in a constant's constructor call that repeats the field's own default
+Descriptors compare as text: a changed default, dropped parameter, reordered
+argument, new base class, or changed constant is a change. A default naming a
+module constant (``max_size: int = NO_MAX_SIZE``) resolves to its value first,
+so renaming is not a change but a moved value is. Also not changes: a
+constructor keyword repeating the field's own default
 (``CliComponent(..., is_group=False)``), and a parameter annotation widened to
-admit ``None`` where the default already passed one.  A tuple, list or dict
-constant that only appends entries (a command added at the end of its
-``DOMAIN_COMPONENTS`` family) keeps every old entry where it was and is a feature.
+admit ``None`` where the default already passed one. A tuple, list or dict
+constant that only appends entries (e.g. a command added at the end of its
+``DOMAIN_COMPONENTS`` family) is a feature.
 
 Run from the repo root::
 
     python tools/public_surface.py > surface.json
     python tools/public_surface.py --diff v6.94.0        # delta against a tag
 
-The same module reads the dashboard's route table (:func:`dashboard_routes`),
-which the note contract below covers the same way: a path the browser's
-``get()`` still calls is a break a client sees as a 404.
+It also reads the dashboard's route table (:func:`dashboard_routes`), under
+the same contract: dropping a path the browser's ``get()`` calls is a break
+(a client sees 404).
 
 Also importable for tests::
 
@@ -64,13 +59,11 @@ PKG_ROOT = Path("src") / "rebrew"
 #: Module name of a package's ``__init__.py``, which re-exports in the open.
 _INIT = "__init__"
 
-#: A literal is anything ``ast.literal_eval`` can turn into a constant; a
-#: computed module-level binding has no stable text to compare.
+#: Literal = anything ``ast.literal_eval`` accepts; computed bindings have no stable text.
 _Literal = ast.Constant | ast.Tuple | ast.List | ast.Set | ast.Dict | ast.UnaryOp
 
-#: A scalar value a name may be replaced by before the tool stops following it.
-#: A composite (a tuple, a list, a dict) is left as spelled: substituting it
-#: would put an ``ast.Constant`` where the AST has no such node.
+#: Scalar values a name may be replaced by. Composites (tuple, list, dict) stay
+#: as spelled: an ``ast.Constant`` cannot hold them.
 ConstValue = str | int | float | bool | None
 
 
@@ -78,22 +71,19 @@ def _is_const(value: object) -> TypeGuard[ConstValue]:
     return isinstance(value, (str, int, float, bool, type(None)))
 
 
-#: How many ``from .x import NAME`` hops a default may travel while the value
-#: is resolved.  Past this the name is compared as spelled, which is the same
-#: answer the literal path gives for an unresolved import.
+#: Max ``from .x import NAME`` hops when resolving a default; beyond it the
+#: name compares as spelled, like any unresolved import.
 _MAX_CONST_HOPS = 4
 
 #: Package the tree was cut from; an absolute import names its sibling.
 _PACKAGE = "rebrew"
 
-#: How many modules a re-export may travel before its origin's descriptor is
-#: taken as spelled.  Past this the chain is a cycle or longer than any real one.
+#: Max modules a re-export chain may travel (longer means a cycle); beyond it
+#: the descriptor stays as spelled.
 _MAX_REEXPORT_HOPS = 8
 
-#: Marks a descriptor whose name this module imports rather than defines.  The
-#: rest of the entry names the module it comes from, in this tool's module
-#: namespace, until :func:`_resolve_reexports` replaces it with that module's
-#: own descriptor for the same name.
+#: Prefix of a descriptor for an imported (not defined) name; the rest names the
+#: source module until :func:`_resolve_reexports` substitutes its descriptor.
 _REEXPORT = "\0re-export "
 
 #: Returned when a name's value cannot be read out of the AST.
@@ -129,8 +119,7 @@ def _render_arg(arg: ast.arg, default: ast.expr | None = None) -> str:
     typer_call = _as_typer_call(default)
     if typer_call is None:
         return f"{text}={_render_expr(default)}"
-    # Retain positional literals such as defaults and flag names. Help text
-    # lives in a keyword argument and stays out of the signature descriptor.
+    # Keep positional literals (defaults, flag names); keyword help text stays out.
     literals = [a for a in typer_call.args if isinstance(a, ast.Constant)]
     required = (
         bool(literals) and isinstance(literals[0], ast.Constant) and (literals[0].value is Ellipsis)
@@ -211,10 +200,9 @@ def _resolve_value(
 ) -> object:
     """The value ``module``'s ``name`` binds, or ``_UNRESOLVED``.
 
-    A module constant is a default written under its own name, so both trees
-    carry the same value even where only the spelling moved.  Follow the
-    import to the module that defines it; a computed binding, a third-party
-    import, or a cycle gives up and leaves the name to be compared as spelled.
+    Follows imports to the defining module, so a renamed spelling compares by
+    value. A computed binding, third-party import, or cycle gives up (the name
+    compares as spelled).
     """
     node = defined.get(module, {}).get(name)
     if node is not None:
@@ -256,10 +244,9 @@ def _constant_values(trees: Mapping[str, ast.Module]) -> dict[str, dict[str, Con
 class _SubstituteConstants(ast.NodeTransformer):
     """Replace a resolvable constant name with the value it binds.
 
-    A Typer option hides its default in a call, so the replacement has to cover
-    the whole signature expression, not only a bare name. Function and method
-    bodies are not part of a surface descriptor, so they are not walked: a
-    longer body must not add name visits.
+    Covers the whole signature expression, since a Typer option hides its
+    default in a call. Function and method bodies are not walked (not part
+    of a descriptor).
     """
 
     def __init__(self, values: Mapping[str, ConstValue]) -> None:
@@ -319,8 +306,7 @@ class _SubstituteConstants(ast.NodeTransformer):
 
     @override
     def visit_Assign(self, node: ast.Assign) -> ast.Assign:
-        # A binding target is a name, not the value it takes: substituting it
-        # would rewrite the module's own constant declarations.
+        # Skip binding targets, or the module's own declarations get rewritten.
         return ast.copy_location(ast.Assign(node.targets, self.visit(node.value)), node)
 
     @override
@@ -344,10 +330,8 @@ class _SubstituteConstants(ast.NodeTransformer):
 
 # --- class field defaults -------------------------------------------------
 
-#: Declared default of each public class field, by bare class name.  A class
-#: defined under one name in two modules is left out: a caller written against
-#: the other one would get the wrong defaults, and the name alone cannot say
-#: which was meant.
+#: Declared default of each public class field, by bare class name. A name
+#: defined in two modules is omitted (ambiguous).
 FieldDefaults = dict[str, dict[str, str]]
 
 
@@ -374,10 +358,9 @@ def _class_field_defaults(trees: Mapping[str, ast.Module]) -> FieldDefaults:
 class _DropRedundantKeywords(ast.NodeTransformer):
     """Drop a keyword that repeats the field's own default.
 
-    A constant spelled as constructor calls is compared as text, so removing a
-    redundant ``is_group=False`` would read as a changed value.  Only a keyword
-    whose value already equals the declared default is dropped; a keyword that
-    carries a different value is what a consumer sees and stays.
+    Constants spelled as constructor calls compare as text, so dropping a
+    redundant ``is_group=False`` would read as a change. Only keywords equal
+    to the declared default are dropped.
     """
 
     def __init__(self, defaults: FieldDefaults) -> None:
@@ -417,7 +400,7 @@ def _class_descriptor(node: ast.ClassDef) -> tuple[str, ...]:
 
 
 def _type_alias_descriptor(node: ast.TypeAlias) -> tuple[str, ...]:
-    """``type X = Y`` — a public name consumers annotate/import by, like a class."""
+    """``type X = Y``: a public name consumers annotate/import by, like a class."""
     name = node.name.id if isinstance(node.name, ast.Name) else ast.unparse(node.name)
     return (f"type {name}", _render_expr(node.value))
 
@@ -495,36 +478,28 @@ def _module_names(
 def _re_export_target(node: ast.ImportFrom, module: str) -> str | None:
     """The package module *node* re-exports from, or ``None`` for an outside import.
 
-    A relative ``from .utils import x`` is always one, and so is the absolute
-    ``from rebrew.utils import x`` this tree writes everywhere.  An absolute
-    import of a stdlib or third-party module is not: the name is not rebrew's
-    to move or reshape, and a third-party signature is not this tool's to
-    render.  A package ``__init__`` keeps re-exporting whatever it imports
-    from a sibling, which is how the root exposes a submodule's names; an
-    external import there (``typing.Any`` in ``todo/__init__.py``) is no more
-    rebrew's than it is anywhere else, and dropping it read as a removal.
+    Relative ``from .utils import x`` and absolute ``from rebrew.utils import
+    x`` count; stdlib and third-party imports never do (not rebrew's names,
+    not this tool's signatures), including in a package ``__init__``
+    (``typing.Any`` in ``todo/__init__.py``), where sibling imports are how
+    the root exposes submodule names.
     """
     name = node.module or ""
     if not node.level and not (name == _PACKAGE or name.startswith(f"{_PACKAGE}.")):
         return None
-    # ``from . import submodule`` names no module of its own; the bound name is
-    # a submodule, which no surface describes, so the placeholder is left to
-    # compare as spelled.
+    # ``from . import submodule`` binds a submodule (no surface): compare as spelled.
     return _import_target(node, module)
 
 
 def _resolve_reexports(surface: dict[str, dict[str, tuple[str, ...]]]) -> None:
     """Give every re-export the shape of what it re-exports, in place.
 
-    A name a module imports from a sibling is importable from that module
-    either way, so the import path did not change when the definition moved
-    into the sibling: ``from rebrew.cli import untrusted_text`` broke on
-    nothing when the function itself moved to ``rebrew.utils`` and ``cli``
-    kept importing it.  Scoring the alias as a removal made a working import
-    read as a break, which is the one thing this tool must not do.  A chain
-    resolves hop by hop; one that never lands on a definition (a cycle, or a
-    name a sibling re-exports in turn) keeps the placeholder, which compares as
-    the same spelled path in both trees.
+    A sibling import stays importable from the importer, so moving a
+    definition into the sibling breaks nothing (``from rebrew.cli import
+    untrusted_text`` kept working when it moved to ``rebrew.utils``); scoring
+    the alias as a removal would report a false break. Chains resolve hop by
+    hop; one never reaching a definition (a cycle, or a further re-export)
+    keeps the placeholder, which compares as spelled in both trees.
     """
     for _ in range(_MAX_REEXPORT_HOPS):
         resolved = 0
@@ -565,8 +540,7 @@ def _surface_from_tree(
 ) -> dict[str, tuple[str, ...]]:
     """Score one already-parsed module.
 
-    Constant substitution reuses that tree. A second parse would repeat the
-    same bytes for every module on every surface read.
+    Constant substitution reuses that tree, avoiding a second parse per module.
     """
     scored = tree
     if constants:
@@ -595,16 +569,15 @@ def public_surface(
 ) -> dict[str, dict[str, tuple[str, ...]]]:
     """Map ``rebrew.module`` to the public names it binds and their descriptors.
 
-    ``source`` supplies the text per absolute path instead of reading the tree,
-    so the same routine scores a tagged tree. Each module is parsed once.
+    ``source`` supplies text per absolute path, so a tagged tree scores the
+    same way. Each module is parsed once.
     """
     paths: list[Path] = []
     if source is not None:
         paths = sorted(p for p in source if p.suffix == ".py")
     else:
         paths = sorted(root.rglob("*.py"))
-    # Every module is parsed before any is scored: a default may name a
-    # constant another module defines, and the value is what has to match.
+    # Parse all before scoring: a default may name another module's constant.
     entries: list[tuple[str, Path, str]] = []
     for path in paths:
         body = source[path] if source is not None else path.read_text(encoding="utf-8")
@@ -623,16 +596,14 @@ def public_surface(
         )
         for module, path, _body in entries
     }
-    # Last, because a re-export can only borrow the origin's shape once every
-    # module has been scored.
+    # Last: re-exports borrow shapes only after every module is scored.
     _resolve_reexports(surface)
     return surface
 
 
 # --- comparing two trees --------------------------------------------------
 
-#: A surface delta, per module: what a consumer can no longer do, what changed
-#: shape, and what is new.
+#: Per-module surface delta: removed, changed shape, and new.
 Removed = dict[str, dict[str, tuple[str, ...]]]
 Changed = dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]]
 Added = dict[str, dict[str, tuple[str, ...]]]
@@ -644,9 +615,9 @@ _OPTIONAL = " | None"
 def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
     """True when ``after`` only adds parameters, each carrying a default.
 
-    Compare parameter descriptors by membership so Typer flags can move or
-    appear mid-list. This heuristic does not check positional call compatibility.
-    With existing **kwargs, require the entire parameter list to match.
+    Compared by membership, so Typer flags may move or appear mid-list;
+    positional call compatibility is not checked. With existing **kwargs, the
+    whole parameter list must match.
     """
     if before[0] != after[0] or before[-1] != after[-1]:
         return False
@@ -671,11 +642,9 @@ def _unwiden(param: str) -> str:
 def _widened_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
     """True when the only difference is a parameter annotation admitting ``None``.
 
-    ``va: str = typer.Option(None, ...)`` already hands the callback ``None``
-    when the flag is absent, so declaring it ``str | None`` corrects the
-    annotation without changing what any caller passes.  The return type is
-    compared as spelled: a widened return hands a caller a value it did not get
-    before, and stays a break.
+    ``va: str = typer.Option(None, ...)`` already passes ``None`` when the
+    flag is absent, so ``str | None`` only corrects the annotation. Return
+    types compare as spelled: a widened return is a break.
     """
     if before[0] != after[0] or before[-1] != after[-1]:
         return False
@@ -685,9 +654,9 @@ def _widened_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> b
 def _appended_only(before: ast.expr, after: ast.expr) -> bool:
     """True when ``after`` keeps ``before`` and only appends entries.
 
-    A registry grows this way (a command appended to its family's tuple): every
-    old entry is still there at its old index, or under its old key, so nothing
-    that read the old value breaks.  A dropped, edited or reordered entry does.
+    How a registry grows (a command appended to its family's tuple): old
+    entries keep their index or key. A dropped, edited or reordered entry
+    breaks.
     """
     if (
         isinstance(before, (ast.Tuple, ast.List))
@@ -736,10 +705,10 @@ def diff_surfaces(
 ) -> tuple[Removed, Changed, Added]:
     """Classify a surface delta as removed, changed, or added names.
 
-    A removed entry, or one whose shape no longer accepts the old call, breaks
-    ``from rebrew.x import name``; an added entry, or a signature that only grew
-    optional parameters, is a feature.  A name that moved is a removal plus an
-    addition, which is the shape of a moved helper.
+    A removed entry, or one whose shape rejects the old call, breaks
+    ``from rebrew.x import name``; an added entry or a signature that only
+    grew optional parameters is a feature. A moved name (helper) is a removal
+    plus an addition.
     """
     removed: Removed = {}
     changed: Changed = {}
@@ -778,9 +747,8 @@ def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 def _parse_cat_file_batch(names: list[str], payload: bytes) -> dict[str, str]:
     """Split one ``git cat-file --batch`` payload into path to text.
 
-    Objects are in *names* order. A ``missing`` line has no body. Anything
-    the batch cannot account for raises, so a short read cannot look like a
-    package that deleted those modules.
+    Objects are in *names* order; a ``missing`` line has no body. Anything
+    unaccounted for raises, so a short read cannot look like deleted modules.
     """
     found: dict[str, str] = {}
     pos = 0
@@ -845,19 +813,16 @@ _KNOWN_ROUTES = "_KNOWN_ROUTES"
 #: How many resolution passes a table written as a union of other sets gets.
 _MAX_SET_HOPS = 8
 
-#: Stands in for a module that binds no route table, so the resolver has an
-#: expression to read that no set literal can.
+#: Placeholder for a module with no route table; matches no set literal.
 _NO_BINDING = ast.Constant(value=None)
 
 
 def _string_set(node: ast.expr, values: Mapping[str, object]) -> frozenset[str] | None:
     """A set of string literals spelled in this module, or ``None``.
 
-    A route table is a literal set, sometimes wrapped in ``frozenset()`` and
-    sometimes the union of two, and its members are literals or names bound to
-    a literal.  Anything computed has no stable text to compare, so it reads as
-    unreadable rather than as an empty table, which would score every route as
-    removed.
+    A literal set, optionally wrapped in ``frozenset()`` or a union of two,
+    with literal members or names bound to literals. Anything computed is
+    unreadable (``None``), not empty, which would score every route removed.
     """
     if isinstance(node, ast.Name):
         bound = values.get(node.id)
@@ -903,9 +868,8 @@ def _module_bindings(tree: ast.Module) -> dict[str, ast.expr]:
 def dashboard_routes(source: str) -> frozenset[str] | None:
     """The paths the dashboard serves, read from the module's route table.
 
-    ``None`` when the table is not spelled as literals, which is the one
-    outcome the caller must not score: a table it cannot read is not a table
-    with no routes.
+    ``None`` when the table is not literals; the caller must not score that
+    as no routes.
     """
     bindings = _module_bindings(ast.parse(source))
     values: dict[str, object] = {}
@@ -937,8 +901,7 @@ def surface_at_ref(
 ) -> dict[str, dict[str, tuple[str, ...]]] | None:
     """The surface of ``root`` as of ``ref``, or ``None`` outside a checkout.
 
-    The tree listing is one ``git ls-tree``. Every Python blob is then one
-    ``git cat-file --batch``, not one ``git show`` per file.
+    One ``git ls-tree``, then one ``git cat-file --batch`` for every Python blob.
     """
     listing = _git("ls-tree", "-r", "--name-only", ref, "--", str(root), cwd=cwd)
     if listing.returncode != 0:

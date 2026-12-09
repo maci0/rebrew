@@ -57,16 +57,12 @@ logger = logging.getLogger(__name__)
 #: stays: a document's *shape* is what it guards.
 CACHE_VERSION = 2
 
-#: Version of the derived JSON sidecar that caches the parsed TOML document.
-#: The sidecar is keyed by the TOML stat, which says nothing about the parser
-#: that produced it: bump this when the decode or document shape changes so a
-#: deploy cannot serve a document decoded by older semantics.  Version 2 also
-#: fingerprints change time, so an in-place rewrite that restores the old mtime
-#: cannot keep serving the previous document.  The sidecar also carries a
-#: content hash: an equal-size rewrite inside one stat tick (coarse
-#: mtime/ctime steps) leaves the stat fingerprint unchanged, so only the
-#: bytes can tell it apart (a sidecar without the hash never matches a
-#: racy-window read).
+#: Version of the JSON sidecar caching the parsed TOML document. Its TOML stat
+#: key says nothing about the parser: bump on decode or shape changes so no
+#: deploy serves older semantics. Version 2 also fingerprints change time, so
+#: an in-place rewrite restoring mtime is caught. A content hash catches an
+#: equal-size rewrite inside one coarse stat tick (a hashless sidecar never
+#: matches a racy-window read).
 _VERIFY_JSON_VERSION = 2
 
 #: The verify cache's canonical filename.  It sits beside the coverage
@@ -121,13 +117,11 @@ def cache_path_for(cfg: Any, *, for_read: bool = False) -> Path:
     return _legacy_read_path(cfg, path) if for_read else path
 
 
-#: Fields where ``None`` is a *reported value*, not an absent one.  The
-#: compile-context digest is the case: a patch that measured a bare source
-#: reports ``None`` and must overwrite the digest a previous run stored, while
-#: a patch that had no context to report omits the key and must leave the
-#: digest alone.  TOML has no null, so the empty string carries the reported
-#: bare value; :func:`toml_document` encodes it and :func:`_decode_nulls`
-#: decodes it back, so every reader keeps seeing ``None``.
+#: Fields where ``None`` is a *reported value*, not absence. A patch measuring
+#: a bare source reports ``context_hash=None`` and overwrites the stored
+#: digest; a patch with no context omits the key and keeps it. TOML has no
+#: null: :func:`toml_document` encodes ``None`` as ``""`` and
+#: :func:`_decode_nulls` restores it for readers.
 _NULLABLE_FIELDS: frozenset[str] = frozenset({"context_hash"})
 
 
@@ -192,15 +186,12 @@ def _decode_nulls(document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-#: Stat-keyed memo of the raw verify-cache document: status and todo both
-#: decode the selected verify cache every run — sometimes twice per command —
-#: and the decode is linear in cache size.  At most one entry per path: a
-#: rewrite changes mtime, size, inode, or change time, and keeping the old key
-#: would retain the previous full JSON payload for the process lifetime.  Cap
-#: distinct paths so a long-lived process that touches many project roots
-#: cannot retain every decoded payload.  Guarded: eviction is a multi-step
-#: mutation on a shared dict; concurrent status/todo/coverage export callers must
-#: not race it.
+#: Stat-keyed memo of the raw verify-cache document: status and todo decode it
+#: every run (sometimes twice), linear in cache size. One entry per path (a
+#: rewrite changes mtime/size/inode/ctime; an old key would pin the prior JSON
+#: forever); distinct paths are capped for long-lived multi-root processes.
+#: Locked: eviction is a multi-step shared-dict mutation raced by concurrent
+#: status/todo/coverage export callers.
 _VERIFY_CACHE_MEMO_MAX = 8
 _VERIFY_CACHE_MEMO: LRUCache[tuple[str, int, int, int, int], dict[str, Any] | None] = LRUCache(
     maxsize=_VERIFY_CACHE_MEMO_MAX
@@ -977,24 +968,18 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                     raw_pct = float(_raw_pct)
                 except OverflowError, TypeError, ValueError:
                     raw_pct = 100.0 if isinstance(_raw_pct, int) and _raw_pct > 0 else 0.0
-                # Reject NaN/inf so a corrupt patch cannot poison status/todo
-                # ranking (NaN sorts break; isfinite comparisons are always false),
-                # and clamp to 0-100: a percent above 100 makes the report's
-                # fuzzy totals and todo's est_diff gate read as more matched than
-                # the function has bytes.
-                # Unrounded, like a full verify's rows: rounding lifted 59.96 to
-                # 60.0, across the NEAR_MATCHING threshold todo ranks by.
+                # Reject NaN/inf (they break status/`todo` ranking sorts) and
+                # clamp to 0-100 (above 100 inflates report fuzzy totals and the
+                # `todo` est_diff gate). Unrounded like full verify rows: rounding
+                # lifted 59.96 to 60.0, across the `todo` NEAR_MATCHING threshold.
                 match_pct = _clamp_percent(raw_pct)
             elif total > 0:
-                # Same clamp as an explicit percent: match_count can exceed
-                # total on a truncated/SIZE_MISMATCH compare, and a percent
-                # above 100 (or a huge-int OverflowError) must not poison
-                # status/todo ranking or abort the patch write. Only plain
-                # non-negative int counts recompute: ``100.0 * True / 3``
-                # read a bool as one byte, a float total (3.9) truncated
-                # silently through the division, and a huge int overflowed
-                # float before the clamp could compare it. Anything else
-                # keeps the cached percent, like an unusable explicit one.
+                # Same clamp: match_count can exceed total on a
+                # truncated/SIZE_MISMATCH compare, and >100 (or huge-int
+                # OverflowError) must not poison ranking or abort the write.
+                # Only plain non-negative int counts recompute (a bool read as
+                # one byte, a float total truncated, a huge int overflowed
+                # float); anything else keeps the cached percent.
                 _mc = p.get("match_count")
                 if (
                     isinstance(_mc, int)
@@ -1054,13 +1039,10 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             # status equality left todo's prover queue reading the stale
             # percent and dropping the candidate.
             cached_pct = _cached_percent(entry.get("match_percent"))
-            # Exact equality, not isclose: both sides are the same float lane
-            # (clamped explicit percent, integer-hundredths recompute, or the
-            # cached value itself), and TOML round-trips a float exactly, so
-            # an unchanged percent compares equal bit-for-bit. ``isclose`` at
-            # rel_tol=1e-7 near 100 admits ~1e-5 absolute — ten 1e-6 floored
-            # steps — so a fresh 100.0 read as in-sync with a stored
-            # 99.999999 and the stale percent survived the patch.
+            # Exact equality: both sides share one float lane (clamped
+            # explicit, integer-hundredths recompute, or cached) and TOML
+            # round-trips floats exactly. ``isclose`` (rel_tol=1e-7, ~1e-5
+            # near 100) let a stored 99.999999 pass as a fresh 100.0.
             pct_matches = (
                 entry.get("match_percent") is None and match_pct is None
                 if cached_pct is None
@@ -1292,15 +1274,14 @@ def save_verify_cache(
             "context_hash": result.get("context_hash"),
         }
 
-    # Rewriting the entire cache from filtered `results` would erase measured library VAs after
-    # `--skip-libraries`. Then `status`/`todo` would fall back to metadata and the next
-    # unfiltered run would recompile every library function. Carry over excluded VAs from the
-    # replaced file. Current results always win.
+    # Carry over VAs excluded from filtered `results` (e.g. `--skip-libraries`) from the replaced
+    # file; current results win. Otherwise `status`/`todo` fall back to metadata and the next
+    # unfiltered run recompiles every library function.
     #
     # Refuse to overwrite an unreadable prior cache (corrupt TOML, I/O error, wrong shape):
-    # silently using `previous = {}` would erase preserved VAs. Carry over only compatible rows.
-    # The root-scoped cache can contain a sibling target, and either path can contain an old
-    # compiler or binary. Restamping those rows would let stale verdicts pass identity checks.
+    # `previous = {}` would erase preserved VAs. Carry over only compatible rows: the
+    # root-scoped cache can hold a sibling target, an old compiler or binary, and restamping
+    # those would let stale verdicts pass identity checks.
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with _verify_cache_write_lock(cache_path):
         if (

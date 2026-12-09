@@ -1,12 +1,11 @@
-"""Tests for ``rebrew coverage export`` — the typer front over the TOML writer.
+"""Tests for ``rebrew coverage export``: the typer front over the TOML writer.
 
-``rebrew coverage export`` runs the catalog analysis in-process and writes one
-document per target, ``<output>/coverage-<target>.toml``. The writer itself is
-:func:`rebrew.coverage.toml.write_coverage_toml` and is tested in
-``test_coverage_toml.py``; what this file pins is the COMMAND: which files it
-writes, target selection, JSON reporting, removed options, and malformed inputs.
-
-The tests parse the emitted TOML to check the artifact callers receive.
+The command runs the catalog analysis in-process and writes
+``<output>/coverage-<target>.toml`` per target. The writer
+(:func:`rebrew.coverage.toml.write_coverage_toml`) is tested in
+``test_coverage_toml.py``; this file pins the COMMAND: files written, target
+selection, JSON reporting, removed options, malformed inputs. Tests parse the
+emitted TOML.
 """
 
 import copy

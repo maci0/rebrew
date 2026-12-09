@@ -140,10 +140,8 @@ def main(
     if not metadata_store(metadata).exists():
         error_exit(f"data metadata not found: {metadata}", json_mode=json_output)
     if built is None:
-        # The ACTIVE target's build output — one project serves several
-        # binaries and each keeps its own build/<target> file.
-        # `build check-text-placement` resolves the same default the same
-        # way.
+        # The active target's build output: each binary keeps its own
+        # build/<target> file, as `build check-text-placement` resolves.
         built = Path("build") / cfg.target_name
     dll = built if built.is_absolute() else root / built
     if not dll.exists():
@@ -158,16 +156,13 @@ def main(
 
     here: dict[str, int] = {}
     tot = 0
-    # Per-object drift tallies:
-    # which linked object contributes how many misplaced .data symbols and
-    # how far off the whole object sits — one drifted TU shifts everything
-    # after it by the same delta.
+    # Per-object drift: misplaced .data symbols per linked object and its
+    # offset; one drifted TU shifts everything after it by the same delta.
     per_object: dict[str, dict[str, int]] = {}
     try:
-        # The linked image may live in a CMake binary directory other than
-        # ``build/`` (the guild project builds into build-goldtl-audit).  Read
-        # objects from the tree that produced it, otherwise the inventory comes
-        # back empty and the check reports nothing.
+        # The image may live in a CMake binary dir other than ``build/`` (guild
+        # uses build-goldtl-audit); read objects from that tree or the
+        # inventory is empty and nothing is reported.
         from rebrew.data.layout import link_objects_in
 
         if (dll.parent / "CMakeFiles").is_dir():
@@ -206,14 +201,12 @@ def main(
 
     # Only objects with at least one misplaced symbol, worst delta first.
     def _mean_delta(delta_sum: int, misplaced: int) -> float:
-        # Two decimals, floored in exact integers (like ``floor_pct``):
-        # ``round(599999 / 100000, 2)`` is 6.0 and ``round(-2675 / 1000, 2)``
-        # is -2.67, the float quotient landing across the hundredth, so
-        # the reported mean and its sort key both drifted from the counts.
-        # Integer hundredths also keep a hand-edited metadata VA past
-        # float range (0x + 400 hex digits) exact until the final
-        # conversion, which saturates at float max for such a drift
-        # instead of aborting the report.
+        # Two decimals floored in exact integers (like ``floor_pct``): float
+        # quotients cross the hundredth (``round(599999 / 100000, 2)`` is 6.0,
+        # ``round(-2675 / 1000, 2)`` is -2.67), drifting mean and sort key from
+        # the counts. Integer hundredths also keep a hand-edited VA past float
+        # range (0x + 400 hex digits) exact until the final conversion, which
+        # saturates at float max instead of aborting.
         try:
             return (100 * delta_sum) // misplaced / 100
         except OverflowError:

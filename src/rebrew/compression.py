@@ -1,16 +1,12 @@
 """compression.py — the max-effort precompress the build-once output paths share.
 
-Three commands emit static assets that are compressed once and then served or
-shipped as-is: ``rebrew coverage report`` writes ``.gz`` / ``.br`` / ``.zst``
-sidecars next to its HTML, and the dashboard lazily precompresses and caches
-its shell and ``/app.js`` on first use.  All want maximum effort (the body is
-built once, so the CPU is spent once) and all drop the result when it does not
-shrink the payload, so one function serves both instead of each keeping its
-own levels and its own size check.
+``rebrew coverage report`` writes ``.gz`` / ``.br`` / ``.zst`` sidecars next to
+its HTML; the dashboard lazily precompresses and caches its shell and
+``/app.js`` on first use. Both build once, so both use maximum effort and drop
+results that do not shrink the payload.
 
-The stdlib ``compression.zstd`` and the ``brotli`` codec are imported at the
-call, not at module scope: ``report`` is a CLI component and pays nothing for
-a codec the caller may never reach.
+``compression.zstd`` and ``brotli`` are imported at the call so ``report``
+pays nothing for an unused codec.
 """
 
 from __future__ import annotations
@@ -30,17 +26,15 @@ WireEncoding = Literal["zstd", "br", "gzip"]
 def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
     """Return the max-effort *encoding* of *raw*, or ``None`` if it does not shrink.
 
-    Gzip ``mtime=0`` so the bytes depend only on *raw*.  A dashboard ETag is
-    the uncompressed hash, so a restarted process must not serve a different
-    gzip body under that same tag; the same reasoning keeps a ``report``
-    sidecar byte-identical across rebuilds.
+    Gzip ``mtime=0`` makes bytes depend only on *raw*: a dashboard ETag is the
+    uncompressed hash, so a restart must not serve a different gzip body under
+    it, and ``report`` sidecars stay byte-identical across rebuilds.
     """
     if encoding == "zstd":
         from compression import zstd
 
         if len(raw) >= 1_048_576:
-            # Affinity-aware sizing (``utils.available_cpus``): a pinned
-            # process must not feed zstd more workers than cores it may use.
+            # A pinned process must not give zstd more workers than usable cores.
             from rebrew.utils import available_cpus
 
             workers = min(available_cpus(), 8)

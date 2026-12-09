@@ -26,15 +26,12 @@ class TestMeasurement:
         assert result["wall_seconds"] == 2000 / 1e9
 
     def test_measure_counts_reaped_child_cpu(self) -> None:
-        # Work handed to a child process is invisible to
-        # process_time_ns alone: the child burned ~150ms CPU while
-        # the parent read ~0 (reproduced). Reaped-child CPU must be
-        # counted and reported beside self CPU — never summed into
-        # the deciding figure: ``RUSAGE_CHILDREN`` is cumulative, so
-        # a summed delta attributes by reap time (a child spawned in
-        # one sample and waited for in the next moved its whole
-        # ~150ms onto the wrong sample, reproduced). Summing read
-        # off-process work as a speedup only when the wait landed
+        # process_time_ns misses child work (child burned ~150ms CPU, parent
+        # read ~0; reproduced). Report reaped-child CPU beside self CPU, never
+        # summed into the deciding figure: cumulative ``RUSAGE_CHILDREN``
+        # attributes by reap time (a child spawned in one sample and waited
+        # for in the next moved its ~150ms onto the wrong sample, reproduced).
+        # Summing read off-process work as a speedup only when the wait landed
         # outside the window; splitting makes that move visible.
         import subprocess
         import sys
@@ -54,10 +51,9 @@ class TestMeasurement:
     def test_missing_child_counter_warns_once_and_labels(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # Without ``resource`` the self count alone stands in: silently
-        # dropping child CPU beside reports claiming the same clock
-        # reads off-process work as a speedup. The fallback must warn
-        # (stderr, stdout JSON stays clean) and label itself False.
+        # Without ``resource`` only self CPU counts; silently dropping child
+        # CPU under the same clock label reads off-process work as a speedup.
+        # The fallback warns (stderr; stdout JSON clean) and labels itself False.
         import builtins
 
         original = builtins.__import__
@@ -122,11 +118,10 @@ class TestMeasurement:
         )
         assert bench._cpu_wall_paired([1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
         assert not bench._cpu_wall_paired([2.0, 2.0, 2.0], [1.0, 1.0, 1.0])
-        # One misassigned pair among otherwise physical pairs (an
-        # outlier on either clock) does not fail the side closed:
-        # the verdict still reaches the wall veto instead of reading
-        # inconclusive (exit 0) over a doubled wall time. A majority
-        # of unphysical pairs still refuses.
+        # One misassigned pair (outlier on either clock) among physical
+        # pairs does not fail the side closed: the verdict reaches the wall
+        # veto instead of reading inconclusive (exit 0) over a doubled wall
+        # time. A majority of unphysical pairs still refuses.
         cpu5 = [1.0, 1.0, 1.0, 1.0, 1.0]
         wall5 = [1.0, 1.0, 1.0, 1.0, 0.1]
         assert (
@@ -288,10 +283,10 @@ class TestMeasurement:
     def test_compare_refuses_when_child_cpu_uncounted(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Two self-only reports used to compare exactly while neither
-        # counted child work, so moving work to a subprocess read as a
-        # speedup on both sides. A compare verdict claims total work;
-        # refuse it where the counter cannot see off-process work.
+        # Two self-only reports compared exactly while neither counted child
+        # work, so moving work to a subprocess read as a speedup on both sides.
+        # A compare verdict claims total work: refuse it where the counter
+        # cannot see off-process work.
         import platform as _platform
 
         monkeypatch.setattr(bench, "_child_cpu_counted_cache", False)
@@ -2053,7 +2048,7 @@ class TestSinkCountPins:
     ) -> None:
         # The seeded run repeats identical texts, so without a reset the
         # warm-up fills the parse-tree memo and every timed sample parses
-        # nothing — a parse-cost regression reads flat. The workload must
+        # nothing: a parse-cost regression reads flat. The workload must
         # clear the memo once before each timed sample (5 samples).
         import rebrew.matcher.ast_engine as ast_mod
         import rebrew.matcher.mutator as mut_mod

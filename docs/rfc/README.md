@@ -1,14 +1,11 @@
 # Requests for comments (RFC)
 
-RFCs propose technical decisions. On acceptance, record the decision in the
-RFC or link to the [ADR](../adr/README.md) that records it.
+RFCs propose technical decisions. On acceptance, record the decision in the RFC or link its [ADR](../adr/README.md).
 
 ## Convention
 
-- Records live in `docs/rfc/` as `NNN-short-title.md`, numbered in the order
-  they were written.
-- Every RFC opens with `# RFC-NNN: Title`, then `- **Status**:` and
-  `- **Date**:` lines. Status values: `Open for comment`, `Accepted` (with the decision recorded in the RFC), `Accepted as ADR NNN`,
+- Files: `docs/rfc/NNN-short-title.md`, numbered in writing order.
+- Each opens with `# RFC-NNN: Title`, then `- **Status**:` and `- **Date**:` lines. Statuses: `Open for comment`, `Accepted` (with the decision recorded in the RFC), `Accepted as ADR NNN`,
   `Declined` (with the reason).
 
 | #   | RFC | Status |

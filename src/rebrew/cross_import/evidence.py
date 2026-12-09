@@ -35,10 +35,8 @@ class Instructions:
 def _size_within_band(size: int, reference: int) -> bool:
     """True when *size* is within ``[0.8, 1.25]`` of *reference*, in integers.
 
-    The float form (``0.8 * reference``) converts both operands to binary
-    float, so past 2**53 a one-byte step vanishes: a size just over the
-    1.25 band boundary rounded onto it and passed the gate.  Cross-multiplying
-    keeps the test exact at any magnitude; a non-positive side matches nothing.
+    Cross-multiplied: float ``0.8 * reference`` loses one-byte steps past
+    2**53, passing sizes just over the boundary. A non-positive side matches nothing.
     """
     if reference <= 0 or size <= 0:
         return False
@@ -234,9 +232,8 @@ def pairing_candidates(
                             "source_va": f"0x{source:x}",
                             "destination_va": f"0x{destination:x}",
                             "method": "gap",
-                            # Gated score: floor, not round-to-nearest, so a
-                            # just-below-min_score score cannot read back as
-                            # meeting the gate (round(94.9999999, 6) == 95.0).
+                            # Floor so a just-below-gate score cannot read as
+                            # passing (round(94.9999999, 6) == 95.0).
                             "score": floor_places(score, 6),
                             "conflict": len(competing) > 1,
                             "destination_fragments": [f"0x{va:x}" for va in unit],
@@ -274,9 +271,7 @@ def global_pair_candidates(
         left_mnems = left.mnemonics
         left_size = left.size
         for destination, right in destinations.items():
-            # A zero-size side (directly constructed Instructions) would
-            # pass 0 <= 0 <= 0 and score Indel([], []) as a
-            # perfect 100.0 match; an empty function matches nothing.
+            # Empty sides match nothing (Indel([], []) would score 100.0).
             if not _size_within_band(right.size, left_size):
                 continue
             sim = Indel.normalized_similarity(right.mnemonics, left_mnems, score_cutoff=cutoff)

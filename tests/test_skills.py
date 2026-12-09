@@ -1,4 +1,4 @@
-"""Tests for rebrew.skills — skill discovery and display commands."""
+"""Tests for rebrew.skills, skill discovery and display commands."""
 
 from __future__ import annotations
 

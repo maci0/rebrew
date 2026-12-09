@@ -196,8 +196,8 @@ class TestCatalogCli:
             encoding="utf-8",
             metadata_fields={"T.0x1000": {"kind": "FUNCTION", "size": 32}},
         )
-        # --fix-sizes picks the files worth re-parsing out of the scan the
-        # pipeline already ran, so this case needs the real scan.
+        # --fix-sizes picks files to re-parse from the pipeline's scan, so this
+        # case needs the real scan.
         from rebrew.catalog.loaders import scan_reversed_dir
 
         monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", scan_reversed_dir)
@@ -500,9 +500,8 @@ class TestRunCatalog:
         assert payload["registry"] == 1
         assert payload["text_size"] == 0
         assert payload["warning"].startswith("target binary missing")
-        # No coverage artifact anywhere under the project root: guarding on
-        # a legacy `db/` dir (which no longer exists) passed vacuously even
-        # if run_catalog started writing data_*.json / coverage-*.toml.
+        # No coverage artifact anywhere under the root; checking only the removed
+        # `db/` dir would pass even if run_catalog wrote data_*.json / coverage-*.toml.
         written = {
             path.name
             for path in root.rglob("*")

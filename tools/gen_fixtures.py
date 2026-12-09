@@ -1,8 +1,8 @@
 """gen_fixtures.py — regenerate the checked-in binary fixtures.
 
-The files under ``tests/fixtures/`` are tiny synthetic binaries built by
-hand (no wine, no vendored toolchain) so the parse/compare/reloc paths —
-and the ``gen_flirt_pat`` → ``flirt`` pipeline — run end-to-end in CI:
+``tests/fixtures/`` holds tiny hand-built binaries (no wine, no vendored
+toolchain) so parse/compare/reloc and ``gen_flirt_pat`` → ``flirt`` run
+end-to-end in CI:
 
     mini.obj      COFF object: two x86 functions, a DIR32 and a REL32 reloc
     mini_pe.exe     Minimal PE containing the same code (+ one KERNEL32 import)
@@ -10,9 +10,8 @@ and the ``gen_flirt_pat`` → ``flirt`` pipeline — run end-to-end in CI:
     mini_mips32.elf Minimal big-endian ELF32 (EM_MIPS) with two MIPS32 functions
     mini.lib        COFF archive wrapping mini.obj (FLIRT generation input)
 
-``tests/test_binary_fixtures.py`` regenerates everything in memory and
-asserts the checked-in bytes are byte-identical, so the fixtures and this
-script can never drift apart.
+``tests/test_binary_fixtures.py`` regenerates them in memory and asserts the
+checked-in bytes are identical.
 
 Usage:
 
@@ -39,8 +38,7 @@ FIXTURES_DIR = ROOT / "tests" / "fixtures"
 #               DIR32 (type 0x06) on the imm32 at object offset 0x05.
 # _func2 @ 0x10: push ebp; mov ebp, esp; call _callee; pop ebp; ret
 #               REL32 (type 0x14) on the imm32 at object offset 0x14 (func2 + 4).
-# Functions are separated and tail-padded with 0xCC (int3), matching MSVC's
-# inter-function padding convention so rebrew's rstrip(0xCC/0x90) trims it.
+# Separated and tail-padded with 0xCC (int3) like MSVC, so rebrew's rstrip(0xCC/0x90) trims it.
 FUNC1 = bytes.fromhex("55 8b ec 8b 05 00 00 00 00 5d c3")
 FUNC2 = bytes.fromhex("55 8b ec e8 00 00 00 00 5d c3")
 FUNC2_OFFSET = 0x10  # int3 padding separates the two functions
@@ -68,8 +66,7 @@ MIPS_CODE = MIPS_FUNC1 + b"\x00\x00\x00\x00" + MIPS_FUNC2 + b"\x00\x00\x00\x00"
 
 def build_all() -> dict[str, bytes]:
     """Return {fixture_filename: bytes} for every checked-in fixture."""
-    # Import here so loading this module is side-effect free; the builders
-    # live in tests/bin_util.py (pytest inserts tests/ into sys.path too).
+    # Deferred so loading stays side-effect free; builders live in tests/bin_util.py.
     sys.path.insert(0, str(ROOT / "tests"))
     import bin_util
 

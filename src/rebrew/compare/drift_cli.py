@@ -41,10 +41,9 @@ lazy from rebrew.metadata.bindings import read_function_fields, read_source_bind
 lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 # Module-form registration (empty ``attr`` in app/builtins.py) resolves BOTH a
-# ``main`` callable and a module-level ``app``.  A module exposing only ``main``
-# is silently mounted as an *unavailable stub*, which presents as a working
-# command whose ``--help`` lists no options at all -- an easy failure to
-# misread as a stale install rather than a missing declaration.
+# ``main`` callable and a module-level ``app``. A module exposing only ``main``
+# is silently mounted as an unavailable stub: a working-looking command whose
+# ``--help`` lists no options, easily misread as a stale install.
 app = typer.Typer(
     help="Localize where compiled bytes drift from the reference, from branch targets.",
     rich_markup_mode="rich",
@@ -124,10 +123,9 @@ def main(
 
     src_path = require_source_arg(cfg, source, json_mode=json_output)
 
-    # Resolve va/size/symbol from the file's annotations, the same source
-    # `rebrew test` uses.  The symbol in particular must come from here rather
-    # than from the filename: a __stdcall function decorates as ``_name@N``, so
-    # a ``_`` + stem guess silently fails to extract and reports EXTRACT_ERROR.
+    # Resolve va/size/symbol from the file's annotations, as `rebrew test`
+    # does. The symbol must not come from the filename: __stdcall decorates
+    # as ``_name@N``, so a ``_`` + stem guess fails with EXTRACT_ERROR.
     meta = read_function_fields(str(src_path))
     annos = read_source_bindings(
         src_path,

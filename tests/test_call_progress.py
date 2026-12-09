@@ -99,9 +99,8 @@ class TestReporter:
     def test_lax_int_spellings_do_not_name_a_descriptor(
         self, pipe: ProgressPipe, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Bare int() reads "1_0" as 10 and non-ASCII digits as their
-        # value, spellings the cfg-effective validator refuses; the
-        # consumer must refuse them too even when that fd is open.
+        # Bare int() accepts "1_0" and non-ASCII digits, which the cfg-effective
+        # validator refuses; the consumer must too, even with that fd open.
         arabic_indic = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
         for spelling in (str(pipe.write_fd).translate(arabic_indic), f"{pipe.write_fd}_0"):
             monkeypatch.setenv(PROGRESS_FD_ENV, spelling)

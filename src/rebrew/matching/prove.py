@@ -274,7 +274,7 @@ def _apply_arg_constraints(
                 sym_field = _sym(f"arg{idx}_field_{off:#x}", 32)
                 state.memory.store(alloc_base + off, sym_field, endness="Iend_LE")
 
-            # Deep field initialization — override specific offsets with
+            # Deep field initialization: override specific offsets with
             # constrained symbolic values when a "fields" dict is present.
             fields = spec.get("fields")
             if fields and isinstance(fields, dict):
@@ -759,7 +759,7 @@ def _run_simulation(
     sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
     sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
 
-    # Step-based timeout — angr's broad except handlers swallow SIGALRM,
+    # Step-based timeout: angr's broad except handlers swallow SIGALRM,
     # so we step manually and check the monotonic clock each iteration
     # (wall-clock steps from NTP must not shrink or expand the budget).
 
@@ -1030,7 +1030,7 @@ def prove_equivalence(
     # references via DIR32 relocs that LIEF did NOT list as an import.  A
     # thunk reached through a pointer LIEF did not classify (an internal jmp
     # stub, a table-driven dispatch) dead-ends the CFG the same way an IAT
-    # slot does — the compiled side reads the slot, gets zero-fill, and jumps
+    # slot does: the compiled side reads the slot, gets zero-fill, and jumps
     # to 0.  Missing-import instrumentation often misses these.
     if stub_thunks and reloc_offsets:
         extra_thunk_vas: list[int] = []
@@ -1135,18 +1135,17 @@ def prove_equivalence(
     # structural near-matches despite relocation-only differences.
     #
     # Pair the original blob's direct external (E8) calls with compiled relocated calls only
-    # when counts match. Both sides then have the same external calls in execution order. Route
-    # call number k on each side to the same stub so the logical call observes the same return value.
+    # when counts match: call k on each side routes to the same stub, so it observes the same
+    # return value.
     #
-    # On a count mismatch, refuse proof as INCONCLUSIVE. The old fallback wrote compiled offsets
-    # into the original blob and proved corrupted bytes. A REL32 displacement inside a push
-    # immediate produced false "EAX differs" counterexamples: m_AllocTracked's g_array_ptr==0
-    # fatal path appeared to return the malloc stub value versus 0.
+    # A count mismatch is INCONCLUSIVE. Writing compiled offsets into the original blob proved
+    # corrupted bytes: a REL32 displacement inside a push immediate gave false "EAX differs"
+    # counterexamples (m_AllocTracked's g_array_ptr==0 fatal path returned the malloc stub vs 0).
     patched_comp = bytearray(compiled_bytes)
     patched_orig = bytearray(original_bytes)
 
     if reloc_offsets:
-        # Direct relative calls whose target falls outside the blob — these
+        # Direct relative calls whose target falls outside the blob: these
         # correspond to the compiled blob's reloc'd calls.  Indirect IAT
         # calls (FF /2) are handled by the seeded IAT stubs and intra-blob
         # calls must not be stubbed.
@@ -1202,10 +1201,10 @@ def prove_equivalence(
     # above so watched sites override the neutralisation.
     #
     # The compiled blob's obj operand holds the *addend* (e.g. 0x38 for
-    # ``g_office_slots + 0x38``) — the linked value is symbol_va + addend,
+    # ``g_office_slots + 0x38``): the linked value is symbol_va + addend,
     # so the addend must be preserved or every g+offset store would be
     # rewritten to the symbol base.  The original blob's native operand
-    # already holds the linked absolute address, so it needs no patch —
+    # already holds the linked absolute address, so it needs no patch:
     # writing compiled-blob offsets into it would corrupt the instruction
     # stream whenever the two layouts differ (e.g. 334B vs 372B).
     if dir32_watched:
@@ -1238,7 +1237,7 @@ def prove_equivalence(
                     adjusted_relocs[off - start_offset] = sym
             reloc_offsets = adjusted_relocs if adjusted_relocs else None
         # Stub hooks all point at the external STUB_BASE region (never inside
-        # the blob), so none are sliced away — keep them all.
+        # the blob), so none are sliced away: keep them all.
 
     try:
         proj_orig = _make_project(bytes(patched_orig))
@@ -1246,20 +1245,16 @@ def prove_equivalence(
     except Exception as e:
         return False, f"Failed to create angr projects: {e}"
 
-    # Shared registry of return-value symbols keyed by (stub address, argument
-    # fingerprint).  Each reloc stub is one order-paired call site, so both
-    # projects reach it for the same logical call; sharing its return when the
-    # arguments are equal keeps reloc wrappers provable.  angr hands a
-    # ``run(*args)`` procedure no arguments, so they are read from the stack,
-    # which needs the callee's argument size: only a stdcall ``_Name@N``
-    # symbol states it.  Any other call returns a fresh value in each
-    # function, like an import, since a key without the arguments would equate
-    # calls that pass different ones (D-engines10-045).  Equal arguments are
-    # not enough: two calls passing the same buffer address with different
-    # contents may return different values, so the key also holds the stored
-    # memory the callee could read (:func:`_fingerprint_memory`), and a call
-    # whose readable memory cannot be bounded returns a fresh value
-    # (D-engines14-805).
+    # Return-value symbols keyed by (stub address, argument fingerprint). Each
+    # reloc stub is one order-paired call site, so sharing its return across
+    # projects for equal arguments keeps reloc wrappers provable. angr passes
+    # ``run(*args)`` no arguments, so they are read from the stack using the
+    # argument size only a stdcall ``_Name@N`` symbol states; any other call
+    # returns a fresh value per function, like an import, since an
+    # argument-less key equates differing calls (D-engines10-045). The key also
+    # holds memory the callee could read (:func:`_fingerprint_memory`), since
+    # one buffer address can hold different contents; unboundable readable
+    # memory gets a fresh value (D-engines14-805).
     shared_stub_returns: dict[tuple[int, str, str], Any] = {}
 
     class SharedReturnStub(angr.SimProcedure):
@@ -1410,7 +1405,7 @@ def prove_equivalence(
         return False, "Observed writes on the modeled execution paths."
 
     # Compare return register(s) and (optionally) watched-VA memory across all
-    # terminal state pairs — see _compare_state_pairs for the equivalence rule.
+    # terminal state pairs: see _compare_state_pairs for the equivalence rule.
     watched = list(watched_vas or [])
     proven, message = _compare_state_pairs(
         states_orig,
@@ -1552,11 +1547,9 @@ def main(
             "--start-offset and --end-offset cannot be combined with --all",
             json_mode=json_output,
         )
-    # angr logs an ERROR about its optional unicorn engine at import; prove
-    # is the only tool that legitimately imports angr, and its own status
-    # messages are the meaningful output — silence angr's logger so every
-    # run (even one rejected by the status guard) does not leak that line.
-    # The level is process-wide, so it is restored when this command ends.
+    # angr logs an ERROR about its optional unicorn engine at import. Silence
+    # angr's logger so no run (even one the status guard rejects) leaks it;
+    # the level is process-wide, so it is restored when this command ends.
     angr_logger = logging.getLogger("angr")
     typer_click_globals.get_current_context().call_on_close(
         functools.partial(angr_logger.setLevel, angr_logger.level)
@@ -1635,7 +1628,7 @@ def main(
         watch_files([source_path], _retest)
         return
 
-    # Parse annotation — use multi-parser with metadata_dir so STATUS/CFLAGS/SIZE
+    # Parse annotation: use multi-parser with metadata_dir so STATUS/CFLAGS/SIZE
     # are read from rebrew-functions.toml (where volatile metadata lives).
     annotations = read_source_bindings(
         source_path,
@@ -1645,11 +1638,9 @@ def main(
     )
     ann = None
     if was_va_arg:
-        # `rebrew prove 0x<va>` on a multi-function file must target THAT
-        # function — the first-NEAR_MATCHING fallback would prove a different
-        # function's bytes (workflow bug fixed for diff/match).  A VA the
-        # resolved file does not annotate errors instead of silently proving
-        # the wrong function (same rule as diff, match, and diagnose near).
+        # `rebrew prove 0x<va>` on a multi-function file targets THAT function,
+        # not the first NEAR_MATCHING one. A VA the resolved file does not
+        # annotate errors (same rule as diff, match, and diagnose near).
         try:
             want_va = parse_va(source, json_mode=json_output)
         except typer.Exit:
@@ -1696,7 +1687,7 @@ def main(
 
     # Effective-status overlay: the metadata STATUS can lag the verify cache
     # (e.g. a flag-sweep that found the gap but did not promote).  A cached
-    # NEAR_MATCHING/SIZE_MISMATCH is the measured truth — prove must not
+    # NEAR_MATCHING/SIZE_MISMATCH is the measured truth: prove must not
     # refuse a function the verifier already classified as nearly matching.
     effective_status = ann.status
     if effective_status not in NEAR_MATCH_CANDIDATE_STATUSES:
@@ -1894,7 +1885,7 @@ def main(
 
     if not proven:
         if message.startswith("Slice [") and "out of range" in message:
-            # Argument error, not a legitimate mismatch — report as EXIT_ERROR.
+            # Argument error, not a legitimate mismatch: report as EXIT_ERROR.
             error_exit(message, json_mode=json_output, code=EXIT_ERROR)
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -2167,7 +2158,7 @@ def _prepare_prove_inputs(
             remove_temp_dir(workdir)
 
     # Bytes already match → RELOC, not PROVEN. Slice proofs skip this gate.
-    # Pass the same name_to_va DIR32 validation that test/verify use —
+    # Pass the same name_to_va DIR32 validation that test/verify use:
     # without it, a function whose compiled absolute addresses differ from
     # the target's globals would be wrongly promoted to RELOC (prove
     # reported ALREADY_MATCHED:RELOC for CreateListenSocket while
@@ -2537,7 +2528,7 @@ def _run_all_batch(
             )
         return
 
-    # Build the DIR32 validation map once for the whole batch — per-candidate
+    # Build the DIR32 validation map once for the whole batch: per-candidate
     # rebuilds would re-scan every source for every function (O(F×S)).
     name_to_va = build_name_to_va(cfg, annotations=all_annos)
 
