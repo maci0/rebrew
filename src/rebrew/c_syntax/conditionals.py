@@ -70,29 +70,26 @@ def conditional_fragments(
             depth -= 1
         elif kind in {b"if", b"ifdef", b"ifndef"}:
             stack.append(_Frame(start, depth, end, directives=[(start, end)]))
-        elif kind in {b"elif", b"else"} and stack:
-            frame = stack[-1]
+        elif kind in {b"elif", b"else", b"endif"} and stack:
+            frame = stack[-1] if kind != b"endif" else stack.pop()
             frame.branches.append((frame.branch_start, start))
             frame.ends.append(depth)
             frame.directives.append((start, end))
-            frame.branch_start = end
-            frame.has_else |= kind == b"else"
-            depth = frame.depth
-        elif kind == b"endif" and stack:
-            frame = stack.pop()
-            frame.branches.append((frame.branch_start, start))
-            frame.ends.append(depth)
-            frame.directives.append((start, end))
-            regions.append((frame.start, end))
-            endings = frame.ends if frame.has_else else [*frame.ends, frame.depth]
-            consistent = frame.consistent and len(set(endings)) == 1
-            if consistent and endings[0] != frame.depth:
-                fragments.append(
-                    ConditionalFragment(frame.start, end, frame.branches, frame.directives)
-                )
-            if stack:
-                stack[-1].consistent &= consistent
-            depth = frame.ends[0]
+            if kind != b"endif":
+                frame.branch_start = end
+                frame.has_else |= kind == b"else"
+                depth = frame.depth
+            else:
+                regions.append((frame.start, end))
+                endings = frame.ends if frame.has_else else [*frame.ends, frame.depth]
+                consistent = frame.consistent and len(set(endings)) == 1
+                if consistent and endings[0] != frame.depth:
+                    fragments.append(
+                        ConditionalFragment(frame.start, end, frame.branches, frame.directives)
+                    )
+                if stack:
+                    stack[-1].consistent &= consistent
+                depth = frame.ends[0]
     return sorted(fragments, key=lambda group: group.start), sorted(regions)
 
 

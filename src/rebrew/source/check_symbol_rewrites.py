@@ -119,7 +119,8 @@ def check_reference_counts(added: int, before: int, external: int, private: int)
     return None
 
 
-_git = git_text
+def _git(*args: Any, **kwargs: Any) -> str:
+    return git_text(*args, **kwargs)
 
 
 def _build_view(

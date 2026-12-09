@@ -29,7 +29,8 @@ lazy from rebrew.c_syntax.conditionals import (
     structural_variants,
     top_level_blocks,
 )
-lazy from rebrew.utils import BYTES_PER_MIB, parse_c_integer_literal, strip_body
+lazy from rebrew.utils import BYTES_PER_MIB as BYTES_PER_MIB
+lazy from rebrew.utils import parse_c_integer_literal, strip_body
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ _PARSE_MEMO_MAX_BYTES = 256 * 1024
 # heap as the limit (a full scan parks a tree per file in long-lived
 # processes).  Bound retained source as ``matcher.ast_engine`` bounds its tree
 # memo; a miss re-parses, never serves a stale tree.
-_PARSE_MEMO_MAX_TOTAL_BYTES = 16 * BYTES_PER_MIB
+_PARSE_MEMO_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 
 
 def _remember_parse_tree(
