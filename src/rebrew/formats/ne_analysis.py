@@ -121,6 +121,8 @@ _UNPACK_FIXUP = struct.Struct("<BBHHH").unpack_from
 #: bases keep runs replayable byte-for-byte.
 _WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
 _WINDOW_HASH_BASES = (257, 263)
+#: Longest image whose uint64 running hash sum cannot wrap (about 4 GiB); NE reads stop at 512 MiB.
+_WINDOW_KEYS_MAX_BYTES = (2**64 - 1) // max(_WINDOW_HASH_PRIMES)
 
 
 def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
@@ -139,33 +141,25 @@ def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
 
 
 def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarray[Any, Any]:
-    """One 64-bit key per full window of *image*: its hash modulo each prime, high and low."""
+    """One 64-bit key per full window of *image*: its hash modulo each prime, high and low.
+
+    Raises:
+        ValueError: *image* is longer than :data:`_WINDOW_KEYS_MAX_BYTES`.
+    """
+    if len(image) > _WINDOW_KEYS_MAX_BYTES:
+        raise ValueError(f"window keys refuse a {len(image)}-byte image")
     count = len(image) - window + 1
     data = np.frombuffer(image, dtype=np.uint8)
     keys = np.zeros(count, dtype=np.uint64)
     for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
         p = np.uint64(prime)
         # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
-        # hash sum(d[i + m] * base**(window - 1 - m)). The running sum fits uint64 only
-        # while len(image) * prime < 2**64; past that the cumsum wraps, so reduce periodically.
+        # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64
+        # (terms are residues below each prime; the image is at most _WINDOW_KEYS_MAX_BYTES).
         running = _powers(pow(base, -1, prime), len(image), prime)
         running *= data
         running %= p
-        if len(image) * prime >= 2**64:
-            # Reduce each cumsum block modulo p before it can wrap, carrying
-            # the residue; the block bound leaves room for the carry.
-            block = max(1, (2**64 - 1) // (2 * prime))
-            carry = np.uint64(0)
-            for off in range(0, len(running), block):
-                chunk = running[off : off + block]
-                np.cumsum(chunk, out=chunk)
-                chunk += carry
-                chunk %= p
-                carry = chunk[-1].copy()
-            # ``running`` holds prefix sums modulo p; window differences are
-            # also taken modulo p, so negative differences reduce correctly.
-        else:
-            np.cumsum(running, out=running)
+        np.cumsum(running, out=running)
         sums = running[window - 1 :].copy()
         sums[1:] -= running[: count - 1]
         del running
@@ -206,9 +200,8 @@ class WindowIndex:
             self._ranked = np.empty(0, dtype=np.uint64)
         else:
             keys = _window_keys(image, window, self._bases)
-            # uint64 positions: ``NeImage`` caps reads at 512 MiB, but uncapped
-            # ``bytes`` callers (fuzz/catalog lanes) could pass >4 GiB and wrap
-            # uint32 onto wrong windows. Costs one word per window.
+            # uint64 positions: uint32 would wrap onto the wrong windows past
+            # 4 GiB, which only the key size guard keeps out today.
             self._order = np.argsort(keys, kind="stable").astype(np.uint64)
             self._ranked = keys[self._order]
             del keys
