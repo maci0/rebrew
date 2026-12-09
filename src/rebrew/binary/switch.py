@@ -85,7 +85,7 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
             exc_info=True,
         )
         return []
-    if not raw:
+    if not raw or b"\xff" not in raw:
         return []
 
     import capstone
@@ -99,8 +99,13 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
         cs_mode, entry_width = capstone.CS_MODE_64, 8
     else:
         cs_mode, entry_width = capstone.CS_MODE_32, 4
-    # ``--all`` calls this once per function; a fresh ``Cs`` per function
-    # costs more than decoding the 512-byte window it scans.
+    # Two-phase: ``--all`` scans every function, most of which have no indirect
+    # jump. Screen cheaply with disasm_lite before materializing detail CsInsns.
+    md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
+    if not any(
+        mnem == "jmp" and "[" in op_str for _, _, mnem, op_str in md_lite.disasm_lite(raw, va)
+    ):
+        return []
     insns = list(capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True).disasm(raw, va))
     if not insns:
         return []

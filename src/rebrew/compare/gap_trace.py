@@ -227,23 +227,80 @@ def trace_gaps(
     return events
 
 
+_MAYBE_BRANCH_PREFIXES: tuple[str, ...] = ("j", "call", "loop", "b", "bl", "cb", "tb")
+
+
+def _mask_reloc_bytes(raw: bytes, off: int, size: int, relocated: set[int]) -> bytes:
+    """Zero any byte in *raw* whose offset ``off + k`` lies in *relocated*."""
+    out: bytearray | None = None
+    for k in range(size):
+        if off + k in relocated:
+            if out is None:
+                out = bytearray(raw)
+            out[k] = 0
+    return bytes(out) if out is not None else raw
+
+
 def _key_seq(
     md: Any, code: bytes, va: int, relocated: set[int]
 ) -> list[tuple[int, bytes, str, str]]:
     """``(offset, key, mnemonic, op_str)`` per instruction of *code* at *va*; *relocated*
     holds the offsets of relocated bytes, wherever they fall in an instruction."""
-
     seq: list[tuple[int, bytes, str, str]] = []
+    append = seq.append
     has_relocs = bool(relocated)
+
+    if hasattr(md, "disasm_lite"):
+        is_x86 = getattr(md, "arch", None) == 3  # capstone.CS_ARCH_X86 == 3
+        for address, size, mnemonic, op_str in md.disasm_lite(code, va):
+            off = address - va
+            raw = code[off : off + size]
+            if not mnemonic.startswith(_MAYBE_BRANCH_PREFIXES) and mnemonic not in _BRANCHES:
+                key = _mask_reloc_bytes(raw, off, size, relocated) if has_relocs else raw
+                append((off, key, mnemonic, op_str))
+                continue
+            if is_x86:
+                op0 = raw[0]
+                if (op0 in (0xE8, 0xE9) and size == 5) or (
+                    (op0 == 0xEB or 0x70 <= op0 <= 0x7F) and size == 2
+                ):
+                    key = raw[:1] + b"\x00" * (size - 1)
+                    if has_relocs and off in relocated:
+                        key = b"\x00" * size
+                    append((off, key, mnemonic, op_str))
+                    continue
+                if op0 == 0x0F and size == 6 and 0x80 <= raw[1] <= 0x8F:
+                    key = raw[:2] + b"\x00\x00\x00\x00"
+                    if has_relocs:
+                        key = _mask_reloc_bytes(key, off, size, relocated)
+                    append((off, key, mnemonic, op_str))
+                    continue
+            insn = next(md.disasm(raw, address, count=1), None)
+            if insn is not None:
+                inside: Collection[int] = (
+                    {k for k in range(size) if off + k in relocated}
+                    if has_relocs
+                    else _EMPTY_INT_SET
+                )
+                append(
+                    (
+                        off,
+                        _masked_key(insn, inside, grp_call=CS_GRP_CALL, grp_jump=CS_GRP_JUMP),
+                        mnemonic,
+                        op_str,
+                    )
+                )
+        return seq
+
     for insn in md.disasm(code, va):
         off = insn.address - va
-        inside: Collection[int] = (
+        inside_fb: Collection[int] = (
             {k for k in range(insn.size) if off + k in relocated} if has_relocs else _EMPTY_INT_SET
         )
-        seq.append(
+        append(
             (
                 off,
-                _masked_key(insn, inside, grp_call=CS_GRP_CALL, grp_jump=CS_GRP_JUMP),
+                _masked_key(insn, inside_fb, grp_call=CS_GRP_CALL, grp_jump=CS_GRP_JUMP),
                 insn.mnemonic,
                 insn.op_str,
             )
