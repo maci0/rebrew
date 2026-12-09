@@ -485,7 +485,7 @@ class PgsqlStore:
         _clear_present_cache(connection)
 
     def _fetch_doc_row(
-        self, query: str, *, rev_idx: int = 0, schema_idx: int = 1
+        self, query: LiteralString, *, rev_idx: int = 0, schema_idx: int = 1
     ) -> tuple[Any, ...] | None:
         with self._connection() as connection:
             if not self._present(connection):
