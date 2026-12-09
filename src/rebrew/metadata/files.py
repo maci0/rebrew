@@ -174,7 +174,7 @@ def metadata_cache_digest(path: Path) -> str | None:
     return _hash_collection(path, lambda: hashlib.blake2b(digest_size=16))
 
 
-def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:
+def _set_record(doc: Any, keys: tuple[str, ...], value: Any, *, clone: bool = True) -> None:
     if not keys:
         raise ValueError("metadata record key path must not be empty")
     if keys[0] == "source":
@@ -184,7 +184,7 @@ def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:
     parent = doc
     for key in keys[:-1]:
         parent = parent.setdefault(key, tomlkit.table() if isinstance(parent, TOMLDocument) else {})
-    parent[keys[-1]] = clone_plain(value)
+    parent[keys[-1]] = clone_plain(value) if clone else value
 
 
 def _delete_record(doc: Any, keys: tuple[str, ...]) -> None:
@@ -350,7 +350,10 @@ def load_metadata_collection(
                     f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
                 )
             owners[keys] = member
-            _set_record(merged, keys, value)
+            if len(keys) == 1:
+                merged[keys[0]] = value
+            else:
+                _set_record(merged, keys, value, clone=False)
     return merged
 
 

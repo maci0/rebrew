@@ -391,10 +391,16 @@ def _write_slim_doc_cache(
     if digest is None or path.name != "rebrew-functions.toml":
         return
     omit = _SLIM_OMIT_FIELDS
-    rows = [
-        [module, va, {k: v for k, v in fields.items() if k not in omit}]
-        for (module, va), fields in result.items()
-    ]
+    rows: list[list[Any]] = []
+    append = rows.append
+    for (module, va), fields in result.items():
+        if omit.isdisjoint(fields):
+            append([module, va, fields])
+        else:
+            slim_fields = fields.copy()
+            for field_name in omit:
+                slim_fields.pop(field_name, None)
+            append([module, va, slim_fields])
     _write_sidecar(
         _slim_doc_cache_file(path),
         _fingerprint_token(fingerprint, known_fields, digest),
