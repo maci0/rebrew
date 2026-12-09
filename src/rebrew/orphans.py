@@ -24,7 +24,7 @@ import typer
 
 from rebrew.cli import SOURCE_HELP, TargetOption, console, error_exit, json_print, require_config
 from rebrew.errors import RebrewError
-lazy from rebrew.config import inventory_path_for, target_module
+lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
 lazy from rebrew.utils import preset_module_key
@@ -156,7 +156,8 @@ def find_orphans(
     module spelling, or the function may simply not be reversed yet.  Deleting
     its block would destroy earned STATUS.  Only blocks whose VA is
     absent from the function list (stale annotations, scratch VAs like
-    ``0xdeadbeef``) are reported.
+    ``0xdeadbeef``) are reported. A data block is live when a source DATA
+    anchor claims it or its VA is exported; a function at its VA is no claim.
 
     Blocks are also scoped to the target's own module.  One metadata file
     holds every target's blocks, so a scan of the second target would
@@ -168,10 +169,15 @@ def find_orphans(
     """
     from rebrew.catalog import scan_reversed_dir
     from rebrew.catalog.loaders import load_function_structure
+    from rebrew.metadata.anchors import parse_address_anchors
+    from rebrew.metadata.bindings import FUNCTION_KINDS
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
+    from rebrew.source.discovery import iter_sources
+    from rebrew.utils import read_source_text
 
     live: set[tuple[str, int]] = set()
+    data_live: set[tuple[str, int]] = set()
     for entry in scan_reversed_dir(
         cfg.reversed_dir, cfg=cfg, inventory_only=True, scanned=scanned, similarity=False
     ):
@@ -179,6 +185,8 @@ def find_orphans(
         va = getattr(entry, "va", None)
         if module and va is not None:
             live.add((module, int(va)))
+            if getattr(entry, "kind", "") not in FUNCTION_KINDS:
+                data_live.add((module, int(va)))
     # known_vas is the safety net that keeps unreversed-but-real functions
     # from looking like orphans.  An unreadable inventory must fail closed:
     # treating it as empty would make every metadata-only block look prunable
@@ -195,11 +203,21 @@ def find_orphans(
                 "every unreversed function look like an orphan and pruning "
                 "would delete earned STATUS."
             ) from exc
+    export_vas: set[int] = set()
     for va in getattr(cfg, "dll_exports", {}) or {}:
         try:
-            known_vas.add(int(va))
+            export_vas.add(int(va))
         except TypeError, ValueError:
             continue
+    known_vas |= export_vas
+    for path in iter_sources(cfg.reversed_dir, cfg, scanned=scanned):
+        text, _encoding = read_source_text(path)
+        syntax = address_comments_for_file(path, project_root=cfg.root)
+        data_live.update(
+            (anchor.module, anchor.va)
+            for anchor in parse_address_anchors(text, syntax=syntax)
+            if anchor.kind == "DATA"
+        )
     target_module_name = target_module(cfg)
     target_key = preset_module_key(target_module_name) if target_module_name else None
     fn_orphans = [
@@ -214,8 +232,8 @@ def find_orphans(
         (module, va, "rebrew-data.toml")
         for (module, va) in sorted(data_entries)
         if (target_key is None or preset_module_key(module) == target_key)
-        and (module, va) not in live
-        and va not in known_vas
+        and (module, va) not in data_live
+        and va not in export_vas
         # Import slots (.idata/.edata) never have a source binding by design:
         # they are inventory, not annotations.  Pruning them would delete the
         # import inventory `rebrew data list` maintains.

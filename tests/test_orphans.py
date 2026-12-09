@@ -754,3 +754,40 @@ class TestSupportFileOrphans:
         retry = CliRunner().invoke(app, ["drop", shim, "--support", "--json"])
         assert retry.exit_code == 0, retry.output
         assert cli_payload(retry)["dropped"] == 0
+
+
+class TestDataOrphansFollowDataAnchors:
+    """A data row is live when a source DATA anchor claims it; a function at the
+    same VA is no claim on a data row."""
+
+    def _project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _mock_cfg(tmp_path, monkeypatch)
+        src = tmp_path / "reversed"
+        src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text(
+            '[{"va": 4096, "size": 16, "name": "f"}]', encoding="utf-8"
+        )
+        write_source(
+            src / "f.c",
+            "/* ADDRESS: SERVER 0x5000 */\nstatic int g_flag = 0;\n\n"
+            "/* ADDRESS: SERVER 0x1000 */\nint f(void) { return g_flag; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "STUB"}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-data.toml",
+            'format = 2\n["SERVER.0x5000"]\nname = "g_flag"\nsection = ".data"\nsize = 4\n\n'
+            '["SERVER.0x1000"]\nsection = ".text"\n',
+            encoding="utf-8",
+        )
+
+    def test_anchor_keeps_data_and_function_va_does_not(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.orphans import app
+
+        self._project(tmp_path, monkeypatch)
+        res = CliRunner().invoke(app, ["list", "--json"])
+        assert res.exit_code == 0, res.output
+        data = [o["va"] for o in cli_payload(res)["orphans"] if o["store"] == "rebrew-data.toml"]
+        assert data == ["0x1000"]
