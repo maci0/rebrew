@@ -197,9 +197,6 @@ def historical_source_files(
     return paths
 
 
-_DEFAULT_HISTORICAL_SOURCE_FILES = historical_source_files
-
-
 def historical_source_paths(
     entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
 ) -> set[Path]:
@@ -210,13 +207,6 @@ def historical_source_paths(
     repeat O(files x history rows) validations and one ``Path.resolve()``
     per event. The contents match the per-file calls.
     """
-    if historical_source_files is not _DEFAULT_HISTORICAL_SOURCE_FILES:
-        paths: set[Path] = set()
-        for row in entries.values():
-            if row.get("binding_history", []) == []:
-                continue
-            paths.update(historical_source_files(row, metadata_dir, project_root))
-        return paths
     raw_pairs: set[tuple[bool, str]] = set()
     for row in entries.values():
         if row.get("binding_history", []) == []:

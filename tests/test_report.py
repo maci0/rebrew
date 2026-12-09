@@ -728,30 +728,27 @@ class TestReportPayloadShape:
         assert _page_va_span([0x10001000]) == "0x10001000"
         assert _page_va_span([0x10002000, 0x10001000]) == "0x10001000\u20130x10002000"
 
-    def test_write_static_drops_sidecar_that_no_longer_shrinks(self, tmp_path: Path) -> None:
+    def test_a_page_that_stops_compressing_loses_its_sidecars(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A page that stops compressing must not keep the previous sidecar."""
-        from rebrew.coverage.report import _write_static
+        from rebrew.config import load_config
+        from rebrew.coverage import report as report_mod
 
-        path = tmp_path / "page.html"
-        declared: dict[str, Any] = {}
-        _write_static(path, "function index row " * 40, ("none",), declared)
-        assert declared == dict.fromkeys(
-            ("page.html", "page.html.gz", "page.html.br", "page.html.zst"), ("none",)
-        )
-        gz_path = Path(str(path) + ".gz")
-        br_path = Path(str(path) + ".br")
-        zst_path = Path(str(path) + ".zst")
-        assert gz_path.is_file()
-        assert br_path.is_file()
-        assert zst_path.is_file()
-        assert int.from_bytes(gz_path.read_bytes()[4:8], "little") == 0
-        declared.clear()
-        _write_static(path, "x", ("none",), declared)
-        assert declared == {"page.html": ("none",)}
-        assert path.read_text(encoding="utf-8") == "x"
-        assert not gz_path.exists()
-        assert not br_path.exists()
-        assert not zst_path.exists()
+        _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+        monkeypatch.chdir(tmp_path)
+        cfg = load_config(tmp_path)
+        site = tmp_path / "site"
+        kinds = report_mod.generate_report(cfg, site)["kinds"]
+        sidecars = [site / f"index.html{suffix}" for suffix in (".gz", ".br", ".zst")]
+        assert all(path.is_file() for path in sidecars)
+        assert all(kinds[path.name] == ["none"] for path in sidecars)
+        assert int.from_bytes(sidecars[0].read_bytes()[4:8], "little") == 0
+        monkeypatch.setattr(report_mod, "precompress", lambda raw, encoding: None)
+        kinds = report_mod.generate_report(cfg, site)["kinds"]
+        assert not any(path.exists() for path in sidecars)
+        assert set(kinds) == {path.name for path in site.iterdir()}
+        assert not any(name.endswith((".gz", ".br", ".zst")) for name in kinds)
 
     def test_regenerate_removes_pages_it_no_longer_writes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1626,21 +1623,22 @@ class TestSiteDataKinds:
 
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
-        declare = report_mod._write_static
+        declare = report_mod._write_page
 
-        def forgetful(path: Path, content: Any, kinds: Any, declared: Any, **kw: Any) -> None:
-            declare(path, content, kinds, {} if path.name == "imports.html" else declared, **kw)
+        def forgetful(path: Path, content: Any, kinds: Any, declared: Any) -> bytes:
+            return declare(path, content, kinds, {} if path.name == "imports.html" else declared)
 
-        monkeypatch.setattr(report_mod, "_write_static", forgetful)
+        monkeypatch.setattr(report_mod, "_write_page", forgetful)
         with pytest.raises(RuntimeError, match=r"imports\.html"):
             report_mod.generate_report(load_config(tmp_path), tmp_path / "site")
 
     @pytest.mark.parametrize("kinds", [(), ("none", "call_graph")])
     def test_none_stands_alone(self, tmp_path: Path, kinds: Any) -> None:
-        from rebrew.coverage.report import _write_static
+        from rebrew.coverage.report import _write_page
 
         with pytest.raises(ValueError, match="kinds"):
-            _write_static(tmp_path / "page.html", "x", kinds, {})
+            _write_page(tmp_path / "page.html", "x", kinds, {})
+        assert not (tmp_path / "page.html").exists()
 
 
 def _site_snapshot(site: Path) -> dict[str, bytes]:
@@ -1652,14 +1650,13 @@ def test_report_write_pool_matches_one_worker_bytes(
 ) -> None:
     """Banded report writes must equal the one-worker bytes, job for job.
 
-    ``generate_report`` fans page writes over a pool sized by
-    ``_available_cpus`` (capped at 8), merging each worker's declared kinds on
-    the main thread.  A dropped, duplicated or misrouted write, or a
-    worker-local ``declared`` leaking across bands, leaves a stale or missing
-    page behind a plausible summary.  Both runs target pre-filled sites (noise
-    in every owned file, so an unwritten row shows), compare every byte, and
-    the banded run must use worker threads (else it compares the one-worker
-    path with itself).
+    ``generate_report`` fans (page, codec) sidecar jobs over a pool sized by
+    ``_available_cpus`` (capped at 8) and records each sidecar's kinds on the
+    main thread.  A dropped, duplicated or misrouted job leaves a stale or
+    missing sidecar behind a plausible summary.  Both runs target pre-filled
+    sites (noise in every owned page and sidecar, so an unwritten one shows),
+    compare every byte, and the banded run must compress on worker threads
+    (else it compares the one-worker path with itself).
     """
     import threading
 
@@ -1673,21 +1670,22 @@ def test_report_write_pool_matches_one_worker_bytes(
     snapshots: dict[int, dict[str, bytes]] = {}
     worker_threads: set[int] = set()
     lock = threading.Lock()
-    real_write_static = report_mod._write_static
+    real_precompress = report_mod.precompress
 
-    def _recording_write_static(path, content, kinds, declared, **kw):
+    def _recording_precompress(raw: bytes, encoding: Any) -> bytes | None:
         with lock:
             worker_threads.add(threading.get_ident())
-        return real_write_static(path, content, kinds, declared, **kw)
+        return real_precompress(raw, encoding)
 
-    monkeypatch.setattr(report_mod, "_write_static", _recording_write_static)
+    monkeypatch.setattr(report_mod, "precompress", _recording_precompress)
     main_thread = threading.get_ident()
     for workers, label in ((1, "serial"), (4, "banded")):
         site = tmp_path / label
         site.mkdir()
-        # Pre-filled noise: an unwritten file keeps these bytes and fails.
-        for name in ("index.html", "strings.html", "imports.html", "graph.html"):
-            (site / name).write_bytes(b"STALE-NOISE-" + name.encode())
+        # Pre-filled noise: an unwritten page or sidecar keeps these bytes and fails.
+        for page in ("index.html", "strings.html", "imports.html", "graph.html"):
+            for name in (page, *(page + suffix for suffix in (".gz", ".br", ".zst"))):
+                (site / name).write_bytes(b"STALE-NOISE-" + name.encode())
         monkeypatch.setattr(report_mod, "_available_cpus", lambda _w=workers: _w)
         worker_threads.clear()
         report_mod.generate_report(cfg, site)

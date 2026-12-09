@@ -19,6 +19,7 @@
 - **Fixed:** `quick_validate` checks labels and C89 declaration order inside `#elifdef` and `#elifndef` branches again. Since 6.120.0 it skipped them, so a mutant with a duplicate label there cost a full compile to fail. (D-engines16-305)
 - **Fixed:** `rebrew binsync` overlay drops a file's cached annotations after it rewrites a prototype there; the invalidation used the path object as the key of a string-keyed cache and removed nothing. No wrong output is known from it: the fields read for the file's other addresses do not change with a sibling's prototype. (D-engines16-306)
 - **Fixed:** `rebrew lint` on a batch of 64 or more files no longer fails a file with false E013 duplicates of its own VAs when a W021 lands on a file that already had warnings. The parallel replay (since 6.125.0) re-linted that file against maps that already held its keys; it now puts the maps back first. (D-engines16-601)
+- **Changed:** `rebrew lint`'s parallel batch, the store-wide retired-path scan and `rebrew report`'s per-codec sidecar pool no longer step aside for an older code path when a module function has been replaced (as a test's monkeypatch does), so the tests now exercise the shipped paths. The report's leftover one-page-per-worker writer is removed. (D-engines16-602)
 
 ## [6.134.0] - 2026-12-09
 

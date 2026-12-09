@@ -122,9 +122,6 @@ def lint_file(
     )
 
 
-_DEFAULT_LINT_FILE = lint_file
-
-
 def _print_summary(results: list[LintResult]) -> None:
     """Print a breakdown table by status and binding kind.
 
@@ -420,7 +417,7 @@ def main(
     import os
 
     n_workers = min(os.cpu_count() or 1, 8)
-    use_parallel = len(c_files) >= 64 and n_workers > 1 and lint_file is _DEFAULT_LINT_FILE
+    use_parallel = len(c_files) >= 64 and n_workers > 1
     raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
     w031_store_results: list[LintResult] | None = None
 

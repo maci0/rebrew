@@ -579,40 +579,26 @@ def _write_sidecar(path: Path, blob: bytes | None) -> None:
         return
 
 
-def _write_static(
+def _write_page(
     path: Path,
     content: str | bytes,
     kinds: tuple[SiteDataKind, ...],
     declared: dict[str, tuple[SiteDataKind, ...]],
-) -> None:
-    """Write *content* and max-effort ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller.
+) -> bytes:
+    """Write *content* to *path*, record *kinds* in *declared*, and return the raw bytes.
 
-    *kinds* is recorded in *declared* under the file's and each sidecar's name.
-
-    Sidecars that do not shrink the body are removed, so a server preferring
-    ``name.gz`` cannot serve a stale page. :func:`rebrew.compression.precompress`
-    pins gzip ``mtime=0``, so unchanged pages keep byte-identical sidecars.
+    Its ``.gz`` / ``.br`` / ``.zst`` sidecars are written by the report's codec pool.
     """
+    if not kinds or ("none" in kinds and len(kinds) > 1):
+        raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
     if isinstance(content, str):
         atomic_write_text(path, content, encoding="utf-8", durable=False)
         raw = content.encode("utf-8")
     else:
         atomic_write_bytes(path, content, durable=False)
         raw = content
-    if not kinds or ("none" in kinds and len(kinds) > 1):
-        raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
     declared[path.name] = kinds
-    for suffix, blob in (
-        (".gz", precompress(raw, "gzip")),
-        (".br", precompress(raw, "br")),
-        (".zst", precompress(raw, "zstd")),
-    ):
-        _write_sidecar(Path(str(path) + suffix), blob)
-        if blob is not None:
-            declared[path.name + suffix] = kinds
-
-
-_DEFAULT_WRITE_STATIC = _write_static
+    return raw
 
 
 def _owned_report_name(name: str) -> str | None:
@@ -1785,72 +1771,42 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         written.append(("adjacency.txt", adjacency, ("call_graph",)))
     if spilled_mermaid is not None:
         written.append(("callgraph.mmd", spilled_mermaid, ("call_graph",)))
-    if len(written) > 1:
-        from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor
 
-        workers = min(_available_cpus(), 8)
-        if _write_static is _DEFAULT_WRITE_STATIC:
-            from rebrew.compression import WireEncoding
+    from rebrew.compression import WireEncoding
 
-            # Write raw assets, then schedule (asset, codec) jobs longest first
-            # (brotli > zstd > gzip, weighted by size) so the largest asset's
-            # .br and .zst run concurrently.
-            codec_specs: tuple[tuple[str, WireEncoding, int], ...] = (
-                (".br", "br", 3),
-                (".zst", "zstd", 2),
-                (".gz", "gzip", 1),
-            )
-            jobs: list[
-                tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]]
-            ] = []
-            for item_name, item_content, item_kinds in written:
-                if not item_kinds or ("none" in item_kinds and len(item_kinds) > 1):
-                    raise ValueError(f"{item_name}: kinds must be 'none' alone or withheld kinds")
-                item_path = out / item_name
-                if isinstance(item_content, str):
-                    atomic_write_text(item_path, item_content, encoding="utf-8", durable=False)
-                    raw = item_content.encode("utf-8")
-                else:
-                    atomic_write_bytes(item_path, item_content, durable=False)
-                    raw = item_content
-                declared[item_name] = item_kinds
-                raw_len = len(raw)
-                for suffix, enc, weight in codec_specs:
-                    jobs.append(
-                        (raw_len * weight, item_path, item_name, raw, suffix, enc, item_kinds)
-                    )
+    # Write raw assets, then schedule (asset, codec) jobs longest first
+    # (brotli > zstd > gzip, weighted by size) so the largest asset's
+    # .br and .zst run concurrently. A sidecar that does not shrink its body
+    # is removed, so a server preferring ``name.gz`` cannot serve a stale
+    # page; precompress pins gzip mtime=0, so unchanged pages keep
+    # byte-identical sidecars.
+    codec_specs: tuple[tuple[str, WireEncoding, int], ...] = (
+        (".br", "br", 3),
+        (".zst", "zstd", 2),
+        (".gz", "gzip", 1),
+    )
+    jobs: list[tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]]] = []
+    for item_name, item_content, item_kinds in written:
+        item_path = out / item_name
+        raw = _write_page(item_path, item_content, item_kinds, declared)
+        for suffix, enc, weight in codec_specs:
+            jobs.append((len(raw) * weight, item_path, item_name, raw, suffix, enc, item_kinds))
 
-            jobs.sort(key=lambda item: item[0], reverse=True)
+    jobs.sort(key=lambda item: item[0], reverse=True)
 
-            def _compress_one(
-                job: tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]],
-            ) -> tuple[str, tuple[SiteDataKind, ...]] | None:
-                _cost, item_path, item_name, raw, suffix, enc, item_kinds = job
-                blob = precompress(raw, enc)
-                _write_sidecar(Path(str(item_path) + suffix), blob)
-                return (item_name + suffix, item_kinds) if blob is not None else None
+    def _compress_one(
+        job: tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]],
+    ) -> tuple[str, tuple[SiteDataKind, ...]] | None:
+        _cost, item_path, item_name, raw, suffix, enc, item_kinds = job
+        blob = precompress(raw, enc)
+        _write_sidecar(Path(str(item_path) + suffix), blob)
+        return (item_name + suffix, item_kinds) if blob is not None else None
 
-            with ThreadPoolExecutor(max_workers=min(len(jobs), workers)) as pool:
-                for sidecar in pool.map(_compress_one, jobs):
-                    if sidecar is not None:
-                        declared[sidecar[0]] = sidecar[1]
-        else:
-
-            def _write_one(
-                item: tuple[str, str | bytes, tuple[SiteDataKind, ...]],
-            ) -> dict[str, tuple[SiteDataKind, ...]]:
-                item_name, item_content, item_kinds = item
-                local_declared: dict[str, tuple[SiteDataKind, ...]] = {}
-                _write_static(out / item_name, item_content, item_kinds, local_declared)
-                return local_declared
-
-            ordered = sorted(written, key=lambda item: len(item[1]), reverse=True)
-            with ThreadPoolExecutor(max_workers=min(len(ordered), workers)) as pool:
-                for part in pool.map(_write_one, ordered):
-                    declared.update(part)
-    else:
-        for name, content, kinds in written:
-            _write_static(out / name, content, kinds, declared)
+    with ThreadPoolExecutor(max_workers=min(len(jobs), _available_cpus(), 8)) as pool:
+        for sidecar in pool.map(_compress_one, jobs):
+            if sidecar is not None:
+                declared[sidecar[0]] = sidecar[1]
     _prune_stale_report_files(out, {name for name, _content, _kinds in written})
     undeclared = sorted(
         child.name

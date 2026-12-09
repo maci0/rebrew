@@ -4318,21 +4318,22 @@ def test_unbound_sources_check_only_nonempty_history(
     }
     rows = {("SERVER", 1): {}, ("SERVER", 2): {"binding_history": [event]}}
     calls = []
-    original = binding_history.historical_source_files
+    original = binding_history.validated_history
 
-    def counted(row: dict[str, Any], directory: Path, root: Path) -> set[Path]:
+    def counted(row: dict[str, Any]) -> list[dict[str, Any]]:
         calls.append(row)
-        return original(row, directory, root)
+        return original(row)
 
     monkeypatch.setattr(source_provenance, "load_source_files", lambda directory: ())
     monkeypatch.setattr(bindings, "source_bindings", lambda *args, **kwargs: [])
     monkeypatch.setattr(source_rules, "retired_leftover", lambda *args: False)
-    monkeypatch.setattr(binding_history, "historical_source_files", counted)
+    monkeypatch.setattr(binding_history, "validated_history", counted)
     inactive = lint_file(old, preloaded_metadata=rows, preloaded_data_metadata={})
     unbound = lint_file(other, preloaded_metadata=rows, preloaded_data_metadata={})
     assert inactive.kind_counts["INACTIVE"] == 1
     assert any(code == "E001" for _, code, _ in unbound.errors)
-    assert calls == [rows[("SERVER", 2)], rows[("SERVER", 2)]]
+    assert calls
+    assert all(row is rows[("SERVER", 2)] for row in calls)
 
     old.unlink()
     old.symlink_to(other.name)
