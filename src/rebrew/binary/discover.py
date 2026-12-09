@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import bisect
+lazy import itertools
 lazy import re
 lazy import struct
 lazy import subprocess
@@ -342,25 +343,13 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
         sections = [
             s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")
         ]
-        # Sorted (va, end) index: the per-symbol probe also needs the
-        # containing section, so walk back over the few sections whose
-        # start is <= va (prefix-max prunes sections ending before va).
-        ordered = sorted((s.va, s.va + s.size) for s in sections)
-        starts = [lo for lo, _hi in ordered]
+        containing = _ranges_containing([(s.va, s.va + s.size) for s in sections])
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
             va, size, name = int(symbol.value), int(symbol.size), decode_binary_name(symbol.name)
             if symbol.type != lief.ELF.Symbol.TYPE.FUNC or not symbol.shndx or not name:
                 continue
-            at = bisect.bisect_right(starts, va) - 1
-            inside = False
-            while at >= 0 and ordered[at][1] > va:
-                lo, hi = ordered[at]
-                if lo <= va < hi and (not size or va + size <= hi):
-                    inside = True
-                    break
-                at -= 1
-            if not inside:
+            if not any(not size or va + size <= hi for _lo, hi in containing(va)):
                 continue
             previous = found.get(va)
             if previous is None or (size > previous[0]):
@@ -429,6 +418,28 @@ def _extent_contains(extents: list[tuple[int, int]]) -> Callable[[int], bool]:
 def _ranges_contains(ranges: list[tuple[int, int]]) -> Callable[[int], bool]:
     """Whether a VA falls in any ``[lo, hi)`` range; ranges need not be sorted."""
     return _interval_contains(sorted(ranges), strict_start=False)
+
+
+def _ranges_containing(
+    ranges: list[tuple[int, int]],
+) -> Callable[[int], Iterator[tuple[int, int]]]:
+    """Every ``[lo, hi)`` range holding a VA, latest start first; ranges need not be sorted.
+
+    The prefix-max of ends stops the walk back only once no earlier range
+    reaches the VA, so a short range starting inside a wider one cannot hide it.
+    """
+    ordered = sorted(ranges)
+    starts = [lo for lo, _hi in ordered]
+    prefix_max_end = list(itertools.accumulate((hi for _lo, hi in ordered), max))
+
+    def containing(va: int) -> Iterator[tuple[int, int]]:
+        at = bisect.bisect_right(starts, va) - 1
+        while at >= 0 and prefix_max_end[at] > va:
+            if ordered[at][1] > va:
+                yield ordered[at]
+            at -= 1
+
+    return containing
 
 
 def _discover_ne_loader(binary: Path) -> list[tuple[int, int, str]]:
@@ -1215,23 +1226,17 @@ def _merge_discovered(
         plt = [(s.va, s.va + s.size) for s in info.sections.values() if s.name.startswith(".plt")]
         in_plt = _ranges_contains(plt)
         funcs = [f for f in funcs if not in_plt(f[0])]
-        code = sorted(
-            (s.va, s.va + s.size)
-            for s in info.sections.values()
-            if s.is_code and not s.name.startswith(".plt")
+        in_code = _ranges_containing(
+            [
+                (s.va, s.va + s.size)
+                for s in info.sections.values()
+                if s.is_code and not s.name.startswith(".plt")
+            ]
         )
-        code_starts = [lo for lo, _hi in code]
 
         def _clamped(va: int, size: int, name: str) -> tuple[int, int, str]:
-            at = bisect.bisect_right(code_starts, va) - 1
-            cap = size
-            while at >= 0 and code[at][1] > va:
-                lo, hi = code[at]
-                if lo <= va < hi:
-                    cap = min(size, hi - va)
-                    break
-                at -= 1
-            return (va, cap, name)
+            hi = next((hi for _lo, hi in in_code(va)), None)
+            return (va, size if hi is None else min(size, hi - va), name)
 
         funcs = [_clamped(va, size, name) for va, size, name in funcs]
     funcs = [f for f in funcs if f[1] >= min_size or (f[0] in symbols and symbols[f[0]][0] > 0)]

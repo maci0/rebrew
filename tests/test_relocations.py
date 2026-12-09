@@ -4,6 +4,8 @@ from pathlib import Path
 
 import lief
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 from rebrew.formats.binary_model import BinaryInfo
@@ -206,7 +208,24 @@ class TestSpansInRange:
     def test_span_before_window_reaches_in(self) -> None:
         # Bisection lands on the first span start > va; the predecessor
         # walk must still surface the span that starts before va.
-        assert self._query([(0xFF8, 16)], 0x1000, 4) == [0, 1, 2, 3]
+        assert self._query([(0xFFC, 8)], 0x1000, 4) == [0, 1, 2, 3]
+
+    def test_wider_earlier_span_reaches_past_a_shorter_one(self) -> None:
+        # The DIR64 at 0x1000 still covers 0x1006-0x1007; the HIGHLOW spans after it end before.
+        spans = [(0x1000, 8), (0x1001, 4), (0x1002, 4)]
+        assert self._query(spans, 0x1006, 2) == [0, 1]
+
+    @given(
+        st.sets(st.tuples(st.integers(0, 40), st.sampled_from([4, 8])), max_size=12),
+        st.integers(0, 48),
+        st.integers(0, 16),
+    )
+    def test_matches_the_union_of_spans(  # type: ignore[misc]
+        self, spans: set[tuple[int, int]], va: int, size: int
+    ) -> None:
+        ordered = sorted(spans)
+        union = {o - va for a, w in ordered for o in range(a, a + w) if va <= o < va + size}
+        assert self._query(ordered, va, size) == sorted(union)
 
     def test_span_ending_exactly_at_window_start_is_excluded(self) -> None:
         assert self._query([(0x1000, 4), (0x1010, 8)], 0x1004, 0xC) == []

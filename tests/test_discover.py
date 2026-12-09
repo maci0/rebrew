@@ -906,6 +906,53 @@ def test_elf_symbols_warns_on_unreadable_binary(
     assert "elf symbols discoverer" in caplog.text and str(missing) in caplog.text
 
 
+def test_elf_symbols_inside_a_section_overlapped_by_a_shorter_one(tmp_path: Path) -> None:
+    """A short code section starting inside .text does not hide the .text symbols after it."""
+    import shutil
+    import struct
+    import subprocess
+
+    import lief
+
+    from rebrew.binary.discover import elf_function_symbols
+
+    cc = shutil.which("cc")
+    if not cc:
+        pytest.skip("needs a C compiler")
+    src = tmp_path / "p.c"
+    src.write_text(
+        "__attribute__((noinline)) int a(int x) { return x * 3 + 1; }\n"
+        "int main(int argc, char **argv) { (void)argv; return a(argc); }\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "p"
+    subprocess.run([cc, "-O1", "-o", str(exe), str(src)], check=True, capture_output=True)
+    elf = lief.ELF.parse(str(exe))
+    if elf is None or (elf.header.identity_class.name, elf.header.identity_data.name) != (
+        "ELF64",
+        "LSB",
+    ):
+        pytest.skip("needs a little-endian 64-bit ELF toolchain")
+    text = elf.get_section(".text")
+    names = [section.name for section in elf.sections]
+    if ".fini" not in names:
+        pytest.skip("toolchain emits no .fini")
+    in_text = {
+        name
+        for va, _size, name in elf_function_symbols(exe)
+        if text.virtual_address <= va < text.virtual_address + text.size
+    }
+    assert {"a", "main"} <= in_text
+    # Move .fini's header to .text+4 with 4 bytes: a code section that ends before a and main.
+    raw = bytearray(exe.read_bytes())
+    entry = elf.header.section_header_offset + names.index(".fini") * elf.header.section_header_size
+    struct.pack_into("<Q", raw, entry + 16, text.virtual_address + 4)
+    struct.pack_into("<Q", raw, entry + 32, 4)
+    patched = tmp_path / "p.patched"
+    patched.write_bytes(raw)
+    assert {name for _va, _size, name in elf_function_symbols(patched)} >= in_text
+
+
 def test_a_stripped_elf_is_discovered_from_its_unwind_records(tmp_path: Path) -> None:
     """Every function of 8+ bytes of a stripped ELF, at its exact start and size."""
     import shutil

@@ -54,19 +54,18 @@ def spans_in_range(
 ) -> list[int]:
     """Offsets in ``[va, va+size)`` covered by sorted *spans*, via *starts*.
 
-    *spans* must be :func:`relocation_spans` output (sorted, deduped);
-    *starts* is ``[address for address, _width in spans]``. Bisection finds
-    the first span ending after *va*; spans are visited only while their
-    start lies inside the range, so cost is O(log n + overlapping spans)
-    instead of O(number of spans) per query.
+    *spans* must be :func:`relocation_spans` output (sorted, deduped, no
+    width above :data:`MAX_RELOCATION_WIDTH`); *starts* is ``[address for
+    address, _width in spans]``. Bisection finds the spans that start within
+    that width before *va*; spans are visited only while their start lies
+    inside the range, so cost is O(log n + overlapping spans) instead of
+    O(number of spans) per query.
     """
     import bisect
 
-    # Step back over predecessors that reach va (normally 0-1 steps for
-    # pointer-sized relocations; exact for any width).
-    index = max(0, bisect.bisect_right(starts, va) - 1)
-    while index > 0 and spans[index - 1][0] + spans[index - 1][1] > va:
-        index -= 1
+    # Any span starting less than the widest fixup before va may reach it,
+    # even past a shorter span that does not.
+    index = bisect.bisect_right(starts, va - MAX_RELOCATION_WIDTH)
     end = va + size
     offsets: list[int] = []
     while index < len(spans) and spans[index][0] < end:
@@ -86,6 +85,8 @@ def spans_in_range(
 #: Bytes a PE base relocation patches, by type name; the other types patch a
 #: 16-bit half or are architecture specific, so their operand is not an address.
 PE_RELOCATION_WIDTHS = {"HIGHLOW": 4, "DIR64": 8}
+#: Widest fixup in :data:`PE_RELOCATION_WIDTHS` and the ELF table of :func:`_elf_spans`.
+MAX_RELOCATION_WIDTH = 8
 
 
 def pe_relocation_sites(info: BinaryInfo) -> dict[int, str]:
