@@ -36,6 +36,8 @@ lazy from contextvars import Token
 lazy from dataclasses import asdict, replace
 lazy from pathlib import Path
 
+lazy import capstone
+
 from rebrew.errors import RebrewError
 from rebrew.formats.binary_model import (
     MAX_BINARY_SIZE,
@@ -1232,7 +1234,6 @@ def capstone_handle(
     (``binary.analysis`` re-exports this; ``matcher.scoring.get_cs``
     delegates), so a thread constructs each distinct handle once.
     """
-    import capstone
 
     cache = getattr(_extent_disassemblers, "cache", None)
     if cache is None:
@@ -1304,7 +1305,6 @@ def function_extent_from_bytes(
     With ``with_kind=True`` the kind is ``"ret"``, ``"jmp"``, ``"padding"``
     (int3), or ``"ud2"`` (ud2/hlt).
     """
-    import capstone
 
     arch = getattr(info, "arch", "") or ""
     cs_arch, mode = capstone_config_for(info)
@@ -1790,7 +1790,6 @@ def endian_mode_bits(arch: str, endian: str = "") -> int:
     is ``big``.  x86 never gets the bit: capstone rejects it on
     ``CS_ARCH_X86`` (``CS_ERR_MODE``).
     """
-    import capstone
 
     if arch in ("mips32", "mips64", "ppc32", "ppc64", "sh2"):
         if endian == "little":
@@ -1808,7 +1807,6 @@ def capstone_mode_for_arch(arch: str, fmt: str = "") -> int:
     32-bit otherwise.  One definition of the x86 arch→mode mapping, used by
     :func:`capstone_config_for` and the diff/compare layers.
     """
-    import capstone
 
     if arch == "x86_16":
         return int(capstone.CS_MODE_16)
@@ -1826,7 +1824,6 @@ def capstone_target_config(cfg: Any) -> tuple[int, int]:
     SH and their endianness).  A config without them, or none, is x86 in
     :func:`capstone_mode_for_arch`'s mode.
     """
-    import capstone
 
     arch = getattr(cfg, "capstone_arch", None)
     mode = getattr(cfg, "capstone_mode", None)
@@ -1845,7 +1842,6 @@ def capstone_config_for(info: BinaryInfo) -> tuple[int, int]:
     so.  x86 picks 16/32/64-bit by arch and container format (NE/MZ → 16-bit)
     and never sets the big-endian bit (capstone rejects that combination).
     """
-    import capstone
 
     arch = getattr(info, "arch", "") or ""
     bits = endian_mode_bits(arch, getattr(info, "endian", "") or "")

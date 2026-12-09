@@ -17,6 +17,8 @@ lazy import struct
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
+lazy import numpy as np
+
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import binary_fingerprint, preset_module_key, sha256_file
@@ -1225,7 +1227,6 @@ def smart_reloc_compare(
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
         # numpy count (same deferral as the main path below): the Python
         # generator re-walked every resolved byte of large xtensa objects.
-        import numpy as np
 
         _common = min(len(resolved), len(target_bytes))
         count = (
@@ -1414,8 +1415,6 @@ def smart_reloc_compare(
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
         if _RELOC_ALIGNMENT == 4:
-            import numpy as np
-
             n_dwords = min_len // 4
             ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
             tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
@@ -1449,8 +1448,6 @@ def smart_reloc_compare(
         invalid_relocs = sorted(set(invalid_relocs) | ambiguous_offsets)
     # Vectorized comparison: build a boolean relocation mask and use NumPy
     # for the byte-level match instead of a Python-level per-byte loop.
-    import numpy as np  # Defer to save ~60 ms on non-compile startup.
-
     reloc_mask = np.zeros(min_len, dtype=bool)
     width_by_offset = (
         {

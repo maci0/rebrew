@@ -20,6 +20,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
+lazy from capstone import CS_GRP_CALL, CS_GRP_JUMP
 
 from rebrew.cli import (
     CFLAGS_HELP,
@@ -112,8 +113,6 @@ def _masked_key(
         else bytes(insn.bytes)
     )
     if grp_call is None or grp_jump is None:
-        from capstone import CS_GRP_CALL, CS_GRP_JUMP
-
         grp_call = CS_GRP_CALL
         grp_jump = CS_GRP_JUMP
 
@@ -234,7 +233,6 @@ def _key_seq(
 ) -> list[tuple[int, bytes, str, str]]:
     """``(offset, key, mnemonic, op_str)`` per instruction of *code* at *va*; *relocated*
     holds the offsets of relocated bytes, wherever they fall in an instruction."""
-    from capstone import CS_GRP_CALL, CS_GRP_JUMP
 
     seq: list[tuple[int, bytes, str, str]] = []
     has_relocs = bool(relocated)

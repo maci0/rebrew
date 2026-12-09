@@ -17,6 +17,8 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import lief
+
 from rebrew.formats.binary_loader import PADDING_BYTES
 lazy from rebrew.compare.coff_reloc import CoffRelocRecord
 lazy from rebrew.formats.binary_loader import decode_binary_name
@@ -139,8 +141,6 @@ def parse_obj_symbol_and_relocs(
         log.debug("cannot read object %s: %s", obj_path, exc)
         return None, None, []
     if fmt == "elf":
-        import lief
-
         elf = lief.ELF.parse(str(obj_path))
         if elf is not None and elf.header.machine_type == lief.ELF.ARCH.XTENSA:
             return _parse_xtensa_symbol(elf, symbol)
@@ -198,7 +198,6 @@ def _parse_coff(
     owned by the caller) when the source was OMF; ``None`` for a native
     COFF object (parsed in place).
     """
-    import lief
 
     parse_path = coff_path if coff_path is not None else obj_path
     try:
@@ -397,7 +396,6 @@ def _parse_coff_symbol_bytes(
 
 def _list_coff_symbols(obj_path: str) -> list[str]:
     """List all public symbols in a COFF .obj file using LIEF."""
-    import lief
 
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:
@@ -425,7 +423,6 @@ def _parse_elf_symbol_bytes(
     records: list[CoffRelocRecord] | None = None,
 ) -> tuple[bytes | None, dict[int, str] | None]:
     """Extract code bytes + relocation offsets for a symbol from ELF .o using LIEF."""
-    import lief
 
     if elf is None:
         elf = lief.ELF.parse(str(obj_path))
@@ -571,7 +568,6 @@ def _parse_xtensa_symbol(
 
 def _list_elf_symbols(obj_path: str) -> list[str]:
     """List all public symbols in an ELF .o file using LIEF."""
-    import lief
 
     elf = lief.ELF.parse(str(obj_path))
     if elf is None:
@@ -606,7 +602,6 @@ def _parse_macho_symbol_bytes(
 
     A PowerPC object's typed relocations are appended to *records* when given.
     """
-    import lief
 
     fat = lief.MachO.parse(str(obj_path))
     if fat is None:
@@ -708,7 +703,6 @@ def _macho_ppc_relocs(
 
 def _list_macho_symbols(obj_path: str) -> list[str]:
     """List all public symbols in a Mach-O .o file using LIEF."""
-    import lief
 
     fat = lief.MachO.parse(str(obj_path))
     if fat is None:

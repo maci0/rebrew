@@ -20,6 +20,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
+lazy import lief
 
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.archives import parse_archive as parse_archive
@@ -203,7 +204,6 @@ def parse_coff_obj(
     label. Other architectures treat each candidate as a function. COMDAT
     sections are scanned separately, like other sections.
     """
-    import lief
 
     if loaded is None:
         loaded = load_coff(obj_data)
@@ -356,7 +356,6 @@ def parse_coff_aliases(
     loaded: tuple[Any, list[Any], list[str]] | None = None,
 ) -> Iterator[tuple[str, str]]:
     """Yield weak SEARCH_ALIAS names and their targets, including MSVC tcmap objects."""
-    import lief
 
     if loaded is None:
         loaded = load_coff(obj_data)
@@ -421,8 +420,6 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
     object's reloc slots differ from the linked binary's.
     """
     import io
-
-    import lief
 
     if len(obj_data) < 20:
         return

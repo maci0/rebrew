@@ -6,6 +6,8 @@ from functools import lru_cache
 lazy from collections import Counter
 lazy from typing import Any
 
+lazy from tree_sitter import QueryCursor
+
 lazy from rebrew.c_syntax.parser import (
     find_declarator_identifier,
     find_function_name_in_node,
@@ -68,7 +70,6 @@ def rewrite_code_operands(
     """Rewrite only eligible AST sites in uniquely identified function bodies."""
     if not targets:
         return text, []
-    from tree_sitter import QueryCursor
 
     tree, masked = parse_c_source(mask_msvc_syntax(text))
     fn_q, decl_q, call_q, num_q, _ = _operand_queries(tree.language)
@@ -152,7 +153,6 @@ def raw_string_sites(text: str) -> list[tuple[int, int, int]]:
     """Find character/void pointer casts of integer addresses inside function bodies."""
     if "*" not in text or "(" not in text:
         return []
-    from tree_sitter import QueryCursor
 
     tree, raw = parse_c_source(mask_msvc_syntax(text))
     fn_q, _decl_q, _call_q, _num_q, cast_q = _operand_queries(tree.language)

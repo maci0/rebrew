@@ -40,6 +40,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
+lazy import lief
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, resolve_binary_arg
 lazy from rebrew.formats.binary_loader import (
@@ -291,7 +292,6 @@ def pe_info(path: str | Path) -> dict[str, object]:
     target = Path(path)
     if not target.exists():
         raise FileNotFoundError(f"Binary not found: {target}")
-    import lief
 
     from rebrew.formats.binary_loader import raise_malformed_binary
     from rebrew.formats.ne_loader import NeParseError
@@ -668,7 +668,7 @@ def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
     header = getattr(elf, "header", None)
     entry_point = _to_int(getattr(elf, "entrypoint", 0)) or 0
     image_base = _to_int(getattr(elf, "imagebase", 0)) or 0
-    identity: dict[str, object] = {
+    return {
         "format": "elf",
         "arch": arch,
         "bits": _elf_bits(header),
@@ -679,7 +679,6 @@ def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
         "sections": _elf_sections(elf, image_base),
         "note": _PE_ONLY_NOTE.format(missing="", fmt="elf"),
     }
-    return identity
 
 
 def _elf_sections(elf: Any, image_base: int) -> list[dict[str, object]]:
@@ -719,12 +718,10 @@ def _elf_sections(elf: Any, image_base: int) -> list[dict[str, object]]:
 
 def _macho_payload(macho: Any, size: int, arch: str) -> dict[str, object]:
     """Mach-O identity block plus the note that PE-only fields do not apply."""
-    import lief
-
     binary = macho.at(0) if isinstance(macho, lief.MachO.FatBinary) else macho
     header = getattr(binary, "header", None)
     entry_point = _to_int(getattr(binary, "entrypoint", 0)) or 0
-    identity: dict[str, object] = {
+    return {
         "format": "macho",
         "arch": arch,
         "bits": _macho_bits(header),
@@ -734,7 +731,6 @@ def _macho_payload(macho: Any, size: int, arch: str) -> dict[str, object]:
         "size": size,
         "note": _PE_ONLY_NOTE.format(missing="sections, ", fmt="macho"),
     }
-    return identity
 
 
 def _is_pe32_plus(magic: Any) -> bool:

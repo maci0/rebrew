@@ -44,8 +44,10 @@ lazy import json
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
+lazy import time
 
 import typer
+lazy from capstone import CS_ARCH_X86, CS_MODE_32
 lazy from rich.markup import escape
 lazy from rich.text import Text
 
@@ -832,7 +834,6 @@ def _hex_view(
 
     md = Cs(cfg.capstone_arch, cfg.capstone_mode)
     md.detail = False
-    from capstone import CS_ARCH_X86, CS_MODE_32
 
     # With --hints, disassemble a small lookbehind window so prologue
     # patterns (e.g. `push -1` SEH registration a few bytes before the
@@ -881,7 +882,6 @@ def _hex_view(
 def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> list[_HexRow]:
     """32-bit x86 rows of *data*: instructions and jump-table entries
     (:func:`rebrew.binary.cfg_ged.listing_items`), without undecodable bytes."""
-    from capstone import CS_ARCH_X86, CS_MODE_32
 
     from rebrew.binary.cfg_ged import listing_items
     from rebrew.formats.binary_loader import extract_raw_bytes
@@ -1748,7 +1748,6 @@ def _nasm_on_path() -> bool:
     listings for the process lifetime.
     """
     global _nasm_present_at
-    import time
 
     with _PROBE_LOCK:
         if _nasm_present.cache_info().currsize and _nasm_present_at is not None:
@@ -1795,7 +1794,6 @@ def listing_renderer() -> str:
     so installing nasm (or it answering again) is picked up mid-process.
     """
     global _listing_renderer_at
-    import time
 
     with _PROBE_LOCK:
         if _listing_renderer_cached.cache_info().currsize and _listing_renderer_at is not None:

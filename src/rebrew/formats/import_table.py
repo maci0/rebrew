@@ -16,6 +16,8 @@ lazy import struct
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import lief
+
 log = logging.getLogger(__name__)
 
 #: Bytes of an import thunk, ``FF 25`` and its 32-bit operand: the whole stub.
@@ -153,8 +155,6 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 )
         return ne_out
 
-    import lief
-
     if lief.is_elf(str(binary_path)):
         try:
             elf = lief.ELF.parse(str(binary_path))
@@ -226,7 +226,6 @@ def elf_import_records(elf: Any) -> list[dict[str, Any]]:
     unattributed rather than guessing, because DT_NEEDED names the libraries
     but never says which of them exports which symbol.
     """
-    import lief
 
     libraries = [
         str(entry.name)
@@ -412,7 +411,6 @@ def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str])
 
 def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
     """Resolve the ELF ``$gp`` base for MIPS stub GOT offsets, if available."""
-    import lief
 
     try:
         elf = lief.ELF.parse(str(binary_path))
@@ -564,8 +562,6 @@ def _find_elf_import_stub_slots(
     mapped_slots = set(stubs.values())
     if valid_slots.issubset(mapped_slots):
         return stubs
-
-    import lief
 
     try:
         elf = lief.ELF.parse(str(binary_path))

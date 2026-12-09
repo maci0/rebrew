@@ -13,6 +13,7 @@ The ``msvcrt-static`` preset uses ``msvc-6.0`` with ``/O2 /Gd /MT``.
 
 from __future__ import annotations
 
+lazy import hashlib
 lazy import re
 lazy import unicodedata
 lazy from pathlib import Path
@@ -188,7 +189,6 @@ def bind_source_cmd(
     need a reviewed rebind first. The preview digest pins source, binary and
     metadata; it does not establish object selection or a native byte match.
     """
-    import hashlib
     import json
 
     from rebrew.c_syntax.parser import function_signatures
@@ -755,7 +755,6 @@ def adopt_cmd(
     digest, which covers that extent, guards the write. Vendored-object matches
     are refused: bind their source with ``rebrew library bind-source``.
     """
-    import hashlib
     import json as json_mod
 
     from rebrew.config import inventory_path_for, target_module

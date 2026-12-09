@@ -17,6 +17,8 @@ lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from tree_sitter import QueryCursor
+
 lazy from rebrew.c_syntax.parser import get_ts_parser, parse_c_source, walk_tree
 lazy from rebrew.utils import detect_source_encoding
 
@@ -205,7 +207,6 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
 
 def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
     """Yield function-definition signatures from one ``_parse_source`` result."""
-    from tree_sitter import QueryCursor
 
     code_bytes, encoding, root = parsed
     fn_query, _ = _sig_queries()
@@ -275,7 +276,6 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
 
 def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
     """Yield prototype signatures from one ``_parse_source`` result."""
-    from tree_sitter import QueryCursor
 
     code_bytes, encoding, root = parsed
     _, decl_query = _sig_queries()

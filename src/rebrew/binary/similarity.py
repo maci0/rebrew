@@ -43,6 +43,8 @@ lazy from rebrew.utils import TerminalTable, try_parse_int, untrusted_ident
 if TYPE_CHECKING:
     import numpy as np
 
+lazy import numpy as np
+
 from rebrew.cli import (
     TargetOption,
     console,
@@ -178,7 +180,6 @@ def _score_block(
     count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]],
 ) -> None:
     """Finish one row-block of raw dot products into rounded 0-100 scores in place."""
-    import numpy as np
 
     norms = np.multiply.outer(na_rows, nb)
     np.divide(block, norms, out=block, where=norms > 0)
@@ -233,7 +234,6 @@ def _best_matches(
     sigs_b: list[dict[str, Any]],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Stream row blocks to find each A function's best B match in O(N + M + block) RAM."""
-    import numpy as np
 
     n_a, n_b = len(sigs_a), len(sigs_b)
     if n_b == 0:
@@ -263,7 +263,6 @@ def _count_agreement_precomputed(
     a: np.ndarray, b: np.ndarray, ub: np.ndarray, ib: np.ndarray
 ) -> np.ndarray:
     """Variant of :func:`_count_agreement` reusing precomputed unique values for *b*."""
-    import numpy as np
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
         ua, ia = np.unique(a, return_inverse=True)

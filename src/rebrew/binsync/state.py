@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import logging
 import re
+lazy import hashlib
+lazy import json
+lazy import tomllib
 lazy import unicodedata
 lazy import warnings
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -810,8 +813,6 @@ def remote_sync_records(
 
 def records_hash(records: dict[str, dict[str, Any]]) -> str:
     """Stable SHA256 of the canonical integration projection; excludes edit stamps."""
-    import hashlib
-    import json
 
     normalized = {
         key: {
@@ -829,7 +830,6 @@ def records_hash(records: dict[str, dict[str, Any]]) -> str:
 
 def artifact_hash(state_dir: Path) -> str:
     """Hash artifact paths and content, including removals, excluding sync bookkeeping."""
-    import hashlib
 
     digest = hashlib.sha256()
     for path in sorted(state_dir.rglob("*.toml")):
@@ -848,7 +848,6 @@ def artifact_hash(state_dir: Path) -> str:
 
 def sync_baseline_path(cfg: ProjectConfig, state_dir: Path) -> Path:
     """A project-local sidecar for this integration directory and target module."""
-    import hashlib
 
     from rebrew.config import target_module
 
@@ -868,7 +867,6 @@ def binary_identity(cfg: ProjectConfig) -> str:
 
 def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[str, Any]]:
     """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
-    import tomllib
 
     import rtoml
 
@@ -1010,7 +1008,6 @@ def has_state_data(state_dir: Path) -> bool:
 
 def sync_origin(state_dir: Path) -> dict[str, str]:
     """External source facts, distinct from the rebrew command applying them."""
-    import tomllib
 
     origin = {"tool": "binsync"}
     metadata = state_dir / "metadata.toml"
@@ -1832,6 +1829,19 @@ def _enum_members(definition: str) -> dict[str, int]:
     return members
 
 
+def _blocks_for_path(
+    path: Path,
+    type_blocks: Mapping[Path, tuple[list[str], list[str], list[str]]] | None,
+    block_idx: int,
+    fallback: Callable[[Path], Iterable[str]],
+) -> Sequence[str]:
+    """Return extracted type blocks for *path* from precomputed *type_blocks* or *fallback*."""
+    if type_blocks is not None:
+        blocks = type_blocks.get(path)
+        return () if blocks is None else blocks[block_idx]
+    return list(fallback(path))
+
+
 def collect_enum_definitions(
     cfg: ProjectConfig,
     *,
@@ -1851,17 +1861,9 @@ def collect_enum_definitions(
     ambiguous: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            if type_blocks is not None:
-                blocks = type_blocks.get(path)
-                if blocks is None:
-                    continue
-                enum_blocks: Sequence[str] = blocks[2]
-                if not enum_blocks:
-                    continue
-            else:
-                enum_blocks = list(extract_enums_from_file(path))
-                if not enum_blocks:
-                    continue
+            enum_blocks = _blocks_for_path(path, type_blocks, 2, extract_enums_from_file)
+            if not enum_blocks:
+                continue
             unsafe: set[str] | None = None
             for text in enum_blocks:
                 name = _enum_name(text)
@@ -1933,17 +1935,9 @@ def collect_typedef_definitions(
     ambiguous: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            if type_blocks is not None:
-                blocks = type_blocks.get(path)
-                if blocks is None:
-                    continue
-                typedef_blocks: Sequence[str] = blocks[1]
-                if not typedef_blocks:
-                    continue
-            else:
-                typedef_blocks = list(extract_type_definitions(path))
-                if not typedef_blocks:
-                    continue
+            typedef_blocks = _blocks_for_path(path, type_blocks, 1, extract_type_definitions)
+            if not typedef_blocks:
+                continue
             unsafe: set[str] | None = None
             for text in typedef_blocks:
                 if _STRUCT_OR_ENUM_RE.search(text) or "{" in text:
@@ -2093,8 +2087,6 @@ def sync_watch_paths(cfg: ProjectConfig, state_dir: Path) -> list[Path]:
 
 def sync_value_hash(field: str, value: Any, *, kind: str = "function") -> str:
     """Digest of the accepted field value, so a later local edit cannot inherit its origin."""
-    import hashlib
-    import json
 
     normalized = normalize_sync_value(field, value, kind=kind)
     return hashlib.sha256(

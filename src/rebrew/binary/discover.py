@@ -40,6 +40,7 @@ lazy from concurrent.futures import Future, ThreadPoolExecutor
 lazy from typing import Any
 
 import typer
+lazy import lief
 
 from rebrew.cli import (
     TargetOption,
@@ -326,7 +327,6 @@ def _discover_eh_frame(binary: Path) -> list[tuple[int, int, str]]:
 
 def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
     """Defined ELF function symbols in executable sections, excluding linkage stubs."""
-    import lief
 
     from rebrew.formats.binary_loader import decode_binary_name
 
@@ -378,7 +378,6 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
     fragment of that function, not a start, and is skipped.  Empty for any
     other binary.
     """
-    import lief
 
     config = lief.PE.ParserConfig()
     config.parse_exceptions = True

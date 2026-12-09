@@ -20,6 +20,8 @@ lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
 lazy from typing import Any, NamedTuple, cast
 
+lazy from tree_sitter import Query, QueryCursor
+
 lazy from rebrew import __version__
 lazy from rebrew.c_syntax.conditionals import (
     conditional_fragments,
@@ -253,7 +255,6 @@ def parse_c_source(source: str | bytes) -> tuple[Any, bytes]:
 
 def comment_nodes(tree: Any) -> list[Any]:
     """Find actual C comments with a native query instead of a Python node walk."""
-    from tree_sitter import Query, QueryCursor
 
     query = getattr(_tls, "comment_query", None)
     if query is None:
@@ -479,44 +480,20 @@ _SIZEOF_PRIMITIVES: dict[str, int] = {
 }
 
 
-def _char_literal_size(literal_text: str) -> int | None:
-    """Byte size of a character constant on the 32-bit MSVC C model.
+_CHAR_PREFIX_SIZES: dict[str, int] = {"": 4, "L": 2, "u": 2, "U": 4, "u8": 1}
+_STRING_PREFIX_WIDTHS: dict[str, int] = {"": 1, "u8": 1, "L": 2, "u": 2, "U": 4}
 
-    A narrow constant has type ``int`` (4), including ``'AB'``. ``L`` and
-    ``u`` are 2. ``U`` is 4. ``u8`` is 1.
-    """
+
+def _char_literal_size(literal_text: str) -> int | None:
+    """Byte size of a character constant on the 32-bit MSVC C model."""
     quote = literal_text.find("'")
-    if quote < 0:
-        return None
-    prefix = literal_text[:quote]
-    if not prefix:
-        return 4
-    if prefix in {"L", "u"}:
-        return 2
-    if prefix == "U":
-        return 4
-    if prefix == "u8":
-        return 1
-    return None
+    return None if quote < 0 else _CHAR_PREFIX_SIZES.get(literal_text[:quote])
 
 
 def _string_prefix_width(literal_text: str) -> int | None:
-    """Bytes per code unit for a string prefix on the 32-bit MSVC model.
-
-    ``L`` and ``u`` are 2 (``wchar_t`` and ``char16_t``). ``U`` is 4.
-    ``u8`` and a bare string are 1.
-    """
+    """Bytes per code unit for a string prefix on the 32-bit MSVC model."""
     quote = literal_text.find('"')
-    if quote < 0:
-        return None
-    prefix = literal_text[:quote]
-    if prefix in {"", "u8"}:
-        return 1
-    if prefix in {"L", "u"}:
-        return 2
-    if prefix == "U":
-        return 4
-    return None
+    return None if quote < 0 else _STRING_PREFIX_WIDTHS.get(literal_text[:quote])
 
 
 def _string_units(node: Any, source: bytes) -> tuple[int, int] | None:
@@ -1309,7 +1286,6 @@ def mask_comments_and_literals(source: str) -> str:
         store_source_value("comments_literals_mask_memo", source, source)
         return source
     tree, data = parse_c_source(source)
-    from tree_sitter import Query, QueryCursor
 
     query = getattr(_tls, "mask_comments_query", None)
     if query is None:
@@ -1352,7 +1328,6 @@ def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
         if cached is not None:
             return list(cached)
     tree, _data = parse_c_source(source)
-    from tree_sitter import Query, QueryCursor
 
     query = getattr(_tls, "protected_query", None)
     if query is None:
@@ -3597,7 +3572,6 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
     if "*" not in source or "(" not in source:
         return []
     tree, parsed = parse_c_source(_mask_cc(source))
-    from tree_sitter import Query, QueryCursor
 
     query = getattr(_tls, "pointer_cast_literal_query", None)
     if query is None:

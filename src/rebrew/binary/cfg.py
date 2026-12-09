@@ -30,6 +30,7 @@ lazy import math
 lazy import os
 lazy import re
 lazy import shutil
+lazy import tomllib
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 lazy from typing import Any, Literal
@@ -515,7 +516,6 @@ def show(
     if key is None:
         # Redact only after a plain round-trip so credential values never
         # leave the process via stdout (the round-trip also drops comments).
-        import tomllib
 
         raw_doc = tomllib.loads(tomlkit.dumps(doc))
         if json_output:
@@ -536,16 +536,12 @@ def show(
     current = parent[final_key]
 
     if json_output:
-        import tomllib
-
         raw_val = tomllib.loads(tomlkit.dumps(current)) if isinstance(current, dict) else current
         json_print(
             {"key": key, "value": _display_config_value(final_key, _redact_secrets(raw_val))}
         )
     elif isinstance(current, (dict, list)):
         if isinstance(current, dict):
-            import tomllib
-
             print(tomlkit.dumps(_redact_secrets(tomllib.loads(tomlkit.dumps(current)))))
         else:
             print(str(_redact_secrets_value(final_key, current)))
@@ -668,7 +664,6 @@ def raw(
             "--format toml and --json select different output formats; pass one.", json_mode=True
         )
     doc, _ = load_toml(json_mode=json_output)
-    import tomllib
 
     raw_doc = _redact_secrets(tomllib.loads(tomlkit.dumps(doc)))
     if fmt == "toml":

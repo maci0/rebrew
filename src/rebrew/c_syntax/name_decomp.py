@@ -38,6 +38,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import typer
+lazy from tree_sitter import QueryCursor
 
 from rebrew.cli import (
     DECOMPILER_NOT_AVAILABLE_KIND,
@@ -266,7 +267,6 @@ def _pointer_vars(text: str, *, parsed: tuple[Any, bytes] | None = None) -> set[
     ``var + N`` arithmetic has no such evidence and a bare ``var + N`` on it
     is integer math, not a member access.
     """
-    from tree_sitter import QueryCursor
 
     from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
 
@@ -433,8 +433,6 @@ def apply_known_names(
     layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
     if not layouts:
         return NamingResult(code=text, applied=[])
-
-    from tree_sitter import QueryCursor
 
     from rebrew.c_syntax.parser import (
         mask_msvc_syntax,

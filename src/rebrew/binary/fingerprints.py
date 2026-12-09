@@ -31,6 +31,7 @@ lazy from pathlib import Path
 lazy from typing import Any, cast
 
 import typer
+lazy import lief
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -71,7 +72,6 @@ class FingerprintError(RebrewError, RuntimeError):
 
 def _is_pe_file(path: Path) -> bool:
     """True when LIEF recognizes *path* as a PE signature (even if truncated)."""
-    import lief
 
     try:
         return bool(lief.is_pe(str(path)))
@@ -88,7 +88,6 @@ def _parse_pe(path: Path) -> Any | None:
     """
     if not path.exists():
         return None
-    import lief
 
     try:
         pe = lief.PE.parse(str(path))
@@ -161,7 +160,6 @@ def file_hashes(path: str | Path) -> dict[str, str]:
 
 def _imphash_from_pe(pe: Any) -> str | None:
     """Mandiant/pefile import hash from an already-parsed LIEF PE, or ``None``."""
-    import lief
 
     digest = lief.PE.get_imphash(pe, lief.PE.IMPHASH_MODE.PEFILE)
     return str(digest) if digest else None

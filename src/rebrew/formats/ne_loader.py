@@ -29,6 +29,8 @@ lazy import itertools
 lazy import struct
 lazy from pathlib import Path
 
+lazy import capstone
+
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
@@ -141,7 +143,6 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     bounded deep pass walks the whole segment for anchor bytes and accepts a
     candidate that decodes into a function with a ret or retf in it.
     """
-    import capstone
 
     content = file_offset
     if index and has_borland_marker(data, file_offset, index):
@@ -314,7 +315,6 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     implausible (< 3 bytes) are dropped.  Returns a list sorted by VA with
     synthetic flat VAs (``((segment - 1) << 16) | offset``).
     """
-    import capstone
 
     from rebrew.formats.binary_loader import capstone_handle
 

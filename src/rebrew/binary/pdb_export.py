@@ -53,6 +53,7 @@ lazy import subprocess
 lazy from pathlib import Path, PureWindowsPath
 
 import typer
+lazy import lief
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 from rebrew.errors import RebrewError
@@ -217,7 +218,6 @@ def read_debug_identity(pe: Any, image: bytes) -> DebugIdentity:
     field is read from *image* at the record's file offset, bounds-checked.
     A truncated or unknown record reads as ``none``.
     """
-    import lief
 
     for entry in pe.debug:
         if not isinstance(entry, lief.PE.CodeViewPDB):
@@ -728,7 +728,6 @@ def read_back_identity(pdb: Path) -> tuple[str, int, int]:
 
 
 def _load_target(binary: Path) -> tuple[Any, bytes]:
-    import lief
 
     try:
         image = binary.read_bytes()

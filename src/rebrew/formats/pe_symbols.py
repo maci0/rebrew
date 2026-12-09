@@ -37,7 +37,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 lazy import math
 lazy import struct
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
 
@@ -336,47 +336,44 @@ def _resolve_field(image: _Image, field: int, rva_based: bool) -> int | None:
     return image.image_base + field if rva_based else image.resolve(field)
 
 
-def _read_safe_seh_entries(
-    image: _Image, config: Any, table: int | None, count: int | None
+def _read_load_config_table(
+    image: _Image,
+    label: str,
+    table: int | None,
+    count: int | None,
+    rvas: Iterable[int],
 ) -> tuple[list[int], list[str]]:
-    """Handler VAs from the load config's SafeSEH table via LIEF 1.0."""
+    """Resolve and validate a load-config VA table, returning ``(entries, notes)``."""
     if not count:
         return [], []
     table_va = image.resolve(table)
     if table_va is None:
-        return [], [f"SafeSEH handler table address ({_pointer_text(table)}) is not mapped"]
-    raw_rvas = list(getattr(config, "seh_functions", ()))[:_MAX_TABLE_ENTRIES]
-    entries = [va for rva in raw_rvas if _inside(image.spans, va := image.image_base + int(rva))]
+        return [], [f"{label} address ({_pointer_text(table)}) is not mapped"]
+    entries = [va for rva in rvas if _inside(image.spans, va := image.image_base + rva)]
     if len(entries) < count:
         return entries, [
-            f"SafeSEH handler table at {table_va:#010x} is unreadable "
-            f"({len(entries)} of {count} entries read)"
+            f"{label} at {table_va:#010x} is unreadable ({len(entries)} of {count} entries read)"
         ]
     return entries, []
+
+
+def _read_safe_seh_entries(
+    image: _Image, config: Any, table: int | None, count: int | None
+) -> tuple[list[int], list[str]]:
+    """Handler VAs from the load config's SafeSEH table via LIEF 1.0."""
+    raw_rvas = list(getattr(config, "seh_functions", ()))[:_MAX_TABLE_ENTRIES]
+    return _read_load_config_table(
+        image, "SafeSEH handler table", table, count, (int(rva) for rva in raw_rvas)
+    )
 
 
 def _read_cfg_targets(
     image: _Image, config: Any, table: int | None, count: int | None
 ) -> tuple[list[int], list[str]]:
     """Target VAs from the load config's ``/guard:cf`` function table via LIEF 1.0."""
-    if not count:
-        return [], []
-    table_va = image.resolve(table)
-    if table_va is None:
-        return [], [f"/guard:cf target table address ({_pointer_text(table)}) is not mapped"]
     raw_funcs = list(getattr(config, "guard_cf_functions", ()))[:_MAX_TABLE_ENTRIES]
-    entries: list[int] = [
-        va
-        for fn in raw_funcs
-        if (rva := _int_or_none(getattr(fn, "rva", None))) is not None
-        and _inside(image.spans, va := image.image_base + rva)
-    ]
-    if len(entries) < count:
-        return entries, [
-            f"/guard:cf target table at {table_va:#010x} is unreadable "
-            f"({len(entries)} of {count} entries read)"
-        ]
-    return entries, []
+    rvas = (rva for fn in raw_funcs if (rva := _int_or_none(getattr(fn, "rva", None))) is not None)
+    return _read_load_config_table(image, "/guard:cf target table", table, count, rvas)
 
 
 def _pointer_text(value: int | None) -> str:

@@ -32,6 +32,7 @@ lazy from collections.abc import Callable
 lazy from typing import Any
 
 import typer
+lazy import lief
 lazy from rich.console import Group
 lazy from rich.panel import Panel
 lazy from rich.text import Text
@@ -356,7 +357,6 @@ def _extract_from_obj(
         return _extract_string_symbols(obj_path, referenced), _extract_local_labels(
             obj_path, fn_symbol, fn_va, referenced=referenced
         )
-    import lief
 
     try:
         coff = lief.COFF.parse(str(obj_path))
@@ -384,7 +384,6 @@ def _extract_from_obj(
 
 def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dict[str, bytes]:
     """Extract NUL-terminated string bytes from ELF ``.rodata*``/``.data*``/``.sdata*`` sections."""
-    import lief
 
     try:
         elf = lief.ELF.parse(str(obj_path))
@@ -448,7 +447,6 @@ def _extract_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dic
         return {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, symbol_names)
-    import lief
 
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:
@@ -546,7 +544,6 @@ def _extract_local_labels(
     mapped — ``$``-labels of *sibling* functions in the same .c file share
     the section but not the function's layout, and must never enter the map.
     """
-    import lief
 
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:

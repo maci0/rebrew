@@ -45,6 +45,8 @@ lazy from typer._click import globals as typer_click_globals
 if TYPE_CHECKING:
     import angr  # only for annotations; runtime import is lazy
 
+lazy import io
+
 from rebrew import __version__
 from rebrew.cli import (
     EXIT_ERROR,
@@ -1113,7 +1115,6 @@ def prove_equivalence(
         return state
 
     def _make_project(blob: bytes) -> angr.Project:
-        import io
 
         return angr.Project(
             io.BytesIO(blob),
