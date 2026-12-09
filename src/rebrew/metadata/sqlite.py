@@ -384,14 +384,19 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
         raise MetadataStorageError(f"{location}: legacy metadata migration dropped {drifted[0]!r}")
     connection.execute("DROP TABLE metadata_documents_legacy")
     _backfill_content_sha256(connection)
-    for ddl in _INDEX_DDLS:
-        connection.execute(ddl)
-    connection.execute(_ROOT_INDEX_DDL)
-    connection.execute(_SHA256_TRIGGER_DDL)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    _finalize_schema(connection, include_indexes=True)
     # Stray legacy UNIQUE/PK indexes drop with the old table, leaving only the
     # new autoindex and path-tail index. Verify no extra survives.
     _reject_extra_schema_objects(connection, location, 1)
+
+
+def _finalize_schema(connection: sqlite3.Connection, *, include_indexes: bool = False) -> None:
+    if include_indexes:
+        for ddl in _INDEX_DDLS:
+            connection.execute(ddl)
+    connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_SHA256_TRIGGER_DDL)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -511,9 +516,7 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
         backup_table="metadata_documents_v7",
     )
     _backfill_content_sha256(connection)
-    connection.execute(_ROOT_INDEX_DDL)
-    connection.execute(_SHA256_TRIGGER_DDL)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    _finalize_schema(connection)
     _reject_extra_schema_objects(connection, location, 7)
 
 
@@ -1233,11 +1236,7 @@ class SqliteStore:
                                 f"{self.location}: not a Rebrew metadata database"
                             )
                         connection.execute(_EXPECTED_DDL)
-                        for ddl in _INDEX_DDLS:
-                            connection.execute(ddl)
-                        connection.execute(_ROOT_INDEX_DDL)
-                        connection.execute(_SHA256_TRIGGER_DDL)
-                        connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                        _finalize_schema(connection, include_indexes=True)
                     else:
                         _upgrade_schema(connection, self.location, version)
                     self._check_schema(connection)
@@ -1582,6 +1581,13 @@ def _validate_extra(source: Path) -> None:
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         return
+
+    def _read_bytes() -> bytes:
+        try:
+            return source.read_bytes()
+        except OSError as exc:
+            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+
     if source == _GA_RUNS_REL or source.name == _GA_RUNS_REL.name:
         # The GA log is locked append-only JSONL, one fsynced write per
         # record: power loss tears only the tail, which the next append seals
@@ -1593,10 +1599,7 @@ def _validate_extra(source: Path) -> None:
         # raises; malformed lines warn.
         import json as _json
 
-        try:
-            raw = source.read_bytes()
-        except OSError as exc:
-            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        raw = _read_bytes()
         bad_lines = 0
         for line in raw.decode("utf-8", errors="replace").splitlines():
             if not line.strip():
@@ -1631,10 +1634,7 @@ def _validate_extra(source: Path) -> None:
         # transfer/prune snapshot is a SQLite database: check schema and
         # integrity like a backup so a corrupt one is never installed as the
         # preserved copy. An unreadable copy is still corrupt.
-        try:
-            raw = source.read_bytes()
-        except OSError as exc:
-            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        _read_bytes()
         if (
             source.suffix.casefold() in (".orig", ".sig", ".pat")
             or source.name.casefold() == "best.c"
@@ -1681,10 +1681,7 @@ def _validate_extra(source: Path) -> None:
             # ``stamp\nchecksum\nbody`` sidecar (the writer treats mismatch as
             # a miss): valid iff the body hashes to line two and parses as a
             # JSON object.
-            try:
-                raw = source.read_bytes()
-            except OSError as exc:
-                raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+            raw = _read_bytes()
             lines = raw.split(b"\n", 2)
             if len(lines) != 3:
                 raise MetadataStorageError(
@@ -3095,16 +3092,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
     if has_config:
-        # Name a configured binary the bundle lacks rather than silently
-        # install an unverifiable tree; the stores still restore (the binary
-        # may be backed up separately). The drill (verify_backup_bundle) is
-        # the strict gate.
-        for rel in _missing_configured_binaries(bundle, verified):
-            logger.warning(
-                "%s: configured target binary not in backup bundle; "
-                "restore it separately or the tree cannot verify",
-                bundle / rel,
-            )
+        _warn_missing_restored_binaries(bundle, verified)
     for rel in target_binary_relpaths(bundle, required=True) if has_config else ():
         if rel in verified and rel not in planned:
             planned.append(rel)
@@ -3178,6 +3166,16 @@ def _warn_missing_backup_binaries(root: Path) -> None:
                 root / rel,
             )
     _warn_uncarried_backup_references(root)
+
+
+def _warn_missing_restored_binaries(bundle: Path, verified: set[Path]) -> None:
+    """Warn on configured target binaries absent from a restored backup bundle."""
+    for rel in _missing_configured_binaries(bundle, verified):
+        logger.warning(
+            "%s: configured target binary not in backup bundle; "
+            "restore it separately or the tree cannot verify",
+            bundle / rel,
+        )
 
 
 def _rollback_files(
@@ -3511,14 +3509,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         # Validate the bundle config first (as TOML restore and the drill
         # do): corruption fails as ``corrupt backup``, not missing-binary.
         _validate_extra(config)
-        # Same naming as the TOML restore: warn, do not silently install
-        # a tree missing its configured binary (the drill refuses it).
-        for rel in _missing_configured_binaries(_backup_root, verified):
-            logger.warning(
-                "%s: configured target binary not in backup bundle; "
-                "restore it separately or the tree cannot verify",
-                _backup_root / rel,
-            )
+        _warn_missing_restored_binaries(_backup_root, verified)
     extras = ([config] if config is not None else []) + extra_durable_sources(_backup_root)
     for _src in extras:
         if _src.relative_to(_backup_root) not in verified:

@@ -1038,12 +1038,16 @@ def inline_raw_addresses(
         cfg.metadata_dir, sources, watched=watched, discovery_roots=discovery
     )
 
-    selected: dict[Path, tuple[str, str, list[tuple[int, int, int]]]] = {}
-    wanted: set[int] = set()
-    for path in sources:
+    def _read_verified(path: Path) -> bytes:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
             raise ValueError(f"source changed during review: {path}")
+        return raw
+
+    selected: dict[Path, tuple[str, str, list[tuple[int, int, int]]]] = {}
+    wanted: set[int] = set()
+    for path in sources:
+        raw = _read_verified(path)
         encoding = detect_source_encoding(raw)
         text = raw.decode(encoding)
         sites = raw_string_sites(text)
@@ -1060,9 +1064,7 @@ def inline_raw_addresses(
         if path in selected:
             text = selected[path][0]
         else:
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
-                raise ValueError(f"source changed during review: {path}")
+            raw = _read_verified(path)
             if not wanted:
                 continue
             text = raw.decode(detect_source_encoding(raw), errors="replace")

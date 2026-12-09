@@ -322,6 +322,14 @@ def _save_metadata_doc(path: Path, doc: Any) -> None:
     pop_metadata_doc_cache(_metadata_cache, path)
 
 
+def _finish_metadata_write(path: Path, doc: Any, changed: Any) -> None:
+    """Write *doc* when *changed* is truthy, otherwise still drop its cache entry."""
+    if changed:
+        _save_metadata_doc(path, doc)
+    else:
+        pop_metadata_doc_cache(_metadata_cache, path)
+
+
 # ---------------------------------------------------------------------------
 # Granular read/write
 # ---------------------------------------------------------------------------
@@ -906,10 +914,7 @@ def set_fields_batch(
             if tag:
                 stamp_provenance(entry, tag, now=now)
             changed_entries += 1
-        if changed_entries:
-            _save_metadata_doc(path, doc)
-        else:
-            pop_metadata_doc_cache(_metadata_cache, path)
+        _finish_metadata_write(path, doc, changed_entries)
     return changed_entries
 
 
@@ -1161,10 +1166,7 @@ def record_function_rows(
                     row_changed = True
             if updated_by and row_changed:
                 stamp_provenance(entry, updated_by)
-        if changed:
-            _save_metadata_doc(path, doc)
-        else:
-            pop_metadata_doc_cache(_metadata_cache, path)
+        _finish_metadata_write(path, doc, changed)
 
 
 def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
@@ -1340,10 +1342,7 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
                     changed = True
             if changed:
                 changed_entries += 1
-        if changed_entries:
-            _save_metadata_doc(path, doc)
-        else:
-            pop_metadata_doc_cache(_metadata_cache, path)
+        _finish_metadata_write(path, doc, changed_entries)
     return changed_entries
 
 
@@ -1368,10 +1367,7 @@ def delete_entries_batch(metadata_dir: Path | str | Any, targets: list[tuple[str
     with metadata_write_lock(dir_path, METADATA_FILENAME):
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         removed = delete_metadata_entries(doc, targets)
-        if removed:
-            _save_metadata_doc(path, doc)
-        else:
-            pop_metadata_doc_cache(_metadata_cache, path)
+        _finish_metadata_write(path, doc, removed)
     return removed
 
 
@@ -1796,10 +1792,7 @@ def update_statuses_batch(
                 status_outcomes[update_index] = True
             changed += 1
 
-        if changed:
-            _save_metadata_doc(path, doc)
-        else:
-            pop_metadata_doc_cache(_metadata_cache, path)
+        _finish_metadata_write(path, doc, changed)
     return changed
 
 
