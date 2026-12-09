@@ -511,11 +511,12 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
             f"corrupt NE segment table: count {header.segment_count} exceeds "
             f"{max_by_bytes} entries remaining in file"
         )
+    seg_unpack = struct.Struct("<HHHH").unpack_from
     segments: list[NeSegment] = []
     try:
         for i in range(header.segment_count):
             off = table_start + i * 8
-            sector_off, length, flags, min_alloc = struct.unpack_from("<HHHH", data, off)
+            sector_off, length, flags, min_alloc = seg_unpack(data, off)
             segments.append(
                 NeSegment(
                     index=i + 1,

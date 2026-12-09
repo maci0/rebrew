@@ -265,23 +265,25 @@ def _parse_eh_frame(
                     break  # unknown letter: the rest of the data is unknown
         return encoding
 
+    u32 = struct.Struct(order + "I").unpack_from
+    u64 = struct.Struct(order + "Q").unpack_from
     encodings: dict[int, int] = {}
     extents: list[tuple[int, int]] = []
     pos = 0
     try:
         while pos + 4 <= len(data):
-            (length,) = struct.unpack_from(order + "I", data, pos)
+            (length,) = u32(data, pos)
             if length == 0:
                 break
-            body, id_format = pos + 4, "I"
+            body, id_unpack, id_size = pos + 4, u32, 4
             if length == _EH_EXTENDED_LENGTH:
-                (length,) = struct.unpack_from(order + "Q", data, body)
-                body, id_format = body + 8, "Q"
+                (length,) = u64(data, body)
+                body, id_unpack, id_size = body + 8, u64, 8
             end = body + length
             if end > len(data):
                 break
-            (cie_id,) = struct.unpack_from(order + id_format, data, body)
-            fields = body + struct.calcsize(id_format)
+            (cie_id,) = id_unpack(data, body)
+            fields = body + id_size
             if cie_id == 0:
                 encodings[pos] = fde_encoding(fields, end)
             else:

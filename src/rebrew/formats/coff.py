@@ -20,15 +20,16 @@ def _coff_symbol_names(data: bytes) -> list[str]:
     end = offset + count * 18
     if offset < 20 or end + 4 > len(data):
         return []
-    length = struct.unpack_from("<I", data, end)[0]
+    u32 = struct.Struct("<I").unpack_from
+    length = u32(data, end)[0]
     strings = data[end : end + length]
     strings_len = len(strings)
     names = []
     index = 0
     while index < count:
         entry = offset + index * 18
-        if data[entry : entry + 4] == b"\0\0\0\0":
-            start = struct.unpack_from("<I", data, entry + 4)[0]
+        if u32(data, entry)[0] == 0:
+            start = u32(data, entry + 4)[0]
             if 4 <= start < strings_len:
                 nul = strings.find(b"\0", start)
                 raw = strings[start:nul] if nul != -1 else strings[start:]

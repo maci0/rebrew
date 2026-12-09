@@ -294,14 +294,14 @@ def _read_table(
     image_endian = getattr(info, "endian", "") or ""
     order = arch_byte_order(image_arch, image_endian)
     fmt_char = {2: "H", 4: "I", 8: "Q"}.get(entry_width, "I")
-    fmt = f"{order}{fmt_char}"
+    unpack_entry = struct.Struct(f"{order}{fmt_char}").unpack_from
 
     entries: list[tuple[int, int]] = []
     for i in range(count):
         off = i * entry_width
         if off + entry_width > len(raw):
             break
-        target = struct.unpack_from(fmt, raw, off)[0]
+        target = unpack_entry(raw, off)[0]
         # A bounded table can contain an unused slot, as in the MSVC byte-tail
         # dispatch whose slot 0 overlaps the preceding jump.
         if not _va_in_image(info, target):

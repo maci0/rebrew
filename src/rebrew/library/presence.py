@@ -227,10 +227,11 @@ def main(
         rows = audit_object(text, section.va, object_path, min_ratio=min_ratio, min_fixed=min_fixed)
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
-    counts = {
-        verdict: sum(1 for r in rows if r["verdict"] == verdict)
-        for verdict in ("present", "absent", "unknown")
-    }
+    counts = dict.fromkeys(("present", "absent", "unknown"), 0)
+    for row in rows:
+        verdict = row["verdict"]
+        if verdict in counts:
+            counts[verdict] += 1
     if json_output:
         json_print({"object": str(object_path), "counts": counts, "symbols": rows})
         return
