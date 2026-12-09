@@ -1878,6 +1878,39 @@ class TestToolchainSources:
         }
         assert len(downloads) == 1
 
+    def test_cli_reference_names_check_updates_exit_codes_and_fields(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A `set -e` caller reading the JSON learns from docs/CLI.md that a
+        drifted run exits 1 and which fields it prints."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler import toolchain_data
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        pin = ToolchainSource(
+            url="https://github.com/x/y/releases/download/latest/y.tar.gz",
+            sha256="0" * 64,
+        )
+        monkeypatch.setattr(toolchain_data, "manifest_sources", lambda: {"agbcc": pin})
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli.vendor.download_pinned_url",
+            lambda _url, dest, **_k: Path(dest).write_bytes(b"moved upstream"),
+        )
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
+        assert result.exit_code == 1, result.output
+        reference = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text(
+            encoding="utf-8"
+        )
+        section = reference.split("### `rebrew toolchain check-updates`\n", 1)[1]
+        section = " ".join(section.split("\n### ", 1)[0].split())
+        for field in cli_payload(result):
+            assert f"`{field}`" in section, field
+        assert "Exits 0 when" in section
+        assert "exits 1 after printing the report, `--json` included" in section
+        assert "a network error included" in section
+
 
 class TestCompatLinksRemoved:
     """The legacy `tools/<name> → toolchain/<dir>` symlinks are gone (trees

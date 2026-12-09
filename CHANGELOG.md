@@ -49,6 +49,8 @@
 - **Fixed:** `rebrew prove` reports INCONCLUSIVE when a function reaches `SendMessage`, `SendDlgItemMessage`, `DefWindowProc` or `CallWindowProc` (A and W). Their models returned a fresh value and wrote nothing, so after a `WM_GETTEXT` both functions read the lParam buffer as it was before the call, and a candidate that reads it before the call (or skips the call) could be recorded PROVEN. They now fail closed like `lstrcpyA` and `ReadFile`. (D-engines10-045)
 - **Fixed:** `rebrew prove`'s `strcspn` model with an empty character set returns the string length folded with every symbolic byte that may be NUL. It returned the length up to the definite NUL, scanning past a byte that may end the string, the case the other search models already handled. (D-engines12-003)
 - **Fixed:** an include-resolution error (`OSError`, `AttributeError`, `TypeError` or `ValueError`) while checking one row's stored similarity leaves that row without a similarity, as before 6.119.0, instead of aborting `rebrew status`, the catalog and the naming scan. (D-engines15-331)
+- **Breaking:** recorded late: since 6.119.0 `rebrew toolchain check-updates` exits 1 after printing its report, `--json` included, when any pin drifted, failed its check (a network error included) or is unpinned, and it checks every profile in the vendored manifest, image-only ones included. A script that reads the JSON under `set -e` must accept exit 1. (D-engines15-009)
+- **Fixed:** docs/CLI.md documents `rebrew toolchain check-updates` exit codes and its `--json` fields `toolchains` and `drifted`. Pinned in `tests/test_toolchain.py::TestToolchainSources::test_cli_reference_names_check_updates_exit_codes_and_fields`. (D-engines15-009)
 
 ## [6.142.0] - 2026-12-09
 

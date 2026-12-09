@@ -6932,10 +6932,19 @@ base at the chain's bottom is pulled only when missing.
 
 Detect upstream drift in pinned toolchain sources.
 
-For GitHub codeload pins, compare the pinned commit with the named branch
-head or, for commit-addressed pins, the default branch head. Moving
+Every profile in the vendored manifest is checked, image-only profiles
+included. For GitHub codeload pins, compare the pinned commit with the named
+branch head or, for commit-addressed pins, the default branch head. Moving
 `Last-CI-build` assets are downloaded and hashed again. Immutable pins,
 including the dated Open Watcom snapshots, report as static.
+
+`--json` prints `toolchains` (profile name to status: `current`,
+`static (immutable release asset)`, `DRIFTED ...`, `unpinned ...` or
+`check failed (...)`) and `drifted` (the drifted profile names). Exits 0 when
+every pin is current or static; exits 1 after printing the report, `--json`
+included, when any pin drifted, failed its check (a network error included)
+or is unpinned. A script that reads the JSON under `set -e` must accept
+exit 1.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
