@@ -658,58 +658,39 @@ def _profile(
         raise UnshareError(
             "experimental image requires HOME=/home/rebrew and WINEPREFIX=/opt/wineprefix"
         )
+
+    def _mount(dest: str, mtype: str, src: str, options: list[str] | None = None) -> dict[str, Any]:
+        entry: dict[str, Any] = {"destination": dest, "type": mtype, "source": src}
+        if options is not None:
+            entry["options"] = list(options)
+        return entry
+
+    rw_bind = ["rbind", "rw", "nosuid", "nodev"]
+    ro_bind = ["rbind", "ro", "nosuid", "nodev"]
     profile_mounts: list[dict[str, Any]] = [
-        {"destination": "/proc", "type": "proc", "source": "proc"},
-        {
-            "destination": "/dev",
-            "type": "tmpfs",
-            "source": "tmpfs",
-            "options": ["nosuid", "strictatime", "mode=755", "size=65536k"],
-        },
-        {
-            "destination": "/dev/pts",
-            "type": "devpts",
-            "source": "devpts",
-            "options": ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"],
-        },
-        {
-            "destination": "/dev/shm",
-            "type": "tmpfs",
-            "source": "shm",
-            "options": ["nosuid", "noexec", "nodev", "mode=1777", "size=65536k"],
-        },
+        _mount("/proc", "proc", "proc"),
+        _mount("/dev", "tmpfs", "tmpfs", ["nosuid", "strictatime", "mode=755", "size=65536k"]),
+        _mount(
+            "/dev/pts",
+            "devpts",
+            "devpts",
+            ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"],
+        ),
+        _mount(
+            "/dev/shm",
+            "tmpfs",
+            "shm",
+            ["nosuid", "noexec", "nodev", "mode=1777", "size=65536k"],
+        ),
         # A same-path project under /tmp must not be hidden by this mount.
-        {
-            "destination": "/tmp",
-            "type": "tmpfs",
-            "source": "tmpfs",
-            "options": ["nosuid", "nodev", "mode=1777"],
-        },
-        {
-            "destination": destination,
-            "type": "bind",
-            "source": str(workdir.resolve()),
-            "options": ["rbind", "rw", "nosuid", "nodev"],
-        },
+        _mount("/tmp", "tmpfs", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
+        _mount(destination, "bind", str(workdir.resolve()), rw_bind),
+        *(
+            _mount(d, "bind", str(bundle / "rootfs") + d, rw_bind)
+            for d in ("/opt/wineprefix", "/home/rebrew")
+        ),
+        *(_mount(d, "bind", str(Path(s).resolve()), ro_bind) for s, d in mounts),
     ]
-    for destination in ("/opt/wineprefix", "/home/rebrew"):
-        profile_mounts.append(
-            {
-                "destination": destination,
-                "type": "bind",
-                "source": str(bundle / "rootfs") + destination,
-                "options": ["rbind", "rw", "nosuid", "nodev"],
-            }
-        )
-    profile_mounts.extend(
-        {
-            "destination": destination,
-            "type": "bind",
-            "source": str(Path(source).resolve()),
-            "options": ["rbind", "ro", "nosuid", "nodev"],
-        }
-        for source, destination in mounts
-    )
     return {
         "ociVersion": "1.0.0",
         "process": {

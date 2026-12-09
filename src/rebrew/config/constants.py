@@ -262,94 +262,33 @@ class ArchPreset(TypedDict):
     padding_bytes: list[int]
 
 
+# PE-only arches (alpha/alpha64/ia64) Capstone cannot disassemble (see
+# capstone_config_for): layout only, so they avoid x86 pointer/padding defaults.
+_ARCH_PRESET_ROWS: tuple[tuple[str, str, str, int, tuple[int, ...]], ...] = (
+    ("xtensa", "CS_ARCH_XTENSA", "CS_MODE_LITTLE_ENDIAN", 4, (0x00,)),
+    ("x86_16", "CS_ARCH_X86", "CS_MODE_16", 2, (0x90, 0x00)),
+    ("x86_32", "CS_ARCH_X86", "CS_MODE_32", 4, (0xCC, 0x90)),
+    ("x86_64", "CS_ARCH_X86", "CS_MODE_64", 8, (0xCC, 0x90)),
+    ("arm32", "CS_ARCH_ARM", "CS_MODE_ARM", 4, (0x00,)),
+    ("arm64", "CS_ARCH_ARM64", "CS_MODE_ARM", 8, (0x00,)),
+    ("mips32", "CS_ARCH_MIPS", "CS_MODE_MIPS32", 4, (0x00,)),
+    ("mips64", "CS_ARCH_MIPS", "CS_MODE_MIPS64", 8, (0x00,)),
+    ("ppc32", "CS_ARCH_PPC", "CS_MODE_32", 4, (0x60, 0x00, 0x00, 0x00)),  # `nop`
+    ("ppc64", "CS_ARCH_PPC", "CS_MODE_64", 8, (0x60, 0x00, 0x00, 0x00)),
+    ("sh2", "CS_ARCH_SH", "CS_MODE_SH2", 4, (0x00,)),
+    ("alpha", "CS_ARCH_ALPHA", "CS_MODE_LITTLE_ENDIAN", 4, (0x00,)),
+    ("alpha64", "CS_ARCH_ALPHA64", "CS_MODE_LITTLE_ENDIAN", 8, (0x00,)),
+    ("ia64", "CS_ARCH_IA64", "CS_MODE_LITTLE_ENDIAN", 8, (0x00,)),
+)
+
 ARCH_PRESETS: dict[str, ArchPreset] = {
-    "xtensa": {
-        "capstone_arch": "CS_ARCH_XTENSA",
-        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
-        "pointer_size": 4,
-        "padding_bytes": [0x00],
-    },
-    "x86_16": {
-        "capstone_arch": "CS_ARCH_X86",
-        "capstone_mode": "CS_MODE_16",
-        "pointer_size": 2,
-        "padding_bytes": [0x90, 0x00],
-    },
-    "x86_32": {
-        "capstone_arch": "CS_ARCH_X86",
-        "capstone_mode": "CS_MODE_32",
-        "pointer_size": 4,
-        "padding_bytes": [0xCC, 0x90],
-    },
-    "x86_64": {
-        "capstone_arch": "CS_ARCH_X86",
-        "capstone_mode": "CS_MODE_64",
-        "pointer_size": 8,
-        "padding_bytes": [0xCC, 0x90],
-    },
-    "arm32": {
-        "capstone_arch": "CS_ARCH_ARM",
-        "capstone_mode": "CS_MODE_ARM",
-        "pointer_size": 4,
-        "padding_bytes": [0x00],
-    },
-    "arm64": {
-        "capstone_arch": "CS_ARCH_ARM64",
-        "capstone_mode": "CS_MODE_ARM",
-        "pointer_size": 8,
-        "padding_bytes": [0x00],
-    },
-    "mips32": {
-        "capstone_arch": "CS_ARCH_MIPS",
-        "capstone_mode": "CS_MODE_MIPS32",
-        "pointer_size": 4,
-        "padding_bytes": [0x00],
-    },
-    "mips64": {
-        "capstone_arch": "CS_ARCH_MIPS",
-        "capstone_mode": "CS_MODE_MIPS64",
-        "pointer_size": 8,
-        "padding_bytes": [0x00],
-    },
-    "ppc32": {
-        "capstone_arch": "CS_ARCH_PPC",
-        "capstone_mode": "CS_MODE_32",
-        "pointer_size": 4,
-        "padding_bytes": [0x60, 0x00, 0x00, 0x00],  # `nop`
-    },
-    "ppc64": {
-        "capstone_arch": "CS_ARCH_PPC",
-        "capstone_mode": "CS_MODE_64",
-        "pointer_size": 8,
-        "padding_bytes": [0x60, 0x00, 0x00, 0x00],
-    },
-    "sh2": {
-        "capstone_arch": "CS_ARCH_SH",
-        "capstone_mode": "CS_MODE_SH2",
-        "pointer_size": 4,
-        "padding_bytes": [0x00],
-    },
-    # PE-only arches Capstone cannot disassemble (see capstone_config_for):
-    # layout only, so Alpha/IA64 images avoid x86 pointer/padding defaults.
-    # IMAGE_FILE_MACHINE_ALPHA is PE32 (32-bit pointers); ALPHA64 is PE32+.
-    "alpha": {
-        "capstone_arch": "CS_ARCH_ALPHA",
-        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
-        "pointer_size": 4,
-        "padding_bytes": [0x00],
-    },
-    "alpha64": {
-        "capstone_arch": "CS_ARCH_ALPHA64",
-        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
-        "pointer_size": 8,
-        "padding_bytes": [0x00],
-    },
-    "ia64": {
-        "capstone_arch": "CS_ARCH_IA64",
-        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
-        "pointer_size": 8,
-        "padding_bytes": [0x00],
-    },
+    name: {
+        "capstone_arch": cs_arch,
+        "capstone_mode": cs_mode,
+        "pointer_size": ptr_size,
+        "padding_bytes": list(pad),
+    }
+    for name, cs_arch, cs_mode, ptr_size, pad in _ARCH_PRESET_ROWS
 }
 
 #: Arches whose data is big-endian by default (IDO, Saturn, PowerPC; x86 and

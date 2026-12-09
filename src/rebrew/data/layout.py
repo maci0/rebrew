@@ -302,22 +302,24 @@ def obj_section_symbols(obj: Path, *sections: str) -> tuple[dict[str, int], dict
     return {s: sizes.get(s, 0) for s in sections}, buckets
 
 
-def obj_data_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
-    """(obj .data size, {symbol: offset within the obj's .data}).
-
-    The key is the C name. ``__g_foo`` becomes ``_g_foo`` and ``hook@@12`` becomes ``hook``.
-    """
-
+def _obj_section_symbol_offsets(obj: Path, section: str) -> tuple[int, dict[str, int]]:
     secname, sizes, rows = _obj_table(obj)
-    dsize = sizes.get(".data", 0)
     syms: dict[str, int] = {}
     for sec_idx, value, raw_sym in rows:
         bare = raw_sym.lstrip("_")
         if not bare or bare.startswith((".", "@")):
             continue
-        if secname.get(sec_idx - 1) == ".data":
+        if secname.get(sec_idx - 1) == section:
             syms[c_name_from_symbol(raw_sym)] = value
-    return dsize, syms
+    return sizes.get(section, 0), syms
+
+
+def obj_data_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
+    """(obj .data size, {symbol: offset within the obj's .data}).
+
+    The key is the C name. ``__g_foo`` becomes ``_g_foo`` and ``hook@@12`` becomes ``hook``.
+    """
+    return _obj_section_symbol_offsets(obj, ".data")
 
 
 def obj_text_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
@@ -327,16 +329,7 @@ def obj_text_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
     Same shape as :func:`obj_data_symbol_offsets`, for the ``.text`` side;
     the primitive ``rebrew build check-text-placement`` walks per TU in link order.
     """
-
-    secname, sizes, rows = _obj_table(obj)
-    syms: dict[str, int] = {}
-    for sec_idx, value, raw_sym in rows:
-        bare = raw_sym.lstrip("_")
-        if not bare or bare.startswith((".", "@")):
-            continue
-        if secname.get(sec_idx - 1) == ".text":
-            syms[c_name_from_symbol(raw_sym)] = value
-    return sizes.get(".text", 0), syms
+    return _obj_section_symbol_offsets(obj, ".text")
 
 
 # ---------------------------------------------------------------------------

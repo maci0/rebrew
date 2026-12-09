@@ -206,26 +206,20 @@ def merged_msvc_version_tables() -> tuple[
         logger,
         expected="dict['build:<n>' | 'linker:<M>.<m>', list[profile]]",
     ):
+
+        def _skip_warn(detail: str, _group: str = reg.group, _name: str = reg.name) -> None:
+            logger.warning("skipping %s provider %r: %s", _group, _name, detail)
+
         for key, profiles in provided.items():
             if not isinstance(profiles, (list, tuple, set)) or not profiles:
-                logger.warning(
-                    "skipping %s provider %r: %r must map to a non-empty list of profiles",
-                    reg.group,
-                    reg.name,
-                    key,
-                )
+                _skip_warn(f"{key!r} must map to a non-empty list of profiles")
                 continue
             names = tuple(str(p) for p in profiles)
             if key.startswith("build:"):
                 try:
                     build = int(key.removeprefix("build:"))
                 except ValueError:
-                    logger.warning(
-                        "skipping %s provider %r: %r is not 'build:<integer>'",
-                        reg.group,
-                        reg.name,
-                        key,
-                    )
+                    _skip_warn(f"{key!r} is not 'build:<integer>'")
                     continue
                 existing = rich.get(build)
                 rich[build] = existing + names if existing else names
@@ -233,23 +227,13 @@ def merged_msvc_version_tables() -> tuple[
                 try:
                     major, minor = (int(x) for x in key.removeprefix("linker:").split("."))
                 except ValueError:
-                    logger.warning(
-                        "skipping %s provider %r: %r is not 'linker:<M>.<m>'",
-                        reg.group,
-                        reg.name,
-                        key,
-                    )
+                    _skip_warn(f"{key!r} is not 'linker:<M>.<m>'")
                     continue
                 mm = (major, minor)
                 existing = eras.get(mm)
                 eras[mm] = existing + names if existing else names
             else:
-                logger.warning(
-                    "skipping %s provider %r: key %r must be 'build:<n>' or 'linker:<M>.<m>'",
-                    reg.group,
-                    reg.name,
-                    key,
-                )
+                _skip_warn(f"key {key!r} must be 'build:<n>' or 'linker:<M>.<m>'")
                 continue
     return rich, eras
 

@@ -695,97 +695,76 @@ def _detect_toolchain_core(
             info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
         return info
 
-    if delphi_hits and borland_sections:
-        info.family = "delphi"
-        info.confidence = "high"
-        info.version_hint = "Borland Delphi (RTL identified)"
-    elif delphi_hits:
-        info.family = "delphi"
-        info.confidence = "medium"
-        info.version_hint = "Delphi RTL strings present"
-    elif borlandc_hits and borland_sections:
-        info.family = "borlandc"
-        info.confidence = "high"
-        info.version_hint = "Borland C/C++ (runtime strings + section layout)"
-    elif borlandc_imports:
-        info.family = "borlandc"
-        info.confidence = "medium"
-        info.version_hint = f"Borland C/C++ (runtime imports: {min(borlandc_imports)})"
-    elif watcom_sections and watcom_hits:
-        info.family = "watcom"
-        info.confidence = "high"
-        info.version_hint = "Watcom C/C++ (section layout + runtime strings)"
-    elif watcom_sections:
-        info.family = "watcom"
-        info.confidence = "medium"
-        info.version_hint = "Watcom C/C++ (section layout)"
-    elif "__CHK" in probe_hits:
-        info.family = "watcom"
-        info.confidence = "medium"
-        info.version_hint = "Watcom C/C++ (stack probe __CHK)"
-    elif "__aNchkstk" in probe_hits or "__chkstk" in probe_hits:
-        info.family = "msvc"
-        info.confidence = "medium"
-        info.version_hint = "MSVC (stack probe symbol)"
-    elif "___chkstk_ms" in probe_hits:
-        info.family = "mingw"
-        info.confidence = "medium"
-        info.version_hint = "MinGW GCC (stack probe ___chkstk_ms)"
-    elif "__security_check_cookie" in probe_hits or "__security_cookie" in probe_hits:
-        info.family = "msvc"
-        info.confidence = "medium"
-        info.version_hint = "MSVC (security-cookie /GS codegen, VC 8.0+ default)"
-    elif symantec_hits:
-        info.family = "symantec"
-        info.confidence = "medium"
-        info.version_hint = "Symantec C++ (runtime strings)"
-    elif zortech_hits:
-        info.family = "zortech"
-        info.confidence = "medium"
-        info.version_hint = "Zortech C++ (runtime strings)"
-    elif icc_hits:
-        info.family = "icc"
-        info.confidence = "medium"
-        info.version_hint = "Intel C++ (runtime strings)"
-    elif has_buildid and gnu_nops:
-        info.family = "mingw"
-        info.confidence = "high"
-        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
-    elif has_buildid:
-        info.family = "mingw"
-        info.confidence = "medium"
-        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
-    elif msvc_hits and not gnu_nops:
-        info.family = "msvc"
-        info.confidence = "high"
-        info.version_hint = "classic MSVC CRT"
-    elif msvc_hits:
-        info.family = "msvc"
-        info.confidence = "medium"
-        info.version_hint = "classic MSVC CRT"
-    elif "msvcrt.dll" in imports:
-        info.family = "msvc"
-        info.confidence = "medium"
-        info.version_hint = "MSVC (dynamic CRT)"
-    elif int3_pads > 10 and msvc_nops:
-        info.family = "msvc"
-        info.confidence = "medium"
-        info.version_hint = "MSVC-style codegen"
-    elif signals.rep_ret and gnu_nops:
-        # GCC return-after-branch idiom + GNU nops without a .buildid
-        # section (stripped/renamed) — still MinGW codegen.
-        info.family = "mingw"
-        info.confidence = "medium"
-        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
-    elif signals.rep_string_ops and signals.fp_prologues:
-        # rep movs/stos inlining + frame-pointer prologues with no CRT
-        # strings or imports to lean on — MSVC-style codegen.
-        info.family = "msvc"
-        info.confidence = "low"
-        info.version_hint = "MSVC-style codegen (rep string ops + frame prologues)"
+    era_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
+    borland_imp_hint = (
+        f"Borland C/C++ (runtime imports: {min(borlandc_imports)})" if borlandc_imports else ""
+    )
+    decisions: tuple[tuple[bool, str, str, str], ...] = (
+        (
+            bool(delphi_hits and borland_sections),
+            "delphi",
+            "high",
+            "Borland Delphi (RTL identified)",
+        ),
+        (bool(delphi_hits), "delphi", "medium", "Delphi RTL strings present"),
+        (
+            bool(borlandc_hits and borland_sections),
+            "borlandc",
+            "high",
+            "Borland C/C++ (runtime strings + section layout)",
+        ),
+        (bool(borlandc_imports), "borlandc", "medium", borland_imp_hint),
+        (
+            bool(watcom_sections and watcom_hits),
+            "watcom",
+            "high",
+            "Watcom C/C++ (section layout + runtime strings)",
+        ),
+        (bool(watcom_sections), "watcom", "medium", "Watcom C/C++ (section layout)"),
+        ("__CHK" in probe_hits, "watcom", "medium", "Watcom C/C++ (stack probe __CHK)"),
+        (
+            "__aNchkstk" in probe_hits or "__chkstk" in probe_hits,
+            "msvc",
+            "medium",
+            "MSVC (stack probe symbol)",
+        ),
+        (
+            "___chkstk_ms" in probe_hits,
+            "mingw",
+            "medium",
+            "MinGW GCC (stack probe ___chkstk_ms)",
+        ),
+        (
+            "__security_check_cookie" in probe_hits or "__security_cookie" in probe_hits,
+            "msvc",
+            "medium",
+            "MSVC (security-cookie /GS codegen, VC 8.0+ default)",
+        ),
+        (bool(symantec_hits), "symantec", "medium", "Symantec C++ (runtime strings)"),
+        (bool(zortech_hits), "zortech", "medium", "Zortech C++ (runtime strings)"),
+        (bool(icc_hits), "icc", "medium", "Intel C++ (runtime strings)"),
+        (bool(has_buildid and gnu_nops), "mingw", "high", era_hint),
+        (bool(has_buildid), "mingw", "medium", era_hint),
+        (bool(msvc_hits and not gnu_nops), "msvc", "high", "classic MSVC CRT"),
+        (bool(msvc_hits), "msvc", "medium", "classic MSVC CRT"),
+        ("msvcrt.dll" in imports, "msvc", "medium", "MSVC (dynamic CRT)"),
+        (bool(int3_pads > 10 and msvc_nops), "msvc", "medium", "MSVC-style codegen"),
+        # GCC return-after-branch idiom + GNU nops without a .buildid section
+        (bool(signals.rep_ret and gnu_nops), "mingw", "medium", era_hint),
+        # rep movs/stos inlining + frame-pointer prologues with no CRT strings/imports
+        (
+            bool(signals.rep_string_ops and signals.fp_prologues),
+            "msvc",
+            "low",
+            "MSVC-style codegen (rep string ops + frame prologues)",
+        ),
+    )
+    for matched, family, confidence, hint in decisions:
+        if matched:
+            info.family, info.confidence, info.version_hint = family, confidence, hint
+            break
     else:
-        info.family = "unknown"
-        info.confidence = "low"
+        info.family, info.confidence = "unknown", "low"
     info.detected_by = info.detected_by or "heuristics"
 
     return info

@@ -121,70 +121,64 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
     return dets
 
 
+_LINKER_ERA_PREFIXES: tuple[tuple[str | tuple[str, ...], str], ...] = (
+    (("5.10", "5.11", "5.12"), "MSVC 5.0"),
+    ("6.", "MSVC 6.0"),
+    ("7.1", "MSVC 7.1"),
+    ("7.", "MSVC 7.0"),
+    ("8.", "MSVC 8.0"),
+    ("9.", "MSVC 9.0"),
+    ("10.", "MSVC 10.0"),
+    ("11.", "MSVC 11.0"),
+)
+
+
 def linker_era_hint(ver: str) -> str:
     """MSVC era implied by the Microsoft Linker version (a fallback when
     diec misses the compiler record — e.g. explorer.exe on Win2K SP4, which
     only yields a Linker + Installer detection)."""
-    if ver.startswith(("5.10", "5.11", "5.12")):
-        return "MSVC 5.0"
-    if ver.startswith("6."):
-        return "MSVC 6.0"
-    if ver.startswith("7.1"):
-        return "MSVC 7.1"
-    if ver.startswith("7."):
-        return "MSVC 7.0"
-    if ver.startswith("8."):
-        return "MSVC 8.0"
-    if ver.startswith("9."):
-        return "MSVC 9.0"
-    if ver.startswith("10."):
-        return "MSVC 10.0"
-    if ver.startswith("11."):
-        return "MSVC 11.0"
-    return ""
+    return next((hint for prefix, hint in _LINKER_ERA_PREFIXES if ver.startswith(prefix)), "")
+
+
+def _iter_det_values(dets: list[dict[str, object]]) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for det in dets:
+        values = det.get("values") or []
+        if isinstance(values, list):
+            out.extend(v for v in values if isinstance(v, dict))
+    return out
 
 
 def diec_version_hint(dets: list[dict[str, object]]) -> str:
     """Derive a version hint from DIE's compiler/linker version strings."""
-    for det in dets:
-        values = det.get("values") or []
-        if not isinstance(values, list):
-            continue
-        for v in values:
-            if not isinstance(v, dict):
-                continue
-            name = str(v.get("name") or "")
-            ver = str(v.get("version") or "")
-            if "Visual C/C++" in name and ver:
-                for prefix, hint in MSVC_VERSION_HINTS.items():
-                    if ver.startswith(prefix):
-                        return hint
-                return f"MSVC {ver}"
-            if "Delphi" in name and ver:
-                return f"Borland Delphi {ver}"
-            if ("Watcom" in name or "Open Watcom" in name) and ver:
-                return f"Watcom C/C++ {ver}"
-            if ("Borland C" in name or "Turbo C" in name) and ver:
-                return f"Borland C/C++ {ver}"
-            if "GNU C" in name or "MinGW" in name:
-                if ver:
-                    return f"GCC {ver}".strip()
-                return "MinGW GCC" if "MinGW" in name else "GNU C"
+    det_values = _iter_det_values(dets)
+    for v in det_values:
+        name = str(v.get("name") or "")
+        ver = str(v.get("version") or "")
+        if "Visual C/C++" in name and ver:
+            for prefix, hint in MSVC_VERSION_HINTS.items():
+                if ver.startswith(prefix):
+                    return hint
+            return f"MSVC {ver}"
+        if "Delphi" in name and ver:
+            return f"Borland Delphi {ver}"
+        if ("Watcom" in name or "Open Watcom" in name) and ver:
+            return f"Watcom C/C++ {ver}"
+        if ("Borland C" in name or "Turbo C" in name) and ver:
+            return f"Borland C/C++ {ver}"
+        if "GNU C" in name or "MinGW" in name:
+            if ver:
+                return f"GCC {ver}".strip()
+            return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
     era_hint_fn = resolve_pkg_hook(linker_era_hint, _ORIG_LINKER_ERA_HINT, "linker_era_hint")
-    for det in dets:
-        values = det.get("values") or []
-        if not isinstance(values, list):
-            continue
-        for v in values:
-            if not isinstance(v, dict):
-                continue
-            if str(v.get("name") or "") == "Microsoft Linker":
-                ver = str(v.get("version") or "")
-                if ver:
-                    era = era_hint_fn(ver)
-                    return f"{era or 'MSVC-era'} (linker {ver})"
+    for v in det_values:
+        if str(v.get("name") or "") == "Microsoft Linker":
+            ver = str(v.get("version") or "")
+            if ver:
+                era = era_hint_fn(ver)
+                return f"{era or 'MSVC-era'} (linker {ver})"
     return ""
 
 
@@ -210,37 +204,31 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         return info
 
     info = ToolchainInfo(detected_by="die")
-    for det in dets:
-        values = det.get("values") or []
-        if not isinstance(values, list):
-            continue
-        for v in values:
-            if not isinstance(v, dict):
-                continue
-            vtype = str(v.get("type") or "")
-            name = str(v.get("name") or "")
-            string = str(v.get("string") or "")
-            # Detect It Easy 4.0 spells the type in lowercase ("compiler", "linker").
-            if vtype == "compiler":
-                info.add(f"DIE: compiler {string or name}")
-                low = name.lower()
-                if "visual c/c++" in low or "visual c++" in low:
-                    info.family = "msvc"
-                elif "delphi" in low:
-                    info.family = "delphi"
-                elif "watcom" in low or "open watcom" in low:
-                    info.family = "watcom"
-                elif "borland c" in low or "turbo c" in low:
-                    info.family = "borlandc"
-                elif "gnu" in low or "mingw" in low or "gcc" in low:
-                    info.family = "mingw"
-            elif vtype == "linker":
-                info.add(f"DIE: linker {string or name}")
-                low = name.lower()
-                if info.family == "unknown" and "turbo linker" in low and "delphi" in low:
-                    info.family = "delphi"
-                elif info.family == "unknown" and "microsoft linker" in low:
-                    info.family = "msvc"
+    for v in _iter_det_values(dets):
+        vtype = str(v.get("type") or "")
+        name = str(v.get("name") or "")
+        string = str(v.get("string") or "")
+        # Detect It Easy 4.0 spells the type in lowercase ("compiler", "linker").
+        if vtype == "compiler":
+            info.add(f"DIE: compiler {string or name}")
+            low = name.lower()
+            if "visual c/c++" in low or "visual c++" in low:
+                info.family = "msvc"
+            elif "delphi" in low:
+                info.family = "delphi"
+            elif "watcom" in low or "open watcom" in low:
+                info.family = "watcom"
+            elif "borland c" in low or "turbo c" in low:
+                info.family = "borlandc"
+            elif "gnu" in low or "mingw" in low or "gcc" in low:
+                info.family = "mingw"
+        elif vtype == "linker":
+            info.add(f"DIE: linker {string or name}")
+            low = name.lower()
+            if info.family == "unknown" and "turbo linker" in low and "delphi" in low:
+                info.family = "delphi"
+            elif info.family == "unknown" and "microsoft linker" in low:
+                info.family = "msvc"
 
     if info.family != "unknown":
         info.confidence = "high"
