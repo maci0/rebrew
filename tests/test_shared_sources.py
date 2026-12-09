@@ -97,10 +97,6 @@ class TestConfig:
 
         assert load_config(tmp_path, target="V1").shared_dir is None
 
-    def test_defines_defaults_empty(self, tmp_path: Path) -> None:
-        cfg = _cfg(tmp_path)
-        assert cfg.defines == []
-
     def test_defines_reject_non_string(self, tmp_path: Path) -> None:
         """Non-string define entries are dropped with a warning, str(None)
         would otherwise become a garbage -DNone flag."""

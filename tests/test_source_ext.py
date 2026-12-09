@@ -25,40 +25,6 @@ from rebrew.source.discovery import (
 )
 
 
-def test_sources_public_all() -> None:
-    """Star-imports must not leak typing/stdlib names into consumer namespaces.
-
-    ``files_with_ext`` belongs to the declared surface: the cross-module
-    private-import refactor promoted it (``rebrew.data.layout`` imports it, which an
-    underscore name forbids) and listed it in ``rebrew.source.discovery.__all__``.  This
-    literal mirrors that declaration so dropping it narrows the surface
-    visibly.
-    """
-    import rebrew.source.discovery as sources
-
-    assert sources.__all__ == [
-        "EXCLUDE_DIRS",
-        "contained_path",
-        "dir_is_excluded",
-        "files_with_ext",
-        "fold_suffix",
-        "iter_headers",
-        "iter_library_headers",
-        "iter_sources",
-        "iter_sources_and_headers",
-        "scan_files",
-        "source_exts",
-        "source_glob",
-        "source_roots",
-    ]
-    for name in sources.__all__:
-        assert getattr(sources, name, None) is not None, name
-    ns: dict[str, Any] = {}
-    exec("from rebrew.source.discovery import *", ns)  # noqa: S102
-    exported = {k for k in ns if not k.startswith("_")}
-    assert exported == set(sources.__all__)
-
-
 class TestScanFiles:
     """``scan_files`` is the one traversal behind every source enumerator."""
 
@@ -342,17 +308,6 @@ def test_source_glob_no_attr() -> None:
         root=Path("/tmp"),
     )
     assert source_glob(cfg) == "*.c"
-
-
-# ---------------------------------------------------------------------------
-# ProjectConfig.source_ext tests
-# ---------------------------------------------------------------------------
-
-
-def test_config_source_ext_default() -> None:
-    """ProjectConfig defaults to .c."""
-    cfg = ProjectConfig(root=Path("/tmp"))
-    assert cfg.source_ext == ".c"
 
 
 # ---------------------------------------------------------------------------

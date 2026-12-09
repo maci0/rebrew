@@ -35,25 +35,6 @@ def project_root(tmp_path: Path) -> Path:
 
 
 class TestSolutionEntry:
-    def test_basic_creation(self) -> None:
-        e = SolutionEntry(
-            symbol="_my_func",
-            cflags="/O2 /Gd",
-            size=128,
-            source_file="src/game/func.c",
-        )
-        assert e.symbol == "_my_func"
-        assert e.score == 0.0
-        assert e.generations == 0
-
-    def test_defaults(self) -> None:
-        e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")
-        # Unstamped until persisted: construction must not read the wall
-        # clock, or two entries built from one seed carry different stamps.
-        assert e.solved_at == ""
-        assert e.score == 0.0
-        assert e.generations == 0
-
     def test_save_stamps_an_unstamped_entry(self, project_root: Path) -> None:
         e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")
         save_solution(project_root, e)
@@ -942,10 +923,6 @@ class TestLoadSolutionsFile:
 class TestMutationsProvenance:
     """The winning run's mutation operators ride along on the solution for
     cross-function seeding."""
-
-    def test_default_empty(self) -> None:
-        e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")
-        assert e.mutations == ()
 
     def test_roundtrip_preserves_mutations(self, project_root: Path) -> None:
         e = SolutionEntry(

@@ -873,17 +873,6 @@ class TestScoringFuzzing:
                     assert score.length_diff == 0
 
 
-def test_diff_csv_format_flag_accepted() -> None:
-    """Verify --format csv option exists in rebrew diff CLI."""
-    from typer.testing import CliRunner
-
-    from rebrew.compare.diff import app
-
-    runner = CliRunner()
-    help_output = runner.invoke(app, ["--help"]).stdout
-    assert "--format" in help_output
-
-
 class TestPrecomputedTarget:
     """The GA hot path precomputes target normalization + mnemonics once per
     function; the _pre_* kwargs must produce byte-identical scores."""

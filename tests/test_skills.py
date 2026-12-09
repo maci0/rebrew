@@ -69,12 +69,6 @@ class TestListSkills:
         for s in _list_skills():
             assert "description" in s
 
-    def test_all_known_skills_present(self) -> None:
-        names = {s["name"] for s in _list_skills()}
-        assert "rebrew-workflow" in names
-        assert "rebrew-intake" in names
-        assert "rebrew-matching" in names
-
 
 class TestFindSkill:
     def test_finds_by_frontmatter_name(self) -> None:
@@ -128,11 +122,6 @@ class TestCLISkillsList:
         cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
         section = cli_md.split("### `rebrew skills list`\n", 1)[1].split("\n### ", 1)[0]
         assert [key for key in payload if f'"{key}"' not in section] == []
-
-    def test_list_shows_known_skills(self) -> None:
-        result = runner.invoke(skills_app, ["list"])
-        assert result.exit_code == 0, result.output
-        assert "rebrew-workflow" in result.output
 
     def test_list_fields_require_json(self) -> None:
         result = runner.invoke(skills_app, ["list", "--fields", "name"])

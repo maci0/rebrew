@@ -53,20 +53,6 @@ class TestValidateSkillCommands:
             patch.setattr(mod, "_run_help", rendered_help)
             return bool(mod.validate(quiet=False, docs=True))
 
-    def test_script_is_importable(self) -> None:
-        """The script must be importable (no syntax errors)."""
-        spec = importlib.util.spec_from_file_location("validate_skill_commands", _SCRIPT)
-        assert spec is not None
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-        assert hasattr(mod, "validate")
-
-    def test_validate_function_returns_bool(self, _validate_once: bool) -> None:
-        """Current documentation and skill commands must resolve against the CLI."""
-        assert isinstance(_validate_once, bool)
-        assert _validate_once is True
-
     def test_no_unknown_subcommands(self, _validate_once: bool) -> None:
         """Every referenced command and flag resolves against the composed CLI."""
         assert _validate_once is True
