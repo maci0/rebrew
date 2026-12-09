@@ -127,7 +127,9 @@ _PACKAGED_FLAGS_MAP: dict[str, Flags] = {
     "watcom-2.0-win16": WATCOM_FLAGS,  # same wcc flag family (16-bit wcc)
     "borland-3.1": BORLAND_FLAGS,
     "borland-2.0": BORLAND_FLAGS,
+    "borland-5.0": BORLAND_FLAGS,
     "borland-5.5": BORLAND_FLAGS,
+    "borland-5.6": BORLAND_FLAGS,
     "gcc-16.2.0": GCC_FLAGS,
     "gcc-14.2.0": GCC_FLAGS,
     "gcc-12.3.0": GCC_FLAGS,  # same GCC flag family
@@ -154,7 +156,9 @@ _PACKAGED_FLAG_TIERS: dict[str, dict[str, list[str] | None]] = {
     "msvc-1.52": MSVC152_SWEEP_TIERS,
     "borland-3.1": BORLAND_SWEEP_TIERS,
     "borland-2.0": BORLAND_SWEEP_TIERS,
+    "borland-5.0": BORLAND_SWEEP_TIERS,
     "borland-5.5": BORLAND_SWEEP_TIERS,
+    "borland-5.6": BORLAND_SWEEP_TIERS,
 }
 
 #: Sweep axes for a profile with no entry above, keyed by the registry spec's

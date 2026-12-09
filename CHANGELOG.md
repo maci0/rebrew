@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew match flags` sweeps the Borland flag dialect (`-O1`/`-O2`/`-Od`, `-K`) for `borland-5.0` and `borland-5.6`. Without a packaged flag set they fell back to the GCC axes (`-O0`, `-O3`, `-Os`), which `bcc32` does not accept.
 - **Fixed:** a project on a registered non-MSVC profile (`borland-5.0`, `watcom-2.0-win32`, `gcc-14.2.0`, ...) without `[compiler] includes`/`libs` keys no longer gets the MSVC 6.0 `toolchain/msvc/6.0-win32/source/VC98/Include` and `Lib` paths. An image backend bind-mounted them, so a compile created a root-owned `toolchain/msvc/...` tree in the project; the keys now default to empty for those profiles. Unregistered and MSVC profiles keep the old defaults.
 - **Fixed:** relocation slots in `borland-5.0` objects are inferred from 32-bit code. The OMF reader decoded the USE32 code segment as 16-bit, so a near call masked 2 of its 4 displacement bytes (`rel16`); it now reads the SEGDEF USE32 bit and reports `rel32`. `rebrew.formats.omf16.Omf16Module` gains a `use32` field.
 - **Fixed:** `rebrew test` and `rebrew verify` no longer report `SIZE_MISMATCH` one byte long for every `borland-5.0` function. Borland C++ 5.0 writes a zero OMF checksum, which the LEDATA reader kept as a trailing code byte (`00`); code now ends at the segment length its SEGDEF declares.

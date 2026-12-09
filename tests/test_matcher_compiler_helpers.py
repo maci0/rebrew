@@ -145,6 +145,12 @@ class TestFlagSweepsNewProfiles:
         combos = generate_flag_combinations("quick", "borland-5.5")
         assert combos == ["", "-O1", "-O2", "-Od"]
 
+    @pytest.mark.parametrize("profile", ["borland-5.0", "borland-5.6"])
+    def test_bcc32_profiles_use_borland_flags(self, profile: str) -> None:
+        assert generate_flag_combinations("targeted", profile) == generate_flag_combinations(
+            "targeted", "borland-5.5"
+        )
+
     def test_watcom_2_0_win16_shares_watcom_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "watcom-2.0-win16")
         assert len(combos) == 25  # same wcc axes as watcom
