@@ -52,19 +52,49 @@ def collect_target_sources(
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     discovered = list(sources) if sources is not None else list(iter_sources(cfg.reversed_dir, cfg))
-    # iter_sources already proved every yielded path is an existing file;
-    # checking membership directly avoids O(files) resolved_path() lstats when
-    # reversed_dir has no symlink indirection, while any symlinked target still
-    # falls back cleanly to source.is_file().
+    # iter_sources already proved every yielded path is an existing non-symlink
+    # file; when reversed_dir (and shared_dir, if configured) are themselves
+    # resolved paths on POSIX, every discovered path is already canonical and
+    # real, so matching rows skip lstat + Path.resolve() completely.
     discovered_strs = {os.fspath(p) for p in discovered}
     discovered_existing = discovered_strs if sources is None else set()
+    discovered_resolved = False
+    if sources is None and os.sep == "/":
+        rev_path = Path(cfg.reversed_dir)
+        shared_dir = getattr(cfg, "shared_dir", None)
+        discovered_resolved = os.fspath(resolved_path(rev_path)) == os.fspath(rev_path) and (
+            shared_dir is None
+            or not Path(shared_dir).is_dir()
+            or os.fspath(resolved_path(Path(shared_dir))) == os.fspath(Path(shared_dir))
+        )
     binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
         compiled_source_binder_context(cfg, metadata_dir=metadata_dir)
+    )
+    meta_inside, _, meta_base_text = base_facts[binder_meta_base]
+    root_inside, _, root_base_text = base_facts[binder_root]
+    meta_join_prefix = (
+        (meta_base_text if meta_base_text.endswith("/") else f"{meta_base_text}/")
+        if discovered_resolved and meta_inside
+        else ""
+    )
+    root_join_prefix = (
+        (root_base_text if root_base_text.endswith("/") else f"{root_base_text}/")
+        if discovered_resolved and root_inside
+        else ""
     )
     # Cache (is_library, stored) -> resolved_source_str and track only module keys
     # per path: collect_target_sources only inspects module membership, so
     # allocating tens of thousands of SourceBinding objects is pure overhead.
-    retired_set = retired_keys(function_entries)
+    retired_candidates = {
+        key: row
+        for key, row in function_entries.items()
+        if row.get("kind") in _COMPILED_KINDS
+        and (bh := row.get("binding_history"))
+        and (
+            type(bh) is not list or (isinstance(bh[-1], dict) and bh[-1].get("action") == "retire")
+        )
+    }
+    retired_set = retired_keys(retired_candidates) if retired_candidates else frozenset()
     resolved_cache: dict[tuple[bool, str], str] = {}
     compiled_modules: dict[str, set[str]] = {}
     mod_key_cache: dict[str, str] = {}
@@ -79,22 +109,38 @@ def collect_target_sources(
         dot = stored.rfind(".")
         if dot < 0 or stored[dot:].lower() not in _COMPILED_SUFFIXES:
             continue
-        cache_key = (kind == "LIBRARY", stored)
+        is_lib = kind == "LIBRARY"
+        cache_key = (is_lib, stored)
         source_str = resolved_cache.get(cache_key)
         if source_str is None:
-            source, _rel_filepath = resolve_compiled_source_location(
-                stored,
-                str(kind),
-                root=binder_root,
-                metadata_base=binder_meta_base,
-                reversed_dir=binder_rev_dir,
-                real_parents=real_parents,
-                base_facts=base_facts,
-            )
-            source_str = os.fspath(source)
-            if source_str not in discovered_existing and not source.is_file():
-                raise ValueError(f"compiled source is missing: {source}")
-            resolved_cache[cache_key] = source_str
+            join_prefix = root_join_prefix if is_lib else meta_join_prefix
+            if (
+                join_prefix
+                and "\\" not in stored
+                and ".." not in stored
+                and not stored.startswith("/")
+                and (len(stored) < 2 or stored[1] != ":")
+                and stored.isascii()
+                and stored == stored.strip()
+            ):
+                candidate_str = join_prefix + stored
+                if candidate_str in discovered_existing:
+                    source_str = candidate_str
+                    resolved_cache[cache_key] = source_str
+            if source_str is None:
+                source, _rel_filepath = resolve_compiled_source_location(
+                    stored,
+                    str(kind),
+                    root=binder_root,
+                    metadata_base=binder_meta_base,
+                    reversed_dir=binder_rev_dir,
+                    real_parents=real_parents,
+                    base_facts=base_facts,
+                )
+                source_str = os.fspath(source)
+                if source_str not in discovered_existing and not source.is_file():
+                    raise ValueError(f"compiled source is missing: {source}")
+                resolved_cache[cache_key] = source_str
         mod_key = mod_key_cache.get(module)
         if mod_key is None:
             mod_key = mod_key_cache[module] = preset_module_key(module)
@@ -134,7 +180,7 @@ def collect_target_sources(
     source_file_strs = sorted(discovered_strs | compiled_modules.keys())
     target_key = preset_module_key(target_module_name)
     for src_str in source_file_strs:
-        if src_str in compiled_modules:
+        if src_str in compiled_modules or (discovered_resolved and src_str in discovered_existing):
             resolved_str = src_str
             resolved: Path | None = None
         else:

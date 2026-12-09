@@ -95,6 +95,74 @@ def dir_is_excluded(name: str) -> bool:
     return name.casefold() in _EXCLUDE_DIRS_FOLDED
 
 
+def _str_basename(path_str: str) -> str:
+    """Return the final path component of *path_str* without building a ``Path``."""
+    sep = os.sep
+    idx = path_str.rfind(sep)
+    altsep = os.altsep
+    if altsep:
+        alt_idx = path_str.rfind(altsep)
+        idx = max(idx, alt_idx)
+    return path_str[idx + 1 :] if idx >= 0 else path_str
+
+
+def _str_folded_suffix(path_str: str) -> str:
+    """Return ``fold_suffix(Path(path_str).suffix)`` without constructing a ``Path``."""
+    name = _str_basename(path_str)
+    dot = name.rfind(".")
+    if dot <= 0 or dot == len(name) - 1:
+        return ""
+    if name[0] == "." and not name[:dot].strip("."):
+        return ""
+    suffix = name[dot:]
+    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).lower()
+
+
+def _sort_posix_paths(paths: list[str]) -> list[Path]:
+    """Sort POSIX path strings in ``Path.parts`` order and wrap as ``Path``."""
+    # Mapping "/" to NUL (below any filename byte; ``os.scandir`` names
+    # never contain NUL) makes string order match tuple-of-parts order
+    # ("a/b" before "a-b.c") without constructing Path.__str__ per file.
+    paths.sort(key=lambda s: s.replace("/", "\x00"))
+    return [Path(s) for s in paths]
+
+
+def _scan_file_strs(directory: Path | str) -> list[str]:
+    """Raw unsorted non-symlink file path strings under *directory*."""
+    files: list[str] = []
+    stack: list[str] = [os.fspath(Path(directory))]
+    excluded = _EXCLUDE_DIRS_FOLDED
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name.casefold() not in excluded:
+                                stack.append(entry.path)
+                            continue
+                        if entry.is_symlink():
+                            # Symlinked files are out of scope; a symlinked
+                            # directory is not entered but is named so consumers, which
+                            # read the result as complete, do not mistake a
+                            # linked module for an absent one.
+                            if entry.is_dir():
+                                logger.warning("skipping symlinked source directory %s", entry.path)
+                            continue
+                    except OSError as exc:
+                        logger.warning(
+                            "skipping unreadable source directory %s: %s",
+                            exc.filename or entry.path,
+                            exc,
+                        )
+                        continue
+                    files.append(entry.path)
+        except OSError as exc:
+            logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+    return files
+
+
 def scan_files(directory: Path | str) -> list[Path]:
     """Every non-symlink file under *directory*, sorted, skipping :data:`EXCLUDE_DIRS`.
 
@@ -118,44 +186,9 @@ def scan_files(directory: Path | str) -> list[Path]:
     flag from the same ``getdents`` batch, so the per-file syscall is gone
     and one directory costs one read instead of one per entry.
     """
-    files: list[str] = []
-    stack: list[str] = [os.fspath(Path(directory))]
-    while stack:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            if not dir_is_excluded(entry.name):
-                                stack.append(entry.path)
-                            continue
-                        if entry.is_symlink():
-                            # Symlinked files are out of scope; a symlinked
-                            # directory is not entered but is named so consumers, which
-                            # read the result as complete, do not mistake a
-                            # linked module for an absent one.
-                            if entry.is_dir():
-                                logger.warning("skipping symlinked source directory %s", entry.path)
-                            continue
-                    except OSError as exc:
-                        logger.warning(
-                            "skipping unreadable source directory %s: %s",
-                            exc.filename or entry.path,
-                            exc,
-                        )
-                        continue
-                    files.append(entry.path)
-        except OSError as exc:
-            logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+    files = _scan_file_strs(directory)
     if os.name == "posix":
-        # Same order as sorting by ``Path.parts``, which re-parses the path on
-        # each access in CPython 3.15 (~3.7x the sort step on a 10k-file tree).
-        # Mapping "/" to NUL (below any filename byte; ``os.scandir`` names
-        # never contain NUL) makes string order match tuple-of-parts order
-        # ("a/b" before "a-b.c") without constructing Path.__str__ per file.
-        files.sort(key=lambda s: s.replace("/", "\x00"))
-        return [Path(s) for s in files]
+        return _sort_posix_paths(files)
     return sorted(Path(s) for s in files)
 
 
@@ -183,11 +216,12 @@ def _library_headers_under(
     scan descended into ``build/``, ``.venv/``, and a copied dependency tree,
     counting their headers as the project's own library headers.
     """
-    return _files_matching(
-        directory,
-        lambda p: is_library_header_name(p.name),
-        scanned=scanned,
-    )
+    if scanned is not None:
+        return [p for p in scanned if is_library_header_name(_str_basename(os.fspath(p)))]
+    matched = [s for s in _scan_file_strs(directory) if is_library_header_name(_str_basename(s))]
+    if os.name == "posix":
+        return _sort_posix_paths(matched)
+    return sorted(Path(s) for s in matched)
 
 
 def _resolve_dir_and_cfg(
@@ -278,6 +312,22 @@ def _should_include_shared(
     return shared_path if resolved_path(shared_path) != here else None
 
 
+def _merge_sorted_paths(first: list[Path], second: list[Path]) -> list[Path]:
+    """Deduplicate and sort two path lists without ``Path.__lt__`` overhead on POSIX."""
+    if not second:
+        return first
+    if not first:
+        return second
+    if os.name == "posix":
+        by_str: dict[str, Path] = {os.fspath(p): p for p in first}
+        for p in second:
+            key = os.fspath(p)
+            if key not in by_str:
+                by_str[key] = p
+        return [by_str[k] for k in sorted(by_str, key=lambda s: s.replace("/", "\x00"))]
+    return sorted(set(first) | set(second))
+
+
 def iter_library_headers(
     directory: Path | str | ProjectConfig,
     cfg: ProjectConfig | None = None,
@@ -304,7 +354,7 @@ def iter_library_headers(
     files = _library_headers_under(dir_path, scanned=scanned)
     shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        files = sorted(set(files) | set(_library_headers_under(shared, scanned=shared_scanned)))
+        files = _merge_sorted_paths(files, _library_headers_under(shared, scanned=shared_scanned))
     return files
 
 
@@ -322,7 +372,12 @@ def files_with_ext(
     *scanned* is a :func:`scan_files` result for the same directory.
     """
     folded = {fold_suffix(ext) for ext in wanted}
-    return _files_matching(directory, lambda p: fold_suffix(p.suffix) in folded, scanned=scanned)
+    if scanned is not None:
+        return [p for p in scanned if _str_folded_suffix(os.fspath(p)) in folded]
+    matched = [s for s in _scan_file_strs(directory) if _str_folded_suffix(s) in folded]
+    if os.name == "posix":
+        return _sort_posix_paths(matched)
+    return sorted(Path(s) for s in matched)
 
 
 def iter_sources(
@@ -362,7 +417,7 @@ def iter_sources(
     shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
         shared_files = files_with_ext(shared, wanted, scanned=shared_scanned)
-        return sorted(set(base) | set(shared_files))
+        return _merge_sorted_paths(base, shared_files)
     return base
 
 
@@ -386,7 +441,7 @@ def iter_headers(
     files = files_with_ext(dir_path, {".h"}, scanned=scanned)
     shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        files = sorted(set(files) | set(files_with_ext(shared, {".h"}, scanned=shared_scanned)))
+        files = _merge_sorted_paths(files, files_with_ext(shared, {".h"}, scanned=shared_scanned))
     return files
 
 
@@ -415,13 +470,21 @@ def iter_sources_and_headers(
         # One suffix parse per file serves both filtering and partitioning.
         return [(path, suffix) for path in paths if (suffix := fold_suffix(path.suffix)) in wanted]
 
-    paired = _suffixes(list(scanned) if scanned is not None else scan_files(dir_path))
+    paired = _suffixes(scanned if scanned is not None else scan_files(dir_path))
     shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
         paired.extend(
-            _suffixes(list(shared_scanned) if shared_scanned is not None else scan_files(shared))
+            _suffixes(shared_scanned if shared_scanned is not None else scan_files(shared))
         )
-        paired = sorted(set(paired))
+        if os.name == "posix":
+            by_str: dict[str, tuple[Path, str]] = {}
+            for item in paired:
+                key = os.fspath(item[0])
+                if key not in by_str:
+                    by_str[key] = item
+            paired = [by_str[k] for k in sorted(by_str, key=lambda s: s.replace("/", "\x00"))]
+        else:
+            paired = sorted(set(paired))
     sources = []
     headers = []
     for path, suffix in paired:
