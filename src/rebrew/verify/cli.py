@@ -3225,10 +3225,7 @@ def run_verification(
     batch_dirs: list[Path] = []
     try:
         from rebrew.compiler.compile import precompile_batch
-        from rebrew.compiler.overrides import (
-            batch_override_scope,
-            resolve_compile_overrides_cached,
-        )
+        from rebrew.compiler.overrides import batch_override_scope
         from rebrew.verify.hash import comparison_inputs
 
         with batch_override_scope():

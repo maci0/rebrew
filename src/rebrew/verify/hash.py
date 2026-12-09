@@ -13,13 +13,18 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
+lazy import json
 lazy import time
 lazy import weakref
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any, Self
 
-from rebrew.utils import (
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
+lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
+lazy from rebrew.metadata.functions import validate_metadata_field
+lazy from rebrew.source.discovery import contained_path, files_with_ext
+lazy from rebrew.utils import (
     BYTES_PER_MIB,
     is_racy_stat,
     path_is_relative_to,
@@ -27,8 +32,6 @@ from rebrew.utils import (
     safe_shlex_split,
     sha256_file,
 )
-lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
-lazy from rebrew.source.discovery import files_with_ext
 
 
 def _is_racy(mtime_ns: int) -> bool:
@@ -73,7 +76,7 @@ _HEADERS_HASH_INFLIGHT: dict[tuple[tuple[str, int, int, int, int] | str, ...], t
 _HEADERS_HASH_WAIT_TIMEOUT_S = 30.0
 
 
-@dataclass
+@dataclass(slots=True)
 class EntryFingerprint:
     """Every verify-cache identity input for one entry, computed once.
 
@@ -112,12 +115,10 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
     :func:`fresh_entry_fingerprint`, and only while a fresh source stat
     still matches.
     """
-    from rebrew.compiler.overrides import resolve_compile_overrides_cached
-
     relative_path = getattr(entry, "filepath", "") or ""
     if not relative_path:
         return None
-    from rebrew.source.discovery import contained_path, source_roots
+    from rebrew.source.discovery import source_roots
 
     contained = contained_path(source_roots(cfg), relative_path)
     if contained is None:
@@ -942,9 +943,6 @@ def comparison_inputs(
     Unreadable sources or incomplete configurations produce no evidence rather
     than an invented digest. The verdict can still be reported by its caller.
     """
-    import json
-    import logging
-
     try:
         inputs = {
             "source_hash": source_hash(Path(source)),
@@ -1094,10 +1092,6 @@ class _SimilarityChecker:
 
     def __call__(self, entry: dict[str, Any]) -> float | None:
         """Return the row's similarity only while its inputs are current."""
-        from rebrew.compiler.overrides import resolve_compile_overrides_cached
-        from rebrew.metadata.functions import validate_metadata_field
-        from rebrew.source.discovery import contained_path
-
         cfg = self._cfg
         value = entry.get("similarity")
         evidence = entry.get("verification")

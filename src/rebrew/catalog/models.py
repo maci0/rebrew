@@ -73,7 +73,7 @@ def _parse_int(value: Any) -> int:
     return parsed
 
 
-@dataclass
+@dataclass(slots=True)
 class FunctionEntry:
     """A discovered function boundary from any RE tool (Ghidra, r2, rizin).
 
@@ -99,7 +99,13 @@ class FunctionEntry:
         if va is None or size is None:
             raise ValueError(f"FunctionEntry dict must contain 'va' and 'size': got {sorted(d)}")
         if type(va) is not int:
-            va = _parse_int(va)
+            if type(va) is str and va.startswith(("0x", "0X")):
+                try:
+                    va = int(va, 16)
+                except ValueError:
+                    va = _parse_int(va)
+            else:
+                va = _parse_int(va)
         if type(size) is not int:
             size = _parse_int(size)
         if va < 0 or size < 0:
@@ -107,14 +113,14 @@ class FunctionEntry:
         raw_name = d.get("name") or d.get("ghidra_name") or d.get("tool_name", "")
         raw_tool = d.get("tool_name") or d.get("ghidra_name", "")
         return cls(
-            va=va,
-            size=size,
-            name=raw_name if isinstance(raw_name, str) else "",
-            tool_name=raw_tool if isinstance(raw_tool, str) else "",
+            va,
+            size,
+            raw_name if type(raw_name) is str else "",
+            raw_tool if type(raw_tool) is str else "",
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class GhidraDataLabel:
     """A data label exported from Ghidra (global variable, string, vtable, etc.)."""
 
@@ -129,8 +135,8 @@ class GhidraDataLabel:
         va = try_parse_int(d.get("va")) or 0
         size = try_parse_int(d.get("size")) or 0
         return cls(
-            va=va,
-            size=size,
-            label=_coerce_str(d.get("label")),
-            state=_coerce_state(d.get("state")),
+            va,
+            size,
+            _coerce_str(d.get("label")),
+            _coerce_state(d.get("state")),
         )

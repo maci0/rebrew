@@ -1054,7 +1054,7 @@ def _json_int(value: object) -> bool:
 
 def _name_map_identity(cfg: ProjectConfig) -> str:
     """Hash of name-map inputs other than per-file source and header stats."""
-    from rebrew.config import METADATA_FILENAME, target_module
+    from rebrew.config import METADATA_FILENAME
     from rebrew.metadata.data import DATA_METADATA_FILENAME
     from rebrew.metadata.storage import metadata_store
     from rebrew.source.discovery import source_exts
