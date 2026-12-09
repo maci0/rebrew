@@ -1422,7 +1422,15 @@ class TestCompileToObjBorlandc55:
         extra = str(root / "other source")
 
         def run(spec: Any, args: list[str], *, workdir: Path, **options: Any) -> Any:
-            assert args == [f"-I{src.parent}", f"-I{extra}", "-O2", f"-I{root / 'h'}", "-c", "t.c"]
+            assert args == [
+                f"-I{src.parent}",
+                f"-I{extra}",
+                "-O2",
+                f"-I{root / 'h'}",
+                "-c",
+                "-ot.obj",
+                "t.c",
+            ]
             (workdir / "t.obj").write_bytes(b"OMF")
             return toolchain.RunResult(0, "", "", backend="native")
 
@@ -1457,6 +1465,31 @@ class TestCompileToObjBorlandc55:
         assert "-c" in captured["args"]
         assert "t.c" in captured["args"]
         assert "-o" not in captured["args"]
+        assert "-ot.obj" in captured["args"]
+
+    def test_borland_names_the_object_for_a_mixed_case_source(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """wibo lowercases new files, so bcc32 left to the stem wrote winmain.obj for WinMain.c."""
+        from rebrew.compiler.compile import compile_to_obj
+        from rebrew.compiler.toolchain import RunResult
+
+        def _lowercasing_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            named = [a[2:] for a in args if a.startswith("-o") and len(a) > 2]
+            src_name = args[-1]
+            out = named[0] if named else Path(src_name).with_suffix(".obj").name.lower()
+            (workdir / out).write_bytes(b"OMF")
+            return RunResult(0, "", "", backend="host")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _lowercasing_run)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_cache_key", lambda **k: "k")
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
+        src = tmp_path / "WinMain.c"
+        src.write_text("int x;\n", encoding="utf-8")
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+        obj, err = compile_to_obj(self._cfg(tmp_path), src, [], workdir, use_cache=False)
+        assert (obj, err) == (str(workdir / "WinMain.obj"), "")
 
 
 class TestPerFunctionOverrideArgShape:

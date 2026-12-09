@@ -2493,9 +2493,10 @@ def compile_to_obj(
             # include tree; the object may come back FAT-uppercased.
             args = [src_name, *all_flags]
         elif arg_style == "borland":
-            # bcc32: `-c` compiles only; the object name follows the source
-            # stem (add.c → add.obj), which matches obj_name.
-            args = all_flags + ["-c", src_name]
+            # bcc: `-c` compiles only. Name the object: left to the source stem,
+            # a loader that lowercases new files (wibo) writes winmain.obj
+            # for WinMain.c.
+            args = all_flags + ["-c", f"-o{obj_name}", src_name]
         elif arg_style == "watcom":
             args = all_flags + [f"-fo={obj_name}", "-zq", src_name]
         elif arg_style in ("posix", "pipeline"):

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Borland compiles name their object with `-o<name>.obj` instead of relying on BCC to derive it from the source stem. Under wibo, which lowercases new files, `WinMain.c` produced `winmain.obj` and `rebrew test` reported `COMPILE_ERROR` with no message.
 - **Fixed:** `rebrew build symbol-stubs` keeps each pointer level's qualifier in place. Before, `extern int *const *const g;` produced the stub `int ** const const g = 0;`, which compilers reject.
 - **Fixed:** `rebrew build symbol-stubs` reads declarations from `.h` files in `--source-dir` as well as `.c` files. Before, a function pointer declared only in a header (`extern void (*g_hook)(void);`) and called from a source got a function stub instead of a data stub, so the call jumped into the stub's code bytes.
 - **Fixed:** `rebrew source rename OLD NEW` refuses when the identity's file already defines another name at that address, and prints the `rebrew source binding rebind` command that records the definition. Before, it exited successfully with no source or metadata change, leaving the stored name and symbol stale.
