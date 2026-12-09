@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.129.0] - 2026-12-09
+
+- **Changed:** sped up `catalog/loaders.py:read_function_structure` by 50x warm (`91ms -> 1.8ms` on 7,475 functions) via cached immutable entry tuples and single-pass `cached_function_list`.
+- **Changed:** removed 780+ net lines of duplicated boilerplate and dead code: compacted `matcher/mutations/queries.py` (-559 LOC across 84 identical compiled tree-sitter queries) and `enhancements.py` (-36 LOC), deduplicated `tests/test_apply_candidate.py` (-121 LOC), and consolidated helpers across `c_syntax/`, `lint/`, `source/`, `config/project.py`, `coverage/dashboard.py`, `todo/collectors.py`, `status/collect.py`, and `matching/llm_seed.py`.
+- **Changed:** sped up the test suite by ~8-9s (`test_reanalysis_name_binding.py` 2.9x faster on full-OPS test, `_session_intake` `1.91s -> <0.25s`, and `test_apply_candidate.py` `_unavailable` in-process).
+
 ## [6.128.0] - 2026-12-09
 
 - **Changed:** removed 2,130+ net lines of duplicated boilerplate and dead code: compressed `BUILTIN_TOOLCHAINS` in `compiler/toolchain_data.py` (-1,763 LOC) and `ARCH_PRESETS` in `config/constants.py` (-61 LOC) with 100% identical runtime tables, and deduplicated helpers across `metadata/`, `source/`, `c_syntax/`, `binary/`, `formats/`, `library/`, `compare/`, `binsync/`, `toolchain_detect/`, `data/`, `doctor/`, `coverage/`, `status/`, `todo/`, and `orphans.py`.
