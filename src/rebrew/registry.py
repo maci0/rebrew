@@ -89,8 +89,13 @@ _entry_points_snapshot: tuple[tuple[Any, ...], Any] | None = None
 _entry_points_lock = threading.Lock()
 
 
-_IMPORT_DIRECTORY_CONTENTS: dict[Path, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
+_IMPORT_DIRECTORY_CONTENTS: dict[str, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
 _IMPORT_DIRECTORY_LOCK = threading.Lock()
+
+
+def _is_dist_metadata(name: str) -> bool:
+    low = name.lower()
+    return low.endswith((".dist-info", ".egg-info")) or low == "egg-info"
 
 
 def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
@@ -114,17 +119,18 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
     out: list[tuple[Any, ...]] = []
     for entry in sys.path:
         path = Path(entry).absolute()
+        path_str = str(path)
         try:
             info = path.stat()
         except OSError:
-            out.append((str(entry), str(path), None))
+            out.append((str(entry), path_str, None))
             continue
         stamp = (info.st_mtime_ns, info.st_ctime_ns, info.st_ino, info.st_size, info.st_nlink)
         if not stat.S_ISDIR(info.st_mode):
-            out.append((str(entry), str(path), stamp))
+            out.append((str(entry), path_str, stamp))
             continue
         with _IMPORT_DIRECTORY_LOCK:
-            cached = _IMPORT_DIRECTORY_CONTENTS.get(path)
+            cached = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
         members: tuple[Any, ...] = ()
         if cached is not None and cached[0] != stamp:
             cached = None
@@ -135,12 +141,7 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
             try:
                 with os.scandir(path) as entries:
                     names = tuple(
-                        sorted(
-                            item.name
-                            for item in entries
-                            if item.name.lower().endswith((".dist-info", ".egg-info"))
-                            or item.name.lower() == "egg-info"
-                        )
+                        sorted(item.name for item in entries if _is_dist_metadata(item.name))
                     )
             except OSError:
                 names = ()
@@ -157,15 +158,9 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
                 with os.scandir(path) as entries:
                     members = tuple(
                         sorted(
-                            (
-                                item.name,
-                                item.stat().st_mtime_ns,
-                                item.inode(),
-                                item.stat().st_size,
-                            )
+                            (item.name, st.st_mtime_ns, item.inode(), st.st_size)
                             for item in entries
-                            if item.name.lower().endswith((".dist-info", ".egg-info"))
-                            or item.name.lower() == "egg-info"
+                            if _is_dist_metadata(item.name) and (st := item.stat()) is not None
                         )
                     )
             except OSError:
@@ -180,14 +175,14 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
                 # drops the link count, reading as "older". Past the cap,
                 # evict the oldest path, not the whole map (a clear drops
                 # directories a peer just scanned).
-                raced = _IMPORT_DIRECTORY_CONTENTS.get(path)
+                raced = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
                 if raced is not None and raced[0][0] > stamp[0]:
                     members = raced[1]
                 else:
-                    _IMPORT_DIRECTORY_CONTENTS[path] = (stamp, members)
+                    _IMPORT_DIRECTORY_CONTENTS[path_str] = (stamp, members)
                     while len(_IMPORT_DIRECTORY_CONTENTS) > 128:
                         del _IMPORT_DIRECTORY_CONTENTS[next(iter(_IMPORT_DIRECTORY_CONTENTS))]
-        out.append((str(entry), str(path), members))
+        out.append((str(entry), path_str, members))
     return tuple(out)
 
 
@@ -252,29 +247,26 @@ def import_registration(reg: Registration) -> Any:
     Wraps import and attribute lookup exceptions in :class:`RegistryError`
     with the registration's origin. Process-control exceptions propagate.
     """
-    try:
-        mod = importlib.import_module(reg.module)
-    except Exception as exc:
-        raise RegistryError(
+
+    def _err(detail: str, exc: Exception) -> RegistryError:
+        return RegistryError(
             f"cannot load {reg.group} registration {reg.name!r} from {reg.origin}: "
-            f"module {reg.module!r} not importable ({type(exc).__name__}: {exc})",
+            f"{detail} ({type(exc).__name__}: {exc})",
             group=reg.group,
             name=reg.name,
             origin=reg.origin,
-        ) from exc
+        )
+
+    try:
+        mod = importlib.import_module(reg.module)
+    except Exception as exc:
+        raise _err(f"module {reg.module!r} not importable", exc) from exc
     if not reg.attr:
         return mod
     try:
         return getattr(mod, reg.attr)
     except Exception as exc:
-        raise RegistryError(
-            f"cannot load {reg.group} registration {reg.name!r} from {reg.origin}: "
-            f"{reg.module!r} has no usable attribute {reg.attr!r} "
-            f"({type(exc).__name__}: {exc})",
-            group=reg.group,
-            name=reg.name,
-            origin=reg.origin,
-        ) from exc
+        raise _err(f"{reg.module!r} has no usable attribute {reg.attr!r}", exc) from exc
 
 
 def load_registration_optional(reg: Registration, log: logging.Logger) -> Any | None:

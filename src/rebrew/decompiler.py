@@ -211,6 +211,20 @@ def _re_project_path(proj_dir: str, tool: str) -> str:
     return proj_dir
 
 
+def _run_capture(
+    argv: list[str], *, timeout: float, **extra: Any
+) -> subprocess.CompletedProcess[str]:
+    return run_process_group(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        **extra,
+    )
+
+
 def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
     """Run full ``aaa`` analysis once and persist the project; return its dir."""
     digest = _re_analysis_key(tool)
@@ -240,7 +254,7 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
         )
         return None
     try:
-        result = run_process_group(
+        result = _run_capture(
             [
                 tool,
                 "-q",
@@ -248,10 +262,6 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
                 f"aaa; Ps {_re_project_path(proj_dir, tool)}; q",
                 argv_operand(binary),
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             cwd=root,
             timeout=_RE_ANALYSIS_TIMEOUT_S,
         )
@@ -514,7 +524,7 @@ def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:
     if proj_dir is None:
         return None
     try:
-        result = run_process_group(
+        result = _run_capture(
             [
                 tool,
                 "-q",
@@ -524,10 +534,6 @@ def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:
                 f"s 0x{va:08x}; af; {cmd}",
                 argv_operand(binary),
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             cwd=root,
             timeout=120,
         )
@@ -721,16 +727,7 @@ def _run_kuna(
 ) -> str | None:
     """Run one ``kuna decompile`` and return its cleaned stdout, reporting every failure."""
     try:
-        result = run_process_group(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=root,
-            timeout=180,
-            env=env,
-        )
+        result = _run_capture(cmd, cwd=root, timeout=180, env=env)
         if result.returncode == 0:
             code = _clean_output(result.stdout or "")
             if code is None:
@@ -1150,15 +1147,8 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     if ctx.exists():
         args += ["--context", str(ctx)]
     try:
-        result = run_process_group(
-            [sys.executable, "-P", "-c", _M2C_RUN_CMD] + args,
-            input=asm,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=root,
-            timeout=180,
+        result = _run_capture(
+            [sys.executable, "-P", "-c", _M2C_RUN_CMD] + args, input=asm, cwd=root, timeout=180
         )
         if result.returncode == 0 and result.stdout:
             return _clean_output(result.stdout)
@@ -1385,14 +1375,7 @@ def configured_ghidra_endpoint() -> str | None:
 def _plugin_loaded(tool: str, command: str) -> bool:
     """Whether *tool* answers ``<command>?`` with its help, so a plugin serves *command*."""
     try:
-        result = run_process_group(
-            [tool, "-qc", f"{command}?", "--"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_PROBE_TIMEOUT_S,
-        )
+        result = _run_capture([tool, "-qc", f"{command}?", "--"], timeout=_PROBE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning(
             "%s plugin probe for %s failed: %s", tool, command, untrusted_literal(str(exc))[:200]

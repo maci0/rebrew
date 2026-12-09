@@ -13,10 +13,10 @@ lazy from typing import Any, cast
 
 lazy import tomlkit
 
-lazy from rebrew.errors import RebrewError
+from rebrew.errors import RebrewError
 lazy from rebrew.metadata.document import parse_metadata_key
 lazy from rebrew.metadata.records import metadata_records
-lazy from rebrew.metadata.replication import STATE_PATH
+lazy from rebrew.metadata.replication import STATE_PATH as STATE_PATH
 lazy from rebrew.metadata.sqlite import (
     DATABASE_FILENAME,
     SqliteStore,
@@ -43,7 +43,7 @@ STORE_KINDS = {
     "rebrew-data.toml": "data",
     "rebrew-types.toml": "types",
     "rebrew-libraries.toml": "libraries",
-    Path(STATE_PATH).name: "replication",
+    "metadata-replication.toml": "replication",
 }
 
 #: The function registry document a carry takes from the target.
