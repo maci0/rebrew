@@ -1823,6 +1823,10 @@ def source_bindings(
     # root when it carries binding history, while the walk costs a stat per
     # ancestor.  Resolving it per anchor made a 1000-anchor file pay 1000 walks.
     binding_project_root: Path | None = project_root
+    resolved_filepath_cache: Path | None = None
+    resolved_meta_cache: Path | None = resolved_metadata_dir
+    resolved_history_root_cache: Path | None = None
+    rel_to_meta_cache: str | None = None
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: set[tuple[str, int, bool]] = set()
@@ -1872,17 +1876,34 @@ def source_bindings(
                     # for anchor.name with a non-empty previous file either matches or differs
                     # from filepath, so we skip without resolving every retired path on disk.
                     current_file = str(stored.get("file") or "")
-                    is_current_claim = bool(
-                        current_file
-                        and stored.get("name") == anchor.name
-                        and resolved_path(
-                            resolved_path(
-                                history_root if stored.get("kind") == "LIBRARY" else metadata_dir
+                    is_current_claim = False
+                    if current_file and stored.get("name") == anchor.name:
+                        if resolved_filepath_cache is None:
+                            resolved_filepath_cache = resolved_path(filepath)
+                        if stored.get("kind") == "LIBRARY":
+                            if resolved_history_root_cache is None:
+                                resolved_history_root_cache = resolved_path(history_root)
+                            is_current_claim = (
+                                resolved_path(resolved_history_root_cache / current_file)
+                                == resolved_filepath_cache
                             )
-                            / current_file
-                        )
-                        == resolved_path(filepath)
-                    )
+                        else:
+                            if resolved_meta_cache is None:
+                                resolved_meta_cache = resolved_path(metadata_dir)
+                            if rel_to_meta_cache is None:
+                                try:
+                                    rel_to_meta_cache = resolved_filepath_cache.relative_to(
+                                        resolved_meta_cache
+                                    ).as_posix()
+                                except ValueError:
+                                    rel_to_meta_cache = ""
+                            if rel_to_meta_cache and current_file == rel_to_meta_cache:
+                                is_current_claim = True
+                            else:
+                                is_current_claim = (
+                                    resolved_path(resolved_meta_cache / current_file)
+                                    == resolved_filepath_cache
+                                )
                     if not is_current_claim and any(
                         event["previous"].get("name") in (None, "", anchor.name)
                         and event["previous"].get("file")

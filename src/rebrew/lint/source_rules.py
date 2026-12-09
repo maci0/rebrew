@@ -41,6 +41,7 @@ lazy from rebrew.c_syntax.parser import (
     msvc_asm_spans,
     parse_c_source,
 )
+lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
 lazy from rebrew.config import DEFAULT_LINT_MAX_LINE_LENGTH, ProjectConfig, inventory_path_for
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
@@ -957,6 +958,50 @@ def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     return compact in ("0", "{0}")
 
 
+_ZERO_INIT_CANDIDATE_RE = re.compile(
+    r"=[ \t\r\n]*+(?:(?:/\*.*?\*/|//[^\n]*+)[ \t\r\n]*+)*+"
+    r"(?:\{[ \t\r\n]*+(?:(?:/\*.*?\*/|//[^\n]*+)[ \t\r\n]*+)*+)?0(?![0-9A-Za-z_])",
+    re.DOTALL,
+)
+
+# Matches complete comments, string/char literals, and preprocessor directives
+# so we can check whether any non-code span contains '{' or '}' that could
+# skew raw brace-depth counting.
+_NONCODE_TOKEN_RE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|^[ \t]*#(?:\\\r?\n|[^\n])*',
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _needs_w022_parse(source: str) -> bool:
+    """True when *source* may contain a file-scope ``= 0`` / ``= { 0 }`` initializer."""
+    match = _ZERO_INIT_CANDIDATE_RE.search(source)
+    if match is None:
+        return False
+    if "{" not in source:
+        return True
+    if source.count("{") != source.count("}"):
+        return True
+    cursor = 0
+    opens = 0
+    closes = 0
+    while match is not None:
+        pos = match.start()
+        opens += source.count("{", cursor, pos)
+        closes += source.count("}", cursor, pos)
+        cursor = pos
+        if opens == closes:
+            return True
+        match = _ZERO_INIT_CANDIDATE_RE.search(source, match.end())
+    # Every candidate sat at raw brace depth != 0. Verify no comment, literal,
+    # or preprocessor line before the last candidate contains '{' or '}'.
+    for tok in _NONCODE_TOKEN_RE.finditer(source, 0, cursor):
+        start, end = tok.span()
+        if source.find("{", start, end) >= 0 or source.find("}", start, end) >= 0:
+            return True
+    return False
+
+
 def check_W022_zero_init_bss(
     result: LintResult,
     code_lines: list[str],
@@ -971,7 +1016,17 @@ def check_W022_zero_init_bss(
             return
         if code_text and ("=" not in code_text or "0" not in code_text):
             return
-        text = source
+        cached_skeleton = _recall_source_value("skeleton_memo", source)
+        if isinstance(cached_skeleton, str):
+            if "=" not in cached_skeleton or "0" not in cached_skeleton:
+                return
+            if not _needs_w022_parse(cached_skeleton):
+                return
+            text = cached_skeleton
+        else:
+            if not _needs_w022_parse(source):
+                return
+            text = source
     else:
         text = "\n".join(code_lines)
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
@@ -1397,7 +1452,15 @@ def lint_file(
                         break
                     seen_fn_mods.add(a.module)
         if needs_def_lines:
-            definition_lines = dict(find_c_function_definitions(text))
+            anchored_defs = _recall_source_value("anchored_definitions_memo", text)
+            if isinstance(anchored_defs, dict) and all(
+                a.name in anchored_defs and ("#if" not in text or text.count(f"{a.name}(") <= 1)
+                for a in bindings
+                if a.is_function
+            ):
+                definition_lines = anchored_defs
+            else:
+                definition_lines = dict(find_c_function_definitions(text))
         all_headers = [
             (
                 {

@@ -199,6 +199,8 @@ def clear_parse_caches() -> None:
         "function_signatures_by_line_memo",
         "metadata_comment_memo",
         "protected_spans_memo",
+        "skeleton_memo",
+        "anchored_definitions_memo",
     ):
         memo = getattr(_tls, attr, None)
         if memo is not None:
@@ -2033,6 +2035,79 @@ def _iter_function_defs(root: Any) -> Iterator[Any]:
             pending.extend(reversed(node.named_children))
 
 
+_BODY_SCAN_RE = re.compile(
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _blank_top_level_bodies(source: str) -> str | None:
+    """Blank top-level function bodies and large multi-element initializers, preserving line numbers."""
+    cached = recall_source_value("skeleton_memo", source)
+    if cached is not None:
+        return None if cached is False else cached
+    if "{" not in source:
+        store_source_value("skeleton_memo", source, source)
+        return source
+    depth = 0
+    body_start = -1
+    is_init = False
+    out: list[str] = []
+    last = 0
+    for match in _BODY_SCAN_RE.finditer(source):
+        if match.lastindex is None:
+            continue
+        tok = match.group(1)
+        if tok == "{":
+            if depth == 0:
+                idx = match.start() - 1
+                while idx >= 0 and source[idx] in " \t\r\n":
+                    idx -= 1
+                if idx >= 0 and source[idx] == ")":
+                    body_start = match.end()
+                    is_init = False
+                elif idx >= 0 and source[idx] == "=":
+                    body_start = match.end()
+                    is_init = True
+                else:
+                    body_start = -1
+            depth += 1
+        else:
+            if depth <= 0:
+                store_source_value("skeleton_memo", source, False)
+                return None
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                end = match.start()
+                body = source[body_start:end]
+                if is_init:
+                    if len(body) <= 32 or "," not in body or "#" in body or "ADDRESS:" in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    nl_count = body.count("\n")
+                    out.append("1" + ("\n" * nl_count) if nl_count else "1")
+                else:
+                    if "#" in body or "ADDRESS:" in body or "extern" in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    nl_count = body.count("\n")
+                    out.append("\n" * nl_count if nl_count else " ")
+                last = end
+                body_start = -1
+    if depth != 0:
+        store_source_value("skeleton_memo", source, False)
+        return None
+    if not out:
+        store_source_value("skeleton_memo", source, source)
+        return source
+    out.append(source[last:])
+    skeleton = "".join(out)
+    store_source_value("skeleton_memo", source, skeleton)
+    return skeleton
+
+
 def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     """Find all C function definitions and return ``[(name, line), ...]``.
 
@@ -2044,7 +2119,8 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     if cached is not None:
         return list(cached)
     try:
-        trees = _function_trees(source)
+        parse_input = _blank_top_level_bodies(source) if len(source) > 1024 else None
+        trees = _function_trees(parse_input if parse_input is not None else source)
     except ImportError:
         return []
 
@@ -2549,7 +2625,15 @@ def find_extern_variables(
     if cached is not None:
         return [ExternVar(*fields) for fields in cached]
     try:
-        tree, src_bytes = _variable_tree(source)
+        cached_skeleton = (
+            _blank_top_level_bodies(source)
+            if len(source) > 1024
+            else recall_source_value("skeleton_memo", source)
+        )
+        parse_input = cached_skeleton if isinstance(cached_skeleton, str) else source
+        tree, src_bytes = _variable_tree(parse_input)
+        if parse_input is not source and tree.root_node.has_error:
+            tree, src_bytes = _variable_tree(source)
     except ImportError:
         return []
 
