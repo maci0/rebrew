@@ -16,7 +16,7 @@ import contextlib
 import threading
 from dataclasses import dataclass, fields
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -26,15 +26,11 @@ lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Generator
 lazy from pathlib import Path
+lazy from typing import Any
 
 from cachetools import LRUCache
 lazy import rtoml
 
-from rebrew.verify.hash import (
-    compiler_config_hash,
-    fresh_entry_fingerprint,
-    headers_hash,
-)
 lazy from rebrew.utils import (
     atomic_write_text,
     clone_plain,
@@ -44,6 +40,11 @@ lazy from rebrew.utils import (
     read_toml_text,
     resolved_path,
     sha256_file,
+)
+lazy from rebrew.verify.hash import (
+    compiler_config_hash,
+    fresh_entry_fingerprint,
+    headers_hash,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -568,7 +569,7 @@ def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
         return _ENTRY_FIELD_TYPES.setdefault(cls, allowed)
 
 
-@dataclass
+@dataclass(slots=True)
 class VerifyCacheEntry:
     """One flat cached verdict containing :data:`RESULT_FIELDS` and cache identity fields."""
 
@@ -680,7 +681,7 @@ class VerifyCacheEntry:
         return {name: getattr(self, name) for name in RESULT_FIELDS}
 
 
-@dataclass
+@dataclass(slots=True)
 class VerifyCache:
     """The root structure of the verification cache file."""
 

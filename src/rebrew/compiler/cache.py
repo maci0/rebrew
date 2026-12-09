@@ -1039,6 +1039,9 @@ def _drop_dir_index(directory: str) -> None:
 _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[str, ...]]] | None] = ContextVar(
     "_CALL_DIR_CACHE", default=None
 )
+_CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
+    "_CALL_REALPATH_CACHE", default=None
+)
 
 
 def _folded_children(
@@ -1103,13 +1106,18 @@ def _walk_include_path_checked(
     # for every step cost more than the stats. Path.resolve(strict=True) is
     # os.path.realpath(strict=True).
     candidate = os.fspath(directory)
-    try:
-        directory_st = os.stat(candidate)  # noqa: PTH116 -- include-walk hot path
-    except FileNotFoundError, NotADirectoryError:
-        return None
-    if not stat.S_ISDIR(directory_st.st_mode):
-        return None
-    st: os.stat_result | None = directory_st
+    call_cache = _CALL_DIR_CACHE.get()
+    st: os.stat_result | None
+    if call_cache is not None and candidate in call_cache:
+        st = None
+    else:
+        try:
+            directory_st = os.stat(candidate)  # noqa: PTH116 -- include-walk hot path
+        except FileNotFoundError, NotADirectoryError:
+            return None
+        if not stat.S_ISDIR(directory_st.st_mode):
+            return None
+        st = directory_st
     last = len(parts) - 1
     for index, part in enumerate(parts):
         if part == "..":
@@ -1142,7 +1150,13 @@ def _walk_include_path_checked(
         if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
             return None
         candidate = child
-    resolved = os.path.realpath(candidate, strict=True)
+    rp_cache = _CALL_REALPATH_CACHE.get()
+    if rp_cache is not None:
+        resolved = rp_cache.get(candidate)
+        if resolved is None:
+            resolved = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+    else:
+        resolved = os.path.realpath(candidate, strict=True)
     if lexical is not None:
         if not os.path.isabs(candidate):  # noqa: PTH117 -- include-walk hot path
             candidate = str(Path(candidate).absolute())
@@ -1573,25 +1587,33 @@ def _resolve_include_paths_with_stats(
     # The plain and MSVC-parent scans resolve the same headers; share their
     # bracketing reads so each header is read+hashed once, not twice.
     read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
-    paths, fallback, observed, consistent = scan_include_closure(
-        source_content,
-        source_dir,
-        include_dirs,
-        unresolved=misses,
-        probes=misses,
-        shadow=shadows,
-        read_cache=read_cache,
-    )
-    msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
-        source_content,
-        source_dir,
-        include_dirs,
-        unresolved=misses,
-        probes=misses,
-        shadow=shadows,
-        msvc_include_parents=True,
-        read_cache=read_cache,
-    )
+    dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    try:
+        paths, fallback, observed, consistent = scan_include_closure(
+            source_content,
+            source_dir,
+            include_dirs,
+            unresolved=misses,
+            probes=misses,
+            shadow=shadows,
+            read_cache=read_cache,
+        )
+        msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
+            source_content,
+            source_dir,
+            include_dirs,
+            unresolved=misses,
+            probes=misses,
+            shadow=shadows,
+            msvc_include_parents=True,
+            read_cache=read_cache,
+        )
+    finally:
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
+        if dir_token is not None:
+            _CALL_DIR_CACHE.reset(dir_token)
     observations = dict(zip(paths, observed, strict=True))
     for path, observation in zip(msvc_paths, msvc_observed, strict=True):
         if path in observations and observations[path] != observation:
