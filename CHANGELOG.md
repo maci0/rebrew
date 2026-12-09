@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew build symbol-stubs` reads declarations from `.h` files in `--source-dir` as well as `.c` files. Before, a function pointer declared only in a header (`extern void (*g_hook)(void);`) and called from a source got a function stub instead of a data stub, so the call jumped into the stub's code bytes.
 - **Fixed:** `rebrew source rename OLD NEW` refuses when the identity's file already defines another name at that address, and prints the `rebrew source binding rebind` command that records the definition. Before, it exited successfully with no source or metadata change, leaving the stored name and symbol stale.
 - **Fixed:** the unshare backend follows a toolchain tag rebuilt outside rebrew (for example `docker build -t rebrew/borland:5.0-win32`). It asks the container runtime for the tag's ID on each compile and uses its recorded export only when the runtime cannot answer. Before, it kept compiling with the old image until `rebrew toolchain pull`, which replaces a local build with the registry's.
 - **Fixed:** Borland CMake links accept the `@file` object list Ninja passes for long links. Before, the driver refused it as an unrecognized TLINK32 argument. The file must be a regular file inside the project, like other response files.

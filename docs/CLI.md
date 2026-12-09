@@ -5148,7 +5148,7 @@ and the `.off` TU before building.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--source-dir` | path | none | Directory of reversed sources (extern decl scan) |
+| `--source-dir` | path | none | Directory of reversed sources (.c and .h extern decl scan) |
 | `--library-csv` | path | none | Functions CSV to filter CRT library symbols |
 | `--build-cmd` | str | none | Build argv to run for LNK2001/2019 output (no shell; pipe for redirects) |
 | `--exclude-file` | path | none | With --build-cmd: temporarily rename this TU out of the build (.off) |

@@ -673,10 +673,14 @@ def _stripped_source(path_str: str, mtime_ns: int, size: int, ino: int, text: st
 
 
 def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
-    """Yield each source in *src_dir* once, with its comment blocks removed."""
+    """Yield each source in *src_dir* once, with its comment blocks removed.
+
+    Headers are sources too: a pointer declared only in a header is data, and
+    without its declaration a call through it reads as a function.
+    """
     # files_with_ext folds suffix case/NFD (discovery contract): rglob("*.c")
     # misses GAME.C on case-sensitive filesystems.
-    for src_file in files_with_ext(src_dir, {".c"}):
+    for src_file in files_with_ext(src_dir, {".c", ".h"}):
         text = read_source_text(src_file)[0]
         try:
             st = src_file.stat()
@@ -964,7 +968,7 @@ def collect_source_facts(
     Returns ``(extern_info, called, conditional_aliases, written_symbols)``.
     Matches calling :func:`collect_extern_info`, :func:`collect_called_symbols`,
     :func:`collect_conditional_callable_aliases`, and :func:`collect_written_symbols`
-    separately, but walks and parses each ``.c`` file only once.
+    separately, but walks and parses each ``.c`` and ``.h`` source only once.
     """
     from rebrew.c_syntax.parser import node_text, parse_c_source
 
@@ -1995,7 +1999,7 @@ def main(
         Path("src/symbol_stubs.c"), "--output", "-o", help="Output TU path"
     ),
     source_dir: Path | None = typer.Option(
-        None, "--source-dir", help="Directory of reversed sources (extern decl scan)"
+        None, "--source-dir", help="Directory of reversed sources (.c and .h extern decl scan)"
     ),
     module: str | None = typer.Option(
         None,

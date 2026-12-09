@@ -691,6 +691,25 @@ class TestCli:
         assert regenerated.exit_code == 0, regenerated.output
         assert (symbol_path.read_bytes(), symbol_path.stat().st_mtime_ns) == before_symbol
 
+    def test_header_function_pointer_called_from_source_is_data(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pointer declared only in a header was stubbed as a function because it is called."""
+        monkeypatch.chdir(tmp_path)
+        p = _write_src(tmp_path, '#include "externs.h"\nvoid f(void) { g_hook(); }\n')
+        (p.parent / "externs.h").write_text(
+            "extern void (__stdcall *g_hook)(void);\n", encoding="utf-8"
+        )
+        result = CliRunner().invoke(
+            gen_stubs.app,
+            ["--dry-run", "--json"],
+            input="a.obj : error LNK2001: unresolved external symbol _g_hook\n",
+        )
+        assert result.exit_code == 0, result.output
+        generated = cli_payload(result)["generated"]
+        assert "g_hook(void)\n{" not in generated
+        assert "g_hook = 0;" in generated
+
     def test_stdin_dry_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.buildsys.gen_stubs import app
 
