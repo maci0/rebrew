@@ -139,12 +139,28 @@ class TestInit:
         assert _git(state, "show-ref").stdout == refs
         assert _git(state, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "binsync/tester"
 
-    def test_rerun_recovers_missing_user_branch(self, tmp_path: Path, monkeypatch) -> None:
-        """A crash after the root commit leaves no user branch; a rerun adds it."""
-        _make_project(tmp_path)
-        state = tmp_path / "state"
+    @pytest.fixture(scope="class")
+    @classmethod
+    def init_template(cls, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        root = tmp_path_factory.mktemp("binsync_init_tpl")
+        _make_project(root)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.chdir(root)
+            assert _invoke(root / "state", "--user", "tester").exit_code == 0
+        return root
+
+    def _copy_initialized(
+        self, template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Path:
+        shutil.copytree(template, tmp_path, dirs_exist_ok=True)
         monkeypatch.chdir(tmp_path)
-        assert _invoke(state, "--user", "tester").exit_code == 0
+        return tmp_path / "state"
+
+    def test_rerun_recovers_missing_user_branch(
+        self, init_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A crash after the root commit leaves no user branch; a rerun adds it."""
+        state = self._copy_initialized(init_template, tmp_path, monkeypatch)
         _git(state, "checkout", "-q", "binsync/__root__")
         _git(state, "branch", "-q", "-D", "binsync/tester")
 
@@ -156,11 +172,10 @@ class TestInit:
             == _git(state, "rev-parse", "binsync/__root__").stdout
         )
 
-    def test_second_user_branches_from_root(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        state = tmp_path / "state"
-        monkeypatch.chdir(tmp_path)
-        assert _invoke(state, "--user", "tester").exit_code == 0
+    def test_second_user_branches_from_root(
+        self, init_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        state = self._copy_initialized(init_template, tmp_path, monkeypatch)
         root = _git(state, "rev-parse", "binsync/__root__").stdout
 
         result = _invoke(state, "--user", "alice")
@@ -169,11 +184,10 @@ class TestInit:
         assert _git(state, "rev-parse", "binsync/alice").stdout == root
         assert _git(state, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "binsync/alice"
 
-    def test_rerun_with_other_binary_errors(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        state = tmp_path / "state"
-        monkeypatch.chdir(tmp_path)
-        assert _invoke(state, "--user", "tester").exit_code == 0
+    def test_rerun_with_other_binary_errors(
+        self, init_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        state = self._copy_initialized(init_template, tmp_path, monkeypatch)
         (tmp_path / "a.exe").write_bytes(_BINARY + b"\x00")
 
         result = _invoke(state, "--user", "tester", "--json")

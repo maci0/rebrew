@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 lazy from typing import IO
 
 import pytest
@@ -195,10 +195,14 @@ class TestResolveCompileOverrides:
 
 
 class TestLibraryCli:
-    def _invoke(self, *args: str) -> object:
-        from typer.testing import CliRunner
+    _runner: ClassVar[Any] = None
 
-        return CliRunner().invoke(app, list(args))
+    def _invoke(self, *args: str) -> object:
+        if TestLibraryCli._runner is None:
+            from typer.testing import CliRunner
+
+            TestLibraryCli._runner = CliRunner()
+        return TestLibraryCli._runner.invoke(app, list(args))
 
     def test_list_finds_all_overrides(self, tmp_path: Path) -> None:
         proj, lib, _ = library_tree(tmp_path)

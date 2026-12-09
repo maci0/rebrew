@@ -8,6 +8,7 @@ projects.
 from __future__ import annotations
 
 import re
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -779,6 +780,7 @@ class TestOptLevelFingerprint:
         assert info.opt_level is None
 
 
+@cache
 def _packaged_corpus() -> dict[str, Any]:
     """The ``codegen_corpus.json`` the wheel ships, as parsed JSON."""
     import json
@@ -810,7 +812,11 @@ class TestCodegenCorpusContents:
                 for item in value:
                     yield from strings(item)
 
-        found = [s for s in strings(_packaged_corpus()) if _HOST_PATH.search(s)]
+        found = [
+            s
+            for s in strings(_packaged_corpus())
+            if ("/" in s or ":" in s) and _HOST_PATH.search(s)
+        ]
         assert found == []
 
     def test_host_path_pattern_flags_paths_and_spares_flags(self) -> None:

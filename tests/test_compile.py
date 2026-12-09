@@ -1992,7 +1992,7 @@ class TestCompileBatchObjs:
 
         from rebrew.compiler.compile import compile_batch_objs
 
-        names = [f"tu{i:04d}.c" for i in range(4000)]
+        names = [f"tu_{i:04d}_{'x' * 80}.c" for i in range(400)]
         names.extend(["has space.c", "@lead.c"])
         calls: list[list[str]] = []
 

@@ -22,6 +22,9 @@ def _sqlite_scan_project(root: Path, count: int) -> Any:
     Each source has a function anchor, a data anchor, a migrated data row with
     no anchor, and an anchored extern of a global whose row names the header.
     """
+    from rebrew.metadata.data import save_data_metadata
+    from rebrew.metadata.functions import save_metadata
+
     (root / "src").mkdir(parents=True)
     (root / "rebrew-project.toml").write_text(
         '[project]\ndefault_target = "game"\nshared_dir = ""\n'
@@ -29,28 +32,39 @@ def _sqlite_scan_project(root: Path, count: int) -> Any:
         '[metadata]\nbackend = "sqlite"\n'
     )
     (root / "src" / "shared.c").write_text('#include "globals.h"\nint g_shared;\n')
+    fn_entries: dict[tuple[str, int], dict[str, Any]] = {}
+    data_entries: dict[tuple[str, int], dict[str, Any]] = {}
     for i in range(count):
         counter, table, function = 0x30000 + i * 0x10, 0x38000 + i * 0x10, 0x10000 + i * 0x100
-        write_source(
-            root / "src" / f"unit_{i}.c",
+        fname = f"src/unit_{i}.c"
+        (root / fname).write_text(
             f"/* ADDRESS: GAME 0x{counter:x} */\nint g_counter_{i} = 1;\n"
             f"int g_table_{i}[4];\n/* ADDRESS: GAME 0x40000 */\nextern int g_shared;\n"
             f"/* ADDRESS: GAME 0x{function:x} */\n"
             f"int f_{i}(void) {{ return g_counter_{i} + g_table_{i}[0] + g_shared; }}\n",
-            metadata_fields={
-                f"GAME.0x{counter:x}": {"kind": "GLOBAL", "size": 4, "status": "EXACT"},
-                f"GAME.0x{table:x}": {"kind": "DATA", "name": f"g_table_{i}", "size": 16},
-                f"GAME.0x{function:x}": {"size": 16},
-            },
-            metadata_dir=root,
+            encoding="utf-8",
         )
+        fn_entries[("GAME", function)] = {"size": 16, "file": fname}
+        data_entries[("GAME", counter)] = {
+            "kind": "GLOBAL",
+            "size": 4,
+            "status": "EXACT",
+            "file": fname,
+        }
+        data_entries[("GAME", table)] = {
+            "kind": "DATA",
+            "name": f"g_table_{i}",
+            "size": 16,
+            "file": fname,
+        }
     # Last, so the shared row names the header rather than the final unit.
-    write_source(
-        root / "src" / "globals.h",
+    (root / "src" / "globals.h").write_text(
         "/* ADDRESS: GAME 0x40000 */\nextern int g_shared;\n",
-        metadata_fields={"GAME.0x40000": {"kind": "GLOBAL", "size": 4}},
-        metadata_dir=root,
+        encoding="utf-8",
     )
+    data_entries[("GAME", 0x40000)] = {"kind": "GLOBAL", "size": 4, "file": "src/globals.h"}
+    save_metadata(root, fn_entries, expected_hash=None)
+    save_data_metadata(root, data_entries, expected_hash=None)
     return load_config(root)
 
 
