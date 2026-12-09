@@ -35,6 +35,17 @@ class TestAddressAnchors:
         with pytest.raises(ValueError, match="full-line ADDRESS"):
             parse_address_anchors(source.replace(module, module + "A"))
 
+    def test_function_under_elifdef_binds(self) -> None:
+        """An anchor on a function in an ``#elifdef`` block used to raise 'exactly one declaration'."""
+        source = (
+            "#ifdef A\nint a(void) { return 0; }\n#elifdef B\n"
+            "// ADDRESS: SERVER 0x10001000\nint b(void) { return 1; }\n#endif\n"
+        )
+        anchors = parse_address_anchors(source)
+        assert [(a.module, a.va, a.name, a.kind) for a in anchors] == [
+            ("SERVER", 0x10001000, "b", "FUNCTION")
+        ]
+
     def test_functions_variables_constants_and_shared_targets(self) -> None:
         source = (
             "// ADDRESS: SERVER 0x10001000\n// ADDRESS: CLIENT 0x401000\n"

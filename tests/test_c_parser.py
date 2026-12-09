@@ -787,6 +787,18 @@ class TestVariableInventory:
 
         assert find_variable_roles("void (*callback)(void);") == ({"callback"}, set(), set())
 
+    @pytest.mark.parametrize("directive", ["#elifdef", "#elifndef"])
+    def test_definitions_under_elifdef_are_found(self, directive: str) -> None:
+        """tree-sitter parses ``#elifdef``/``#elifndef`` as ``preproc_elifdef``."""
+        from rebrew.c_syntax.parser import find_c_function_definitions, function_signatures
+
+        source = (
+            f"#ifdef A\nint a(void) {{ return 0; }}\n{directive} B\n"
+            "int b(int x) { return x; }\n#endif\n"
+        )
+        assert find_c_function_definitions(source) == [("a", 2), ("b", 4)]
+        assert function_signatures(source) == {"a": "int a(void)", "b": "int b(int x)"}
+
     def test_conditionals_keep_definitions_and_ignore_directive_names(self) -> None:
         from rebrew.c_syntax.parser import find_variable_roles
 

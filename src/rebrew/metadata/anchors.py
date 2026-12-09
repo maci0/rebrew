@@ -173,6 +173,7 @@ _TOP_COMMENT_CONTAINERS: frozenset[str] = frozenset(
         "preproc_if",
         "preproc_ifdef",
         "preproc_elif",
+        "preproc_elifdef",
         "preproc_else",
         "linkage_specification",
         "declaration_list",
