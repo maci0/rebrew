@@ -699,25 +699,46 @@ def _record_declaration(
     deferred: dict[str, dict[str, typing.Any]],
     node_text: typing.Any,
 ) -> None:
-    storages = {
-        node_text(c, raw) for c in node.named_children if c.type == "storage_class_specifier"
-    }
-    has_extern = "extern" in storages
-    has_skip = bool(storages & {"static", "register"})
-    decl_text = node_text(node, raw).rstrip("; ").strip()
-    if has_extern:
-        info = parse_extern_decl(decl_text)
-        if info and info["name"] not in externs:
-            externs[info["name"]] = info
-    elif (
-        at_file_scope
-        and not has_skip
-        and not any(c.type == "init_declarator" for c in node.children_by_field_name("declarator"))
+    has_extern = False
+    has_skip = False
+    for c in node.named_children:
+        if c.type == "storage_class_specifier":
+            st = node_text(c, raw)
+            if st == "extern":
+                has_extern = True
+            elif st in ("static", "register"):
+                has_skip = True
+    if not has_extern and (
+        not at_file_scope
+        or has_skip
+        or any(c.type == "init_declarator" for c in node.children_by_field_name("declarator"))
     ):
-        # Skip initialized definitions (``init_declarator``).
+        return
+    decl_text = node_text(node, raw).rstrip("; ").strip()
+    if not decl_text:
+        return
+    body_check = decl_text[:-1] if decl_text.endswith(";") else decl_text
+    if ";" in body_check or "{" in body_check or "}" in body_check or "#" in body_check:
+        return
+    # Fast-path: reuse the already-parsed tree-sitter declaration node instead of
+    # re-running parse_c_source() via parse_extern_decl(). Fall back only when an
+    # implicit-int calling convention needs the ``int `` prefix injection.
+    after_extern = _EXTERN_PREFIX_RE.sub("", body_check, count=1).lstrip()
+    after_declspec = (
+        _DECLSPEC_RE.sub("", after_extern).lstrip() if "spec" in after_extern else after_extern
+    )
+    if _CONVENTION_TOKEN_RE.match(after_declspec) is not None:
         info = parse_extern_decl(decl_text)
-        if info and info["name"] not in externs and info["name"] not in deferred:
-            deferred[info["name"]] = info
+    else:
+        info = _parse_declaration_node(node, raw, decl_text, implicit_int=False)
+    if not info:
+        return
+    name = info["name"]
+    if has_extern:
+        if name not in externs:
+            externs[name] = info
+    elif name not in externs and name not in deferred:
+        deferred[name] = info
 
 
 def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
@@ -958,6 +979,34 @@ def collect_conditional_callable_aliases(src_dir: Path) -> set[str]:
     return aliases
 
 
+_FACTS_QUERY_WRITES: typing.Any = None
+_FACTS_QUERY_NO_WRITES: typing.Any = None
+
+
+def _facts_query(collect_written: bool) -> typing.Any:
+    global _FACTS_QUERY_NO_WRITES, _FACTS_QUERY_WRITES
+    cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
+    if cached is not None:
+        return cached
+    import tree_sitter_c
+    from tree_sitter import Language, Query
+
+    src = (
+        "(call_expression function: (identifier) @call)\n(declaration) @decl\n(preproc_def) @pdef\n"
+    )
+    if collect_written:
+        src += (
+            "(assignment_expression left: (_) @assign_lhs)\n"
+            "(update_expression argument: (_) @update_arg)\n"
+        )
+    query = Query(Language(tree_sitter_c.language()), src)
+    if collect_written:
+        _FACTS_QUERY_WRITES = query
+    else:
+        _FACTS_QUERY_NO_WRITES = query
+    return query
+
+
 def collect_source_facts(
     src_dir: Path,
     *,
@@ -970,6 +1019,8 @@ def collect_source_facts(
     :func:`collect_conditional_callable_aliases`, and :func:`collect_written_symbols`
     separately, but walks and parses each ``.c`` and ``.h`` source only once.
     """
+    from tree_sitter import QueryCursor
+
     from rebrew.c_syntax.parser import node_text, parse_c_source
 
     externs: dict[str, dict[str, typing.Any]] = {}
@@ -977,62 +1028,73 @@ def collect_source_facts(
     called: set[str] = set()
     aliases: set[str] = set()
     raw_writes: set[tuple[str, bool]] = set()
+    cursor = QueryCursor(_facts_query(collect_written))
+    file_scope_containers = FILE_SCOPE_CONTAINERS
+    preproc_branches = PREPROC_BRANCH_TYPES
 
     for _src_file, text in _stripped_sources(src_dir):
         masked = mask_msvc_syntax(text)
-        masked = _DECLSPEC_RE.sub(lambda m: " " * len(m.group(0)), masked)
+        if "spec" in masked:
+            masked = _DECLSPEC_RE.sub(lambda m: " " * len(m.group(0)), masked)
         tree, _masked_bytes = parse_c_source(masked)
         raw = text.encode("utf-8", errors="surrogateescape")
         has_define = "define" in text
-        file_called: set[str] = set()
-        file_cond_defs: list[tuple[str, str]] = []
+        captures = cursor.captures(tree.root_node)
 
-        # Stack entries: (node, at_file_scope, in_conditional, check_decls)
-        stack: list[tuple[typing.Any, bool, bool, bool]] = [(tree.root_node, True, False, True)]
-        while stack:
-            node, at_file_scope, conditional, check_decls = stack.pop()
-            kind = node.type
-            if kind == "call_expression":
-                fn = node.child_by_field_name("function")
-                if fn is not None and fn.type == "identifier":
-                    file_called.add(node_text(fn, raw))
-            elif collect_written and kind in ("assignment_expression", "update_expression"):
-                lhs = (
-                    node.child_by_field_name("left")
-                    if kind == "assignment_expression"
-                    else node.child_by_field_name("argument")
-                )
-                if lhs is not None:
-                    target = _write_target(lhs, raw)
-                    if target is not None:
-                        raw_writes.add(target)
-            elif has_define and conditional and kind == "preproc_def":
-                name_node = node.child_by_field_name("name")
-                val_node = node.child_by_field_name("value")
+        file_called: set[str] = set()
+        for fn in captures.get("call", ()):
+            file_called.add(node_text(fn, raw))
+        called.update(file_called)
+
+        if collect_written:
+            for lhs in captures.get("assign_lhs", ()):
+                target = _write_target(lhs, raw)
+                if target is not None:
+                    raw_writes.add(target)
+            for arg in captures.get("update_arg", ()):
+                target = _write_target(arg, raw)
+                if target is not None:
+                    raw_writes.add(target)
+
+        if has_define and file_called:
+            for pdef in captures.get("pdef", ()):
+                p = pdef.parent
+                in_cond = False
+                while p is not None:
+                    if p.type in preproc_branches:
+                        in_cond = True
+                        break
+                    p = p.parent
+                if not in_cond:
+                    continue
+                name_node = pdef.child_by_field_name("name")
+                val_node = pdef.child_by_field_name("value")
                 if name_node is not None and val_node is not None:
                     source_name = node_text(name_node, raw)
-                    target_val = node_text(val_node, raw).strip()
-                    if is_safe_c_ident(target_val):
-                        file_cond_defs.append((source_name, target_val))
-            elif check_decls and kind == "declaration" and not node.has_error:
-                _record_declaration(node, raw, at_file_scope, externs, deferred, node_text)
-                # Still descend into declaration initializers for calls / writes.
-                check_decls = False
-            elif kind == "type_definition":
-                check_decls = False
+                    if source_name in file_called:
+                        target_val = node_text(val_node, raw).strip()
+                        if is_safe_c_ident(target_val):
+                            aliases.add(target_val)
 
-            child_scope = at_file_scope and kind in FILE_SCOPE_CONTAINERS
-            child_cond = conditional or kind in PREPROC_BRANCH_TYPES
-            child_check_decls = check_decls and (
-                child_scope or raw.find(b"extern", node.start_byte, node.end_byte) >= 0
-            )
-            for child in reversed(node.named_children):
-                stack.append((child, child_scope, child_cond, child_check_decls))
-
-        called.update(file_called)
-        for source_name, target_val in file_cond_defs:
-            if source_name in file_called:
-                aliases.add(target_val)
+        for decl in captures.get("decl", ()):
+            if decl.has_error:
+                continue
+            p = decl.parent
+            at_file_scope = True
+            nested = False
+            while p is not None:
+                ptype = p.type
+                if ptype in ("declaration", "type_definition"):
+                    nested = True
+                    break
+                if ptype not in file_scope_containers:
+                    at_file_scope = False
+                p = p.parent
+            if nested:
+                continue
+            if not at_file_scope and raw.find(b"extern", decl.start_byte, decl.end_byte) < 0:
+                continue
+            _record_declaration(decl, raw, at_file_scope, externs, deferred, node_text)
 
     for name, info in deferred.items():
         externs.setdefault(name, info)

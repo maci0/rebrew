@@ -4005,6 +4005,11 @@ def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     return bytes(body)
 
 
+_STRIP_COMMENT_SCAN_RE = re.compile(r"//|/\*|[\"']")
+_STRIP_DQUOTE_END_RE = re.compile(r'\\.|"')
+_STRIP_SQUOTE_END_RE = re.compile(r"\\.|'")
+
+
 def strip_comment_blocks(text: str) -> str:
     """Remove C ``/* ... */`` comment blocks from *text*, keeping code lines.
 
@@ -4029,86 +4034,103 @@ def strip_comment_blocks(text: str) -> str:
     whatever the input used; callers join it with :func:`source_newline` in the
     target file's own ending.
     """
-    out: list[str] = []
+    result: list[str] = []
+    result_append = result.append
+    last_blank = True  # True before first non-blank line so leading blanks are dropped
     in_block = False
-    in_string_global = ""  # the open quote character, "" outside a literal
-    for line in (ln.removesuffix("\r") for ln in split_source_lines(text)):
-        stripped = line.strip()
-        if stripped == "*/" and not in_string_global:
-            # Closes an open comment block (or a harmless orphan).
-            # Also reset global string state — we are outside any string on a new line
-            # after a block comment close; the per-line scanner handles the rest.
+    in_string = ""  # the open quote character, "" outside a literal
+    scan_search = _STRIP_COMMENT_SCAN_RE.search
+    dquote_search = _STRIP_DQUOTE_END_RE.search
+    squote_search = _STRIP_SQUOTE_END_RE.search
+
+    for raw_line in split_source_lines(text):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        if in_block:
+            if not in_string and line.strip() == "*/":
+                in_block = False
+                continue
+            close = line.find("*/")
+            if close == -1:
+                continue
             in_block = False
-            in_string_global = ""
-            continue
-        if stripped.startswith("* ") and not in_block and not in_string_global:
-            # Orphaned comment-continuation lines (malformed /* */ nesting).
-            # Inside a block, a `* ` prefix is just comment content — the line
-            # must still go through the scanner so a trailing `*/` (possibly
-            # followed by code) is honoured instead of leaving the block open.
-            continue
+            i = close + 2
+            n = len(line)
+            if i == n:
+                continue
+        elif not in_string:
+            stripped = line.strip()
+            if not stripped:
+                if not last_blank:
+                    result_append(line)
+                    last_blank = True
+                continue
+            if stripped == "*/":
+                continue
+            if stripped.startswith("* "):
+                continue
+            m = scan_search(line)
+            if m is None:
+                result_append(line)
+                last_blank = False
+                continue
+            i = 0
+            n = len(line)
+        else:
+            i = 0
+            n = len(line)
+
         buf: list[str] = []
-        in_string = in_string_global
-        # Handle single-quoted char literals and multi-line strings: carry
-        # in_string across lines when the previous line left a string open
-        # without a closing quote.
-        i = 0
-        n = len(line)
+        buf_append = buf.append
         while i < n:
-            ch = line[i]
             if in_block:
-                # Inside a comment: it ends at the first literal */ (no
-                # string parsing inside comments per C semantics).
                 close = line.find("*/", i)
                 if close == -1:
-                    i = n  # still in block — drop the rest of this line
-                    continue
+                    break
                 in_block = False
                 i = close + 2
                 continue
             if in_string:
-                buf.append(ch)
-                if ch == "\\" and i + 1 < n:
-                    buf.append(line[i + 1])
-                    i += 2
-                    continue
-                if ch == in_string:
+                q_search = dquote_search if in_string == '"' else squote_search
+                qm = q_search(line, i)
+                if qm is None:
+                    buf_append(line[i:])
+                    break
+                tok = qm.group(0)
+                buf_append(line[i : qm.end()])
+                i = qm.end()
+                if tok == in_string:
                     in_string = ""
-                i += 1
                 continue
-            if line.startswith("//", i):
-                # Line comment runs to end of line — a `/*` inside it must
-                # not open a block (e.g. `int x; // /* note`).
-                i = n
-                continue
-            if line.startswith("/*", i):
-                rest = line[i + 2 :]
-                close = rest.find("*/")
+            m = scan_search(line, i)
+            if m is None:
+                buf_append(line[i:])
+                break
+            start = m.start()
+            if start > i:
+                buf_append(line[i:start])
+            tok = m.group(0)
+            if tok == "//":
+                break
+            if tok == "/*":
+                close = line.find("*/", start + 2)
                 if close != -1:
-                    # Resume after the closing */ — trailing code and any
-                    # further comments/strings on the line are kept.
-                    i = i + 2 + close + 2
+                    i = close + 2
                 else:
                     in_block = True
-                    i = n
-                continue
-            buf.append(ch)
-            if ch in ('"', "'"):
-                in_string = ch
-            i += 1
-        in_string_global = in_string
+                    break
+            else:
+                buf_append(tok)
+                in_string = tok
+                i = start + 1
+
         joined = "".join(buf)
-        # Keep blank lines (collapse handles runs) and any code; drop
-        # comment-only lines entirely.
-        if joined.strip() or not line.strip():
-            out.append(joined)
-    # Collapse blank-line runs (comment removal leaves gaps) and drop any
-    # leading blanks left by comment-only lines.
-    result: list[str] = []
-    for line in out:
-        if not line.strip() and (not result or not result[-1].strip()):
-            continue
-        result.append(line)
+        if joined.strip():
+            result_append(joined)
+            last_blank = False
+        elif not line.strip() and not last_blank:
+            result_append(joined)
+            last_blank = True
+
     while result and not result[-1].strip():
         result.pop()
     return "\n".join(result)
