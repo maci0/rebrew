@@ -92,15 +92,20 @@ def _omf_index(body: bytes, i: int) -> tuple[int, int]:
     return (body[i] if i < len(body) else 0), i + 1
 
 
-def _segment_class(body: bytes, t: int, lnames: list[str]) -> str:
-    """The class name a SEGDEF (0x98) or SEGDEF32 (0x99) body names, ``""`` when unreadable."""
+def _segment_def(body: bytes, t: int, lnames: list[str]) -> tuple[str, int]:
+    """The class name (``""`` when unreadable) and byte length a SEGDEF (0x98)
+    or SEGDEF32 (0x99) body declares."""
     i = 1
     if body and body[0] >> 5 == 0:  # absolute segment: frame number and offset follow
         i += 3
-    i += 4 if t == 0x99 else 2  # segment length
+    width = 4 if t == 0x99 else 2
+    length = int.from_bytes(body[i : i + width], "little")
+    if body and body[0] & 0x02:  # B bit: the segment spans the whole 64K (or 4G) range
+        length = 1 << (8 * width)
+    i += width
     _name, i = _omf_index(body, i)
     cls, _ = _omf_index(body, i)
-    return lnames[cls - 1] if 0 < cls <= len(lnames) else ""
+    return (lnames[cls - 1] if 0 < cls <= len(lnames) else ""), length
 
 
 def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
@@ -140,12 +145,12 @@ def parse_omf16(data: bytes) -> Omf16Module:
     c2_bodies: list[bytes] = []
     grp_names: list[str] = []
     lnames: list[str] = []
-    segment_classes: list[str] = []
+    segments: list[tuple[str, int]] = []  # (class, length) per SEGDEF
 
     def is_code_segment(index: int) -> bool:
-        if not segment_classes:
+        if not segments:
             return True
-        return 0 < index <= len(segment_classes) and segment_classes[index - 1].upper() == "CODE"
+        return 0 < index <= len(segments) and segments[index - 1][0].upper() == "CODE"
 
     for t, ln, body in _iter_omf_records(data):
         if t == 0x96:
@@ -156,7 +161,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 lnames.append(body[i + 1 : i + 1 + body[i]].decode("ascii", "replace"))
                 i += 1 + body[i]
         elif t in (0x98, 0x99):
-            segment_classes.append(_segment_class(body, t, lnames))
+            segments.append(_segment_def(body, t, lnames))
         if t == 0xA0:
             saw_code = True
             segment, start = _omf_index(body, 0)
@@ -169,6 +174,10 @@ def parse_omf16(data: bytes) -> Omf16Module:
             # when the sum says so, or a spurious byte breaks matching.
             if code_chunk and ((sum(body) + t + (ln & 0xFF) + ((ln >> 8) & 0xFF)) % 256 == 0):
                 code_chunk = code_chunk[:-1]
+            # Borland C++ 5.0 writes a zero checksum, which the sum test keeps:
+            # no LEDATA runs past its SEGDEF length.
+            if 0 < segment <= len(segments):
+                code_chunk = code_chunk[: max(0, segments[segment - 1][1] - off)]
             end = off + len(code_chunk)
             if len(code) < end:
                 code.extend(bytes(end - len(code)))
@@ -178,7 +187,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
             c2_bodies.append(body)
         elif t == 0x90:  # PUBDEF: public name/offset pairs (unoptimized)
             i = 0
-            if segment_classes:
+            if segments:
                 _group, i = _omf_index(body, 0)
                 segment, i = _omf_index(body, i)
                 if segment == 0:

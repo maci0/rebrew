@@ -359,6 +359,24 @@ def test_msvc16_omf16_dialects_parse() -> None:
     assert sorted(relocs) == [1]
 
 
+def test_bcc50_ledata_stops_at_the_segment_length() -> None:
+    """Borland C++ 5.0 writes a zero LEDATA checksum, which does not sum the
+    record to 0 mod 256; the code ends at the SEGDEF length, not at the
+    checksum byte.
+
+    Fixture: ``bcc -c`` in ``rebrew/borland:5.0-win32`` of
+    ``void g(int *a, int b); void fcn_0046733d(int *p, int b) { g(p, b); }``
+    with ``g`` named ``fcn_00467bd8``.
+    """
+    from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+    code, _relocs, _records = parse_obj_symbol_and_relocs(
+        _FIXTURES / "tg_bcc50.obj", "_fcn_0046733d"
+    )
+    # push ebp; mov ebp,esp; push [ebp+0xc]; push [ebp+8]; call; add esp,8; pop ebp; ret
+    assert code == bytes.fromhex("558bec ff750c ff7508 e800000000 83c408 5d c3")
+
+
 def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
     """When the omf16 decoder cannot extract code (an unsupported dialect),
     the parse falls through to the objconv→COFF path instead of returning
