@@ -7153,6 +7153,12 @@ class TestCiAptInstall:
         nap = bindir / "sleep"
         nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         nap.chmod(0o755)
+        # The helper's one `find` looks for apt lists under an hour old and skips the
+        # update when it finds one; finding none keeps a host that just ran apt on the
+        # update path this test asserts.
+        stale = bindir / "find"
+        stale.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stale.chmod(0o755)
         env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
         # Explicit `pkg=version` override: bare names must carry an APT_PINS
         # entry (the helper refuses floating installs), already asserted below.

@@ -52,6 +52,7 @@
 - **Fixed:** four more file-scope walks read `#elifdef` and `#elifndef` branches. `rebrew data layout fill` and `own` (`insert_definition`) appended a second definition instead of replacing an `extern` there; `rebrew build symbol-stubs` missed a prototype there; a pointer-returning K&R definition there was not found; `rebrew source split` saw the branch as one unclassified span. (D-engines16-1602)
 - **Added:** `rebrew.c_syntax.parser.PREPROC_BRANCH_TYPES` and `FILE_SCOPE_CONTAINERS`, the node types those walks and the C definition walk share.
 - **Fixed:** C function lists and signatures (`find_c_function_definitions`, `function_signatures`) find a definition that error recovery puts in a top-level block or label (a C++ class body in a header) again. Since 6.119.0 both walks descended only into a fixed set of container nodes that lacked these. (D-engines15-806)
+- **Changed:** the `ci_apt_install.sh` persistent-failure test stubs `find` so the helper sees no apt lists under an hour old. On a host that had just run apt it skipped `apt-get update` and failed its update assertion. (D-engines16-1605)
 
 ## [6.134.0] - 2026-12-09
 
