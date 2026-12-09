@@ -23,6 +23,57 @@ from rebrew.config import ConfigError, ProjectConfig
 # ---------------------------------------------------------------------------
 
 
+def _batch_cfg(
+    tmp_path: Path,
+    rev: Path,
+    *,
+    profile: str = "mingw-16.2.0",
+    default_jobs: int = 1,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        reversed_dir=rev,
+        root=tmp_path,
+        compiler_profile=profile,
+        compiler_includes="",
+        base_cflags="",
+        compile_timeout=60,
+        default_jobs=default_jobs,
+    )
+
+
+def _patch_posix_batch_toolchain(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    profile: str = "mingw-16.2.0",
+    image: str = "rebrew/mingw:16.2.0-win32",
+    keep_cflags: bool = False,
+) -> None:
+    monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda _cfg: None)
+    monkeypatch.setattr(
+        "rebrew.compiler.compile.toolchain_registry",
+        SimpleNamespace(
+            TOOLCHAINS={
+                profile: SimpleNamespace(
+                    name=profile,
+                    image=image,
+                    effective_arg_style="posix",
+                    flags_style="posix",
+                )
+            }
+        ),
+    )
+    if keep_cflags:
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda _cfg, _dir, _tc, cflags, _mod: (profile, cflags),
+        )
+    else:
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda *_a, **_k: (profile, ""),
+        )
+
+
 class TestResolveClCommand:
     """Tests for resolve_cl_command()."""
 
@@ -2239,37 +2290,16 @@ class TestPinnedImageExecution:
 
         monkeypatch.setattr("rebrew.compiler.compile.shutil.copyfile", copy_then_edit)
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda _: None)
         monkeypatch.setattr(
             "rebrew.compiler.compile.compile_batch_objs",
             lambda *a, **k: pytest.fail("a changed source tree must not be compiled"),
         )
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "test": SimpleNamespace(
-                        name="test", image="test", effective_arg_style="posix", flags_style="posix"
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides", lambda *a, **k: ("test", "")
-        )
+        _patch_posix_batch_toolchain(monkeypatch, profile="test", image="test")
         entries = [
             SimpleNamespace(filepath=name, toolchain="", cflags="", module="")
             for name in ("a.c", "b.c")
         ]
-        cfg = SimpleNamespace(
-            reversed_dir=rev,
-            root=tmp_path,
-            compiler_profile="test",
-            compiler_includes="",
-            base_cflags="",
-            compile_timeout=60,
-            default_jobs=1,
-        )
+        cfg = _batch_cfg(tmp_path, rev, profile="test")
         return header, cfg, entries
 
     def test_tag_swap_publishes_the_id_that_ran(
@@ -2418,37 +2448,12 @@ class TestPinnedImageExecution:
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", _digest)
         monkeypatch.setattr("rebrew.compiler.compile._cache_key_for", _key)
         monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _batch)
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "mingw-16.2.0": SimpleNamespace(
-                        name="mingw-16.2.0",
-                        image="rebrew/mingw:16.2.0-win32",
-                        effective_arg_style="posix",
-                        flags_style="posix",
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides",
-            lambda *a, **k: ("mingw-16.2.0", ""),
-        )
+        _patch_posix_batch_toolchain(monkeypatch)
         entries = [
             SimpleNamespace(filepath="a.c", toolchain="", cflags="", module=""),
             SimpleNamespace(filepath="b.c", toolchain="", cflags="", module=""),
         ]
-        cfg = SimpleNamespace(
-            reversed_dir=rev,
-            root=tmp_path,
-            compiler_profile="mingw-16.2.0",
-            compiler_includes="",
-            base_cflags="",
-            compile_timeout=60,
-            default_jobs=1,
-        )
+        cfg = _batch_cfg(tmp_path, rev)
         out = precompile_batch(cfg, entries, cache=_Cache())
         assert len(out) == 2
         assert state["n"] == 1
@@ -2499,24 +2504,7 @@ class TestPinnedImageExecution:
 
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
         monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _batch)
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "mingw-16.2.0": SimpleNamespace(
-                        name="mingw-16.2.0",
-                        image="rebrew/mingw:16.2.0-win32",
-                        effective_arg_style="posix",
-                        flags_style="posix",
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides",
-            lambda cfg, parent, tc, cflags, module: ("mingw-16.2.0", cflags),
-        )
+        _patch_posix_batch_toolchain(monkeypatch, keep_cflags=True)
         for _pass in range(2):
             ran.clear()
             worker_threads.clear()
@@ -2524,15 +2512,7 @@ class TestPinnedImageExecution:
                 SimpleNamespace(filepath=name, toolchain="", cflags=f"/DGRP{i // 2}", module="")
                 for i, name in enumerate(names)
             ]
-            cfg = SimpleNamespace(
-                reversed_dir=rev,
-                root=tmp_path,
-                compiler_profile="mingw-16.2.0",
-                compiler_includes="",
-                base_cflags="",
-                compile_timeout=60,
-                default_jobs=2,
-            )
+            cfg = _batch_cfg(tmp_path, rev, default_jobs=2)
             out = precompile_batch(cfg, entries, cache=None)
             assert len(out) == len(entries), out
             assert sorted(ran) == sorted((names[2 * i], names[2 * i + 1]) for i in range(5))
@@ -2668,15 +2648,7 @@ class TestBatchGroupKey:
             "rebrew.compiler.compile.compile_batch_objs",
             lambda *a, **k: pytest.fail("different include paths must not share a compile"),
         )
-        cfg = SimpleNamespace(
-            reversed_dir=rev,
-            root=tmp_path,
-            compiler_profile="test",
-            compiler_includes="",
-            base_cflags="",
-            compile_timeout=60,
-            default_jobs=1,
-        )
+        cfg = _batch_cfg(tmp_path, rev, profile="test")
         assert precompile_batch(cfg, entries) == {}
 
     def test_preserves_include_dirs_and_order(self) -> None:
@@ -2736,24 +2708,7 @@ class TestPrecompileBatchParallel:
             return out, ""
 
         monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "mingw-16.2.0": SimpleNamespace(
-                        name="mingw-16.2.0",
-                        image="rebrew/mingw:16.2.0-win32",
-                        effective_arg_style="posix",
-                        flags_style="posix",
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides",
-            lambda _cfg, _dir, _tc, cflags, _mod: ("mingw-16.2.0", cflags),
-        )
+        _patch_posix_batch_toolchain(monkeypatch, keep_cflags=True)
 
         def _entry(name: str, cflags: str):
             return SimpleNamespace(filepath=name, toolchain="", cflags=cflags, module="")
@@ -2793,15 +2748,7 @@ class TestPrecompileBatchParallel:
                 return _real(spec, src_names, flags, workdir, mounts, timeout, image_id)
 
             monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _spy)
-            cfg = SimpleNamespace(
-                reversed_dir=rev,
-                root=tmp_path,
-                compiler_profile="mingw-16.2.0",
-                compiler_includes="",
-                base_cflags="",
-                compile_timeout=60,
-                default_jobs=jobs,
-            )
+            cfg = _batch_cfg(tmp_path, rev, default_jobs=jobs)
             reported: list[Path] = []
             out = precompile_batch(cfg, entries, lasting=reported)
             try:
@@ -2910,39 +2857,14 @@ class TestPrecompileBatchCleanup:
             return out, ""
 
         monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "mingw-16.2.0": SimpleNamespace(
-                        name="mingw-16.2.0",
-                        image="rebrew/mingw:16.2.0-win32",
-                        effective_arg_style="posix",
-                        flags_style="posix",
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides",
-            lambda *a, **k: ("mingw-16.2.0", ""),
-        )
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        _patch_posix_batch_toolchain(monkeypatch)
 
         entries = [
             SimpleNamespace(filepath="a.c", toolchain="", cflags="", module=""),
             SimpleNamespace(filepath="b.c", toolchain="", cflags="", module=""),
             SimpleNamespace(filepath="nested/c.c", toolchain="", cflags="", module=""),
         ]
-        cfg = SimpleNamespace(
-            reversed_dir=rev,
-            root=tmp_path,
-            compiler_profile="mingw-16.2.0",
-            compiler_includes="",
-            base_cflags="",
-            compile_timeout=60,
-            default_jobs=1,
-        )
+        cfg = _batch_cfg(tmp_path, rev)
         reported: list[Path] = []
         out = precompile_batch(cfg, entries, lasting=reported)
         assert len(out) == 2
@@ -3264,39 +3186,14 @@ class TestPrecompileBatchCleanup:
             return out, ""
 
         monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.toolchain_registry",
-            SimpleNamespace(
-                TOOLCHAINS={
-                    "mingw-16.2.0": SimpleNamespace(
-                        name="mingw-16.2.0",
-                        image="rebrew/mingw:16.2.0-win32",
-                        effective_arg_style="posix",
-                        flags_style="posix",
-                    )
-                }
-            ),
-        )
-        monkeypatch.setattr(
-            "rebrew.compiler.overrides.resolve_compile_overrides",
-            lambda *a, **k: ("mingw-16.2.0", ""),
-        )
-        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        _patch_posix_batch_toolchain(monkeypatch)
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
 
         entries = [
             SimpleNamespace(filepath="a.c", toolchain="", cflags="", module=""),
             SimpleNamespace(filepath="b.c", toolchain="", cflags="", module=""),
         ]
-        cfg = SimpleNamespace(
-            reversed_dir=rev,
-            root=tmp_path,
-            compiler_profile="mingw-16.2.0",
-            compiler_includes="",
-            base_cflags="",
-            compile_timeout=60,
-            default_jobs=1,
-        )
+        cfg = _batch_cfg(tmp_path, rev)
         reported: list[Path] = []
         out = precompile_batch(cfg, entries, lasting=reported)
         assert out, "batch compile produced no objects"
