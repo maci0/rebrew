@@ -27,6 +27,7 @@ lazy from pathlib import Path
 
 from cachetools import LRUCache
 lazy import msgspec
+lazy import rtoml
 
 from rebrew.errors import RebrewError
 lazy from rebrew.cli import console
@@ -202,9 +203,12 @@ def _string(value: str) -> str:
     # Printable ASCII without quotes or backslashes needs no escaping.
     if not value:
         return '""'
-    if _ESCAPE_RE.search(value) is None:
+    if _ESCAPE_SEARCH(value) is None:
         return '"' + value + '"'
     return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+_ESCAPE_SEARCH = _ESCAPE_RE.search
 
 
 @lru_cache(maxsize=_BARE_KEY_CACHE_MAX)
@@ -224,6 +228,24 @@ def _value(value: Any) -> str:
         return _string(value)
     if value_type is int:
         return str(value)
+    if value_type is bool:
+        return "true" if value else "false"
+    if value_type is list or value_type is tuple:
+        if not value:
+            return "[]"
+        return "[" + ", ".join(_value(item) for item in value) + "]"
+    if value_type is dict:
+        if not value:
+            return "{}"
+        return (
+            "{"
+            + ", ".join(
+                f"{_key(k if type(k) is str else str(k))} = {_value(v)}" for k, v in value.items()
+            )
+            + "}"
+        )
+    if value_type is float:
+        return repr(value)
     if value is None:
         return '""'
     if isinstance(value, bool):
@@ -253,7 +275,9 @@ def _kv_block(key: str, rows: Sequence[Any]) -> list[str]:
     k = _key(key)
     if not rows:
         return [f"{k} = []"]
-    return [f"{k} = [", *(f"{_ROW_INDENT}{_value(row)}," for row in rows), "]"]
+    indent = _ROW_INDENT
+    val = _value
+    return [f"{k} = [", *(f"{indent}{val(row)}," for row in rows), "]"]
 
 
 def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
@@ -584,6 +608,17 @@ def previous_measurements(previous: dict[str, Any]) -> dict[int, tuple[Any, ...]
     return measured
 
 
+def _load_toml_file(path: Path) -> dict[str, Any]:
+    """Parse TOML *path* via ``rtoml`` with ``tomllib`` error and BOM parity."""
+    text = path.read_text(encoding="utf-8")
+    if text.startswith("\ufeff"):
+        return load_tomllib(path)
+    try:
+        return rtoml.loads(text)
+    except rtoml.TomlParsingError:
+        return load_tomllib(path)
+
+
 def _read_previous(path: Path) -> dict[str, Any]:
     """Read the previous document, or ``{}`` when there is nothing to read.
 
@@ -591,7 +626,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
     is returned as-is; :func:`render_coverage_toml` rejects it for every caller.
     """
     try:
-        return load_tomllib(path)
+        return _load_toml_file(path)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
@@ -1296,7 +1331,7 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
     if path.is_symlink():
         raise CoverageTomlError(f"{path}: snapshot is a symlink")
     try:
-        doc = load_tomllib(path)
+        doc = _load_toml_file(path)
     except tomllib.TOMLDecodeError as exc:
         # A file torn by anything other than atomic_write_text lands here too.
         raise CoverageTomlError(f"{path}: malformed TOML ({exc})") from exc
