@@ -742,6 +742,22 @@ int f(int x) {
         code = "int f(int a) {\n    // note \\\n    {\n    return a;\n}\n"
         assert quick_validate(code) is True
 
+    def test_duplicate_label_in_an_elifdef_branch_rejected(self) -> None:
+        code = """\
+int f(int a) {
+#ifdef A
+    a = 1;
+#elifdef B
+  out:
+    a = 2;
+  out:
+    a = 3;
+#endif
+    return a;
+}
+"""
+        assert quick_validate(code) is False
+
 
 class TestPopulationDiversity:
     def test_empty(self) -> None:

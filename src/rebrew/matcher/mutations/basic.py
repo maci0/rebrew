@@ -1215,6 +1215,7 @@ _VALIDATE_STMT_CONTAINERS = frozenset(
         "preproc_ifdef",
         "preproc_else",
         "preproc_elif",
+        "preproc_elifdef",
         "ms_try_statement",
         "seh_try_statement",
         "seh_except_clause",
