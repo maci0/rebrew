@@ -378,33 +378,59 @@ def _serving(tmp_path: Path, endpoint: str) -> Generator[int]:
         process.wait(timeout=WAIT_SECONDS)
 
 
-def test_ops_request_is_a_span_in_the_callers_trace(tmp_path: Path, collector: _Collector) -> None:
+@pytest.fixture(scope="module")
+def shared_ops_server(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Generator[tuple[int, _Collector]]:
+    """One ``rebrew ops serve`` subprocess + collector shared by ops-span tests."""
+    sink = _Collector()
+    root = tmp_path_factory.mktemp("telemetry-ops-serve")
+    try:
+        with _serving(root, sink.url) as port:
+            yield port, sink
+    finally:
+        sink.server.shutdown()
+        sink.server.server_close()
+
+
+def test_ops_request_is_a_span_in_the_callers_trace(
+    shared_ops_server: tuple[int, _Collector],
+) -> None:
+    port, collector = shared_ops_server
+    collector.spans.clear()
     body = json.dumps({"code": "ww==", "va": 4096, "arch": "x86_64"})
-    with _serving(tmp_path, collector.url) as port:
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-        connection.request(
-            "POST",
-            "/rebrew.disassemble_bytes",
-            body,
-            {
-                "Authorization": f"Bearer {TOKEN}",
-                "Content-Type": "application/json",
-                "traceparent": INBOUND,
-            },
-        )
-        assert connection.getresponse().status == 200
-        connection.close()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+    connection.request(
+        "POST",
+        "/rebrew.disassemble_bytes",
+        body,
+        {
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+            "traceparent": INBOUND,
+        },
+    )
+    assert connection.getresponse().status == 200
+    connection.close()
     wire = collector.named("POST /rebrew.disassemble_bytes")
     assert (wire["traceId"], wire["parentSpanId"], wire["kind"]) == (TRACE_ID, PARENT_ID, 2)
     assert _attributes(wire)["http.route"] == "/rebrew.disassemble_bytes"
     assert _attributes(wire)["http.response.status_code"] == "200"
 
 
-def test_serve_refuses_an_invalid_endpoint_at_start(tmp_path: Path) -> None:
+def test_serve_refuses_an_invalid_endpoint_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew.ops import app as ops_app
+
     filestore, workspace = _worker_dirs(tmp_path)
-    done = subprocess.run(
-        _rebrew(
-            "ops",
+    monkeypatch.setenv("REBREW_OPS_TOKEN", TOKEN)
+    monkeypatch.setenv("REBREW_OTLP_ENDPOINT", "collector:4318")
+    result = CliRunner().invoke(
+        ops_app,
+        [
             "serve",
             "--port",
             "0",
@@ -412,15 +438,10 @@ def test_serve_refuses_an_invalid_endpoint_at_start(tmp_path: Path) -> None:
             str(filestore),
             "--workspace",
             str(workspace),
-        ),
-        env={**os.environ, "REBREW_OPS_TOKEN": TOKEN, "REBREW_OTLP_ENDPOINT": "collector:4318"},
-        capture_output=True,
-        text=True,
-        timeout=WAIT_SECONDS,
-        check=False,
+        ],
     )
-    assert done.returncode != 0
-    assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in done.stdout + done.stderr
+    assert result.exit_code != 0
+    assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in result.output
 
 
 class TestServePlainHttpCollector:
@@ -454,12 +475,32 @@ class TestServePlainHttpCollector:
         )
         return process, port
 
-    def test_refused_without_the_opt_in(self, tmp_path: Path) -> None:
-        process, _ = self._serve(tmp_path, {})
-        _, stderr = process.communicate(timeout=WAIT_SECONDS)
-        assert process.returncode == 2
-        assert "plain http is refused" in stderr
-        assert "REBREW_OTLP_ALLOW_HTTP=1" in stderr
+    def test_refused_without_the_opt_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.ops import app as ops_app
+
+        filestore, workspace = _worker_dirs(tmp_path)
+        monkeypatch.setenv("REBREW_OPS_TOKEN", TOKEN)
+        monkeypatch.setenv("REBREW_OTLP_ENDPOINT", self.ENDPOINT)
+        monkeypatch.delenv("REBREW_OTLP_ALLOW_HTTP", raising=False)
+        result = CliRunner().invoke(
+            ops_app,
+            [
+                "serve",
+                "--port",
+                "0",
+                "--filestore",
+                str(filestore),
+                "--workspace",
+                str(workspace),
+            ],
+        )
+        assert result.exit_code == 2
+        assert "plain http is refused" in result.output
+        assert "REBREW_OTLP_ALLOW_HTTP=1" in result.output
 
     def test_served_with_the_opt_in_and_one_warning(self, tmp_path: Path) -> None:
         process, port = self._serve(tmp_path, {"REBREW_OTLP_ALLOW_HTTP": "1"})
@@ -473,7 +514,7 @@ class TestServePlainHttpCollector:
                     connection.connect()
                     break
                 except OSError:
-                    time.sleep(0.1)
+                    time.sleep(0.005)
             connection.request("GET", "/health", headers={"Authorization": f"Bearer {TOKEN}"})
             assert connection.getresponse().status == 200
             connection.close()
@@ -484,20 +525,36 @@ class TestServePlainHttpCollector:
         assert "unencrypted" in stderr
 
 
-def _command(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-P", "-m", "rebrew.app.main", "schema"],
-        env={**os.environ, **env},
-        capture_output=True,
-        text=True,
-        timeout=WAIT_SECONDS,
-        check=False,
+def _run_main_in_process(
+    args: list[str],
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[int, str, str]:
+    from rebrew.app.main import main
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(sys, "argv", ["rebrew", *args])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    captured = capsys.readouterr()
+    code = exited.value.code if isinstance(exited.value.code, int) else 0
+    return code, captured.out, captured.err
+
+
+def test_a_command_continues_the_traceparent_it_was_handed(
+    collector: _Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, _out, err = _run_main_in_process(
+        ["schema"],
+        {"TRACEPARENT": INBOUND, "REBREW_OTLP_ENDPOINT": collector.url},
+        monkeypatch,
+        capsys,
     )
-
-
-def test_a_command_continues_the_traceparent_it_was_handed(collector: _Collector) -> None:
-    done = _command({"TRACEPARENT": INBOUND, "REBREW_OTLP_ENDPOINT": collector.url})
-    assert done.returncode == 0, done.stderr
+    assert code == 0, err
     wire = collector.named("rebrew schema")
     assert (wire["traceId"], wire["parentSpanId"]) == (TRACE_ID, PARENT_ID)
     assert wire["kind"] == 1
@@ -507,16 +564,18 @@ def test_a_command_continues_the_traceparent_it_was_handed(collector: _Collector
     assert "status" not in wire
 
 
-def test_a_failing_command_fails_its_span_with_the_exit_code(collector: _Collector) -> None:
-    done = subprocess.run(
-        [sys.executable, "-P", "-m", "rebrew.app.main", "bogus-command"],
-        env={**os.environ, "TRACEPARENT": INBOUND, "REBREW_OTLP_ENDPOINT": collector.url},
-        capture_output=True,
-        text=True,
-        timeout=WAIT_SECONDS,
-        check=False,
+def test_a_failing_command_fails_its_span_with_the_exit_code(
+    collector: _Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, _out, err = _run_main_in_process(
+        ["bogus-command"],
+        {"TRACEPARENT": INBOUND, "REBREW_OTLP_ENDPOINT": collector.url},
+        monkeypatch,
+        capsys,
     )
-    assert done.returncode == 2, done.stderr
+    assert code == 2, err
     wire = collector.named("rebrew unknown")
     assert wire["status"] == {"code": 2, "message": "exit 2"}
     assert _attributes(wire)["rebrew.exit_code"] == "2"
@@ -534,9 +593,18 @@ def test_span_name_excludes_positional_operands() -> None:
     assert _span_name(["bogus", "x"]) == "rebrew unknown"
 
 
-def test_a_command_without_a_traceparent_exports_nothing(collector: _Collector) -> None:
-    done = _command({"REBREW_OTLP_ENDPOINT": collector.url, "TRACEPARENT": ""})
-    assert done.returncode == 0, done.stderr
+def test_a_command_without_a_traceparent_exports_nothing(
+    collector: _Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, _out, err = _run_main_in_process(
+        ["schema"],
+        {"REBREW_OTLP_ENDPOINT": collector.url, "TRACEPARENT": ""},
+        monkeypatch,
+        capsys,
+    )
+    assert code == 0, err
     assert collector.spans == []
 
 
@@ -773,19 +841,20 @@ def test_compile_reads_export_client_spans_under_the_caller(
 
 
 def test_ops_health_request_is_a_span_in_the_callers_trace(
-    tmp_path: Path, collector: _Collector
+    shared_ops_server: tuple[int, _Collector],
 ) -> None:
     # GET /health took the spanless _not_post path: access line trace_id=-,
     # and a caller's traceparent link was lost, unlike POST.
-    with _serving(tmp_path, collector.url) as port:
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-        connection.request(
-            "GET",
-            "/health",
-            headers={"Authorization": f"Bearer {TOKEN}", "traceparent": INBOUND},
-        )
-        assert connection.getresponse().status == 200
-        connection.close()
+    port, collector = shared_ops_server
+    collector.spans.clear()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+    connection.request(
+        "GET",
+        "/health",
+        headers={"Authorization": f"Bearer {TOKEN}", "traceparent": INBOUND},
+    )
+    assert connection.getresponse().status == 200
+    connection.close()
     wire = collector.named("GET /health")
     assert (wire["traceId"], wire["parentSpanId"], wire["kind"]) == (TRACE_ID, PARENT_ID, 2)
     assert _attributes(wire)["http.route"] == "/health"

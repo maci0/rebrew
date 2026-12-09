@@ -117,39 +117,38 @@ class TestUmbrellaCli:
         assert "No such command 'binary missing'" in missing.stderr
 
     @pytest.mark.parametrize("flag", [["--help"], ["-h"]])
-    def test_help_route_with_help_flag(self, flag: list[str]) -> None:
+    def test_help_route_with_help_flag(
+        self,
+        flag: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
         """``help <command> --help`` through the real entry point.
 
         CliRunner bypasses run_cli's global-option wrapper, which used
         to reject the leading ``help`` word before _RootGroup could
         rewrite the route.
         """
-        import subprocess
         import sys
 
-        proc = subprocess.run(
-            [sys.executable, "-m", "rebrew", "help", "status", *flag],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        assert proc.returncode == 0, proc.stderr
-        assert b"Usage:" in proc.stdout
-        root = subprocess.run(
-            [sys.executable, "-m", "rebrew", "help", *flag],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        assert root.returncode == 0, root.stderr
-        bad = subprocess.run(
-            [sys.executable, "-m", "rebrew", "help", "frobnicate", *flag],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        assert bad.returncode == 2
-        assert b"No such command 'frobnicate'" in bad.stderr
+        from rebrew.app.main import main
+
+        def _invoke(*args: str) -> tuple[int, str, str]:
+            monkeypatch.setattr(sys, "argv", ["rebrew", *args])
+            with pytest.raises(SystemExit) as exited:
+                main()
+            captured = capsys.readouterr()
+            code = exited.value.code if isinstance(exited.value.code, int) else 0
+            return code, captured.out, captured.err
+
+        code, out, err = _invoke("help", "status", *flag)
+        assert code == 0, err
+        assert "Usage:" in out
+        code, out, err = _invoke("help", *flag)
+        assert code == 0, err
+        code, out, err = _invoke("help", "frobnicate", *flag)
+        assert code == 2
+        assert "No such command 'frobnicate'" in err
 
     def test_compose_prints_discovery_warnings_via_service(self) -> None:
         """Duplicate-plugin warnings resolve CONSOLE_SERVICE through the
@@ -221,26 +220,22 @@ class TestClosedStdout:
 
 
 class TestPlainEntryErrorExit:
-    def test_error_exit_outside_click_keeps_its_code(self) -> None:
+    def test_error_exit_outside_click_keeps_its_code(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """A plain console-script entry's ``error_exit`` is a clean exit 2, not a traceback."""
-        import subprocess
         import sys
 
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "rebrew.app.main",
-                "objdiff-build",
-            ],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        assert proc.returncode == 2, proc.stderr
-        assert b"Usage:" in proc.stderr
-        assert b"objdiff-build" in proc.stderr
-        assert b"Traceback" not in proc.stderr
+        from rebrew.app.main import main
+
+        monkeypatch.setattr(sys, "argv", ["rebrew", "objdiff-build"])
+        with pytest.raises(SystemExit) as exited:
+            main()
+        captured = capsys.readouterr()
+        assert exited.value.code == 2, captured.err
+        assert "Usage:" in captured.err
+        assert "objdiff-build" in captured.err
+        assert "Traceback" not in captured.err
 
 
 class TestSingleCommandEntry:
