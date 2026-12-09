@@ -166,8 +166,7 @@ class TestCollectExterns:
         """Both file-scope walks stopped at ``#elifdef``, so its prototype was no link symbol."""
         p = _write_src(
             tmp_path,
-            f"#ifdef A\nint other;\n{directive} B\n"
-            "int __cdecl lookup(void*, int);\n#endif\n",
+            f"#ifdef A\nint other;\n{directive} B\nint __cdecl lookup(void*, int);\n#endif\n",
         )
         assert collect_extern_info(p.parent)["lookup"]["params"] == "(void*, int)"
         assert gen_stubs.collect_source_facts(p.parent)[0]["lookup"]["params"] == "(void*, int)"
