@@ -1,31 +1,30 @@
-"""c_compile_cost.py: per-source C compile cost for the shipped C files.
+"""c_compile_cost.py: per-source C compile cost against a checked-in baseline copy.
 
-Compiles each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` into a temp dir
-(installs nothing); child CPU time (``resource.getrusage(RUSAGE_CHILDREN)``
-deltas) is primary, wall time beside it. Each (source, mode) compiles
-``_SAMPLES`` times; the row figure is the median CPU time, shown beside every
-sample, so one quantized or preempted compile cannot move the verdict (a
-single -O2 sample on an unchanged tree read +22% here, against a 25% budget).
-``--check BASELINE`` fails when any source's median CPU time grows more than
-``--max-growth`` (default 25%) over the same-mode baseline; new/removed
-sources are listed, not blocked. Without ``--check`` prints the table (JSON
-with ``--json``). Baseline schema mirrors the bench runners' rows (source,
-mode, cpu seconds).
+Compiles each shipped ``src/**/*.c`` and its baseline copy
+(``<baseline dir>/<same path>``) at ``-O0`` and ``-O2`` into a temp dir
+(installs nothing), interleaved in one run: one untimed compile of each, then
+``_ROUNDS`` rounds alternating which goes first. Child CPU time
+(``resource.getrusage(RUSAGE_CHILDREN)`` deltas) decides; each side's figure
+is its minimum, since host noise only adds time. Timing both sides in the
+same run on the same compiler cancels the host's speed: on one VM a stored
+figure from another run read +10% to +43% on an unchanged tree, a same-run
+copy -3% to +4% (D-engines16-1606).
+``--check DIR`` fails when any source's figure grows more than
+``--max-growth`` (default 25%) over its baseline copy's; sources without a
+copy, and copies without a source, are listed, not blocked. ``--refresh DIR``
+copies the shipped sources into DIR.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import resource
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -101,24 +100,14 @@ _WARNING_FLAGS = (
     "-Walloca",
     "-Wstack-protector",
 )
-# Compiles per (source, mode); the median decides, so a single outlier
-# cannot fail an unchanged build against the growth budget.
-_SAMPLES = 5
-# Median CPU growth over the baseline row that blocks. Re-timing one
-# tree on one compiler moves a median by a few percent (0.051868 s vs
-# 0.050071 s, 3.5%, for unshare_runner.c -O0) and a single -O2 sample
-# by up to 22%, so the budget sits above that noise and below a real
-# regression.
+# Timed rounds per (source, mode); each round compiles the baseline copy and
+# the shipped source once.
+_ROUNDS = 5
+# Figure growth over the baseline copy's that blocks. Two identical sources
+# timed this way differ by under 4%, and 100 small added functions read +39%
+# or more at -O0, so the budget sits between them.
 MAX_GROWTH = 0.25
-# Flags every timed compile carries, beside the per-mode ``-O`` flag
-# and the pkg-config cflags appended in ``measure``. Recorded in the
-# baseline so edits here refuse against an older baseline instead of
-# silently timing a different workload under the same numbers.
-_FLAGS = ("-std=c11", "-Wall", "-Wextra", "-Werror")
-# Expected baseline provenance, set by ``growth_report`` from the
-# current run before indexing rows (empty until then).
-_BASE_CC_VERSION: str | None = None
-_BASE_SAMPLES: int | None = None
+_MODES = ("-O0", "-O2")
 _ENV_STRIP = (
     "CPATH",
     "C_INCLUDE_PATH",
@@ -180,13 +169,9 @@ def child_cpu_s() -> float:
 def pinned_cc() -> str:
     """Compiler binary for timing: ``gcc``, falling back to ``cc``.
 
-    ``cc`` is a system-default symlink whose target (gcc here, clang
-    elsewhere) is host layout, not a pin: timing through it silently
-    prices a different compiler than the checked-in baseline on hosts
-    where ``cc`` points at clang, so ``make all`` fails on a correct
-    setup after ``make doctor`` calls the host ready. The shipped
-    helper resolves the same way (``compiler/unshare.py``); the cost
-    gate times that compiler or it times nothing comparable.
+    The shipped helper resolves the same way (``compiler/unshare.py``), so
+    the gate times the compiler that builds it; ``cc`` alone is a
+    host-layout symlink (clang on some hosts).
     """
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
@@ -194,43 +179,12 @@ def pinned_cc() -> str:
     return cc
 
 
-def cc_version() -> str:
-    """First ``<compiler> --version`` line, so a baseline names its compiler.
-
-    Compile cost is a property of the compiler build, not only the source:
-    the same tree read below a checked-in baseline under a different
-    compiler here, so a cross-compiler check passed with no record that
-    the sides timed different compilers (and growth under the baseline
-    compiler sank under a faster one headroom). The baseline must
-    carry this line and match it.
-    """
-    cc = pinned_cc()
-    result = subprocess.run([cc, "--version"], capture_output=True, text=True, check=False)
-    first = (result.stdout or result.stderr).splitlines()
-    version = first[0].strip() if first else ""
-    if not version:
-        raise SystemExit("c_compile_cost: compiler --version printed nothing")
-    return version
-
-
 def shipped_sources() -> list[Path]:
     return sorted(_ROOT.glob("src/**/*.c"))
 
 
-def cpu_median(row: dict[str, Any]) -> float:
-    """Median CPU figure of a row, recomputed from its kept samples.
-
-    ``_row_index`` refuses sample-less rows before this reads, so a
-    stored figure here always recomputes from samples; the fallback
-    serves direct callers only and verdicts nothing on its own.
-    """
-    samples = row.get("cpu_samples_seconds")
-    if isinstance(samples, list) and samples:
-        return float(statistics.median(samples))
-    return float(row["cpu_seconds"])
-
-
-def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str, Any]:
+def measure(source: Path, mode: str, tmp: Path) -> float:
+    """Child CPU seconds of one compile of *source* at *mode*, the object written into *tmp*."""
     cc = pinned_cc()
     pkg = subprocess.run(
         ["pkg-config", "--cflags", "json-c"], capture_output=True, text=True, check=False
@@ -250,8 +204,7 @@ def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str,
             "BUILD_PATH_PREFIX_MAP": f"{_ROOT}=.",
         }
     )
-    obj = tmp / f"{source.stem}-{mode}-{sample}.o"
-    rel = source.relative_to(_ROOT).as_posix()
+    obj = tmp / f"{source.stem}{mode}.o"
     cmd = [
         cc,
         mode,
@@ -270,196 +223,97 @@ def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str,
         str(obj),
         *pkg.stdout.split(),
     ]
-    cpu0, wall0 = child_cpu_s(), time.perf_counter()
+    cpu0 = child_cpu_s()
     result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     cpu_s = child_cpu_s() - cpu0
-    wall_s = time.perf_counter() - wall0
     if result.returncode != 0:
-        raise SystemExit(f"c_compile_cost: {mode} compile failed for {rel}:\n{result.stderr}")
-    return {
-        "source": rel,
-        "mode": mode,
-        "cpu_seconds": round(cpu_s, 6),
-        "wall_seconds": round(wall_s, 6),
-        "object_bytes": obj.stat().st_size if obj.is_file() else None,
-    }
+        raise SystemExit(f"c_compile_cost: {mode} compile failed for {source}:\n{result.stderr}")
+    if cpu_s <= 0:
+        raise SystemExit(f"c_compile_cost: {mode} compile of {source} recorded no CPU time")
+    return round(cpu_s, 6)
 
 
-def collect() -> list[dict[str, Any]]:
-    version = cc_version()
+def _relative(source: Path) -> str:
+    return source.relative_to(_ROOT).as_posix()
+
+
+def compare(baseline_dir: Path) -> list[dict[str, Any]]:
+    """One row per (shipped source with a baseline copy, mode): both sides' CPU samples.
+
+    Each side compiles once untimed (the first compile of a run also pays the
+    cold page cache), then once per round, the two alternating which goes
+    first so neither always meets the other's cache state.
+    """
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="c-compile-cost-") as raw:
         tmp = Path(raw)
         for source in shipped_sources():
-            for mode in ("-O0", "-O2"):
-                samples = [measure(source, mode, tmp, sample=i) for i in range(_SAMPLES)]
-                cpu = [float(s["cpu_seconds"]) for s in samples]
-                wall = [float(s["wall_seconds"]) for s in samples]
+            rel = _relative(source)
+            copy = baseline_dir / rel
+            if not copy.is_file():
+                continue
+            sides = [("baseline", copy), ("current", source)]
+            for mode in _MODES:
+                for _name, path in sides:
+                    measure(path, mode, tmp)
+                cpu: dict[str, list[float]] = {name: [] for name, _path in sides}
+                for i in range(_ROUNDS):
+                    for name, path in sides if i % 2 == 0 else sides[::-1]:
+                        cpu[name].append(measure(path, mode, tmp))
                 rows.append(
                     {
-                        "source": samples[0]["source"],
+                        "source": rel,
                         "mode": mode,
-                        "cpu_seconds": round(statistics.median(cpu), 6),
-                        "wall_seconds": round(statistics.median(wall), 6),
-                        "cpu_samples_seconds": [round(s, 6) for s in cpu],
-                        "wall_samples_seconds": [round(s, 6) for s in wall],
-                        "object_bytes": samples[-1]["object_bytes"],
-                        "cc_version": version,
-                        "flags": list(_FLAGS),
-                        "samples": _SAMPLES,
+                        "baseline_cpu_seconds": min(cpu["baseline"]),
+                        "cpu_seconds": min(cpu["current"]),
+                        "baseline_cpu_samples_seconds": cpu["baseline"],
+                        "cpu_samples_seconds": cpu["current"],
                     }
                 )
     return rows
 
 
-def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], float]:
-    """``{(source, mode): median cpu}``; refuse a row that cannot verdict.
-
-    A duplicated (source, mode) row or a non-positive/non-finite figure
-    used to read as a plain dict overwrite (last wins) or a silent
-    no-growth pass (``base > 0`` guard), so a truncated or hand-edited
-    baseline passed any regression. Refuse it whole instead.
-    """
-    index: dict[tuple[str, str], float] = {}
-    for row in rows:
-        key = (str(row["source"]), str(row["mode"]))
-        if key in index:
-            raise ValueError(f"{label}: duplicate row for {key[0]} @ {key[1]}")
-        # Provenance rows must carry (baseline rows always; current
-        # rows from ``collect`` do): a baseline timed by another
-        # compiler, flags or sample count timed different work, so
-        # its growth budget verdicts nothing. Checked per row so a
-        # truncated or hand-edited baseline refuses whole.
-        if label == "baseline":
-            if row.get("cc_version") != _BASE_CC_VERSION:
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} cc_version "
-                    f"{row.get('cc_version')!r} != {_BASE_CC_VERSION!r};"
-                    " refusing to verdict across compilers — re-measure the baseline"
-                )
-            if row.get("flags") != list(_FLAGS):
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} flags {row.get('flags')!r}"
-                    f" != {list(_FLAGS)!r}; refusing to verdict across flag sets"
-                    " — re-measure the baseline"
-                )
-            if row.get("samples") != _BASE_SAMPLES:
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} samples {row.get('samples')!r}"
-                    f" != {_BASE_SAMPLES!r}; refusing to verdict across sample counts"
-                    " — re-measure the baseline"
-                )
-        elif row.get("cc_version") is not None and row.get("cc_version") != _BASE_CC_VERSION:
-            raise ValueError(
-                f"{label}: {key[0]} @ {key[1]} cc_version {row.get('cc_version')!r}"
-                f" != {_BASE_CC_VERSION!r}; refusing to verdict across compilers"
-            )
-        samples = row.get("cpu_samples_seconds")
-        wall_samples = row.get("wall_samples_seconds")
-        # A row that kept one clock's samples kept both (``collect``
-        # writes them together): exactly one list present means the
-        # other clock's stored figure lost its recomputation check
-        # (deleted cpu samples verdict the stored median unchecked),
-        # so refuse the asymmetry whole. Rows keeping neither carry no
-        # recomputation either: their stored median verdicts unchecked
-        # (a 10x-inflated sample-less baseline passed a planted growth
-        # here), so refuse those whole too; every row this gate
-        # verdicts, baseline and current (`collect` writes samples),
-        # owes kept samples on both clocks. The checked-in baseline
-        # carries them; a median-only record must be re-measured.
-        if samples is None and wall_samples is None:
-            raise ValueError(
-                f"{label}: {key[0]} @ {key[1]} carries no kept samples;"
-                " refusing to verdict a stored median no sample recomputes"
-                " — re-measure the baseline"
-            )
-        if (samples is None) != (wall_samples is None):
-            raise ValueError(
-                f"{label}: {key[0]} @ {key[1]} carries cpu samples without wall"
-                " samples (or the reverse); refusing to verdict a row whose"
-                " kept samples were truncated to one clock"
-            )
-        for clock, clock_samples, median_key in (
-            ("cpu", samples, "cpu_seconds"),
-            ("wall", wall_samples, "wall_seconds"),
-        ):
-            if clock_samples is None:
-                continue
-            if (
-                not isinstance(clock_samples, list)
-                or not clock_samples
-                or any(
-                    not isinstance(s, int | float)
-                    or isinstance(s, bool)
-                    or not math.isfinite(s)
-                    or s <= 0
-                    for s in clock_samples
-                )
-            ):
-                raise ValueError(f"{label}: {key[0]} @ {key[1]} carries unusable {clock} samples")
-            stored_raw = row.get(median_key)
-            if not isinstance(stored_raw, int | float) or isinstance(stored_raw, bool):
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} carries no usable {clock} median"
-                    f" ({stored_raw!r}); refusing to verdict against an unverifiable baseline"
-                )
-            stored = float(stored_raw)
-            if stored != statistics.median(clock_samples):
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} {clock} samples do not recompute its median"
-                    f" ({stored!r}); refusing to verdict against an unverifiable baseline"
-                )
-            # The row names how many samples its median covers; a
-            # shorter kept list verdicts a median over fewer compiles
-            # than the provenance claims (later units silently
-            # dropped), so the count owes the recorded sample count.
-            expected = row.get("samples")
-            if (
-                isinstance(expected, int)
-                and not isinstance(expected, bool)
-                and len(clock_samples) != expected
-            ):
-                raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} carries {len(clock_samples)} {clock}"
-                    f" samples, not the recorded {expected};"
-                    " refusing to verdict against a truncated baseline"
-                )
-        value = cpu_median(row)
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError(f"{label}: {key[0]} @ {key[1]} cpu figure is not positive ({value!r})")
-        index[key] = value
-    return index
+def unpaired(baseline_dir: Path) -> list[str]:
+    """Shipped sources without a baseline copy, and copies without a source."""
+    shipped = {_relative(source) for source in shipped_sources()}
+    copies = {path.relative_to(baseline_dir).as_posix() for path in baseline_dir.rglob("*.c")}
+    new = [
+        f"new: {rel} (no baseline copy; listed, not blocked)" for rel in sorted(shipped - copies)
+    ]
+    removed = [
+        f"removed: {rel} (baseline copy without a source; listed, not blocked)"
+        for rel in sorted(copies - shipped)
+    ]
+    return new + removed
 
 
-def growth_report(
-    rows: list[dict[str, Any]], baseline: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH
-) -> list[str]:
-    global _BASE_CC_VERSION, _BASE_SAMPLES
-    _BASE_CC_VERSION = rows[0].get("cc_version") if rows else None
-    _BASE_SAMPLES = rows[0].get("samples") if rows else None
-    if _BASE_CC_VERSION is None or _BASE_SAMPLES is None:
-        raise ValueError(
-            "current run carries no cc_version/samples provenance;"
-            " refusing to verdict against a baseline it cannot name"
-        )
-    if not baseline:
-        raise ValueError("baseline carries no rows; refusing to verdict against an empty baseline")
-    base = _row_index(baseline, "baseline")
-    current = _row_index(rows, "current run")
+def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH) -> list[str]:
+    """One ``growth:`` line per row whose figure exceeds its baseline copy's by the budget."""
     problems: list[str] = []
-    for key in sorted(set(base) | set(current)):
-        if key not in base:
-            problems.append(f"new: {key[0]} @ {key[1]} (listed, not blocked)")
-            continue
-        if key not in current:
-            problems.append(f"removed: {key[0]} @ {key[1]} (listed, not blocked)")
-            continue
-        if current[key] > base[key] * (1 + max_growth):
-            pct = (current[key] / base[key] - 1) * 100
+    for row in rows:
+        base, current = float(row["baseline_cpu_seconds"]), float(row["cpu_seconds"])
+        if current > base * (1 + max_growth):
+            pct = (current / base - 1) * 100
             problems.append(
-                f"growth: {key[0]} @ {key[1]} cpu {base[key]:.3f}s -> {current[key]:.3f}s (+{pct:.1f}%)"
+                f"growth: {row['source']} @ {row['mode']}"
+                f" cpu {base:.3f}s -> {current:.3f}s (+{pct:.1f}%)"
             )
     return problems
+
+
+def refresh(baseline_dir: Path) -> int:
+    """Make *baseline_dir* hold exactly the shipped sources; return how many it holds."""
+    shipped = shipped_sources()
+    keep = {_relative(source) for source in shipped}
+    if baseline_dir.is_dir():
+        for path in baseline_dir.rglob("*.c"):
+            if path.relative_to(baseline_dir).as_posix() not in keep:
+                path.unlink()
+    for source in shipped:
+        copy = baseline_dir / _relative(source)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, copy)
+    return len(shipped)
 
 
 def main() -> int:
@@ -467,82 +321,49 @@ def main() -> int:
         print("refusing to measure under -O (optimized mode figures)", file=sys.stderr)
         return 2
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--json", action="store_true", help="emit one JSON document")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument(
+        "--check", type=Path, help="baseline copy directory to time the shipped sources against"
+    )
+    action.add_argument(
+        "--refresh", type=Path, help="copy the shipped sources into this baseline directory"
+    )
     parser.add_argument(
         "--max-growth",
         type=float,
         default=MAX_GROWTH,
-        help=f"fractional CPU growth over the baseline that blocks (default {MAX_GROWTH})",
-    )
-    parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
-    parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
-    parser.add_argument(
-        "--require-verdict",
-        action="store_true",
-        help="exit 2 instead of skipping when the baseline names another compiler (CI)",
+        help=f"fractional CPU growth over the baseline copy that blocks (default {MAX_GROWTH})",
     )
     args = parser.parse_args()
     if not math.isfinite(args.max_growth) or args.max_growth < 0:
         parser.error("--max-growth must be a finite non-negative fraction")
-    baseline: Any = None
-    if args.check is not None:
-        try:
-            baseline = json.loads(args.check.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            print(f"c-compile-cost: cannot check baseline {args.check}: {exc}", file=sys.stderr)
-            return 2
-        # Compile cost belongs to one compiler build: off the baseline's
-        # compiler there is no verdict to give, so skip before timing
-        # anything. Rows naming several compilers fall through to the
-        # refusal in ``_row_index``.
-        recorded = (
-            {row.get("cc_version") for row in baseline if isinstance(row, dict)}
-            if isinstance(baseline, list)
-            else set()
-        )
-        host = cc_version()
-        if len(recorded) == 1 and (timed_by := recorded.pop()) and timed_by != host:
-            if args.require_verdict:
-                print(
-                    f"c-compile-cost: baseline {args.check} was timed by {timed_by!r},"
-                    f" this host times {host!r}; refresh the baseline on this compiler"
-                    " (C_COMPILE_REFRESH=1) as its own reviewed change",
-                    file=sys.stderr,
-                )
-                return 2
-            print(
-                f"SKIPPED-c-compile-cost: baseline {args.check} was timed by {timed_by!r},"
-                f" this host times {host!r}; no verdict here (CI checks the budget)"
-            )
-            if args.output is None:
-                return 0
-            args.check = None
-    rows = collect()
-    if args.output is not None:
-        args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
-    if args.check is not None:
-        try:
-            problems = growth_report(rows, baseline, max_growth=args.max_growth)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
-            print(f"c-compile-cost: cannot check baseline {args.check}: {exc}", file=sys.stderr)
-            return 2
-        blocked = [p for p in problems if p.startswith("growth:")]
-        listed = [p for p in problems if not p.startswith("growth:")]
-        for line in listed:
-            print(line)
-        if blocked:
-            for line in blocked:
-                print(line, file=sys.stderr)
-            return 1
-        print(f"c-compile-cost: within {args.max_growth * 100:g}% CPU budget vs baseline")
+    if args.refresh is not None:
+        count = refresh(args.refresh)
+        print(f"c-compile-cost: {args.refresh} holds the {count} shipped C sources")
         return 0
-    if args.json:
-        print(json.dumps(rows, indent=2))
-    else:
-        for row in rows:
-            print(
-                f"{row['source']} {row['mode']} cpu={row['cpu_seconds']:.3f}s wall={row['wall_seconds']:.3f}s"
-            )
+    if not args.check.is_dir():
+        print(f"c-compile-cost: baseline directory {args.check} is missing", file=sys.stderr)
+        return 2
+    for line in unpaired(args.check):
+        print(line)
+    rows = compare(args.check)
+    if not rows:
+        print(
+            f"c-compile-cost: no shipped C source has a copy in {args.check}; nothing to verdict",
+            file=sys.stderr,
+        )
+        return 2
+    for row in rows:
+        print(
+            f"{row['source']} {row['mode']} cpu {row['baseline_cpu_seconds']:.3f}s (baseline copy)"
+            f" -> {row['cpu_seconds']:.3f}s"
+        )
+    blocked = growth_report(rows, max_growth=args.max_growth)
+    if blocked:
+        for line in blocked:
+            print(line, file=sys.stderr)
+        return 1
+    print(f"c-compile-cost: within {args.max_growth * 100:g}% CPU budget vs the baseline copy")
     return 0
 
 

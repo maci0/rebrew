@@ -147,7 +147,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version .bun-version biome.json rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline.json .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -282,7 +282,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json, skipped off its compiler; C_COMPILE_REFRESH=1 refreshes it)' \
+		'  make c-compile-cost      # per-source C compile CPU at -O0/-O2 to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
 		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1581,26 +1581,23 @@ c-fast:
 	fi
 	@$(MAKE) --no-print-directory test-one T="$(C_FAST_TEST)" FLAGS="$(C_FAST_FLAGS)"
 
-# Per-source compile cost: median CPU (child rusage) + wall over 5
-# compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
-# installs nothing). The checked-in baseline
-# (tools/c-compile-baseline.json, measured with the CI runner's gcc;
-# never under gitignored build/, which a clean checkout lacks) is the
-# only baseline record. Every row names its cc --version, flags and
-# sample count; the check fails on median CPU growth past MAX_GROWTH
-# (25%, tools/c_compile_cost.py) per source and refuses a baseline
-# timed by another flag set or count. New/removed sources are listed
-# only. On a compiler other than the baseline's it prints
-# SKIPPED-c-compile-cost naming both and times nothing;
-# C_COMPILE_REQUIRE_VERDICT=1 (CI) turns every skip into exit 2.
-# `C_COMPILE_REFRESH=1` regenerates the checked-in file in place on
-# this host's compiler (commit it as its own reviewed change); CI only
-# checks, so a run never writes the baseline it verdicts against.
-# C_COMPILE_BASELINE=<file> checks against another baseline file.
+# Per-source compile cost (tools/c_compile_cost.py, installs nothing):
+# each shipped C source and its checked-in baseline copy under
+# tools/c-compile-baseline/ (same relative path) compile at -O0 and -O2
+# to a temp dir in the same run, one untimed compile each, then 5
+# interleaved rounds; the minimum child-rusage CPU of each side decides,
+# and growth past MAX_GROWTH (25%) over the copy blocks. Timing both
+# sides together on one compiler cancels host speed, which a stored
+# figure could not (D-engines16-1606). Sources without a copy, and
+# copies without a source, are listed only.
+# `C_COMPILE_REFRESH=1` copies the shipped sources into the baseline
+# directory (commit it as its own reviewed change); CI only checks.
+# C_COMPILE_BASELINE=<dir> checks against another copy directory.
 # Warns and skips without gcc/cc, pkg-config and json-c, like the
 # other native gates (the tool times gcc, falling back to cc, like the
-# shipped helper).
-C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
+# shipped helper); C_COMPILE_REQUIRE_VERDICT=1 (CI) turns every skip
+# into exit 2.
+C_COMPILE_BASELINE ?= tools/c-compile-baseline
 C_COMPILE_REFRESH ?=
 C_COMPILE_REQUIRE_VERDICT ?=
 c-compile-cost: warn-resembl ensure-uv
@@ -1609,9 +1606,9 @@ c-compile-cost: warn-resembl ensure-uv
 	    && pkg-config --exists json-c; then \
 	  unset UV_PYTHON_INSTALL_DIR; \
 	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
-	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
+	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --refresh "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline)"; \
 	  elif [ -n "$(C_COMPILE_BASELINE)" ]; then \
-	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)" $(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict); \
+	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
 	  else \
 	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
 	    [ -z "$(C_COMPILE_REQUIRE_VERDICT)" ] || exit 2; \

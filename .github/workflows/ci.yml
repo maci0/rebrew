@@ -121,12 +121,12 @@ jobs:
           set -euo pipefail
           make c-sanitizer-check
       - name: C compile cost check
-        # Blocks >25% median CPU growth (MAX_GROWTH in
-        # tools/c_compile_cost.py) over the checked-in baseline. Never
-        # re-time and diff it: two timings never agree byte for byte.
-        # A runner whose gcc is not the baseline's fails instead of
-        # skipping; refresh the baseline (C_COMPILE_REFRESH=1) as its
-        # own reviewed change.
+        # Blocks >25% CPU growth (MAX_GROWTH in tools/c_compile_cost.py)
+        # of each shipped C source over its copy in
+        # tools/c-compile-baseline/, both timed in this run. A runner
+        # without gcc/cc, pkg-config or json-c fails instead of skipping;
+        # refresh the copies (C_COMPILE_REFRESH=1) as their own reviewed
+        # change.
         shell: bash
         run: |
           set -euo pipefail

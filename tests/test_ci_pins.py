@@ -6273,10 +6273,11 @@ unshare() {
         """Per-source C compile cost must be recorded, not guessed.
 
         ``tools/c_compile_cost.py`` compiles each shipped C source at
-        -O0 and -O2 to a temp dir, records child CPU + wall per source,
-        and ``--check`` blocks >25% CPU growth vs a baseline (new and
-        removed sources listed only). The Makefile target and the CI
-        lint job must both run it, and the tool must refuse -O figures.
+        -O0 and -O2 to a temp dir beside its checked-in copy, records
+        child CPU per side, and ``--check`` blocks >25% CPU growth over
+        the copy (new and removed sources listed only). The Makefile
+        target and the CI lint job must both run it, and the tool must
+        refuse -O figures.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
@@ -6312,43 +6313,29 @@ unshare() {
         assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1\n" in lint_job, lint_job
 
     def test_c_compile_cost_baseline_is_checked_in(self) -> None:
-        """The blocking compile-cost baseline must be a committed file.
+        """The blocking compile-cost baseline must be committed copies.
 
         ``build/`` is gitignored, so a baseline refreshed only under
-        ``build/c-compile-baseline.json`` could never be committed:
-        ``--check`` against it exits 2 (missing file) on every clean
-        checkout and the >25% CPU budget blocks nothing. The baseline
-        therefore lives checked-in at ``tools/c-compile-baseline.json``
-        (the only baseline record); the Makefile default checks that
-        file, ``C_COMPILE_REFRESH=1`` regenerates it in place for a
-        reviewable commit, and CI only checks it. Every row names its
-        compiler, flags and sample count so cost verdicts stay tied to
-        the timed build.
+        ``build/`` could never be committed: ``--check`` against it exits
+        2 (missing directory) on every clean checkout and the >25% CPU
+        budget blocks nothing. The baseline therefore lives checked-in
+        under ``tools/c-compile-baseline/``, one copy per shipped C
+        source; the Makefile default checks it, ``C_COMPILE_REFRESH=1``
+        rewrites it in place for a reviewable commit, and CI only checks it.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
+        assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline\n" in text
         assert "--check" in text
-        baseline = ROOT / "tools/c-compile-baseline.json"
-        assert baseline.is_file(), "checked-in compile-cost baseline missing"
-        assert not (ROOT / "tests/fixtures/c-compile-baseline.json").exists()
-        import json as _json
-
-        rows = _json.loads(baseline.read_text(encoding="utf-8"))
-        assert isinstance(rows, list) and rows, "baseline must be a non-empty row list"
-        for row in rows:
-            assert row["mode"] in ("-O0", "-O2")
-            assert isinstance(row["cpu_seconds"], (int, float)) and row["cpu_seconds"] > 0
-            assert row["cc_version"]
-            assert row["flags"]
-            assert row["samples"] > 0
+        baseline = ROOT / "tools/c-compile-baseline"
+        assert baseline.is_dir(), "checked-in compile-cost baseline missing"
+        shipped = {p.relative_to(ROOT) for p in ROOT.glob("src/**/*.c")}
+        copies = {p.relative_to(baseline) for p in baseline.rglob("*.c")}
+        assert shipped and copies == shipped
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-compile-cost C_COMPILE_REFRESH" not in lint_job
-        assert "git diff --exit-code -- tools/c-compile-baseline.json" not in lint_job
-        assert (
-            "build/c-compile-baseline.json" not in lint_job
-            and "build/c-compile-baseline.json" not in text
-        )
+        assert "git diff --exit-code -- tools/c-compile-baseline" not in lint_job
+        assert "build/c-compile-baseline" not in lint_job and "build/c-compile-baseline" not in text
         assert "c-compile-cost" in _makefile_prereqs("all")
 
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
