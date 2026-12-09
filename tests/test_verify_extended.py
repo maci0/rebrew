@@ -132,14 +132,38 @@ class TestVerifyEntryBranches:
         result = verify_entry(_ann(0x1000, size=0), cfg)  # type: ignore[arg-type]
         assert result.status == "MISSING_SIZE"
 
-    def test_extract_failure(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @staticmethod
+    def _run_entry(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        source: str = "int x;\n",
+        *,
+        raw_bytes: bytes | None = None,
+        compare: Any = None,
+        structure: list[dict[str, Any]] | None = None,
+        size: int = 16,
+    ) -> Any:
+        import json as _json
+
+        import rebrew.compiler.compile
         import rebrew.formats.binary_loader
         import rebrew.verify.cli as verify_mod
 
         cfg = _cfg(tmp_path)
-        (cfg.reversed_dir / "f.c").write_text("int x;\n", encoding="utf-8")
-        monkeypatch.setattr(rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: None)
-        result = verify_mod.verify_entry(_ann(0x1000), cfg)  # type: ignore[arg-type]
+        (cfg.reversed_dir / "f.c").write_text(source, encoding="utf-8")
+        if structure is not None:
+            (cfg.reversed_dir / "function_structure.json").write_text(
+                _json.dumps(structure), encoding="utf-8"
+            )
+        monkeypatch.setattr(
+            rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: raw_bytes
+        )
+        if compare is not None:
+            monkeypatch.setattr(rebrew.compiler.compile, "compile_and_compare", compare)
+        return verify_mod.verify_entry(_ann(0x1000, size=size), cfg)  # type: ignore[arg-type]
+
+    def test_extract_failure(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        result = self._run_entry(tmp_path, monkeypatch)
         assert result.status == "EXTRACT_ERROR"
         assert "Cannot extract" in (result.message or "")
 
@@ -149,18 +173,9 @@ class TestVerifyEntryBranches:
         """Extraction failing at a VA that is not a function in the current
         function list is a stale annotation (binary updated since the marker
         was written) — the error must say so, not blame binary tooling."""
-        import rebrew.formats.binary_loader
-        import rebrew.verify.cli as verify_mod
-
-        cfg = _cfg(tmp_path)
-        (cfg.reversed_dir / "f.c").write_text("int x;\n", encoding="utf-8")
-        import json as _json
-
-        (cfg.reversed_dir / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x2000, "size": 16, "name": "other"}]), encoding="utf-8"
+        result = self._run_entry(
+            tmp_path, monkeypatch, structure=[{"va": 0x2000, "size": 16, "name": "other"}]
         )
-        monkeypatch.setattr(rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: None)
-        result = verify_mod.verify_entry(_ann(0x1000), cfg)  # type: ignore[arg-type]
         assert result.status == "EXTRACT_ERROR"
         assert "stale annotation" in (result.message or "")
         assert "0x1000" in (result.message or "")
@@ -170,18 +185,9 @@ class TestVerifyEntryBranches:
     ) -> None:
         """A VA that IS in the current function list gets the plain tooling
         error — no stale-annotation hint."""
-        import rebrew.formats.binary_loader
-        import rebrew.verify.cli as verify_mod
-
-        cfg = _cfg(tmp_path)
-        (cfg.reversed_dir / "f.c").write_text("int x;\n", encoding="utf-8")
-        import json as _json
-
-        (cfg.reversed_dir / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x1000, "size": 64, "name": "my_func"}]), encoding="utf-8"
+        result = self._run_entry(
+            tmp_path, monkeypatch, structure=[{"va": 0x1000, "size": 64, "name": "my_func"}]
         )
-        monkeypatch.setattr(rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: None)
-        result = verify_mod.verify_entry(_ann(0x1000), cfg)  # type: ignore[arg-type]
         assert result.status == "EXTRACT_ERROR"
         assert "stale annotation" not in (result.message or "")
 
@@ -191,41 +197,30 @@ class TestVerifyEntryBranches:
         """A fenced naked source compiled without REBREW_ALLOW_NAKED compiles
         its #else fallback — the mismatch must name the fence instead of
         leaving a bare byte diff (the '18 at 0%' reccmp confusion)."""
-        import rebrew.compiler.compile
-        import rebrew.formats.binary_loader
-        import rebrew.verify.cli as verify_mod
-
-        cfg = _cfg(tmp_path)
-        (cfg.reversed_dir / "f.c").write_text(
+        source = (
             "#ifdef REBREW_ALLOW_NAKED\n"
             "__declspec(naked) void my_func(void) { __asm { ret } }\n"
             "#else\n"
             "void my_func(void) { /* fallback */ }\n"
-            "#endif\n",
-            encoding="utf-8",
+            "#endif\n"
         )
-        monkeypatch.setattr(
-            rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: b"\x90" * 8
+        result = self._run_entry(
+            tmp_path,
+            monkeypatch,
+            source,
+            raw_bytes=b"\x90" * 8,
+            compare=_near_matching_result,
+            size=8,
         )
-        monkeypatch.setattr(rebrew.compiler.compile, "compile_and_compare", _near_matching_result)
-        result = verify_mod.verify_entry(_ann(0x1000, size=8), cfg)  # type: ignore[arg-type]
         assert result.status == "NEAR_MATCHING"
         assert "fenced naked" in (result.message or "")
         assert "REBREW_ALLOW_NAKED" in (result.message or "")
 
     def test_no_fence_no_note(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A plain (unfenced) source gets no naked-fence note on mismatch."""
-        import rebrew.compiler.compile
-        import rebrew.formats.binary_loader
-        import rebrew.verify.cli as verify_mod
-
-        cfg = _cfg(tmp_path)
-        (cfg.reversed_dir / "f.c").write_text("int x;\n", encoding="utf-8")
-        monkeypatch.setattr(
-            rebrew.formats.binary_loader, "extract_raw_bytes", lambda *a, **k: b"\x90" * 8
+        result = self._run_entry(
+            tmp_path, monkeypatch, raw_bytes=b"\x90" * 8, compare=_near_matching_result, size=8
         )
-        monkeypatch.setattr(rebrew.compiler.compile, "compile_and_compare", _near_matching_result)
-        result = verify_mod.verify_entry(_ann(0x1000, size=8), cfg)  # type: ignore[arg-type]
         assert "fenced naked" not in (result.message or "")
 
     def test_fenced_naked_note_tracks_in_process_edit(
@@ -598,16 +593,10 @@ class TestVerifyCli:
     def test_raw_link_preserves_unmeasured_data_status(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
         from rebrew.metadata.data import load_data_metadata, set_data_fields_batch
         from rebrew.verify import cli as verify
 
-        cfg = _cfg(tmp_path)
-        image = append_pe_section(make_pe(b"\xc3"), ".data", bytes(4))
-        cfg.target_binary.write_bytes(image)
-        built = tmp_path / "built.exe"
-        built.write_bytes(image)
+        cfg, _sec, built = self._data_pe(tmp_path, payload=bytes(4))
         set_data_fields_batch(
             tmp_path,
             [
@@ -823,20 +812,45 @@ class TestVerifyCli:
             assert "return 2;" in source.read_text()
         assert functions.get_entry(cfg.metadata_dir, va, "SERVER")["status"] == "STUB"
 
+    @staticmethod
+    def _data_pe(
+        tmp_path: Path,
+        *,
+        section_name: str = ".data",
+        payload: bytes = b"abcdefgh",
+        flip_offsets: tuple[int, ...] = (),
+        built_bytes: bytes | None = None,
+        **cfg_overrides: object,
+    ) -> tuple[SimpleNamespace, Any, Path]:
+        from bin_util import append_pe_section, make_pe
+
+        from rebrew.formats.binary_loader import load_binary
+
+        cfg = _cfg(tmp_path, **cfg_overrides)
+        image = append_pe_section(make_pe(b"\xc3"), section_name, payload)
+        cfg.target_binary.write_bytes(image)
+        section = load_binary(cfg.target_binary).sections[section_name]
+        built_path = tmp_path / "built.dll"
+        if built_bytes is not None:
+            built_path.write_bytes(built_bytes)
+        elif flip_offsets:
+            built = bytearray(image)
+            for offset in flip_offsets:
+                built[section.file_offset + offset] ^= 1
+            built_path.write_bytes(built)
+        else:
+            built_path.write_bytes(image)
+        return cfg, section, built_path
+
     def test_data_only_never_starts_function_verification_or_checks_runner(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
         import rebrew.compiler.toolchain as toolchain
+        import rebrew.verify.cache as verify_cache
         import rebrew.verify.cli as verify_mod
         from rebrew.metadata.data import set_data_fields_batch
 
-        cfg = _cfg(tmp_path, execution_backend="unshare")
-        image = append_pe_section(make_pe(b"\xc3"), ".data", bytes(4))
-        cfg.target_binary.write_bytes(image)
-        built = tmp_path / "built.dll"
-        built.write_bytes(image)
+        cfg, _sec, built = self._data_pe(tmp_path, payload=bytes(4), execution_backend="unshare")
         set_data_fields_batch(tmp_path, [])
         (tmp_path / "rebrew-data.toml").write_text("format = 2\n")
         self._patch_flow(monkeypatch, cfg, passed=0)
@@ -847,8 +861,6 @@ class TestVerifyCli:
         monkeypatch.setattr(verify_mod, "run_batch", unexpected)
         monkeypatch.setattr(toolchain, "check_experimental_unshare", unexpected)
         monkeypatch.setattr(verify_mod, "save_verify_cache", unexpected)
-        import rebrew.verify.cache as verify_cache
-
         monkeypatch.setattr(verify_cache, "save_baseline", unexpected)
         result = CliRunner().invoke(verify_mod.app, ["--data", "--built", str(built), "--json"])
         assert result.exit_code == 0, result.output
@@ -861,17 +873,14 @@ class TestVerifyCli:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Library statics are placed from cached archives only; a missing one must be named."""
-        from bin_util import append_pe_section, make_pe
-
         import rebrew.verify.cli as verify_mod
 
-        cfg = _cfg(
-            tmp_path, external_libs={"LIBCMT": "LIBCMT.lib", "MSVCRT": ""}, compiler_profile="p"
+        cfg, _sec, built = self._data_pe(
+            tmp_path,
+            payload=bytes(4),
+            external_libs={"LIBCMT": "LIBCMT.lib", "MSVCRT": ""},
+            compiler_profile="p",
         )
-        image = append_pe_section(make_pe(b"\xc3"), ".data", bytes(4))
-        cfg.target_binary.write_bytes(image)
-        built = tmp_path / "built.dll"
-        built.write_bytes(image)
         (tmp_path / "rebrew-data.toml").write_text("format = 2\n")
         self._patch_flow(monkeypatch, cfg, passed=0)
         result = CliRunner().invoke(verify_mod.app, ["--data", "--built", str(built), "--json"])
@@ -905,18 +914,15 @@ class TestVerifyCli:
     def test_displaced_import_is_not_printed_as_a_missing_api(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bin_util import append_pe_section, make_pe
+        from bin_util import make_pe
 
-        from rebrew.formats.binary_loader import load_binary
         from rebrew.metadata.data import set_data_fields_batch
         from rebrew.verify.cli import app
 
-        cfg = _cfg(tmp_path)
-        image = append_pe_section(make_pe(b"\xc3"), ".rdata", bytes(4))
-        cfg.target_binary.write_bytes(image)
-        reference_va = load_binary(cfg.target_binary).sections[".rdata"].va
-        built_path = tmp_path / "built.dll"
-        built_path.write_bytes(make_pe(b"\xc3"))
+        cfg, section, built_path = self._data_pe(
+            tmp_path, section_name=".rdata", payload=bytes(4), built_bytes=make_pe(b"\xc3")
+        )
+        reference_va = section.va
         name = "__imp__LeaveCriticalSection@4"
         built_path.with_suffix(".map").write_text(
             f" 0002:00000060 {name} 004b7060 KERNEL32:KERNEL32.dll\n"
@@ -946,20 +952,10 @@ class TestVerifyCli:
     def test_data_terminal_caption_floors_compared_share(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
-        from rebrew.formats.binary_loader import load_binary
         from rebrew.metadata.data import set_data_fields_batch
         from rebrew.verify.cli import app
 
-        cfg = _cfg(tmp_path)
-        image = append_pe_section(make_pe(b"\xc3"), ".data", b"abcdefgh")
-        cfg.target_binary.write_bytes(image)
-        section = load_binary(cfg.target_binary).sections[".data"]
-        built = bytearray(image)
-        built[section.file_offset] ^= 1
-        built_path = tmp_path / "built.dll"
-        built_path.write_bytes(built)
+        cfg, section, built_path = self._data_pe(tmp_path, flip_offsets=(0,))
         set_data_fields_batch(
             tmp_path,
             [
@@ -985,20 +981,12 @@ class TestVerifyCli:
     def test_section_copy_warning_requires_an_unacknowledged_image(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, acknowledgement: str
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
-        from rebrew.formats.binary_loader import load_binary
         from rebrew.metadata.data import set_data_fields_batch
         from rebrew.verify.cli import app
 
-        cfg = _cfg(tmp_path)
-        image = append_pe_section(make_pe(b"\xc3"), ".data", b"abcdefgh")
-        cfg.target_binary.write_bytes(image)
-        built_path = tmp_path / "built.dll"
-        built_path.write_bytes(image)
+        cfg, section, built_path = self._data_pe(tmp_path)
         if acknowledgement == "configured":
             cfg.raw_link = built_path
-        section = load_binary(cfg.target_binary).sections[".data"]
         set_data_fields_batch(
             tmp_path,
             [
@@ -1024,20 +1012,10 @@ class TestVerifyCli:
     def test_data_measurement_does_not_write_verdicts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, acknowledgement: str
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
-        from rebrew.formats.binary_loader import load_binary
         from rebrew.metadata.data import get_data_entry, set_data_fields_batch
         from rebrew.verify.cli import app
 
-        cfg = _cfg(tmp_path)
-        image = append_pe_section(make_pe(b"\xc3"), ".data", b"abcdefgh")
-        cfg.target_binary.write_bytes(image)
-        section = load_binary(cfg.target_binary).sections[".data"]
-        built = bytearray(image)
-        built[section.file_offset] ^= 1
-        built_path = tmp_path / "built.dll"
-        built_path.write_bytes(built)
+        cfg, section, built_path = self._data_pe(tmp_path, flip_offsets=(0,))
         set_data_fields_batch(
             tmp_path,
             [
@@ -1081,26 +1059,18 @@ class TestVerifyCli:
     def test_data_writeback_acknowledges_raw_link_and_qualified_identity(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, acknowledgement: str
     ) -> None:
-        from bin_util import append_pe_section, make_pe
-
-        from rebrew.formats.binary_loader import load_binary
         from rebrew.metadata.data import get_data_entry, set_data_fields_batch
         from rebrew.verify.cli import app
 
-        cfg = _cfg(tmp_path, target_modules={"SERVER", "OTHER"})
-        cfg.target_binary.write_bytes(append_pe_section(make_pe(b"\xc3"), ".data", b"abcdefgh"))
-        sec = load_binary(cfg.target_binary).sections[".data"]
-        built = bytearray(cfg.target_binary.read_bytes())
-        built[sec.file_offset + 3] ^= 1
-        built[sec.file_offset + 4] ^= 1
-        built_path = tmp_path / "built.dll"
-        built_path.write_bytes(built)
+        cfg, sec, built_path = self._data_pe(
+            tmp_path, flip_offsets=(3, 4), target_modules={"SERVER", "OTHER"}
+        )
         args = ["--data", "--json"]
         if acknowledgement.startswith("configured-"):
             cfg.raw_link = built_path
         elif acknowledgement == "other":
             cfg.raw_link = tmp_path / "other.dll"
-            cfg.raw_link.write_bytes(built)
+            cfg.raw_link.write_bytes(built_path.read_bytes())
         if acknowledgement != "configured-default":
             if acknowledgement == "configured-relative":
                 monkeypatch.chdir(tmp_path)
