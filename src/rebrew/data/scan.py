@@ -551,41 +551,51 @@ def _name_cover_remember(cover: dict[str, Any], cfile: Path, stamp: list[int] | 
 
 
 def _flush_json_cache(
-    record: dict[str, Any], filename: str, payload: dict[str, Any], label: str
+    record: dict[str, Any],
+    filename: str,
+    keys: Sequence[str],
+    label: str,
+    *,
+    version: int | None = None,
 ) -> None:
-    cache_path = Path(record["dir"]) / ".rebrew" / filename
-    try:
-        # A cache needs no fsync: the rename keeps it whole, and a copy a crash loses or garbles
-        # is refused by its stamp check and rebuilt.
-        atomic_write_text(
-            cache_path,
-            msgspec.json.encode(payload).decode("utf-8"),
-            encoding="utf-8",
-            durable=False,
-        )
-    except (OSError, UnicodeError) as exc:
-        log.debug("%s write skipped for %s: %s", label, cache_path, exc)
-        return
-    record["dirty"] = False
+    """Write a locked JSON cache if dirty. A failure leaves the scan result."""
+    with record["lock"]:
+        if not record.get("dirty"):
+            return
+        payload: dict[str, Any] = {
+            "version": record["version"] if version is None else version,
+            **{key: record[key] for key in keys},
+        }
+        cache_path = Path(record["dir"]) / ".rebrew" / filename
+        try:
+            # A cache needs no fsync: the rename keeps it whole, and a copy a crash loses or garbles
+            # is refused by its stamp check and rebuilt.
+            atomic_write_text(
+                cache_path,
+                msgspec.json.encode(payload).decode("utf-8"),
+                encoding="utf-8",
+                durable=False,
+            )
+        except (OSError, UnicodeError) as exc:
+            log.debug("%s write skipped for %s: %s", label, cache_path, exc)
+            return
+        record["dirty"] = False
 
 
 def _flush_name_cover(cover: dict[str, Any]) -> None:
-    """Write the cover for the next process. A failure leaves the scan result.
+    _flush_json_cache(
+        cover,
+        "name-map-cover.json",
+        ("stamp", "files"),
+        "name-map cover",
+        version=_NAME_COVER_VERSION,
+    )
 
-    The whole snapshot-and-write runs under the record lock: a remember that
-    lands between the payload build and ``dirty = False`` would otherwise be
-    dropped from the file and marked clean, so the next process re-parses a
-    file this one already did.
-    """
-    with cover["lock"]:
-        if not cover.get("dirty"):
-            return
-        _flush_json_cache(
-            cover,
-            "name-map-cover.json",
-            {"version": _NAME_COVER_VERSION, "stamp": cover["stamp"], "files": cover["files"]},
-            "name-map cover",
-        )
+
+def _flush_role_cache(cache: dict[str, Any]) -> None:
+    _flush_json_cache(
+        cache, "data-scan-roles.json", ("stamp", "identity", "files"), "data-scan role cache"
+    )
 
 
 # Bump when the recorded fact shape or the parser inputs change.
@@ -740,28 +750,6 @@ def _role_cache_remember(
             return
         cache["files"][key] = {"stamp": stamp, "facts": facts}
         cache["dirty"] = True
-
-
-def _flush_role_cache(cache: dict[str, Any]) -> None:
-    """Write role facts for the next process. A failure leaves this scan's result.
-
-    Snapshot and write share the record lock so a remember that lands during
-    the write cannot be marked clean without reaching the file.
-    """
-    with cache["lock"]:
-        if not cache.get("dirty"):
-            return
-        _flush_json_cache(
-            cache,
-            "data-scan-roles.json",
-            {
-                "version": cache["version"],
-                "stamp": cache["stamp"],
-                "identity": cache["identity"],
-                "files": cache["files"],
-            },
-            "data-scan role cache",
-        )
 
 
 def _collect_scan_file_facts(
