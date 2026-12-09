@@ -554,69 +554,80 @@ def _pick_pure_switch(
     return b_source, stmt_node, cond_node, body_node, grouped_bytes(b_source, cond)
 
 
+#: A case's last statement of one of these types leaves it without falling into the next.
+_CASE_EXITS = frozenset({"break_statement", "return_statement", "continue_statement"})
+#: Statements a ``break`` inside of leaves, rather than the switch around them.
+_BREAK_TARGETS = frozenset({"switch_statement", "while_statement", "for_statement", "do_statement"})
+
+
+def _breaks_switch(node: ts.Node) -> bool:
+    """True when *node* is or holds a ``break`` that leaves the enclosing switch."""
+    if node.type == "break_statement":
+        return True
+    return node.type not in _BREAK_TARGETS and any(
+        _breaks_switch(child) for child in node.named_children
+    )
+
+
 def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     """Convert a switch/case statement to an if/else if chain.
 
     MSVC6 generates fundamentally different code for if/else if vs switch:
     switch uses a comparison chain with subtraction-based dispatch;
     if/else if uses direct comparisons.  This mutation explores that
-    alternate codegen path.  Returns None when the condition may have side
-    effects: the chain evaluates it once per comparison.
+    alternate codegen path.  Stacked labels (``case 1: case 2:``) share one
+    branch.  Returns None when the condition may have side effects (the chain
+    evaluates it once per comparison), when a case falls into the next one,
+    or when a ``break`` other than a case's last statement leaves the switch:
+    in the chain it would leave an enclosing loop instead.
     """
     picked = _pick_pure_switch(s, rng)
     if picked is None:
         return None
     b_source, stmt_node, _cond_node, body_node, cond_text = picked
+    cases = [child for child in body_node.named_children if child.type != "comment"]
+    if not cases or any(case.type != "case_statement" for case in cases):
+        return None  # a statement before the first label
 
-    def _case_body(case_node: ts.Node) -> bytes:
-        body_parts = []
-        past_colon = False
-        for sub in case_node.children:
-            if sub.type == ":":
-                past_colon = True
-                continue
-            if past_colon and sub.type != "break_statement":
-                body_parts.append(b_source[sub.start_byte : sub.end_byte])
-        return b"\n        ".join(body_parts) if body_parts else b"/* empty */"
-
-    branches: list[tuple[bytes | None, bytes]] = []  # (value_or_None_for_default, body)
-    for child in body_node.children:
-        if child.type != "case_statement":
-            continue
-        is_default = child.children and child.children[0].type == "default"
+    branches: list[bytes] = []
+    default_body: bytes | None = None
+    values: list[bytes] = []
+    is_default = False
+    for idx, case in enumerate(cases):
+        if case.children[0].type == "default":
+            is_default = True
+        else:
+            value = case_value_text(b_source, case)
+            if value is None:
+                return None
+            values.append(value)
+        colon = next(i for i, sub in enumerate(case.children) if sub.type == ":")
+        stmts = [sub for sub in case.children[colon + 1 :] if sub.is_named]
+        code = [sub for sub in stmts if sub.type != "comment"]
+        if not code and idx < len(cases) - 1:
+            continue  # a stacked label: it shares the next case's statements
+        if code and code[-1].type == "break_statement":
+            stmts.remove(code[-1])
+            code.pop()
+        elif idx < len(cases) - 1 and code[-1].type not in _CASE_EXITS:
+            return None  # falls into the next case
+        if any(_breaks_switch(sub) for sub in code):
+            return None
+        text = b"\n        ".join(b_source[sub.start_byte : sub.end_byte] for sub in stmts)
+        body = b" {\n        " + (text or b"/* empty */") + b"\n    }"
         if is_default:
-            branches.append((None, _case_body(child)))
-            continue
-        case_val = case_value_text(b_source, child)
-        if case_val is None:
-            continue
-        branches.append((case_val, _case_body(child)))
+            default_body = body
+        else:
+            test = b" || ".join(cond_text + b" == " + value for value in values)
+            branches.append(b"if (" + test + b")" + body)
+        values = []
+        is_default = False
 
     if not branches:
         return None
-
-    parts: list[bytes] = []
-    default_body: bytes | None = None
-    first = True
-    for val, body in branches:
-        if val is None:
-            default_body = body
-            continue
-        if first:
-            parts.append(b"if (" + cond_text + b" == " + val + b") {\n        " + body + b"\n    }")
-            first = False
-        else:
-            parts.append(
-                b" else if (" + cond_text + b" == " + val + b") {\n        " + body + b"\n    }"
-            )
-
     if default_body is not None:
-        parts.append(b" else {\n        " + default_body + b"\n    }")
-
-    if not parts:
-        return None
-
-    replacement = b"".join(parts)
+        branches.append(default_body.lstrip())
+    replacement = b" else ".join(branches)
     result = b_source[: stmt_node.start_byte] + replacement + b_source[stmt_node.end_byte :]
     return decode_source(result)
 

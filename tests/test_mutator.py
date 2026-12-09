@@ -1901,6 +1901,50 @@ class TestSwitchToIfChain:
     def test_no_switch(self) -> None:
         assert mut_switch_to_if_chain("int f() { return 0; }", _rng()) is None
 
+    def test_stacked_labels_share_one_branch(self) -> None:
+        """``case 1: case 2:`` is one branch; case 1 used to get an empty one."""
+        src = (
+            "void f(int m) {\n    switch (m) {\n    case 1:\n    case 2: y = 1; break;\n"
+            "    case 3: y = 3; break;\n    }\n}\n"
+        )
+        result = mut_switch_to_if_chain(src, _rng())
+        assert result is not None
+        assert (
+            "if (m == 1 || m == 2) {\n        y = 1;\n    }"
+            " else if (m == 3) {\n        y = 3;\n    }"
+        ) in result
+        assert "empty" not in result
+
+    def test_refuses_a_fallthrough(self) -> None:
+        """Case 1 falls into case 2's statements; separate branches would lose them."""
+        src = (
+            "void f(int m) {\n    switch (m) {\n    case 1: y += 1;\n"
+            "    case 2: y += 2; break;\n    }\n}\n"
+        )
+        for seed in range(8):
+            assert mut_switch_to_if_chain(src, _rng(seed)) is None
+
+    def test_refuses_a_break_that_would_leave_an_enclosing_loop(self) -> None:
+        """``if (c) break;`` in a case leaves the switch; in an if chain it leaves the ``for``."""
+        src = (
+            "void f(int m, int c) {\n    for (;;) {\n        switch (m) {\n"
+            "        case 1: if (c) break; y = 1; break;\n        case 2: y = 2; break;\n"
+            "        }\n    }\n}\n"
+        )
+        for seed in range(8):
+            assert mut_switch_to_if_chain(src, _rng(seed)) is None
+
+    def test_keeps_a_break_of_a_loop_inside_a_case(self) -> None:
+        src = (
+            "void f(int m, int n) {\n    switch (m) {\n"
+            "    case 1: for (i = 0; i < n; i++) { if (a[i]) break; } y = 1; break;\n"
+            "    case 2: y = 2; break;\n    }\n}\n"
+        )
+        result = mut_switch_to_if_chain(src, _rng())
+        assert result is not None
+        assert "switch" not in result
+        assert "if (a[i]) break;" in result
+
 
 class TestSplitSwitch:
     def test_splits_switch_once(self) -> None:

@@ -289,7 +289,7 @@ structure.
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
 | `mut_reorder_switch_cases` | Swap two `case` clauses | Case ordering can change the layout of the dispatch and case bodies |
-| `mut_switch_to_if_chain` | `switch (x) { case A: ... }` → `if (x == A) { ... }` | If-chain avoids jump table overhead for sparse switches |
+| `mut_switch_to_if_chain` | `switch (x) { case A: ... }` → `if (x == A) { ... }`; stacked labels share one branch. Skipped when a case falls through or a `break` before its last statement leaves the switch | If-chain avoids jump table overhead for sparse switches |
 | `mut_if_chain_to_switch` | `if (x == A) ... else if (x == B)` → `switch (x) { ... }` | Inverse: switch enables jump table optimization |
 | `mut_split_switch` | Split switch into two nested switches by range | Reduces jump table size: may use binary search instead |
 | `mut_move_switch_default` | Move `default:` to top or bottom | Changes fall-through behavior and default path optimization |

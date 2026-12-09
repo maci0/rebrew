@@ -35,6 +35,7 @@
 - **Changed:** three lock tests (the decompiler backend refresh, concurrent `rebrew cfg` writers, and the recompile ledger close) no longer prove a lock by waiting 50 to 300 ms for a forbidden event: the guarded side now signals when it reaches the lock or, lock-free, the guarded read, and the holder releases only then, so a missing lock fails on any load. (D-engines16-610)
 - **Changed:** the ops tests' in-process stand-in for a `rebrew` child hands its exit code, stdout and stderr to the worker's own result handling instead of a hand-written copy that read only the last stderr line and raised `JSONDecodeError` where the worker answers "printed no JSON report"; each refusal kind's mapping is tested directly. (D-engines16-609)
 - **Changed:** `make types`, CI's type gate, fails on a ty warning (`ty check --error-on-warning`).
+- **Fixed:** the matcher's `mut_switch_to_if_chain` mutation no longer changes what a switch does. Stacked labels (`case 1: case 2:`) gave case 1 an empty branch; a case that fell into the next lost the next case's statements; and `if (c) break;` in a case, which leaves the switch, left the enclosing loop once rewritten. Stacked labels now share one branch (`x == 1 || x == 2`), and a switch with a fallthrough, or a `break` before a case's last statement that leaves the switch, is not rewritten. (D-engines16-1601)
 
 ## [6.134.0] - 2026-12-09
 
