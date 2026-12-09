@@ -108,6 +108,48 @@ lazy from rebrew.utils import (
 lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
 
+_BUILTIN_IMAGE_MSVC_PROFILES = frozenset(
+    {
+        "msvc-1.0",
+        "msvc-1.5",
+        "msvc-1.52",
+        "msvc-2.0",
+        "msvc-4.0",
+        "msvc-4.1",
+        "msvc-4.2",
+        "msvc-5.0",
+        "msvc-5.0-sp1",
+        "msvc-5.0-sp2",
+        "msvc-5.0-sp3",
+        "msvc-6.0",
+        "msvc-6.0-sp1",
+        "msvc-6.0-sp2",
+        "msvc-6.0-sp3",
+        "msvc-6.0-sp4",
+        "msvc-6.0-sp5",
+        "msvc-6.0-sp5-crt",
+        "msvc-6.0-sp5-pp",
+        "msvc-6.0-sp6",
+        "msvc-6.0-win9x",
+        "msvc-7.0",
+        "msvc-7.0-rtm",
+        "msvc-7.0-sp1",
+        "msvc-7.1",
+        "msvc-7.1-sp1",
+        "msvc-8.0",
+        "msvc-8.0-portable",
+        "msvc-8.0-sp1",
+        "msvc-9.0",
+        "msvc-9.0-sp1",
+        "msvc-10.0",
+        "msvc-10.0-sp1",
+        "msvc-11.0",
+        "msvc-12.0-u4",
+        "msvc-ppc-14.00.2110",
+        "msvc-ppc-16.00.11886",
+    }
+)
+
 _as_bool = as_bool
 
 
@@ -562,11 +604,11 @@ class ProjectConfig:
             _check_known(self.binary_format, KNOWN_FORMATS, "format")
         if self.ghidra_backend:
             _check_known(self.ghidra_backend, ("reva", "cli"), "ghidra_backend", sort=False)
-        if self.compiler_profile:
+        if self.compiler_profile and self.compiler_profile not in _BUILTIN_IMAGE_MSVC_PROFILES:
             from rebrew.compiler.toolchain import TOOLCHAINS
 
             _check_known(self.compiler_profile, TOOLCHAINS, "profile")
-        if self.cache_backend:
+        if self.cache_backend and self.cache_backend not in ("diskcache", "null"):
             known_backends = available_cache_backends()
             if self.cache_backend not in known_backends:
                 raise ConfigError(
@@ -1068,14 +1110,18 @@ def load_config(
     # demote earned STATUS). Valid = registered toolchain (plugins register via
     # rebrew.registry). `rebrew cfg target set-compiler` edits the TOML without
     # loading it, so a bad profile stays repairable.
-    from rebrew.compiler.toolchain import TOOLCHAINS
+    raw_profile = compiler.get("profile", "msvc-6.0")
+    if isinstance(raw_profile, str) and raw_profile.strip() in _BUILTIN_IMAGE_MSVC_PROFILES:
+        profile_val = raw_profile.strip()
+    else:
+        from rebrew.compiler.toolchain import TOOLCHAINS
 
-    profile_val = _check_known(
-        compiler.get("profile", "msvc-6.0"),
-        TOOLCHAINS,
-        "profile",
-        prefix="rebrew-project.toml [compiler]: ",
-    )
+        profile_val = _check_known(
+            raw_profile,
+            TOOLCHAINS,
+            "profile",
+            prefix="rebrew-project.toml [compiler]: ",
+        )
 
     # An unknown arch fails later in validate() (ConfigError naming known
     # arches); arch_pointer_size/arch_padding_bytes fall back until then.
@@ -1106,12 +1152,21 @@ def load_config(
         root, project_raw.get("output_dir"), "output", "[project].output_dir"
     )
 
-    from rebrew.compiler.toolchain import profile_family, resolve_msvc_toolchain
-
-    msvc_layout = resolve_msvc_toolchain(root, profile_val)
     # A registered non-MSVC profile gets no MSVC directory default: an image
     # backend bind-mounts these paths, creating them in the project.
-    msvc_dir_defaults = profile_family(profile_val) in ("", "msvc")
+    if profile_val in _BUILTIN_IMAGE_MSVC_PROFILES:
+        msvc_dir_defaults = True
+    else:
+        from rebrew.compiler.toolchain import profile_family
+
+        msvc_dir_defaults = profile_family(profile_val) in ("", "msvc")
+
+    if compiler.get("includes") is None or compiler.get("libs") is None:
+        from rebrew.compiler.toolchain import resolve_msvc_toolchain
+
+        msvc_layout: tuple[str, str, str] | None = resolve_msvc_toolchain(root, profile_val)
+    else:
+        msvc_layout = None
 
     # Explicitly empty includes/libs means "no extra dir" (MinGW, MSVC repacks
     # without Lib); a missing key uses the default path.

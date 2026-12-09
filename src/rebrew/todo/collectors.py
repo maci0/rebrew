@@ -1029,8 +1029,6 @@ def postlink_rewritten_checker(
     the conservative answer, since claiming a rewrite that did not happen would
     invent work.
     """
-    from rebrew.formats.binary_loader import load_binary, va_to_file_offset
-
     find_image = find_built_image_fn or find_built_image
     cache: dict[str, Any] = {}
     missing = object()
@@ -1042,20 +1040,25 @@ def postlink_rewritten_checker(
         if images is missing:
             images = None
             raw = getattr(cfg, "raw_link", None)
-            built = find_image(cfg.root, cfg.target_name, None)
-            if raw and built and Path(raw) != built:
-                try:
-                    images = (
-                        Path(raw).read_bytes(),
-                        built.read_bytes(),
-                        load_binary(Path(raw)),
-                        load_binary(built),
-                    )
-                except OSError, ValueError, KeyError, RuntimeError:
-                    images = None
+            if raw and Path(raw).is_file():
+                built = find_image(cfg.root, cfg.target_name, None)
+                if built and Path(raw) != built:
+                    from rebrew.formats.binary_loader import load_binary
+
+                    try:
+                        images = (
+                            Path(raw).read_bytes(),
+                            built.read_bytes(),
+                            load_binary(Path(raw)),
+                            load_binary(built),
+                        )
+                    except OSError, ValueError, KeyError, RuntimeError:
+                        images = None
             cache["images"] = images
         if images is None:
             return False
+        from rebrew.formats.binary_loader import va_to_file_offset
+
         raw_bytes, built_bytes, raw_info, built_info = images
         raw_off = int(va_to_file_offset(raw_info, va))
         built_off = int(va_to_file_offset(built_info, va))

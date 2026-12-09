@@ -121,8 +121,10 @@ def collect_all(
         return infer_module(name, mod)
 
     def _copied_ranges(target_cfg: ProjectConfig) -> list[tuple[int, int]]:
-        if "rebrew.status" not in sys.modules and not getattr(target_cfg, "raw_link", None):
-            return []
+        if "rebrew.status" not in sys.modules:
+            raw_link = getattr(target_cfg, "raw_link", None)
+            if not raw_link or not Path(raw_link).is_file():
+                return []
         from rebrew.status import postlink_copied_ranges
 
         return postlink_copied_ranges(target_cfg)

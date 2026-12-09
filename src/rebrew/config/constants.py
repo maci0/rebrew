@@ -438,10 +438,55 @@ class LinkConfig:
         return fields
 
 
+_BUILTIN_MSVC_PROFILES = frozenset(
+    {
+        "msvc-1.0",
+        "msvc-1.5",
+        "msvc-1.52",
+        "msvc-2.0",
+        "msvc-4.0",
+        "msvc-4.1",
+        "msvc-4.2",
+        "msvc-5.0",
+        "msvc-5.0-sp1",
+        "msvc-5.0-sp2",
+        "msvc-5.0-sp3",
+        "msvc-6.0",
+        "msvc-6.0-sp1",
+        "msvc-6.0-sp2",
+        "msvc-6.0-sp3",
+        "msvc-6.0-sp4",
+        "msvc-6.0-sp5",
+        "msvc-6.0-sp5-crt",
+        "msvc-6.0-sp5-pp",
+        "msvc-6.0-sp6",
+        "msvc-6.0-win9x",
+        "msvc-7.0",
+        "msvc-7.0-rtm",
+        "msvc-7.0-sp1",
+        "msvc-7.1",
+        "msvc-7.1-sp1",
+        "msvc-8.0",
+        "msvc-8.0-portable",
+        "msvc-8.0-sp1",
+        "msvc-9.0",
+        "msvc-9.0-sp1",
+        "msvc-10.0",
+        "msvc-10.0-sp1",
+        "msvc-11.0",
+        "msvc-12.0-u4",
+        "msvc-ppc-14.00.2110",
+        "msvc-ppc-16.00.11886",
+    }
+)
+
+
 def profile_flags_style(profile: str) -> FlagsStyle | None:
     """The registered toolchain spec's ``flags_style`` for *profile*.
 
     ``None`` when *profile* is not a registry toolchain."""
+    if profile in _BUILTIN_MSVC_PROFILES:
+        return "msvc"
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     spec = TOOLCHAINS.get(profile)
