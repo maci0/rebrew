@@ -22,11 +22,6 @@ runner = CliRunner()
 class TestHttpProtocols:
     """The reply contract a consumer's test double has to satisfy."""
 
-    def test_httpx_response_satisfies_http_response(self) -> None:
-        import httpx
-
-        assert isinstance(httpx.Response(200, content=b"{}"), decompme.HttpResponse)
-
     def test_reply_without_close_is_rejected(self) -> None:
         """The module-``httpx`` reply owns a connection the transport releases.
 

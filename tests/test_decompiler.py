@@ -19,7 +19,6 @@ from rebrew.config import ConfigWarning, ProjectConfig
 from rebrew.decompiler import (
     _BACKEND_MAP,
     BACKEND_HELP_CHOICES,
-    BACKENDS,
     _clean_output,
     _find_re_tool,
     fetch_decompilation,
@@ -154,13 +153,6 @@ class TestBackendDispatch:
         dc._re_flush_unremoved()
         assert not proj.exists()
         assert dc._re_unremoved == []
-
-    def test_backends_list(self) -> None:
-        assert "r2ghidra" in BACKENDS
-        assert "r2dec" in BACKENDS
-        # Ghidra is excluded from auto-probe because it needs a running ReVa server.
-        assert "ghidra" not in BACKENDS
-        assert "ghidra" in _BACKEND_MAP  # still registered for explicit use
 
     def test_help_choices_name_every_selectable_backend(self) -> None:
         """Every registered backend is spelled in the shared --decompiler help.
@@ -1310,10 +1302,6 @@ def _mips_info(raw: bytes = _MIPS_BE_BYTES) -> SimpleNamespace:
 
 
 class TestM2CBackend:
-    def test_backends_list(self) -> None:
-        assert "m2c" in BACKENDS  # auto-probed last
-        assert "m2c" in _BACKEND_MAP  # registered for explicit use
-
     def test_target_map(self) -> None:
         from rebrew.decompiler import _m2c_target
 

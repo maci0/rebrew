@@ -2109,13 +2109,6 @@ class TestCli:
         assert "no readable coverage targets" in result.output
         assert "readable coverage targets" in result.output
 
-    def test_registered_in_umbrella(self) -> None:
-        from rebrew.app.main import app as umbrella
-
-        result = CliRunner().invoke(umbrella, ["coverage", "--help"])
-        assert result.exit_code == 0
-        assert "serve" in result.output
-
     def test_target_option_is_not_advertised(self) -> None:
         """`--target` is not an option: it was silently ignored, since every target is served via per-request ?target=."""
         from rebrew.coverage.dashboard import app

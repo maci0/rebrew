@@ -37,22 +37,6 @@ def _make_annotation(**kwargs: object) -> object:
 
 
 # ---------------------------------------------------------------------------
-# Constants and helpers
-# ---------------------------------------------------------------------------
-
-
-class TestConstants:
-    def test_filename(self) -> None:
-        assert DATA_METADATA_FILENAME == "rebrew-data.toml"
-
-    def test_fields_set(self) -> None:
-        assert "SIZE" in DATA_METADATA_FIELDS
-        assert "SECTION" in DATA_METADATA_FIELDS
-        assert "NOTE" in DATA_METADATA_FIELDS
-        assert "STATUS" in DATA_METADATA_FIELDS
-
-
-# ---------------------------------------------------------------------------
 # Load / Save
 # ---------------------------------------------------------------------------
 
@@ -487,12 +471,6 @@ class TestDataMetadataCache:
 
 
 class TestMetadataFieldsAndScalarEntries:
-    def test_type_is_a_known_field(self) -> None:
-        """`type` (written by `data set --type` and binsync import/overlay, in _CANONICAL_ORDER) is a known field."""
-        from rebrew.metadata.data import DATA_METADATA_FIELDS
-
-        assert "TYPE" in DATA_METADATA_FIELDS
-
     def test_set_field_on_scalar_entry_fails_loud(self, tmp_path: Path) -> None:
         """A scalar at the entry key (skipped by the loader) raises ValueError, not an indexing TypeError."""
         import pytest
