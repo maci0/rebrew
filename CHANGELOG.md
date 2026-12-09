@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.122.0] - 2026-12-09
+
+- **Changed:** Markdown docs, code comments, and docstrings are condensed without changing meaning.
+- **Fixed:** the Pascal syntax fuzz check accepts qualified procedure names with whitespace around the dot (`A .C`).
 - **Fixed:** CI installs pinned apt packages when the runner ships a newer version, including `gh` for coverage timing lookup.
 
 ## [6.121.0] - 2026-12-09
