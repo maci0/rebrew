@@ -254,6 +254,8 @@ def _scan_anchor_comments(
     src: bytes,
     comments: list[tuple[int, int]],
     pattern: Any,
+    *,
+    is_default: bool = False,
 ) -> list[tuple[str, int, int, int, int]]:
     pending: list[tuple[str, int, int, int, int]] = []
     # Comment spans come back in source order (sorted query, or the Delphi
@@ -262,6 +264,8 @@ def _scan_anchor_comments(
     line_cursor = 0
     line_number = 1
     for comment_idx, (start_byte, end_byte) in enumerate(comments):
+        if is_default and src.find(b"ADDRESS:", start_byte, end_byte) < 0:
+            continue
         line_number += src.count(b"\n", line_cursor, start_byte)
         line_cursor = start_byte
         comment = src[start_byte:end_byte].decode("utf-8", errors="surrogateescape")
@@ -297,6 +301,15 @@ def _scan_anchor_comments(
     return pending
 
 
+def _single_declaration(
+    declarations: dict[int, list[tuple[str, str, str]]], line: int, target_line: int
+) -> tuple[str, str, str]:
+    choices = declarations.get(target_line, [])
+    if len(choices) != 1:
+        raise ValueError(f"line {line}: address must precede exactly one declaration")
+    return choices[0]
+
+
 def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
     """Bind full-line ADDRESS comments to exactly the next C declaration.
 
@@ -306,23 +319,29 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
     anchor. Extern declarations are views and do not establish storage ownership.
     """
     pattern = _anchor_pattern(syntax.regex)
+    is_default = syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX
     if syntax.style == "delphi":
         src = source.encode("utf-8", errors="surrogateescape")
         masked, comments, declarations = pascal_syntax(src)
-        pending = _scan_anchor_comments(src, comments, pattern)
+        pending = _scan_anchor_comments(src, comments, pattern, is_default=is_default)
     else:
-        tree, _ = parse_c_source(mask_msvc_syntax(source))
-        src = source.encode("utf-8", errors="surrogateescape")
+        masked_source = mask_msvc_syntax(source)
+        tree, parsed_bytes = parse_c_source(masked_source)
+        src = (
+            parsed_bytes
+            if masked_source is source
+            else source.encode("utf-8", errors="surrogateescape")
+        )
         masked = None
         declarations = None
-        if syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX:
+        if is_default:
             comments = _top_level_comments(tree)
-            pending = _scan_anchor_comments(src, comments, pattern)
+            pending = _scan_anchor_comments(src, comments, pattern, is_default=True)
             if src.count(b"ADDRESS:") > len(pending):
                 # Fall back to every AST comment (including inside function bodies)
                 # so malformed in-body ADDRESS: comments still raise identically.
                 comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
-                pending = _scan_anchor_comments(src, comments, pattern)
+                pending = _scan_anchor_comments(src, comments, pattern, is_default=True)
         else:
             comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
             pending = _scan_anchor_comments(src, comments, pattern)
@@ -337,10 +356,7 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             following = line
             while following < len(lines) and not lines[following].strip():
                 following += 1
-            choices = declarations.get(following + 1, [])
-            if len(choices) != 1:
-                raise ValueError(f"line {line}: address must precede exactly one declaration")
-            name, kind, prototype = choices[0]
+            name, kind, prototype = _single_declaration(declarations, line, following + 1)
             result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
         return result
 
@@ -402,10 +418,7 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         _add_variable_declarations(source, declarations)
 
     for module, va, line, found_line, _pos in resolved:
-        choices = declarations.get(found_line, [])
-        if len(choices) != 1:
-            raise ValueError(f"line {line}: address must precede exactly one declaration")
-        name, kind, prototype = choices[0]
+        name, kind, prototype = _single_declaration(declarations, line, found_line)
         result.append(AddressAnchor(module, va, line, found_line, name, kind, prototype))
     return result
 

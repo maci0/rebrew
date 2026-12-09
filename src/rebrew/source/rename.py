@@ -322,6 +322,15 @@ def run_rename(
             json_mode=json_output,
             kind="usage",
         )
+
+    def _fail_rename(exc: RenameError) -> None:
+        # A refusal of its own is the caller's; one caused by the disk or store is not.
+        error_exit(
+            _rename_failure(exc, getattr(cfg, "root", None)),
+            json_mode=json_output,
+            kind=refusal_kind(exc.__cause__),
+        )
+
     identity = None if (data or type_rename or field_rename) else _parse_identity(target_ident)
     header_plan: RenamePlan | None = None
     if binding is None and identity is not None and new_file is None:
@@ -330,11 +339,7 @@ def run_rename(
         except ValueError as exc:
             error_exit(str(exc), json_mode=json_output, kind=refusal_kind(exc))
         except RenameError as exc:
-            error_exit(
-                _rename_failure(exc, getattr(cfg, "root", None)),
-                json_mode=json_output,
-                kind=refusal_kind(exc.__cause__),
-            )
+            _fail_rename(exc)
     if reviewed_references and header_plan is not None:
         error_exit(
             "reference ownership requires a source-defined function, not a header identity",
@@ -393,12 +398,7 @@ def run_rename(
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output, kind=refusal_kind(exc))
     except RenameError as exc:
-        # A refusal of its own is the caller's; one caused by the disk or store is not.
-        error_exit(
-            _rename_failure(exc, getattr(cfg, "root", None)),
-            json_mode=json_output,
-            kind=refusal_kind(exc.__cause__),
-        )
+        _fail_rename(exc)
 
     updated = len(plan.files)
     if expected_digest is not None and expected_digest != plan.input_digest:
@@ -411,11 +411,7 @@ def run_rename(
         try:
             updated = apply_rename_plan(cfg, plan)
         except RenameError as exc:
-            error_exit(
-                _rename_failure(exc, getattr(cfg, "root", None)),
-                json_mode=json_output,
-                kind=refusal_kind(exc.__cause__),
-            )
+            _fail_rename(exc)
     return plan, extra, updated
 
 
