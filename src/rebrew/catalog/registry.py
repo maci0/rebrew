@@ -167,32 +167,48 @@ def build_function_registry(
     # --- Discovery inventory ---
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", [])) if cfg else set()
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ()) if cfg else frozenset()
+    exports: dict[int, str] = cfg.dll_exports if cfg else {}
     from rebrew.utils import try_parse_int
 
+    reg_get = registry.get
     for func in funcs:
         # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
         # real function's identity, and int(True) invents VA/size 1.
-        va = try_parse_int(func["va"])
-        list_size = try_parse_int(func["size"])
+        raw_va = func["va"]
+        va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
+        raw_size = func["size"]
+        list_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
         if va is None or list_size is None or va < 0 or list_size < 0:
             raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
         if va in iat_vas:
             continue
-        if str(func["name"]).startswith("case."):
+        raw_name = func["name"]
+        name_str = raw_name if type(raw_name) is str else str(raw_name)
+        if name_str.startswith("case."):
             # Ghidra jump-table case labels are data inside the parent
             # function; clustering them breaks overlap checks.
             continue
-        entry = _entry_for(registry, va, cfg, iat_thunks)
-        if "list" not in entry["detected_by"]:
-            entry["detected_by"].append("list")
+        entry = reg_get(va)
+        if entry is None:
+            entry = registry[va] = RegistryEntry(
+                detected_by=["list"],
+                size_by_tool={},
+                list_name=name_str,
+                is_thunk=va in iat_thunks,
+                is_export=va in exports,
+                canonical_size=0,
+                size_reason="none",
+            )
+        else:
+            if "list" not in entry["detected_by"]:
+                entry["detected_by"].append("list")
+            entry["list_name"] = name_str
         if va not in r2_bogus:
             entry["size_by_tool"]["list"] = list_size
             entry["canonical_size"] = list_size
             entry["size_reason"] = "list" if list_size else "none"
-        entry["list_name"] = str(func["name"])
 
     # --- Exports ---
-    exports: dict[int, str] = cfg.dll_exports if cfg else {}
     for va in exports:
         entry = _entry_for(registry, va, cfg, iat_thunks, is_export=True)
         if "exports" not in entry["detected_by"]:

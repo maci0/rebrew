@@ -170,6 +170,11 @@ class _ScrubbedStr(str):
     __slots__ = ()
 
 
+@lru_cache(maxsize=32)
+def _get_template(name: str) -> Any:
+    return _template_env().get_template(name)
+
+
 def _render_template(name: str, **context: Any) -> str:
     """Render one Jinja2 template from ``rebrew/templates/report/``.
 
@@ -180,20 +185,27 @@ def _render_template(name: str, **context: Any) -> str:
     are walked, since row tuples and card pairs carry text.
     """
     return _ScrubbedStr(
-        _template_env()
-        .get_template(name)
-        .render(**{key: _scrub_html_context(value) for key, value in context.items()})
+        _get_template(name).render(
+            **{key: _scrub_html_context(value) for key, value in context.items()}
+        )
     )
 
 
 def _scrub_html_context(value: Any) -> Any:
     """``html_safe_text`` over every plain string in *value*."""
-    if isinstance(value, (Markup, _ScrubbedStr)):
+    vtype = type(value)
+    if vtype is str:
+        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+    if vtype is _ScrubbedStr or isinstance(value, (Markup, _ScrubbedStr)):
         return value
     if isinstance(value, str):
-        return html_safe_text(value)
-    if isinstance(value, dict):
+        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+    if vtype is dict or isinstance(value, dict):
         return {key: _scrub_html_context(item) for key, item in value.items()}
+    if vtype is list:
+        return [_scrub_html_context(item) for item in value]
+    if vtype is tuple:
+        return tuple(_scrub_html_context(item) for item in value)
     if isinstance(value, (list, tuple)):
         scrubbed = [_scrub_html_context(item) for item in value]
         return type(value)(scrubbed) if isinstance(value, tuple) else scrubbed
@@ -927,29 +939,61 @@ def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
         return None
 
 
-def _function_rows_html(functions: list[dict[str, Any]]) -> str:
+def _function_rows_html(
+    functions: list[dict[str, Any]], *, esc_cache: dict[str, str] | None = None
+) -> str:
     """Render ``<tr>…</tr>`` rows for a slice of the function index table."""
     from markupsafe import escape as html_escape
 
     status_classes = _STATUS_CLASSES
-    esc_cache: dict[str, str] = {"": ""}
+    cache = esc_cache if esc_cache is not None else {"": ""}
+    cache_get = cache.get
 
     def _esc(value: str) -> str:
-        hit = esc_cache.get(value)
-        if hit is None:
-            hit = str(html_escape(value))
-            esc_cache[value] = hit
+        hit = cache_get(value)
+        if hit is not None:
+            return hit
+        safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        hit = (
+            safe
+            if (
+                "&" not in safe
+                and "<" not in safe
+                and ">" not in safe
+                and '"' not in safe
+                and "'" not in safe
+            )
+            else str(html_escape(safe))
+        )
+        cache[value] = hit
         return hit
 
-    return "".join(
-        f"<tr><td class='mono'>{html_escape(fn['name'])}</td>"
-        f"<td class='mono'>0x{fn['va']:08x}</td>"
-        f"<td class='file'>{_esc(fn['file'])}</td>"
-        f"<td class='{status_classes.get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
-        f"<td class='mono'>{fn['size']}</td>"
-        f"<td class='mono'>{_esc(fn['cflags'])}</td>"
-        f"<td class='blocker'>{html_escape(b) if (b := fn['blocker']) else ''}</td></tr>"
-        for fn in functions
+    def _esc_once(value: str) -> str:
+        if value.isascii() and value.isidentifier():
+            return value
+        safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        if (
+            "&" not in safe
+            and "<" not in safe
+            and ">" not in safe
+            and '"' not in safe
+            and "'" not in safe
+        ):
+            return safe
+        return str(html_escape(safe))
+
+    status_get = status_classes.get
+    return _ScrubbedStr(
+        "".join(
+            f"<tr><td class='mono'>{_esc_once(fn['name'])}</td>"
+            f"<td class='mono'>0x{fn['va']:08x}</td>"
+            f"<td class='file'>{_esc(fn['file'])}</td>"
+            f"<td class='{status_get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
+            f"<td class='mono'>{fn['size']}</td>"
+            f"<td class='mono'>{_esc(fn['cflags'])}</td>"
+            f"<td class='blocker'>{_esc_once(b) if (b := fn['blocker']) else ''}</td></tr>"
+            for fn in functions
+        )
     )
 
 
@@ -1043,13 +1087,14 @@ def _render_index(
     # Open with a count like strings/imports; a single-page table has no pager total.
     intro = _count_phrase(total, "reversed function", "reversed functions")
     pages: list[tuple[str, str]] = []
+    esc_cache: dict[str, str] = {"": ""}
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = functions[start : start + _TABLE_PAGE_SIZE]
         table = _data_table(
             "Reversed functions",
             ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"],
-            _function_rows_html(chunk),
+            _function_rows_html(chunk, esc_cache=esc_cache),
         )
         span = _page_va_span([int(fn["va"]) for fn in chunk])
         pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)

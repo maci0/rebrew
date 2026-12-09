@@ -153,6 +153,9 @@ def load_function_structure(path: Path) -> list[FunctionEntry]:
     return entries
 
 
+_DEFAULT_LOAD_FUNCTION_STRUCTURE = load_function_structure
+
+
 def name_problem_counts(dropped: Counter[str]) -> str:
     """``"2 names longer than 4096 characters, 1 name with ..."`` for *dropped*."""
     return ", ".join(
@@ -344,22 +347,44 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
         cached = _function_list_cache.get(path)
         if cached is not None and cached[0] == fp:
             return cached[1]
-    loaded: list[dict[str, Any]] = []
-    if path and Path(path).is_file():
-        try:
-            loaded = [
-                {"va": e.va, "size": e.size, "name": e.name or e.tool_name}
-                for e in load_function_structure(Path(path))
-            ]
-        except (OSError, ValueError, KeyError) as exc:
-            logging.getLogger(__name__).warning(
-                "Failed to load function inventory %s (%s); treating as empty", path, exc
-            )
-            # Not memoized: a transient read error under an unchanged
-            # mtime/size would otherwise pin () until the file is rewritten.
-            return ()
-    funcs = _freeze_inventory(loaded)
-    vas_list = [va for f in funcs if isinstance((va := f.get("va")), int)]
+    funcs: tuple[Mapping[str, Any], ...] = ()
+    vas_list: list[int] = []
+    if path:
+        file_path = Path(path)
+        if file_path.is_file():
+            try:
+                proxy = MappingProxyType
+                if load_function_structure is _DEFAULT_LOAD_FUNCTION_STRUCTURE:
+                    rows, dropped_items = _parse_structure_rows(file_path)
+                    if dropped_items:
+                        dropped = Counter(dict(dropped_items))
+                        summary = ", ".join(
+                            f"{count} {reason}" for reason, count in sorted(dropped.items())
+                        )
+                        warnings.warn(
+                            f"{file_path}: dropped {sum(dropped.values())} invalid function name(s) ({summary})",
+                            UserWarning,
+                            stacklevel=2,
+                        )
+                    funcs = tuple(
+                        proxy({"va": va, "size": size, "name": name or tool_name})
+                        for va, size, name, tool_name in rows
+                    )
+                    vas_list = [va for va, _size, _name, _tool_name in rows]
+                else:
+                    loaded = [
+                        {"va": e.va, "size": e.size, "name": e.name or e.tool_name}
+                        for e in load_function_structure(file_path)
+                    ]
+                    funcs = _freeze_inventory(loaded)
+                    vas_list = [va for f in funcs if isinstance((va := f.get("va")), int)]
+            except (OSError, ValueError, KeyError) as exc:
+                logging.getLogger(__name__).warning(
+                    "Failed to load function inventory %s (%s); treating as empty", path, exc
+                )
+                # Not memoized: a transient read error under an unchanged
+                # mtime/size would otherwise pin () until the file is rewritten.
+                return ()
     with _function_list_cache_lock:
         if (
             len(_function_list_cache) >= _FUNCTION_LIST_CACHE_MAX
