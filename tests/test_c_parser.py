@@ -809,6 +809,24 @@ class TestVariableInventory:
         assert find_c_function_definitions(source) == [("a", 2), ("b", 4)]
         assert function_signatures(source) == {"a": "int a(void)", "b": "int b(int x)"}
 
+    def test_definition_in_a_recovered_class_body_is_found(self) -> None:
+        """Error recovery leaves ``set`` under a top-level block and label, which the walks
+        skipped; the walk before 6.119.0 found it."""
+        from rebrew.c_syntax.parser import (
+            clear_parse_caches,
+            find_c_function_definitions,
+            function_signatures,
+        )
+
+        source = (
+            "template <class T>\nclass Arr {\npublic:\n   ~Arr() {\n      n = 0;\n   }\n"
+            "   void set(int k) {\n      n = k;\n   }\n};\n"
+        )
+        clear_parse_caches()
+        assert find_c_function_definitions(source) == [("set", 7)]
+        clear_parse_caches()
+        assert function_signatures(source) == {"set": "void set(int k)"}
+
     def test_conditionals_keep_definitions_and_ignore_directive_names(self) -> None:
         from rebrew.c_syntax.parser import find_variable_roles
 

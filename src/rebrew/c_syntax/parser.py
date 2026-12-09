@@ -3488,6 +3488,9 @@ _FN_CONTAINER_TYPES: frozenset[str] = FILE_SCOPE_CONTAINERS | {
     "linkage_specification",
     "declaration_list",
     "ERROR",
+    # Error recovery (a C++ class body, an access label) leaves definitions under these.
+    "compound_statement",
+    "labeled_statement",
 }
 
 

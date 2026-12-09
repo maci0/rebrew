@@ -51,6 +51,7 @@
 - **Added:** `rebrew.utils.exit_for_signal` and `rebrew.utils.holding_signal_exit`: a signal handler's `SystemExit` waits, on the main thread, until the code starting a child command holds its `Popen`.
 - **Fixed:** four more file-scope walks read `#elifdef` and `#elifndef` branches. `rebrew data layout fill` and `own` (`insert_definition`) appended a second definition instead of replacing an `extern` there; `rebrew build symbol-stubs` missed a prototype there; a pointer-returning K&R definition there was not found; `rebrew source split` saw the branch as one unclassified span. (D-engines16-1602)
 - **Added:** `rebrew.c_syntax.parser.PREPROC_BRANCH_TYPES` and `FILE_SCOPE_CONTAINERS`, the node types those walks and the C definition walk share.
+- **Fixed:** C function lists and signatures (`find_c_function_definitions`, `function_signatures`) find a definition that error recovery puts in a top-level block or label (a C++ class body in a header) again. Since 6.119.0 both walks descended only into a fixed set of container nodes that lacked these. (D-engines15-806)
 
 ## [6.134.0] - 2026-12-09
 
