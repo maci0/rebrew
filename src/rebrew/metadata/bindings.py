@@ -1733,6 +1733,165 @@ def _binding_inputs(
     return rows, preloaded_data_rows, anchored
 
 
+_BH_UTC_RE = re.compile(
+    r"\A\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+    r"|02-(?:0[1-9]|1\d|2[0-8]))"
+    r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+)
+_BH_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_BH_SAFE_FILE_RE = re.compile(
+    r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+)
+_BH_WIN_RESERVED_RE = re.compile(
+    r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
+)
+_BH_EVENT_KEYS = frozenset(
+    {"action", "reason", "changed_at", "previous", "replacement", "counterpart_va"}
+)
+_BH_ACTIONS = frozenset({"retire", "rebind"})
+_BH_IDENT_FIELDS = ("file", "symbol", "name", "kind")
+_BH_PREV_FIELDS = frozenset(
+    {
+        "file",
+        "symbol",
+        "name",
+        "kind",
+        "status",
+        "similarity",
+        "size",
+        "cflags",
+        "toolchain",
+        "verification",
+        "blocker",
+        "blocker_delta",
+    }
+)
+_BH_REPL_FIELDS = frozenset(_BH_IDENT_FIELDS)
+_BH_VERIF_NON_STR = frozenset(
+    {"similarity", "aligned_pairs", "target_instructions", "candidate_instructions", "hunks"}
+)
+_BH_VERIF_WRITERS = frozenset({"test", "verify"})
+_BH_CACHE_LOCK = threading.Lock()
+_BH_CACHE_OWNER_ID: int = 0
+_BH_CACHE_OWNER_REF: Any = None
+_BH_CACHE_ROWS: dict[int, list[dict[str, Any]]] = {}
+_BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
+
+
+def _bh_safe_file(value: str) -> bool:
+    return (
+        len(value) <= 240
+        and ".." not in value
+        and _BH_SAFE_FILE_RE.match(value) is not None
+        and _BH_WIN_RESERVED_RE.search(value) is None
+    )
+
+
+def _bh_fast_valid(raw_hist: Any) -> bool:
+    global _BH_ALL_VERIF_STATUSES
+    if type(raw_hist) is not list:
+        return False
+    all_statuses = _BH_ALL_VERIF_STATUSES
+    if all_statuses is None:
+        from rebrew.metadata.data import DATA_STATUSES
+        from rebrew.workspace.status import KNOWN_STATUSES
+
+        all_statuses = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
+        _BH_ALL_VERIF_STATUSES = all_statuses
+    utc_match = _BH_UTC_RE.match
+    hex64_match = _BH_HEX64_RE.match
+    for ev in raw_hist:
+        if type(ev) is not dict or ev.keys() != _BH_EVENT_KEYS:
+            return False
+        if ev["action"] not in _BH_ACTIONS:
+            return False
+        reason = ev["reason"]
+        if type(reason) is not str or not reason.strip() or len(reason) > 2000:
+            return False
+        changed_at = ev["changed_at"]
+        if type(changed_at) is not str or utc_match(changed_at) is None:
+            return False
+        counterpart = ev["counterpart_va"]
+        if type(counterpart) is not int or counterpart < 0:
+            return False
+        prev = ev["previous"]
+        repl = ev["replacement"]
+        if type(prev) is not dict or not (prev.keys() <= _BH_PREV_FIELDS):
+            return False
+        if "verification" in prev:
+            verif = prev["verification"]
+            if type(verif) is not dict:
+                return False
+            rs = verif.get("status")
+            wr = verif.get("writer")
+            ih = verif.get("input_hash")
+            if (
+                type(rs) is not str
+                or type(wr) is not str
+                or type(ih) is not str
+                or rs not in all_statuses
+                or wr not in _BH_VERIF_WRITERS
+                or hex64_match(ih) is None
+            ):
+                return False
+            for vk, vv in verif.items():
+                if vk in _BH_VERIF_NON_STR:
+                    if vk == "similarity":
+                        if not ((type(vv) is float or type(vv) is int) and 0.0 <= vv <= 100.0):
+                            return False
+                    elif type(vv) is not int or vv < 0:
+                        return False
+                elif type(vv) is str:
+                    if vk == "linked_image" and not _bh_safe_file(vv):
+                        return False
+                    if vk == "measured_at" and utc_match(vv) is None:
+                        return False
+                else:
+                    return False
+        if type(repl) is not dict or not (repl.keys() <= _BH_REPL_FIELDS):
+            return False
+        for claim in (prev, repl):
+            for k in _BH_IDENT_FIELDS:
+                if k in claim and type(claim[k]) is not str:
+                    return False
+            fval = claim.get("file")
+            if fval and (type(fval) is not str or not _bh_safe_file(fval)):
+                return False
+    return True
+
+
+def _fast_binding_history_for_anchor(
+    stored: dict[str, Any],
+    functions: dict[tuple[str, int], dict[str, Any]] | None,
+    validated_history_fn: Any,
+) -> list[dict[str, Any]]:
+    """Read-only validated binding_history for *stored*, cached per *functions* snapshot."""
+    global _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
+    row_id = id(stored)
+    if functions is not None:
+        fn_id = id(functions)
+        with _BH_CACHE_LOCK:
+            if fn_id == _BH_CACHE_OWNER_ID and _BH_CACHE_OWNER_REF is functions:
+                cached = _BH_CACHE_ROWS.get(row_id)
+                if cached is not None:
+                    return cached
+    raw_hist = stored.get("binding_history")
+    if isinstance(raw_hist, list) and _bh_fast_valid(raw_hist):
+        result: list[dict[str, Any]] = raw_hist
+    else:
+        result = validated_history_fn(stored)
+    if functions is not None:
+        fn_id = id(functions)
+        with _BH_CACHE_LOCK:
+            if fn_id != _BH_CACHE_OWNER_ID or _BH_CACHE_OWNER_REF is not functions:
+                _BH_CACHE_ROWS.clear()
+                _BH_CACHE_OWNER_ID = fn_id
+                _BH_CACHE_OWNER_REF = functions
+            _BH_CACHE_ROWS[row_id] = result
+    return result
+
+
 def source_bindings(
     text: str,
     filepath: Path,
@@ -1866,7 +2025,9 @@ def source_bindings(
                         validated_history,
                     )
                 retired_binding, validated_history = history_funcs
-                stored_history = validated_history(stored)
+                stored_history = _fast_binding_history_for_anchor(
+                    stored, functions, validated_history
+                )
                 if stored_history:
                     if binding_project_root is None:
                         binding_project_root = _binding_project_root(metadata_dir)

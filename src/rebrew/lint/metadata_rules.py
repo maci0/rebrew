@@ -1132,7 +1132,7 @@ def check_W037_data_definition(
         raw_rows = data_index.get(candidate)
         if not raw_rows:
             return
-    from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
+    from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.data.layout import data_symbol_size
     from rebrew.metadata.data import data_file_index, data_rows_for_path, module_visible_to_target
 
@@ -1173,16 +1173,11 @@ def check_W037_data_definition(
         else find_extern_variables(text, include_definitions=True)
     )
     vars_by_name: dict[str, list[Any]] = {}
+    defined: set[str] = set()
     for var in variables:
         vars_by_name.setdefault(var.name, []).append(var)
-    defined: set[str] = set()
-
-    def _record_defined(name: str, is_definition: bool) -> bool:
-        if is_definition:
-            defined.add(name)
-        return False
-
-    find_variable_roles(text, function_filter=lambda _line: False, variable_filter=_record_defined)
+        if var.is_definition:
+            defined.add(var.name)
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:

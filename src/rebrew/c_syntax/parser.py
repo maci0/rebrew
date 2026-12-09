@@ -1069,6 +1069,14 @@ def array_type_shape(
     base, bracket, suffix = normalized.partition("[")
     if not bracket:
         return normalized, ()
+    if suffix == "]":
+        return base.strip(), (None,)
+    if suffix.endswith("]") and "[" not in suffix:
+        inner = suffix[:-1].strip()
+        if inner.isascii() and inner.isdigit() and (inner == "0" or not inner.startswith("0")):
+            bound = int(inner)
+            if 0 < bound <= (1 << (int_bits - 1)) - 1:
+                return base.strip(), (bound,)
     tree, source = parse_c_source(f"int __rebrew_array[{suffix};")
     # ``sizeof((int))`` is a type; tree-sitter reports the extra parentheses
     # as a cast of an empty identifier, the only error in an otherwise

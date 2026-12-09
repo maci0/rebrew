@@ -1048,13 +1048,34 @@ _ZERO_INIT_CANDIDATE_RE = re.compile(
     re.DOTALL,
 )
 
-# Matches complete comments, string/char literals, and preprocessor directives
-# so we can check whether any non-code span contains '{' or '}' that could
-# skew raw brace-depth counting.
-_NONCODE_TOKEN_RE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|^[ \t]*#(?:\\\r?\n|[^\n])*',
-    re.MULTILINE | re.DOTALL,
-)
+
+def _brace_in_noncode(source: str, limit: int) -> bool:
+    """True if any ``{`` or ``}`` in ``source[:limit]`` may lie in a comment, literal, or directive."""
+    bc = source.find("/*", 0, limit)
+    while bc >= 0:
+        be = source.find("*/", bc + 2)
+        if be < 0:
+            return True
+        if source.find("{", bc + 2, be) >= 0 or source.find("}", bc + 2, be) >= 0:
+            return True
+        bc = source.find("/*", be + 2, limit)
+    for ch in ("{", "}"):
+        pos = source.find(ch, 0, limit)
+        while pos >= 0:
+            ls = source.rfind("\n", 0, pos) + 1
+            if ls >= 2 and (
+                source[ls - 2] == "\\" or (ls >= 3 and source[ls - 3 : ls - 1] == "\\\r")
+            ):
+                return True
+            if (
+                source.find('"', ls, pos) >= 0
+                or source.find("'", ls, pos) >= 0
+                or source.find("//", ls, pos) >= 0
+                or source.find("#", ls, pos) >= 0
+            ):
+                return True
+            pos = source.find(ch, pos + 1, limit)
+    return False
 
 
 def _needs_w022_parse(source: str) -> bool:
@@ -1077,13 +1098,7 @@ def _needs_w022_parse(source: str) -> bool:
         if opens == closes:
             return True
         match = _ZERO_INIT_CANDIDATE_RE.search(source, match.end())
-    # Every candidate sat at raw brace depth != 0. Verify no comment, literal,
-    # or preprocessor line before the last candidate contains '{' or '}'.
-    for tok in _NONCODE_TOKEN_RE.finditer(source, 0, cursor):
-        start, end = tok.span()
-        if source.find("{", start, end) >= 0 or source.find("}", start, end) >= 0:
-            return True
-    return False
+    return _brace_in_noncode(source, cursor)
 
 
 def check_W022_zero_init_bss(
