@@ -362,10 +362,7 @@ def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
 
 
 def parse_obj_omf16(
-    obj_path: str | Path,
-    symbol: str,
-    *,
-    data: bytes | None = None,
+    obj_path: str | Path, symbol: str, *, data: bytes | None = None
 ) -> tuple[bytes | None, dict[int, str]]:
     """Extract ``(code_bytes, reloc_offsets)`` for *symbol* from a 16-bit OMF.
 

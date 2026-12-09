@@ -45,9 +45,7 @@ def _coff_symbol_names(data: bytes) -> list[str]:
     return names
 
 
-def load_coff(
-    obj_data: bytes,
-) -> tuple[lief.COFF.Binary, list[lief.COFF.Symbol], list[str]] | None:
+def load_coff(obj_data: bytes) -> tuple[lief.COFF.Binary, list[lief.COFF.Symbol], list[str]] | None:
     """Parse a COFF object with LIEF; return the binary, its symbols, and their names.
 
     ``None`` when the bytes are too short or LIEF rejects them.  A name LIEF

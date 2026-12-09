@@ -101,10 +101,7 @@ def _parse_annotations(
         return []
 
     if has_skip_annotation(
-        filepath,
-        metadata_dir=meta_dir,
-        annotations=entries,
-        function_entries=function_entries,
+        filepath, metadata_dir=meta_dir, annotations=entries, function_entries=function_entries
     ):
         return []
 
@@ -233,11 +230,7 @@ def _find_by_status(
         )
 
     return _collect_with_dedup(
-        reversed_dir,
-        cfg,
-        parse,
-        sort_key=sort_key,
-        warn_duplicates=warn_duplicates,
+        reversed_dir, cfg, parse, sort_key=sort_key, warn_duplicates=warn_duplicates
     )
 
 
@@ -454,8 +447,7 @@ def update_stub_to_matched(
     # splice, so refuse.
     if _pragmas_outside(raw, start, end) != _pragmas_outside(best_raw, best_start, best_end):
         log.warning(
-            "GA match for %s depends on a #pragma outside the function; not spliced",
-            stub.symbol,
+            "GA match for %s depends on a #pragma outside the function; not spliced", stub.symbol
         )
         return False
     updated = (raw[:start] + best_raw[best_start:best_end] + raw[end:]).decode(
@@ -464,11 +456,7 @@ def update_stub_to_matched(
     spliced = True
 
     with tempfile.NamedTemporaryFile(
-        mode="w",
-        suffix=".c",
-        dir=filepath.parent,
-        delete_on_close=False,
-        encoding=encoding,
+        mode="w", suffix=".c", dir=filepath.parent, delete_on_close=False, encoding=encoding
     ) as tmp:
         scratch = Path(tmp.name)
         try:

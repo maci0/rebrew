@@ -1080,8 +1080,7 @@ def prove_equivalence(
     from angr.sim_type import SimTypeBottom, SimTypeFunction
 
     arg_proto = SimTypeFunction(
-        call_types,
-        signature.result.sim_type(angr) if signature.result else SimTypeBottom(),
+        call_types, signature.result.sim_type(angr) if signature.result else SimTypeBottom()
     )
 
     def _setup_state(proj: angr.Project) -> angr.SimState[Any, Any]:
@@ -1484,9 +1483,7 @@ def main(
     timeout: int = typer.Option(60, "--timeout", help="Seconds before giving up"),
     loop_bound: int = typer.Option(10, "--loop-bound", help="Max loop iterations for angr"),
     start_offset: int = typer.Option(
-        0,
-        "--start-offset",
-        help="Start byte offset within one function (0-based). Excludes --all",
+        0, "--start-offset", help="Start byte offset within one function (0-based). Excludes --all"
     ),
     end_offset: int = typer.Option(
         0,
@@ -1517,11 +1514,7 @@ def main(
         "the CFG at address 0",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
-    watch: bool = typer.Option(
-        False,
-        "--watch",
-        help=WATCH_FILE_HELP,
-    ),
+    watch: bool = typer.Option(False, "--watch", help=WATCH_FILE_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1545,8 +1538,7 @@ def main(
         error_exit("--ceiling and --max-delta require --all", json_mode=json_output)
     if all_sources and (start_offset or end_offset):
         error_exit(
-            "--start-offset and --end-offset cannot be combined with --all",
-            json_mode=json_output,
+            "--start-offset and --end-offset cannot be combined with --all", json_mode=json_output
         )
     # angr logs an ERROR about its optional unicorn engine at import. Silence
     # angr's logger so no run (even one the status guard rejects) leaks it;
@@ -1964,10 +1956,7 @@ class _AlreadyMatched(Exception):
 
 
 def _promote_already_matched(
-    cfg: Any,
-    ann: Any,
-    new_status: str,
-    measured_inputs: dict[str, str] | None,
+    cfg: Any, ann: Any, new_status: str, measured_inputs: dict[str, str] | None
 ) -> None:
     """Record an ALREADY_MATCHED verdict in metadata AND the verify cache.
 
@@ -2118,13 +2107,7 @@ def _prepare_prove_inputs(
 
     workdir = writable_temp_dir("rebrew_prove_")
     try:
-        obj_path, err = compile_to_obj(
-            cfg,
-            source_path,
-            cflags_list,
-            workdir,
-            toolchain=toolchain,
-        )
+        obj_path, err = compile_to_obj(cfg, source_path, cflags_list, workdir, toolchain=toolchain)
         if obj_path is None:
             raise _ProveError(f"Compile error: {err}")
 
@@ -2301,12 +2284,7 @@ def _prove_single(
     """Prove a single function and return (proven, message)."""
     try:
         inputs = _prepare_prove_inputs(
-            cfg,
-            source_path,
-            ann,
-            watched_vas,
-            check_edx=check_edx,
-            name_to_va=name_to_va,
+            cfg, source_path, ann, watched_vas, check_edx=check_edx, name_to_va=name_to_va
         )
     except _AlreadyMatched as m:
         # Bytes already match → promote to RELOC/EXACT instead of PROVEN.

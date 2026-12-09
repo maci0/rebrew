@@ -18,8 +18,7 @@ lazy import random
 # ``cross_import._MARKER_RE``). Without it add/remove pragma ops miss an
 # existing wrapper and double-insert or leave stale lines.
 _OPTIMIZE_PRAGMA_RE = re.compile(
-    r'^[ \t]*#pragma[ \t]+optimize\(\s*"[agsty]*"\s*,\s*(?:on|off)\s*\)[ \t]*\r?$',
-    re.MULTILINE,
+    r'^[ \t]*#pragma[ \t]+optimize\(\s*"[agsty]*"\s*,\s*(?:on|off)\s*\)[ \t]*\r?$', re.MULTILINE
 )
 
 #: MSVC library functions with intrinsic forms that change codegen when
@@ -96,8 +95,7 @@ def mut_remove_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
 #: function from the anchor scan, so pragma mutations insert *before* the
 #: anchor, not at file top.
 _ADDRESS_ANCHOR_RE = re.compile(
-    r"^(?P<indent>[ \t]*)/\*[ \t]*ADDRESS:[^*]*\*/[ \t]*\r?$",
-    re.MULTILINE,
+    r"^(?P<indent>[ \t]*)/\*[ \t]*ADDRESS:[^*]*\*/[ \t]*\r?$", re.MULTILINE
 )
 
 
@@ -128,8 +126,7 @@ def mut_toggle_check_stack_pragma(s: str, _rng: random.Random) -> str | None:
 
 
 _AUTO_INLINE_PRAGMA_RE = re.compile(
-    r"^[ \t]*#pragma[ \t]+auto_inline\(\s*(?:on|off)\s*\)[ \t]*\r?$",
-    re.MULTILINE,
+    r"^[ \t]*#pragma[ \t]+auto_inline\(\s*(?:on|off)\s*\)[ \t]*\r?$", re.MULTILINE
 )
 
 

@@ -45,22 +45,14 @@ class PdbInfo:
 
 def _find_pdb(binary: Path) -> Path | None:
     """Locate a sibling .pdb: next to the binary, then original/<stem>.pdb."""
-    candidates = [
-        binary.with_suffix(".pdb"),
-        binary.parent / "original" / f"{binary.stem}.pdb",
-    ]
+    candidates = [binary.with_suffix(".pdb"), binary.parent / "original" / f"{binary.stem}.pdb"]
     for c in candidates:
         if c.exists():
             return c
     return None
 
 
-def _run_pdbutil(
-    args: list[str],
-    pdb: Path,
-    *,
-    runner: Callable[..., Any] | None = None,
-) -> str:
+def _run_pdbutil(args: list[str], pdb: Path, *, runner: Callable[..., Any] | None = None) -> str:
     """Run llvm-pdbutil; returns combined output, '' on any failure (incl. crashes)."""
     if shutil.which("llvm-pdbutil") is None:
         return ""

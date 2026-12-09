@@ -398,9 +398,7 @@ __all__ += [m.__name__ for m in _BUILTIN_MUTATIONS]
 
 
 @lru_cache(maxsize=64)
-def _mutation_weight_list(
-    weights_items: tuple[tuple[str, float], ...],
-) -> tuple[float, ...] | None:
+def _mutation_weight_list(weights_items: tuple[tuple[str, float], ...]) -> tuple[float, ...] | None:
     """Flatten a mutation-weight mapping into cumulative weights for ``rng.choices``.
 
     Cached: the GA passes the same ``mutation_weights`` dict for every
@@ -480,10 +478,7 @@ def mutate_code(
     body_offset = len(encode_source(preamble)) + 1 if preamble else 0
     saved_range = get_target_range()
     if saved_range is not None:
-        set_target_range(
-            max(0, saved_range[0] - body_offset),
-            max(0, saved_range[1] - body_offset),
-        )
+        set_target_range(max(0, saved_range[0] - body_offset), max(0, saved_range[1] - body_offset))
 
     try:
         cum_weights: tuple[float, ...] | None = None
@@ -549,10 +544,7 @@ class MutationLog:
         return len(self._stack)
 
     def apply(
-        self,
-        source: str,
-        rng: random.Random,
-        mutation_weights: dict[str, float] | None = None,
+        self, source: str, rng: random.Random, mutation_weights: dict[str, float] | None = None
     ) -> tuple[str, str]:
         """Mutate *source*, record the inverse, return ``(mutated, name)``.
 

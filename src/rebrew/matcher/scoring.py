@@ -315,9 +315,7 @@ def _normalize_reloc_non_x86(code: bytes, cs_arch: int, cs_mode: int) -> bytes:
 
 
 def _normalize_and_mnems_x86_32(
-    code: bytes,
-    cs_arch: int = _DEFAULT_CS_ARCH,
-    cs_mode: int = _DEFAULT_CS_MODE,
+    code: bytes, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
 ) -> tuple[bytes, list[str]]:
     """Normalize relocatable fields AND collect mnemonics in ONE disassembly.
 
@@ -659,10 +657,7 @@ def _register_mask_plan(
 
 
 def _apply_register_mask(
-    code: bytes,
-    buf: bytearray,
-    cs_arch: int = _DEFAULT_CS_ARCH,
-    cs_mode: int = _DEFAULT_CS_MODE,
+    code: bytes, buf: bytearray, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
 ) -> None:
     """Mask register encodings in *buf* (a copy of *code*) in place.
 
@@ -874,9 +869,7 @@ def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
 
 
 def precompute_target(
-    target_bytes: bytes,
-    cs_arch: int = _DEFAULT_CS_ARCH,
-    cs_mode: int = _DEFAULT_CS_MODE,
+    target_bytes: bytes, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
 ) -> tuple[bytes, list[str]]:
     """Pre-compute target normalization and mnemonics for GA hot path.
 

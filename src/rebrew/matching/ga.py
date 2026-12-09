@@ -315,8 +315,7 @@ def _find_function_range(source: str, symbol: str) -> tuple[int, int] | None:
         from rebrew.source.rename_ops import c_name_from_symbol
     except Exception as exc:  # tree-sitter unavailable: no scoping
         log.warning(
-            "tree-sitter unavailable (%s); GA mutations are scored against the whole file",
-            exc,
+            "tree-sitter unavailable (%s); GA mutations are scored against the whole file", exc
         )
         return None
     try:
@@ -1037,8 +1036,7 @@ class BinaryMatchingGA:
             return set(memo[4])
         keys = _scan_pair_keys(path)
         _memo_pair_keys(
-            str(path),
-            (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, frozenset(keys)),
+            str(path), (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, frozenset(keys))
         )
         return keys
 
@@ -1103,10 +1101,7 @@ class BinaryMatchingGA:
             replace_lone_surrogates(self.symbol),
         )
         pairs_lock = Path(str(self.collect_pairs_path) + ".lock")
-        with (
-            _COLLECT_PAIRS_LOCK,
-            file_lock(pairs_lock),
-        ):
+        with _COLLECT_PAIRS_LOCK, file_lock(pairs_lock):
             if self._pair_keys is None:
                 self._pair_keys = self._load_pair_keys()
                 self._pair_keys_stat = self._corpus_stat()
@@ -1207,10 +1202,7 @@ class BinaryMatchingGA:
             )
 
     def run(
-        self,
-        deadline: float | None = None,
-        *,
-        clock: Callable[[], float] | None = None,
+        self, deadline: float | None = None, *, clock: Callable[[], float] | None = None
     ) -> tuple[str | None, float]:
         """Run the GA and return ``(best_source, best_score)``.
 
@@ -1549,9 +1541,5 @@ def read_ga_checkpoint(out_dir: Path, symbol: str) -> GACheckpoint | None:
             raise ValueError("checkpoint must be a JSON object")
         return GACheckpoint.from_dict(data)
     except OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError:
-        log.warning(
-            "Checkpoint %s is unreadable — GA restarts %s from scratch",
-            ckpt,
-            symbol,
-        )
+        log.warning("Checkpoint %s is unreadable — GA restarts %s from scratch", ckpt, symbol)
         return None

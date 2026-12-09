@@ -15,12 +15,7 @@ lazy from typing import Any
 
 lazy import tree_sitter as ts
 
-lazy from rebrew.matcher.ast_engine import (
-    decode_source,
-    encode_source,
-    parse_c_ast,
-    replace_node,
-)
+lazy from rebrew.matcher.ast_engine import decode_source, encode_source, parse_c_ast, replace_node
 lazy from rebrew.matcher.mutations.queries import QUERY_ASSIGN_ZERO, LazyQuery
 
 __all__ = [
@@ -87,8 +82,7 @@ RE_RET_FALSE_LABEL = re.compile(r"^[ \t]*ret_false:[ \t]*", flags=re.MULTILINE)
 
 # Function-level pragma line, kept with the function body by split_preamble_body.
 RE_FUNC_PRAGMA = re.compile(
-    r"^[ \t]*#pragma[ \t]+(?:optimize|intrinsic|function|check_stack|auto_inline)\b",
-    re.MULTILINE,
+    r"^[ \t]*#pragma[ \t]+(?:optimize|intrinsic|function|check_stack|auto_inline)\b", re.MULTILINE
 )
 
 # Pre-compiled regex for mut_sink_return (GA hot path).

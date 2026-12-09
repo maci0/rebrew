@@ -171,10 +171,7 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
 
 
 def inspect_archive(
-    path: Path,
-    *,
-    wanted: set[str] | None = None,
-    imports_only: bool = False,
+    path: Path, *, wanted: set[str] | None = None, imports_only: bool = False
 ) -> list[dict[str, Any]]:
     """One row per archive member, in archive order.
 
@@ -313,10 +310,7 @@ def main(
         ..., help="Archive path, or an external_libs key/spec from rebrew-project.toml"
     ),
     member: list[str] | None = typer.Option(
-        None,
-        "--member",
-        "-m",
-        help="Only this member (full archive name or basename, repeatable)",
+        None, "--member", "-m", help="Only this member (full archive name or basename, repeatable)"
     ),
     refs: str | None = typer.Option(
         None,

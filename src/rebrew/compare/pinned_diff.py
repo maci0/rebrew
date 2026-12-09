@@ -42,10 +42,7 @@ class SequenceMatcherWithPins:
     """
 
     def __init__(
-        self,
-        a: Sequence[str],
-        b: Sequence[str],
-        pinned_lines: Iterable[tuple[int, int]],
+        self, a: Sequence[str], b: Sequence[str], pinned_lines: Iterable[tuple[int, int]]
     ) -> None:
         self.a = list(a)
         self.b = list(b)

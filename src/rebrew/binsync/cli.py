@@ -50,14 +50,7 @@ def _require_declib(json_mode: bool) -> None:
 
 
 #: Counts surfaced by ``summary`` for each direction.
-_PUSH_COUNTS: tuple[str, ...] = (
-    "functions",
-    "globals",
-    "structs",
-    "enums",
-    "typedefs",
-    "comments",
-)
+_PUSH_COUNTS: tuple[str, ...] = ("functions", "globals", "structs", "enums", "typedefs", "comments")
 _PULL_COUNTS: tuple[str, ...] = (
     "applied_names",
     "applied_prototypes",
@@ -189,11 +182,7 @@ def pull(
     module: str | None = typer.Option(
         None, "--module", help="Only import this module (e.g. SERVER)"
     ),
-    create_missing: bool = typer.Option(
-        False,
-        "--create-missing",
-        help=CREATE_MISSING_HELP,
-    ),
+    create_missing: bool = typer.Option(False, "--create-missing", help=CREATE_MISSING_HELP),
     remote: str = typer.Option("origin", "--remote", help="Git remote to fetch user branches from"),
     user: str | None = typer.Option(None, "--user", help=USER_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
@@ -265,20 +254,9 @@ def summary(
     resolved = importer.resolve_state_dir(state_dir, json_mode=json_output)
     cfg: ProjectConfig = require_config(target=target, json_mode=json_output)
 
-    push_result = export.export_state(
-        cfg,
-        resolved,
-        dry_run=True,
-        module=module,
-        git_commit=False,
-    )
+    push_result = export.export_state(cfg, resolved, dry_run=True, module=module, git_commit=False)
     pull_result = importer.import_from_repo(
-        cfg,
-        resolved,
-        user=None,
-        dry_run=True,
-        json_output=True,
-        module=module,
+        cfg, resolved, user=None, dry_run=True, json_output=True, module=module
     )
 
     if json_output:

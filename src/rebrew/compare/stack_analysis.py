@@ -208,8 +208,5 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
         "frame_match": not diffs,
         "diffs": diffs,
         "hints": hints,
-        "slots": {
-            "target": target["slots"],
-            "compiled": compiled["slots"],
-        },
+        "slots": {"target": target["slots"], "compiled": compiled["slots"]},
     }

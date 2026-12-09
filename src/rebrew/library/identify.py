@@ -736,12 +736,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             name = ordinal_symbols.get((module, int(ordinal[1])), name)
         out.append(
             LibCandidate(
-                va=va,
-                name=name,
-                module=module,
-                modules=(module,),
-                kind="import",
-                confidence=0.3,
+                va=va, name=name, module=module, modules=(module,), kind="import", confidence=0.3
             )
         )
     return out

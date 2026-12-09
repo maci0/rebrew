@@ -359,12 +359,7 @@ def _section_for_va(info: Any, va: int) -> str:
 
 
 def _apply_global_entry(
-    cfg: ProjectConfig,
-    dst_va: int,
-    bs_name: str,
-    entry: dict[str, Any],
-    section: str,
-    module: str,
+    cfg: ProjectConfig, dst_va: int, bs_name: str, entry: dict[str, Any], section: str, module: str
 ) -> None:
     """Write a matched BinSync global's fields to the destination metadata.
 
@@ -389,24 +384,12 @@ def _apply_global_entry(
         fields["size"] = parse_int_literal(str(entry["size"]))
     set_data_fields_batch(
         cfg.metadata_dir,
-        [
-            {
-                "module": module,
-                "va": dst_va,
-                "fields": fields,
-                "updated_by": "binsync-import",
-            }
-        ],
+        [{"module": module, "va": dst_va, "fields": fields, "updated_by": "binsync-import"}],
     )
 
 
 def _apply_global_or_skip(
-    cfg: ProjectConfig,
-    dst_va: int,
-    bs_name: str,
-    entry: dict[str, Any],
-    section: str,
-    module: str,
+    cfg: ProjectConfig, dst_va: int, bs_name: str, entry: dict[str, Any], section: str, module: str
 ) -> bool:
     """Write one matched global. False when the write raised (caller counts a skip)."""
     try:
@@ -498,10 +481,7 @@ def overlay_state(
             continue
         owner = comment.get("func_addr")
         if isinstance(owner, int):
-            src_comments_by_func.setdefault(owner, {})[addr] = {
-                "comment": text,
-                "func_addr": owner,
-            }
+            src_comments_by_func.setdefault(owner, {})[addr] = {"comment": text, "func_addr": owner}
 
     roots = source_roots(cfg)
     bindings_cache: dict[str, dict[int, Any]] = {}
@@ -582,12 +562,7 @@ def overlay_state(
                         deferred_effects.append((row, dst_va, "ghidra", 1))
                     proposed.append(
                         _proposal(
-                            dst_va,
-                            src_va,
-                            "name",
-                            local_name,
-                            bs_name,
-                            "keep local (accept-local)",
+                            dst_va, src_va, "name", local_name, bs_name, "keep local (accept-local)"
                         )
                     )
 
@@ -697,10 +672,7 @@ def overlay_state(
                 if src_size <= 0 or not (src_va <= addr < src_va + src_size):
                     continue
                 new_addr = addr + (dst_va - src_va)
-                shifted[f"0x{new_addr:08x}"] = {
-                    "comment": info["comment"],
-                    "func_addr": dst_va,
-                }
+                shifted[f"0x{new_addr:08x}"] = {"comment": info["comment"], "func_addr": dst_va}
             if shifted:
                 if dry_run:
                     applied_comments += len(shifted)
@@ -868,18 +840,12 @@ def overlay_state(
 def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
     """Render the Rich table plus the one-line summary."""
     table = TerminalTable(
-        title=f"binsync-overlay {result['from_target']} -> {result['target']}",
-        header_style="bold",
+        title=f"binsync-overlay {result['from_target']} -> {result['target']}", header_style="bold"
     )
     for col in ("Dest VA", "Src VA", "Score", "Fields"):
         table.add_column(col)
     for row in result.get("rows") or []:
-        table.add_row(
-            row["dst_va"],
-            row["src_va"],
-            f"{row['score']:.1f}",
-            row.get("fields") or "-",
-        )
+        table.add_row(row["dst_va"], row["src_va"], f"{row['score']:.1f}", row.get("fields") or "-")
     console.print(table)
 
     for conflict in result["conflicts"]:

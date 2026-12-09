@@ -32,11 +32,7 @@ lazy from rebrew.formats.binary_loader import capstone_mode_for_arch
 lazy from rebrew.utils import untrusted_ident
 
 
-def run_stack_cmp(
-    seed_c: str,
-    json_output: bool,
-    target: str | None = None,
-) -> None:
+def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> None:
     """Compile *seed_c* and compare its stack frame against the target."""
     cfg = require_config(target=target, json_mode=json_output)
     arch = getattr(cfg, "arch", "")

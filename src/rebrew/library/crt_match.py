@@ -239,23 +239,13 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
             for func_name, func_line in find_c_function_definitions(text):
                 entries.append(
                     CrtSourceEntry(
-                        name=func_name,
-                        file=rel_file,
-                        line=func_line,
-                        is_asm=False,
-                        module=module,
+                        name=func_name, file=rel_file, line=func_line, is_asm=False, module=module
                     )
                 )
 
             stem_name = fold_ident(file_path.stem)
             entries.append(
-                CrtSourceEntry(
-                    name=stem_name,
-                    file=rel_file,
-                    line=0,
-                    is_asm=False,
-                    module=module,
-                )
+                CrtSourceEntry(name=stem_name, file=rel_file, line=0, is_asm=False, module=module)
             )
         else:
             # PROC matches are monotonic, so count newlines from the previous
@@ -267,11 +257,7 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
                 last_pos = match.start()
                 entries.append(
                     CrtSourceEntry(
-                        name=match.group(1),
-                        file=rel_file,
-                        line=line,
-                        is_asm=True,
-                        module=module,
+                        name=match.group(1), file=rel_file, line=line, is_asm=True, module=module
                     )
                 )
 
@@ -347,9 +333,7 @@ def match_function(
     return sorted(matches, key=lambda item: (item.confidence, item.source.line), reverse=True)
 
 
-def collect_library_annotations(
-    cfg: ProjectConfig,
-) -> list[tuple[Path, SourceBinding]]:
+def collect_library_annotations(cfg: ProjectConfig) -> list[tuple[Path, SourceBinding]]:
     """Collect LIBRARY bindings from source files.
 
     ``reversed_dir`` is per-target (``src/<module>``), so the module filter
@@ -528,11 +512,7 @@ def _render_index_table(entries: list[CrtSourceEntry]) -> None:
 
     for entry in entries:
         table.add_row(
-            entry.module,
-            entry.name,
-            entry.file,
-            str(entry.line),
-            "yes" if entry.is_asm else "no",
+            entry.module, entry.name, entry.file, str(entry.line), "yes" if entry.is_asm else "no"
         )
 
     console.print(table)
@@ -572,9 +552,7 @@ _EPILOG = (
 )
 
 app = typer.Typer(
-    help="CRT source cross-reference matcher.",
-    rich_markup_mode="rich",
-    epilog=_EPILOG,
+    help="CRT source cross-reference matcher.", rich_markup_mode="rich", epilog=_EPILOG
 )
 
 
@@ -583,9 +561,7 @@ def main(
     va: str | None = typer.Argument(None, help="Virtual address to match (hex, e.g. 0x10006c00)"),
     all_funcs: bool = all_items_option("LIBRARY metadata entry"),
     fix_source: bool = typer.Option(
-        False,
-        "--fix-source",
-        help="Record library source provenance in metadata",
+        False, "--fix-source", help="Record library source provenance in metadata"
     ),
     index_only: bool = typer.Option(
         False, "--index", help="Show CRT source index without matching"
@@ -719,10 +695,7 @@ def main(
 
     if json_output:
         json_print(
-            {
-                "match_count": len(matches),
-                "matches": [_match_to_dict(match) for match in matches],
-            }
+            {"match_count": len(matches), "matches": [_match_to_dict(match) for match in matches]}
         )
         return
 

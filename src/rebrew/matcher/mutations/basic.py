@@ -16,12 +16,7 @@ lazy from typing import Any
 lazy import tree_sitter as ts
 lazy from rapidfuzz.distance import LCSseq
 
-lazy from rebrew.matcher.ast_engine import (
-    decode_source,
-    encode_source,
-    parse_c_ast,
-    replace_node,
-)
+lazy from rebrew.matcher.ast_engine import decode_source, encode_source, parse_c_ast, replace_node
 lazy from rebrew.matcher.mutations.queries import (
     QUERY_ACCUM,
     QUERY_ADJACENT_DECL,
@@ -113,10 +108,7 @@ lazy from rebrew.utils import parse_c_integer_literal, split_source_lines
 
 
 def _query_mut(
-    s: str,
-    rng: random.Random,
-    query: LazyQuery,
-    repl: Callable[[bytes, dict[str, ts.Node]], bytes],
+    s: str, rng: random.Random, query: LazyQuery, repl: Callable[[bytes, dict[str, ts.Node]], bytes]
 ) -> str | None:
     """Encode *s*, apply *query* once via *repl*, and decode if changed."""
     b_source = encode_source(s)

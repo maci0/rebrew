@@ -573,10 +573,7 @@ def main(
     # The target disassembly is constant per climb: build it once here, not
     # per candidate swap in the scorer.
     if objective == "aligned":
-        scorer = partial(
-            _score_aligned,
-            target_texts=instruction_texts(cfg, target_bytes, va_int),
-        )
+        scorer = partial(_score_aligned, target_texts=instruction_texts(cfg, target_bytes, va_int))
     else:
         scorer = _score
 
@@ -634,11 +631,7 @@ def main(
     # pre-run bytes go to disk before the first destructive write.
     backup = (
         source_backup(
-            path,
-            original,
-            encoding,
-            Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
-            label=sym,
+            path, original, encoding, Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME, label=sym
         )
         if not dry_run
         else contextlib.nullcontext(None)

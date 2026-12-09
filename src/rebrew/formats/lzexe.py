@@ -427,9 +427,4 @@ def _unpack_impl(data: bytes, version: int) -> LzexeResult:
     ohead[1] = (loadsize + (cparhdr << 4)) & 0x1FF  # cblp
     ohead[2] = (loadsize + (cparhdr << 4) + 0x1FF) >> 9  # cp
 
-    return LzexeResult(
-        version=version,
-        image=image,
-        header_words=ohead,
-        relocs=relocs,
-    )
+    return LzexeResult(version=version, image=image, header_words=ohead, relocs=relocs)

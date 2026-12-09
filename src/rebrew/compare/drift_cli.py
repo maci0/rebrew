@@ -188,22 +188,12 @@ def main(
         _ann_cflags = meta.get("CFLAGS")
         _mod = ""
     toolchain_name, cflags_str = resolve_compile_overrides(
-        cfg,
-        src_path.resolve().parent,
-        toolchain or _ann_toolchain,
-        cflags or _ann_cflags,
-        _mod,
+        cfg, src_path.resolve().parent, toolchain or _ann_toolchain, cflags or _ann_cflags, _mod
     )
 
     ref_code = extract_raw_bytes(cfg.target_binary, va_int, size_val)
     result = compile_and_compare(
-        cfg,
-        src_path,
-        symbol,
-        ref_code,
-        cflags_str,
-        section_va=va_int,
-        toolchain=toolchain_name,
+        cfg, src_path, symbol, ref_code, cflags_str, section_va=va_int, toolchain=toolchain_name
     )
     if result.obj_bytes is None:
         error_exit(

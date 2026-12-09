@@ -78,7 +78,7 @@ app = typer.Typer(
 #: the function semantically identical. Compiled once: `variants` runs per
 #: declaration per round, and string patterns re-look-up the re cache each call.
 QUALIFIERS: list[tuple[str, re.Pattern[str], str]] = [
-    ("volatile", re.compile(r"\A(\s*)(?!(?:.*\bvolatile\b))(?=\S)", re.MULTILINE), r"\1volatile "),
+    ("volatile", re.compile(r"\A(\s*)(?!(?:.*\bvolatile\b))(?=\S)", re.MULTILINE), r"\1volatile ")
 ]
 
 
@@ -311,11 +311,7 @@ def main(
     # source. The pre-run backup holds the original bytes.
     with (
         source_backup(
-            path,
-            original,
-            encoding,
-            Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
-            label=sym,
+            path, original, encoding, Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME, label=sym
         ) as backup_path,
         _restore_source_on_error(path, original, encoding),
     ):

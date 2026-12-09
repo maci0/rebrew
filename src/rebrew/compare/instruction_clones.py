@@ -181,10 +181,7 @@ def normalize_operands(op_str: str) -> str:
 
 
 def normalized_instructions(
-    code: bytes,
-    va: int,
-    cs_arch: int | str = DEFAULT_CS_ARCH,
-    cs_mode: int | str = DEFAULT_CS_MODE,
+    code: bytes, va: int, cs_arch: int | str = DEFAULT_CS_ARCH, cs_mode: int | str = DEFAULT_CS_MODE
 ) -> list[NormalizedInsn]:
     """Disassemble *code* at *va* into normalized instructions."""
     md = capstone_handle(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
@@ -205,9 +202,7 @@ def normalized_instructions(
 
 
 def find_common_runs(
-    left: list[NormalizedInsn],
-    right: list[NormalizedInsn],
-    min_run: int = MIN_RUN_INSTRUCTIONS,
+    left: list[NormalizedInsn], right: list[NormalizedInsn], min_run: int = MIN_RUN_INSTRUCTIONS
 ) -> list[MatchRun]:
     """Ordered runs of matching normalized instructions between two streams.
 
@@ -232,8 +227,7 @@ def find_common_runs(
 
     runs: list[MatchRun] = []
     for a, b, size in LCSseq.opcodes(
-        [insn.key for insn in left],
-        [insn.key for insn in right],
+        [insn.key for insn in left], [insn.key for insn in right]
     ).as_matching_blocks():
         if size < min_run:
             continue
@@ -326,18 +320,11 @@ def _unit_for(
 def _registry(cfg: Any) -> dict[int, Any]:
     from rebrew.catalog import build_function_registry, cached_function_list
 
-    return build_function_registry(
-        cached_function_list(cfg),
-        cfg,
-        cfg.target_binary,
-    )
+    return build_function_registry(cached_function_list(cfg), cfg, cfg.target_binary)
 
 
 def function_unit(
-    cfg: Any,
-    va: int,
-    size: int | None = None,
-    name: str = "",
+    cfg: Any, va: int, size: int | None = None, name: str = ""
 ) -> FunctionUnit | None:
     """Normalized unit for the function at *va*, or ``None`` when unavailable."""
     if size is None:
@@ -351,8 +338,7 @@ def function_unit(
 
 
 def load_function_units(
-    cfg: Any,
-    limit: int = MAX_CLUSTER_CANDIDATES,
+    cfg: Any, limit: int = MAX_CLUSTER_CANDIDATES
 ) -> tuple[list[FunctionUnit], int]:
     """Normalized units for the target binary's functions.
 

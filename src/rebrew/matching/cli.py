@@ -44,19 +44,13 @@ from rebrew.cli import (
     option_default,
     require_config,
 )
-from rebrew.cli import (
-    resolve_source_arg as resolve_source_arg,
-)
+from rebrew.cli import resolve_source_arg as resolve_source_arg
 lazy from rebrew.matching.ga import (
     MUTATION_FOCUS_WEIGHT,
     live_mutation_weights,
     mutation_focus_weights,
 )
-lazy from rebrew.matching.run import (
-    run_all,
-    run_single_ga,
-    show_ga_history,
-)
+lazy from rebrew.matching.run import run_all, run_single_ga, show_ga_history
 lazy from rebrew.matching.sweep import (
     resolve_arg_params,
     run_single_flag_sweep,
@@ -64,9 +58,7 @@ lazy from rebrew.matching.sweep import (
     run_single_toolchain_sweep,
     sweep_candidate_count,
 )
-lazy from rebrew.matching.sweep import (
-    resolve_build_params as resolve_build_params,
-)
+lazy from rebrew.matching.sweep import resolve_build_params as resolve_build_params
 lazy from rebrew.utils import interruptible_pool, preset_module_key, untrusted_ident
 
 log = logging.getLogger(__name__)
@@ -582,11 +574,7 @@ def run(
         True, help="Use object comparison instead of full link", rich_help_panel="Comparison"
     ),
     lib: str | None = typer.Option(
-        None,
-        "--lib",
-        help="Lib dir",
-        rich_help_panel="Build inputs",
-        metavar="<path>",
+        None, "--lib", help="Lib dir", rich_help_panel="Build inputs", metavar="<path>"
     ),
     link: str | None = typer.Option(
         None,
@@ -659,11 +647,7 @@ def run(
         rich_help_panel="Output options",
         metavar="<path>",
     ),
-    watch: bool = typer.Option(
-        False,
-        "--watch",
-        help=WATCH_FILE_HELP,
-    ),
+    watch: bool = typer.Option(False, "--watch", help=WATCH_FILE_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     count: bool = CountOption,
     json_output: bool = JsonOption,
@@ -715,11 +699,7 @@ def batch(
         "ga", "--algorithm", help="Search: ga, flags, flags-then-ga", metavar="ALGORITHM"
     ),
     tier: Literal["quick", "targeted", "normal", "thorough", "full"] = typer.Option(
-        "targeted",
-        "--tier",
-        help=TIER_HELP,
-        rich_help_panel="Search",
-        metavar="TIER",
+        "targeted", "--tier", help=TIER_HELP, rich_help_panel="Search", metavar="TIER"
     ),
     seed: int | None = typer.Option(
         None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA Tuning"
@@ -750,12 +730,7 @@ def batch(
         min=0,
     ),
     jobs: int | None = typer.Option(
-        None,
-        "--jobs",
-        "-j",
-        help=JOBS_HELP,
-        rich_help_panel="GA Tuning",
-        min=0,
+        None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="GA Tuning", min=0
     ),
     skip_recent_hours: int = typer.Option(
         0,
@@ -815,11 +790,7 @@ def batch(
         rich_help_panel="Selection",
     ),
     min_size: int = typer.Option(
-        10,
-        "--min-size",
-        help="Min target size to attempt",
-        rich_help_panel="Selection",
-        min=0,
+        10, "--min-size", help="Min target size to attempt", rich_help_panel="Selection", min=0
     ),
     max_size: int | None = typer.Option(
         None,
@@ -951,12 +922,7 @@ def toolchains(
     target_va: str | None = VaOption,
     target_size: int | None = SizeOption,
     jobs: int | None = typer.Option(
-        None,
-        "--jobs",
-        "-j",
-        help=f"{JOBS_HELP}. Requires --flags",
-        rich_help_panel="Search",
-        min=0,
+        None, "--jobs", "-j", help=f"{JOBS_HELP}. Requires --flags", rich_help_panel="Search", min=0
     ),
     tier: Literal["quick", "targeted", "normal", "thorough", "full"] = typer.Option(
         "targeted",

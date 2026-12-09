@@ -527,12 +527,7 @@ def _queue_stub(
         }
     )
     statuses.append(
-        {
-            "module": module,
-            "va": va,
-            "new_status": "STUB",
-            "updated_by": "binsync-import",
-        }
+        {"module": module, "va": va, "new_status": "STUB", "updated_by": "binsync-import"}
     )
     fields: dict[str, Any] = {"note": f"imported from BinSync as {bs_name}"}
     if size_hint:
@@ -569,11 +564,7 @@ def main(
     accept_local: bool = typer.Option(
         False, "--accept-local", help="Keep local values for all conflicts (records provenance)"
     ),
-    create_missing: bool = typer.Option(
-        False,
-        "--create-missing",
-        help=CREATE_MISSING_HELP,
-    ),
+    create_missing: bool = typer.Option(False, "--create-missing", help=CREATE_MISSING_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1360,11 +1351,7 @@ _IMPORT_COUNTS: tuple[str, ...] = (
 )
 
 #: List fields an :func:`import_state` result carries, concatenated across peers.
-_IMPORT_LISTS: tuple[str, ...] = (
-    "proposed",
-    "skipped_details",
-    "conflict_details",
-)
+_IMPORT_LISTS: tuple[str, ...] = ("proposed", "skipped_details", "conflict_details")
 
 
 def import_from_repo(
@@ -1447,9 +1434,7 @@ def _result_items(result: dict[str, object], key: str) -> list[Any]:
 
 
 def _route_comments(
-    comments_by_addr: dict[int, dict[str, Any]],
-    local_by_va: dict[int, object],
-    module: str | None,
+    comments_by_addr: dict[int, dict[str, Any]], local_by_va: dict[int, object], module: str | None
 ) -> dict[int, dict[str, dict[str, Any]]]:
     """Route per-instruction comments into their owning function's metadata."""
     from bisect import bisect_right
@@ -1559,11 +1544,7 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
             for text in typedefs:
                 names.update(_declared_type_names(text))
         except OSError as exc:
-            log.warning(
-                "binsync: skipping unreadable local definition file %s: %s",
-                path,
-                exc,
-            )
+            log.warning("binsync: skipping unreadable local definition file %s: %s", path, exc)
             continue
     return names
 

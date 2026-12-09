@@ -161,9 +161,7 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
 
 
 def _record_match(
-    matches: list[tuple[str, str]],
-    seen: set[tuple[str, str]],
-    candidate: tuple[str, str],
+    matches: list[tuple[str, str]], seen: set[tuple[str, str]], candidate: tuple[str, str]
 ) -> None:
     if candidate not in seen:
         seen.add(candidate)
@@ -171,12 +169,7 @@ def _record_match(
 
 
 def _matches_fixed(
-    body: bytes,
-    relocs: set[int],
-    data: bytes,
-    d0: int,
-    d1: int,
-    min_fixed: float,
+    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, min_fixed: float
 ) -> bool:
     """True when *data* equals *body* under *relocs* with enough fixed bytes.
 
@@ -229,13 +222,7 @@ def match_bytes(
 
 
 def _body_matches_complete(
-    body: bytes,
-    relocs: set[int],
-    data: bytes,
-    n_data: int,
-    d0: int,
-    d1: int,
-    min_fixed: float,
+    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, min_fixed: float
 ) -> bool:
     """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
     if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
@@ -494,13 +481,8 @@ def _findings(
     cfg: Any, index: Index, allow: set[int]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from rebrew.catalog.loaders import scan_reversed_dir
-    from rebrew.formats.binary_loader import (
-        extract_bytes_at_va,
-        load_binary,
-    )
-    from rebrew.formats.binary_loader import (
-        extract_raw_bytes as _real_extract_raw_bytes,
-    )
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+    from rebrew.formats.binary_loader import extract_raw_bytes as _real_extract_raw_bytes
 
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
@@ -606,10 +588,7 @@ def index_objects(objects: list[Path]) -> Index:
 
 
 def vendored_objects(
-    compile_commands: Path,
-    root: Path,
-    *,
-    marker: str = REFERENCES_MARKER,
+    compile_commands: Path, root: Path, *, marker: str = REFERENCES_MARKER
 ) -> list[Path]:
     """Objects the build produces from a source-vendored library subtree.
 
@@ -906,9 +885,7 @@ def assert_library_is_stock(
         )
     except subprocess.TimeoutExpired:
         error_exit(
-            f"verifying {path.name} against {image} timed out",
-            json_mode=json_mode,
-            code=EXIT_ERROR,
+            f"verifying {path.name} against {image} timed out", json_mode=json_mode, code=EXIT_ERROR
         )
     digests = [line.split()[0] for line in result.stdout.splitlines() if line.strip()]
     if len(digests) != 2:
@@ -1077,9 +1054,7 @@ def project_match_index(
 @app.callback(invoke_without_command=True)
 def main(
     lib: list[Path] | None = typer.Option(
-        None,
-        "--lib",
-        help="Static library to check against (repeatable)",
+        None, "--lib", help="Static library to check against (repeatable)"
     ),
     stock_lib: list[str] | None = typer.Option(
         None,
@@ -1115,11 +1090,7 @@ def main(
     if resolve_callees and va_int is None:
         error_exit("--resolve-callees requires --va", json_mode=json_output)
     index, archives, objects = project_match_index(
-        cfg,
-        lib=lib,
-        stock_lib=stock_lib,
-        compile_commands=compile_commands,
-        json_mode=json_output,
+        cfg, lib=lib, stock_lib=stock_lib, compile_commands=compile_commands, json_mode=json_output
     )
 
     if va_int is not None:

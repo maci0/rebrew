@@ -208,8 +208,7 @@ _ANGLE_RUN_RE = re.compile(r"<{3,}|>{3,}")
 # into a single prompt (a local llama.cpp / vLLM chat template, or a provider
 # that renders the roles itself).  The roles match the ones the prompt uses.
 _ROLE_HEADER_RE = re.compile(
-    r"(?m)^[ \t]*\[(?:system|user|assistant|tool|developer)\][ \t]*$",
-    re.IGNORECASE,
+    r"(?m)^[ \t]*\[(?:system|user|assistant|tool|developer)\][ \t]*$", re.IGNORECASE
 )
 
 _request_count = 0
@@ -719,10 +718,7 @@ def _completion_token_cap(count: int) -> int:
     :data:`_TOKENS_PER_SEED` returns a clipped answer, which the completion
     gate discards whole, so the request is billed and no seed survives.
     """
-    return min(
-        _MAX_COMPLETION_TOKENS,
-        max(_MIN_COMPLETION_TOKENS, count * _TOKENS_PER_SEED),
-    )
+    return min(_MAX_COMPLETION_TOKENS, max(_MIN_COMPLETION_TOKENS, count * _TOKENS_PER_SEED))
 
 
 def _request_token_ceiling(source: str, count: int) -> int:
@@ -980,10 +976,7 @@ def _expected_signature(source: str) -> tuple[str, str] | None:
     try:
         result = extract_function_name_and_proto(source)
     except Exception:
-        logging.getLogger(__name__).debug(
-            "seed signature extract failed",
-            exc_info=True,
-        )
+        logging.getLogger(__name__).debug("seed signature extract failed", exc_info=True)
         return None
     return result if result else None
 
@@ -1002,8 +995,7 @@ def _chat_choice_message(data: Any) -> dict[str, Any] | None:
         return None
     if len(choices) > 1:
         logger.warning(
-            "LLM response has %d choices despite n=1; using the first only",
-            len(choices),
+            "LLM response has %d choices despite n=1; using the first only", len(choices)
         )
     first = choices[0]
     if not isinstance(first, dict):
@@ -1531,11 +1523,7 @@ def _send_seeds(
 
 
 def request_seeds(
-    cfg: Any,
-    source: str,
-    count: int = _DEFAULT_COUNT,
-    *,
-    client: Any | None = None,
+    cfg: Any, source: str, count: int = _DEFAULT_COUNT, *, client: Any | None = None
 ) -> list[str]:
     """Ask the configured LLM for alternative C implementations of *source*.
 
@@ -1571,8 +1559,7 @@ def request_seeds(
         # into Wine compiles. The text quotes the value, so it is sanitized
         # like provider-controlled strings.
         logger.warning(
-            "LLM seeding misconfigured: %s — GA continues without seeds",
-            sanitize_log_value(exc),
+            "LLM seeding misconfigured: %s — GA continues without seeds", sanitize_log_value(exc)
         )
         return []
     if conf is None:

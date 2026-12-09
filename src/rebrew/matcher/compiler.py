@@ -101,18 +101,14 @@ _DEFAULT_SYMBOL_SIZE = 1000
 _MAX_SWEEP_COMBOS = 100_000
 
 # Pre-compiled regex for MAP file symbol parsing
-_MAP_SYM_RE = re.compile(
-    r"^\s*\d+:[0-9a-fA-F]+\s+\S+\s+([0-9a-fA-F]+)",
-    re.MULTILINE,
-)
+_MAP_SYM_RE = re.compile(r"^\s*\d+:[0-9a-fA-F]+\s+\S+\s+([0-9a-fA-F]+)", re.MULTILINE)
 
 
 @functools.lru_cache(maxsize=256)
 def _map_symbol_re(symbol: str) -> re.Pattern[str]:
     """Return a compiled regex for looking up *symbol* in a MAP file."""
     return re.compile(
-        r"^\s*\d+:[0-9a-fA-F]+\s+" + re.escape(symbol) + r"\s+([0-9a-fA-F]+)",
-        re.MULTILINE,
+        r"^\s*\d+:[0-9a-fA-F]+\s+" + re.escape(symbol) + r"\s+([0-9a-fA-F]+)", re.MULTILINE
     )
 
 

@@ -21,13 +21,7 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
-    console,
-    error_exit,
-    json_print,
-    require_config,
-)
+from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.data.layout import obj_text_symbol_offsets
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.library.gen_flirt_pat import parse_coff_obj

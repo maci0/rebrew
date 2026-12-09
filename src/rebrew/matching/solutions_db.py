@@ -66,11 +66,7 @@ def _collect_best(cfg: Any) -> list[dict[str, Any]]:
         # identified by its symbol there).  Keying on VA alone collapsed every
         # solved function of a target onto ("TARGET", ""), so the table showed
         # one arbitrary fingerprint per target and dropped the rest.
-        key = (
-            str(rec.get("target", "")),
-            str(rec.get("va", "")),
-            str(rec.get("symbol", "")),
-        )
+        key = (str(rec.get("target", "")), str(rec.get("va", "")), str(rec.get("symbol", "")))
         cur = best.get(key)
         score = rec.get("score")
         # The log is hand-editable JSON: only a number ranks, anything else
@@ -98,9 +94,7 @@ def main(
         False, "--best", help="Show best-known GA score per function (run history)"
     ),
     backup: Path | None = typer.Option(
-        None,
-        "--backup",
-        help="Copy the irreplaceable GA log to this directory and verify the copy",
+        None, "--backup", help="Copy the irreplaceable GA log to this directory and verify the copy"
     ),
     restore: Path | None = typer.Option(
         None,
@@ -161,8 +155,7 @@ def main(
         return
 
     table = TerminalTable(
-        title="Best GA outcome per function" if best else "Winning solutions",
-        box=None,
+        title="Best GA outcome per function" if best else "Winning solutions", box=None
     )
     if best:
         table.add_column("Target")

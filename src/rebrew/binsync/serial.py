@@ -134,10 +134,7 @@ def sanitize_name(name: str) -> str:
 
 
 def new_function(
-    addr: int,
-    size: int,
-    name: str | None = None,
-    prototype: str | None = None,
+    addr: int, size: int, name: str | None = None, prototype: str | None = None
 ) -> Any:
     """A declib function artifact for BinSync state (name/prototype optional)."""
     artifacts = _declib()
@@ -146,13 +143,7 @@ def new_function(
 
 
 def add_stack_variable(
-    func: Any,
-    *,
-    offset: int,
-    name: str,
-    type_: str | None,
-    size: int | None,
-    addr: int,
+    func: Any, *, offset: int, name: str, type_: str | None, size: int | None, addr: int
 ) -> None:
     """Attach a stack variable to a function artifact built by :func:`new_function`."""
     artifacts = _declib()
@@ -161,11 +152,7 @@ def add_stack_variable(
     )
 
 
-def new_struct(
-    name: str,
-    size: int,
-    members: dict[int, tuple[str, str | None, int | None]],
-) -> Any:
+def new_struct(name: str, size: int, members: dict[int, tuple[str, str | None, int | None]]) -> Any:
     """Build a Struct from ``{offset: (member_name, type, size)}``."""
     artifacts = _declib()
     struct = artifacts.Struct(name=name, size=size)

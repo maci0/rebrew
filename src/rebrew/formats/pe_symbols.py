@@ -337,11 +337,7 @@ def _resolve_field(image: _Image, field: int, rva_based: bool) -> int | None:
 
 
 def _read_load_config_table(
-    image: _Image,
-    label: str,
-    table: int | None,
-    count: int | None,
-    rvas: Iterable[int],
+    image: _Image, label: str, table: int | None, count: int | None, rvas: Iterable[int]
 ) -> tuple[list[int], list[str]]:
     """Resolve and validate a load-config VA table, returning ``(entries, notes)``."""
     if not count:

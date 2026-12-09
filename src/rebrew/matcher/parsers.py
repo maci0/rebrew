@@ -190,9 +190,7 @@ def _parse_coff_symbol_and_relocs(
 
 
 def _parse_coff(
-    obj_path: str | Path,
-    coff_path: Path | None,
-    symbol: str,
+    obj_path: str | Path, coff_path: Path | None, symbol: str
 ) -> tuple[bytes | None, dict[int, str] | None, list[CoffRelocRecord]]:
     """Parse a COFF object and extract *symbol*'s code + relocations.
 
@@ -223,10 +221,7 @@ def _parse_coff(
     # iterator refs that LIEF's refleak detector flags at shutdown (non-zero
     # exit).
     symbols = list(coff.symbols)
-    target_sym = next(
-        (s for s in symbols if s.name in sym_names and s.section is not None),
-        None,
-    )
+    target_sym = next((s for s in symbols if s.name in sym_names and s.section is not None), None)
     if target_sym is None:
         return None, None, []
 
@@ -418,11 +413,7 @@ def _list_coff_symbols(obj_path: str) -> list[str]:
 
 
 def _parse_elf_symbol_bytes(
-    obj_path: str,
-    symbol: str,
-    *,
-    elf: Any = None,
-    records: list[CoffRelocRecord] | None = None,
+    obj_path: str, symbol: str, *, elf: Any = None, records: list[CoffRelocRecord] | None = None
 ) -> tuple[bytes | None, dict[int, str] | None]:
     """Extract code bytes + relocation offsets for a symbol from ELF .o using LIEF."""
 

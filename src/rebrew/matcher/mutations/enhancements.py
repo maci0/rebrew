@@ -11,12 +11,7 @@ lazy import random
 
 lazy import tree_sitter as ts
 
-from rebrew.matcher.ast_engine import (
-    C_LANGUAGE,
-    decode_source,
-    encode_source,
-    parse_c_ast,
-)
+from rebrew.matcher.ast_engine import C_LANGUAGE, decode_source, encode_source, parse_c_ast
 from rebrew.matcher.mutations.queries import (
     QUERY_ADJACENT_EXPR_STMTS,
     QUERY_BODY,
@@ -40,8 +35,7 @@ lazy from rebrew.matcher.mutations.runtime import (
 
 def _bin_op_q(op: str) -> LazyQuery:
     return LazyQuery(
-        C_LANGUAGE,
-        f'(binary_expression left: (_) @left "{op}" @op right: (_) @right) @expr',
+        C_LANGUAGE, f'(binary_expression left: (_) @left "{op}" @op right: (_) @right) @expr'
     )
 
 

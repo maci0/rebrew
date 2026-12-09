@@ -92,11 +92,7 @@ def _diagnose_one(
     workdir = writable_temp_dir("rebrew_near_diag_")
     try:
         obj_path, err = compile_to_obj(
-            cfg,
-            source_path,
-            cflags.split(),
-            workdir,
-            toolchain=toolchain,
+            cfg, source_path, cflags.split(), workdir, toolchain=toolchain
         )
         if obj_path is None:
             raise _DiagnoseError(f"Compile error: {err}")
@@ -188,11 +184,7 @@ def _diagnose_one(
             # A blocker implies NEAR_MATCHING, so status counts it as
             # documented, not a bare STUB.
             update_source_status(
-                cfg.metadata_dir,
-                "NEAR_MATCHING",
-                ann.module,
-                va_int,
-                clear_blockers=False,
+                cfg.metadata_dir, "NEAR_MATCHING", ann.module, va_int, clear_blockers=False
             )
             blocker_written = True
     result["blocker_written"] = blocker_written

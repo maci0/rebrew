@@ -125,10 +125,7 @@ class BinaryInfo:
     # identity. One tuple store, since two fields could tear across workers
     # sharing this instance (new key, stale index).
     _section_index: (
-        tuple[
-            tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]],
-            tuple[int, int],
-        ]
+        tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]], tuple[int, int]]
         | None
     ) = field(default=None, repr=False)
 
@@ -222,11 +219,7 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
             end = s.va + (s.size or s.raw_size)
             running_max = max(running_max, end)
             prefix_max.append(running_max)
-        built = (
-            tuple(s.va for s in ordered),
-            tuple(prefix_max),
-            ordered,
-        )
+        built = (tuple(s.va for s in ordered), tuple(prefix_max), ordered)
         info._section_index = (built, key)
         index = built
     else:
@@ -259,11 +252,7 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
                 end = s.va + (s.size or s.raw_size)
                 running_max = max(running_max, end)
                 prefix_max.append(running_max)
-            built = (
-                tuple(s.va for s in refreshed),
-                tuple(prefix_max),
-                refreshed,
-            )
+            built = (tuple(s.va for s in refreshed), tuple(prefix_max), refreshed)
             info._section_index = (built, key)
             index = built
             starts, prefix_max_ends, rows = index

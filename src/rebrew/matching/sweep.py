@@ -23,15 +23,9 @@ lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
 lazy from rebrew.matcher import compiler as compile_seam
-lazy from rebrew.matcher import (
-    flag_sweep,
-    score_candidate,
-    structural_similarity,
-)
+lazy from rebrew.matcher import flag_sweep, score_candidate, structural_similarity
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
-lazy from rebrew.matching.batch import (
-    StubInfo,
-)
+lazy from rebrew.matching.batch import StubInfo
 lazy from rebrew.metadata.bindings import (
     SourceBinding,
     find_source_binding_by_symbol,
@@ -156,16 +150,7 @@ def resolve_arg_params(
     if symbol is None and not va_arg and not Path(original_arg).exists():
         symbol = original_arg
     return resolve_build_params(
-        cfg,
-        resolved,
-        cl,
-        inc,
-        cflags,
-        symbol,
-        target_va,
-        target_size,
-        ignore_lint,
-        json_output,
+        cfg, resolved, cl, inc, cflags, symbol, target_va, target_size, ignore_lint, json_output
     )
 
 
@@ -656,9 +641,7 @@ def _sweep_filter_matches(name: str, verarch: str, filters: list[str]) -> bool:
 
 
 def _vendored_msvc_toolchains(
-    cfg: Any,
-    only: str = "",
-    exclude: str = "",
+    cfg: Any, only: str = "", exclude: str = ""
 ) -> list[tuple[str, str, str]]:
     """Return (profile, cl_cmd, inc_dir) for every image-backed MSVC toolchain.
 
@@ -734,13 +717,7 @@ def _installed_toolchains(
 
 
 def sweep_candidate_count(
-    p: BuildParams,
-    tier: str,
-    *,
-    toolchains: bool,
-    flags: bool,
-    only: str = "",
-    exclude: str = "",
+    p: BuildParams, tier: str, *, toolchains: bool, flags: bool, only: str = "", exclude: str = ""
 ) -> int:
     """How many compiles a flag or toolchain search of *p* makes, compiling nothing.
 

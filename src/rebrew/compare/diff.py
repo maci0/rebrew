@@ -111,8 +111,7 @@ def _global_name_map(cfg: Any) -> dict[int, str]:
         # Diffs still render without names; log so a CatalogScanError or
         # config bug is not mistaken for unresolved addresses.
         logging.getLogger(__name__).debug(
-            "global name map unavailable for diff; addresses stay numeric",
-            exc_info=True,
+            "global name map unavailable for diff; addresses stay numeric", exc_info=True
         )
         return {}
 
@@ -325,10 +324,7 @@ def run_diff(
 ) -> None:
     """Compile the source and report its byte differences against the target."""
     from rebrew.matcher import compiler as compile_seam
-    from rebrew.matcher import (
-        diff_functions,
-        structural_similarity,
-    )
+    from rebrew.matcher import diff_functions, structural_similarity
 
     res = compile_seam.build_candidate_obj_only(
         p.seed_src,
@@ -586,10 +582,7 @@ app = typer.Typer(
 def main(
     seed_c: str = typer.Argument(..., metavar="source", help=SOURCE_HELP),
     mismatches_only: bool = typer.Option(
-        False,
-        "--mismatches-only",
-        "-m",
-        help="Show only structural diff (**) lines",
+        False, "--mismatches-only", "-m", help="Show only structural diff (**) lines"
     ),
     register_aware: bool = typer.Option(
         False,
@@ -613,11 +606,7 @@ def main(
     ignore_lint: bool = typer.Option(
         False, "--ignore-lint", help="Continue even if source binding lint errors exist"
     ),
-    watch: bool = typer.Option(
-        False,
-        "--watch",
-        help=WATCH_FILE_HELP,
-    ),
+    watch: bool = typer.Option(False, "--watch", help=WATCH_FILE_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:

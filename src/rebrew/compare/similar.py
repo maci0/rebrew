@@ -321,11 +321,7 @@ def find_similar(
     cs_mode = getattr(cfg, "capstone_mode", DEFAULT_CS_MODE)
 
     funcs = cached_function_list(cfg)
-    registry = build_function_registry(
-        funcs,
-        cfg,
-        cfg.target_binary,
-    )
+    registry = build_function_registry(funcs, cfg, cfg.target_binary)
 
     entry = registry.get(query_va)
     if entry is None:
@@ -463,11 +459,7 @@ def cluster_report(
                 "signature": cluster.signature,
                 "instructions": cluster.instruction_count,
                 "members": [
-                    {
-                        "va": f"0x{va:08x}",
-                        "name": name,
-                        "size": size_by_va[va],
-                    }
+                    {"va": f"0x{va:08x}", "name": name, "size": size_by_va[va]}
                     for va, name in zip(cluster.members, cluster.names, strict=True)
                 ],
             }
@@ -527,9 +519,7 @@ def main(
         None, "--other", help="Second function VA for --submatch (e.g. 0x10002000)"
     ),
     min_run: int = typer.Option(
-        MIN_RUN_INSTRUCTIONS,
-        "--min-run",
-        help="Shortest common instruction run --submatch reports",
+        MIN_RUN_INSTRUCTIONS, "--min-run", help="Shortest common instruction run --submatch reports"
     ),
     cluster: bool = typer.Option(
         False,

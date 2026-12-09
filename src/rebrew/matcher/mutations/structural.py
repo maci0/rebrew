@@ -11,12 +11,7 @@ lazy from typing import Any
 
 lazy import tree_sitter as ts
 
-from rebrew.matcher.ast_engine import (
-    C_LANGUAGE,
-    decode_source,
-    encode_source,
-    parse_c_ast,
-)
+from rebrew.matcher.ast_engine import C_LANGUAGE, decode_source, encode_source, parse_c_ast
 from rebrew.matcher.mutations.queries import (
     QUERY_ADD_VOLATILE_INTERMEDIATE,
     QUERY_ARRAY_INDEX,

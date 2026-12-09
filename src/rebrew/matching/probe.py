@@ -111,11 +111,7 @@ def main(
     # Same fallback chain as test, verify, and diagnose near so module presets
     # and library overrides cannot make probe disagree with those tools.
     toolchain_name, cflags_str = resolve_compile_overrides(
-        cfg,
-        path.resolve().parent,
-        sel.toolchain,
-        cflags or sel.cflags or None,
-        sel.module,
+        cfg, path.resolve().parent, sel.toolchain, cflags or sel.cflags or None, sel.module
     )
     flags = cflags_str.split()
     workdir = Path(cfg.root) / ".rebrew" / "probe"

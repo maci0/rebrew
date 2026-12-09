@@ -139,9 +139,7 @@ def _build_win32_simprocs() -> dict[str, type]:
         solver.add(claripy.ULE(b, 1))
 
     ReturnSymbolicDword = _make_symbolic_return(
-        "ReturnSymbolicDword",
-        "api_retval",
-        doc="Generic: return a 32-bit symbolic value.",
+        "ReturnSymbolicDword", "api_retval", doc="Generic: return a 32-bit symbolic value."
     )
     ReturnSymbolicHandle = _make_symbolic_return(
         "ReturnSymbolicHandle",
@@ -368,13 +366,7 @@ def _build_win32_simprocs() -> dict[str, type]:
     # --- File I/O ---
     for name in ("CreateFileA", "CreateFileW", "_lopen", "_lcreat"):
         procs[name] = ReturnSymbolicHandle
-    for name in (
-        "CloseHandle",
-        "FlushFileBuffers",
-        "SetEndOfFile",
-        "DeleteFileA",
-        "DeleteFileW",
-    ):
+    for name in ("CloseHandle", "FlushFileBuffers", "SetEndOfFile", "DeleteFileA", "DeleteFileW"):
         procs[name] = ReturnSymbolicBool
 
     # --- Memory allocation ---

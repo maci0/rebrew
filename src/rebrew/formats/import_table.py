@@ -431,11 +431,7 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
 
 
 def _disasm_x86_plt_stubs(
-    info: Any,
-    blob: bytes,
-    sec_va: int,
-    valid_slots: set[int],
-    got_base: int | None,
+    info: Any, blob: bytes, sec_va: int, valid_slots: set[int], got_base: int | None
 ) -> dict[int, int]:
     """Disassemble an x86/x86-64 PLT section and resolve ``jmp``/``bnd jmp`` GOT slots."""
     import capstone
@@ -478,11 +474,7 @@ def _disasm_x86_plt_stubs(
 
 
 def _disasm_mips_plt_stubs(
-    binary_path: Path,
-    info: Any,
-    blob: bytes,
-    sec_va: int,
-    valid_slots: set[int],
+    binary_path: Path, info: Any, blob: bytes, sec_va: int, valid_slots: set[int]
 ) -> dict[int, int]:
     """Disassemble a MIPS ``.MIPS.stubs`` / ``.plt`` section for GOT slot targets."""
     from capstone.mips import (

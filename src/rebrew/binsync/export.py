@@ -162,8 +162,7 @@ def _write_comments_toml(path: Path, comments: list[tuple[int, int, str]]) -> No
 
 
 def _write_global_vars_toml(
-    path: Path,
-    globals_list: list[tuple[int, str, int, str, str | None]],
+    path: Path, globals_list: list[tuple[int, str, int, str, str | None]]
 ) -> None:
     """Write declib ``GlobalVariable`` artifacts keyed by address.
 
@@ -183,10 +182,7 @@ def _write_global_vars_toml(
 
 
 def _write_struct_toml(
-    path: Path,
-    name: str,
-    fields: list[dict[str, Any]] | None = None,
-    total_size: int | None = None,
+    path: Path, name: str, fields: list[dict[str, Any]] | None = None, total_size: int | None = None
 ) -> None:
     """Write one declib ``Struct`` artifact (members keyed by byte offset).
 
@@ -352,11 +348,7 @@ def main(
             " `--module`; skipped (`clean_skipped` in JSON) when the catalog scan fails"
         ),
     ),
-    user: str | None = typer.Option(
-        None,
-        "--user",
-        help=USER_HELP,
-    ),
+    user: str | None = typer.Option(None, "--user", help=USER_HELP),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -375,13 +367,7 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
 
     result = export_state(
-        cfg,
-        outdir,
-        dry_run=dry_run,
-        module=module,
-        git_commit=git_commit,
-        clean=clean,
-        user=user,
+        cfg, outdir, dry_run=dry_run, module=module, git_commit=git_commit, clean=clean, user=user
     )
     print_export_result(result, json_output=json_output, dry_run=dry_run)
 
@@ -462,13 +448,7 @@ def export_state(
             # Raw name, undecorated: export derives the symbol (pre-decorating
             # would double @N), and catalog-only entries have no known convention.
             raw_name = reg_entry.get("list_name") or f"func_{va:08x}"
-            catalog_func_entries.append(
-                _CatalogFunction(
-                    va=va,
-                    size=size,
-                    name=raw_name,
-                )
-            )
+            catalog_func_entries.append(_CatalogFunction(va=va, size=size, name=raw_name))
     except Exception as exc:
         # A failed catalog scan would silently ship an incomplete export
         # (every not-yet-reversed function missing); surface it.
@@ -801,11 +781,7 @@ def _write_binary_hash(outdir: Path, cfg: ProjectConfig) -> str:
 
 
 def _write_manifest(
-    outdir: Path,
-    *,
-    target: str = "",
-    binary_hash: str = "",
-    input_hash: str = "",
+    outdir: Path, *, target: str = "", binary_hash: str = "", input_hash: str = ""
 ) -> str:
     """Write ``manifest.toml`` (timestamp, content hash) and return the hash.
 

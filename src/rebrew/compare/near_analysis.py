@@ -312,11 +312,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "equivalence.",
         )
     # Verify shares this classification. Encoding-only deltas are handled above.
-    if is_effective_match(
-        structural=structural,
-        register=register,
-        equivalent=equivalent,
-    ):
+    if is_effective_match(structural=structural, register=register, equivalent=equivalent):
         return (
             "EFFECTIVE (matches modulo register allocation)",
             "Register-allocation differences remain. Run 'rebrew prove' for PROVEN, "
@@ -352,9 +348,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     # Mention a significant secondary category: structural churn with
     # register noise needs a different fix than structural churn alone.
     secondary = max(
-        (k for k in counts if k not in (dominant, "match")),
-        key=lambda k: counts[k],
-        default=None,
+        (k for k in counts if k not in (dominant, "match")), key=lambda k: counts[k], default=None
     )
     # Exact integer cross-multiply: float division can round a share just
     # below 1/4 up to 0.25 at huge counts, claiming a secondary hint.
@@ -587,11 +581,7 @@ def _cfg_score(
 
 
 def _frame_comparison(
-    target_bytes: bytes,
-    compiled_bytes: bytes,
-    va: int,
-    cs_arch: str | int,
-    cs_mode: str | int,
+    target_bytes: bytes, compiled_bytes: bytes, va: int, cs_arch: str | int, cs_mode: str | int
 ) -> dict[str, Any] | None:
     """Stack-frame comparison (``rebrew diagnose stack``) for the pair — best-effort.
 
@@ -606,8 +596,7 @@ def _frame_comparison(
         mode = resolve_capstone(cs_mode)
 
         return compare_frames(
-            analyze_frame(target_bytes, va, mode),
-            analyze_frame(compiled_bytes, va, mode),
+            analyze_frame(target_bytes, va, mode), analyze_frame(compiled_bytes, va, mode)
         )
     except Exception:  # frame info is best-effort
         logger.debug("frame comparison failed at 0x%08x", va, exc_info=True)

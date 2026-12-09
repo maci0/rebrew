@@ -228,12 +228,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
         is_code = section.has_characteristic(exec_flag)
 
         info = SectionInfo(
-            name=name,
-            va=va,
-            size=vsize,
-            file_offset=raw_offset,
-            raw_size=raw_size,
-            is_code=is_code,
+            name=name, va=va, size=vsize, file_offset=raw_offset, raw_size=raw_size, is_code=is_code
         )
         if is_code:
             exec_sections.append(info)
@@ -488,12 +483,7 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         )
 
         sections[name] = SectionInfo(
-            name=name,
-            va=va,
-            size=vsize,
-            file_offset=raw_offset,
-            raw_size=raw_size,
-            is_code=is_code,
+            name=name, va=va, size=vsize, file_offset=raw_offset, raw_size=raw_size, is_code=is_code
         )
 
         # __text is the Mach-O equivalent of .text
@@ -1026,12 +1016,7 @@ def section_dict(info: BinaryInfo) -> dict[str, dict[str, int]]:
     Shared by depgraph and data dispatch.
     """
     return {
-        name: {
-            "va": si.va,
-            "size": si.size,
-            "file_offset": si.file_offset,
-            "raw_size": si.raw_size,
-        }
+        name: {"va": si.va, "size": si.size, "file_offset": si.file_offset, "raw_size": si.raw_size}
         for name, si in info.sections.items()
     }
 
@@ -1167,11 +1152,7 @@ def function_extent_from_disasm(
 
 
 def function_extent_from_disasm(
-    binary_path: Path | str,
-    va: int,
-    max_size: int = 65536,
-    *,
-    with_kind: bool = False,
+    binary_path: Path | str, va: int, max_size: int = 65536, *, with_kind: bool = False
 ) -> int | tuple[int, str] | None:
     """Disassembly-derived function extent (size in bytes), or ``None``.
 
@@ -1289,11 +1270,7 @@ _X86_COND_JUMPS = frozenset(
 
 
 def function_extent_from_bytes(
-    info: BinaryInfo,
-    data: bytes,
-    va: int,
-    *,
-    with_kind: bool = False,
+    info: BinaryInfo, data: bytes, va: int, *, with_kind: bool = False
 ) -> int | tuple[int, str] | None:
     """Walk a bounded byte window using the image's architecture.
 
@@ -1314,10 +1291,7 @@ def function_extent_from_bytes(
     mv = memoryview(data)
 
     def _walk(
-        md: capstone.Cs,
-        rets: set[str],
-        jmps: set[str],
-        delay_slot: int = 0,
+        md: capstone.Cs, rets: set[str], jmps: set[str], delay_slot: int = 0
     ) -> int | tuple[int, str] | None:
         forward_target = va
         pos = 0
@@ -1534,11 +1508,7 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
     except Exception as exc:
         # A silent empty result would disable IAT reloc masking (DIR32 IAT
         # slots fail validation, demoting true RELOC matches); warn once.
-        log.warning(
-            "iat_slot_vas: IAT scan failed for %s (reloc masking degraded): %s",
-            path,
-            exc,
-        )
+        log.warning("iat_slot_vas: IAT scan failed for %s (reloc masking degraded): %s", path, exc)
         return frozenset()
 
 
@@ -2038,11 +2008,7 @@ def _load_mz(path: Path) -> BinaryInfo:
     info.text_raw_offset = h["code_offset"]
     info.sections = {
         ".text": SectionInfo(
-            name=".text",
-            va=0,
-            size=code_size,
-            file_offset=h["code_offset"],
-            raw_size=code_size,
+            name=".text", va=0, size=code_size, file_offset=h["code_offset"], raw_size=code_size
         )
     }
     return info

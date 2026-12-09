@@ -318,9 +318,7 @@ def load_binsync_typedefs(state_dir: Path) -> dict[str, dict[str, object]]:
     return typedefs
 
 
-def index_local_and_catalog(
-    cfg: ProjectConfig,
-) -> tuple[dict[int, object], dict[int, int]]:
+def index_local_and_catalog(cfg: ProjectConfig) -> tuple[dict[int, object], dict[int, int]]:
     """Index local annotations by VA, and catalog-only VAs by their size.
 
     The catalog (discovery inventory, the project file) is the ground-truth
@@ -419,11 +417,7 @@ def _result_list(result: dict[str, object], key: str) -> list[Any]:
 
 
 def global_name_and_type(
-    cfg: Any,
-    va: int,
-    filepath: str,
-    *,
-    cache: dict[Path, Any] | None = None,
+    cfg: Any, va: int, filepath: str, *, cache: dict[Path, Any] | None = None
 ) -> tuple[str | None, str | None]:
     """Resolve a canonical data identity to its actual C declaration.
 
@@ -477,10 +471,7 @@ def global_name_and_type(
 
 
 def resolve_global_types(
-    cfg: ProjectConfig,
-    global_entries: Sequence[object],
-    *,
-    cache: dict[Path, Any] | None = None,
+    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: dict[Path, Any] | None = None
 ) -> dict[int, str]:
     """Map VA → C type string for each global entry.
 
@@ -530,10 +521,7 @@ def resolve_global_types(
 
 
 def resolve_global_names(
-    cfg: ProjectConfig,
-    global_entries: Sequence[object],
-    *,
-    cache: dict[Path, Any] | None = None,
+    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: dict[Path, Any] | None = None
 ) -> dict[int, str]:
     """Map VA → variable name for each DATA/GLOBAL entry.
 
@@ -1321,10 +1309,7 @@ def record_sync_origins(
 
 
 def merge_sync_record(
-    key: str,
-    local: dict[str, Any],
-    remote: dict[str, Any],
-    baseline: dict[str, dict[str, Any]],
+    key: str, local: dict[str, Any], remote: dict[str, Any], baseline: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     """Push local changes while retaining incoming/conflicting native field values."""
 
@@ -1734,9 +1719,7 @@ def _iter_definition_files(cfg: ProjectConfig) -> list[Path]:
         files = iter_sources_and_headers(Path(reversed_dir), cfg)
     except OSError:
         log.warning(
-            "cannot list sources under %s; exporting header types only",
-            reversed_dir,
-            exc_info=True,
+            "cannot list sources under %s; exporting header types only", reversed_dir, exc_info=True
         )
         return []
     headers = [path for path in files if path.suffix.lower() == ".h"]
@@ -1996,12 +1979,7 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
                 offset = next_offset
             members[field["name"]] = {"type": field["type"], "offset": offset, "size": size}
             next_offset = offset + size
-        records[f"struct.{name}"] = {
-            "definition": {
-                "size": total_size,
-                "members": members,
-            }
-        }
+        records[f"struct.{name}"] = {"definition": {"size": total_size, "members": members}}
     for name, (_text, members_) in collect_enum_definitions(
         cfg, files=files, type_blocks=type_blocks, unsafe_cache=unsafe_cache
     ).items():

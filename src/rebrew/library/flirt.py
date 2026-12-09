@@ -765,9 +765,7 @@ def _indexed_arch(meta: Any) -> str:
     return str(meta.get("arch", "")) if isinstance(meta, dict) else ""
 
 
-def _arch_index(
-    dirs: list[Path],
-) -> tuple[dict[str, str], dict[Path, list[str]], dict[str, str]]:
+def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]], dict[str, str]]:
     """``key -> arch`` from the ``index.json`` beside the signatures, each base that ships one with its keys,
     and ``key -> sha256`` of the files its ``withdrawn`` table names.
 
@@ -819,10 +817,7 @@ def signature_roots(project_root: Path) -> list[Path]:
 
 
 def select_signature_files(
-    dirs: list[Path],
-    arch: str = "",
-    *,
-    unstated: list[tuple[Path, str]] | None = None,
+    dirs: list[Path], arch: str = "", *, unstated: list[tuple[Path, str]] | None = None
 ) -> list[tuple[Path, str]]:
     """``(base, key)`` of each signature file of *dirs* worth trying for *arch*; the file is ``base / key``.
 
@@ -895,10 +890,7 @@ def select_signature_files(
 
 
 def load_signatures_for(
-    dirs: list[Path],
-    arch: str = "",
-    *,
-    unstated: list[tuple[Path, str]] | None = None,
+    dirs: list[Path], arch: str = "", *, unstated: list[tuple[Path, str]] | None = None
 ) -> list[Any]:
     """Parse the signatures :func:`select_signature_files` selects for *arch* from *dirs*.
 
@@ -1477,10 +1469,7 @@ def main(
                 f"0x{base_va:x}..0x{base_va + len(code_data):x}"
                 for base_va, code_data, _name in regions
             )
-            error_exit(
-                f"VA 0x{va_int:08x} is in no code section ({spans})",
-                json_mode=json_output,
-            )
+            error_exit(f"VA 0x{va_int:08x} is in no code section ({spans})", json_mode=json_output)
     else:
         for base_va, code_data, _name in regions:
             for offset in iter_match_offsets(

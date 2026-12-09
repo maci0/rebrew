@@ -180,8 +180,7 @@ def first_fault(
 
 
 def trace_gaps(
-    ref_insns: list[tuple[int, bytes, str, str]],
-    obj_insns: list[tuple[int, bytes, str, str]],
+    ref_insns: list[tuple[int, bytes, str, str]], obj_insns: list[tuple[int, bytes, str, str]]
 ) -> list[dict[str, Any]]:
     """Align two (offset, key, mnemonic, op_str) streams; return gap events."""
     from rapidfuzz.distance import LCSseq
@@ -337,11 +336,7 @@ def main(
     # Same fallback chain as test/verify/diagnose near so module presets and
     # library overrides cannot make diagnose gap disagree with those tools.
     toolchain_name, cflags_str = resolve_compile_overrides(
-        cfg,
-        path.resolve().parent,
-        sel.toolchain,
-        cflags or sel.cflags or None,
-        sel.module,
+        cfg, path.resolve().parent, sel.toolchain, cflags or sel.cflags or None, sel.module
     )
     flags = cflags_str.split()
     workdir = Path(cfg.root) / ".rebrew" / "gaptrace"

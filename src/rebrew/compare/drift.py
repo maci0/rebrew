@@ -33,13 +33,7 @@ lazy from typing import Any
 
 lazy from rebrew.utils import parse_int_literal
 
-__all__ = [
-    "DerivedRegion",
-    "DriftWindow",
-    "branch_targets",
-    "derive_regions",
-    "drift_windows",
-]
+__all__ = ["DerivedRegion", "DriftWindow", "branch_targets", "derive_regions", "drift_windows"]
 
 
 @dataclass(frozen=True, slots=True)

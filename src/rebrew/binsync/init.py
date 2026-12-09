@@ -81,13 +81,7 @@ def _write_root_files(directory: Path, digest: str) -> None:
 
 
 def _report(
-    directory: Path,
-    target: str,
-    user_name: str,
-    digest: str,
-    *,
-    dry_run: bool,
-    json_output: bool,
+    directory: Path, target: str, user_name: str, digest: str, *, dry_run: bool, json_output: bool
 ) -> None:
     """Emit the result (JSON payload or one-line human summary)."""
     branch = user_branch(user_name)
@@ -132,11 +126,7 @@ app = typer.Typer(
 @app.callback(invoke_without_command=True)
 def main(
     state_dir: Path = typer.Argument(..., help="BinSync state directory to initialize"),
-    user: str | None = typer.Option(
-        None,
-        "--user",
-        help=USER_HELP,
-    ),
+    user: str | None = typer.Option(None, "--user", help=USER_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -166,8 +156,7 @@ def main(
         root_hash = run_git(resolved, "show", f"{ROOT_BRANCH}:binary_hash")
         if root_hash.returncode != 0 or root_hash.stdout.strip() != digest:
             error_exit(
-                f"{ROOT_BRANCH} binary_hash does not match the target binary",
-                json_mode=json_output,
+                f"{ROOT_BRANCH} binary_hash does not match the target binary", json_mode=json_output
             )
         if not dry_run:
             has_branch = run_git(resolved, "rev-parse", "--verify", "--quiet", branch)
@@ -178,12 +167,7 @@ def main(
                 json_mode=json_output,
             )
         _report(
-            resolved,
-            cfg.target_name,
-            user_name,
-            digest,
-            dry_run=dry_run,
-            json_output=json_output,
+            resolved, cfg.target_name, user_name, digest, dry_run=dry_run, json_output=json_output
         )
         return
 
@@ -192,14 +176,7 @@ def main(
         error_exit(refusal, json_mode=json_output)
 
     if dry_run:
-        _report(
-            resolved,
-            cfg.target_name,
-            user_name,
-            digest,
-            dry_run=True,
-            json_output=json_output,
-        )
+        _report(resolved, cfg.target_name, user_name, digest, dry_run=True, json_output=json_output)
         return
 
     resolved.mkdir(parents=True, exist_ok=True)
@@ -227,14 +204,7 @@ def main(
     _checked(run_git(resolved, "commit", "-q", "-m", "Root commit"), json_mode=json_output)
     _checked(run_git(resolved, "checkout", "-q", "-b", branch), json_mode=json_output)
 
-    _report(
-        resolved,
-        cfg.target_name,
-        user_name,
-        digest,
-        dry_run=False,
-        json_output=json_output,
-    )
+    _report(resolved, cfg.target_name, user_name, digest, dry_run=False, json_output=json_output)
 
 
 def main_entry() -> None:

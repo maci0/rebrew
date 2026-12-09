@@ -631,12 +631,7 @@ def _run_key(record: dict[str, Any]) -> str:
 
 
 def _line_matches_run_key(
-    raw: bytes,
-    key: str,
-    target: str,
-    symbol: str,
-    matched: bool,
-    symbol_needle: bytes | None,
+    raw: bytes, key: str, target: str, symbol: str, matched: bool, symbol_needle: bytes | None
 ) -> bool:
     """True when raw JSONL line *raw* encodes a record matching *key*."""
     if symbol_needle is not None and symbol_needle not in raw and b"\\u" not in raw:
@@ -925,12 +920,7 @@ def _prune_loss_records(path: Path) -> None:
         log.warning("Cannot prune GA run log %s", path, exc_info=True)
 
 
-def load_ga_runs(
-    project_root: Path,
-    *,
-    target: str = "",
-    limit: int = 100,
-) -> list[dict[str, Any]]:
+def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> list[dict[str, Any]]:
     """Read recent GA run records, newest first, optionally filtered by *target*.
 
     Malformed lines are skipped.  Returns at most *limit* records.

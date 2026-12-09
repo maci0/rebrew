@@ -473,10 +473,7 @@ def show_cmd(
     ),
 )
 def list_cmd(
-    root: str = typer.Argument(
-        ".",
-        help="Project root (recursively finds rebrew-libraries.toml)",
-    ),
+    root: str = typer.Argument(".", help="Project root (recursively finds rebrew-libraries.toml)"),
     limit: int | None = typer.Option(None, "--limit", help="Maximum libraries to list"),
     offset: int = typer.Option(0, "--offset", help="Skip this many libraries"),
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
@@ -557,8 +554,7 @@ def _library_payload(
 )
 def set_cmd(
     directory: str = typer.Argument(
-        ".",
-        help="Library directory (writes rebrew-libraries.toml here)",
+        ".", help="Library directory (writes rebrew-libraries.toml here)"
     ),
     toolchain: str | None = typer.Option(
         None, "--toolchain", help="Compiler profile, e.g. msvc-6.0 / msvc-6.0-sp6"
@@ -652,8 +648,7 @@ def set_cmd(
 )
 def rm_cmd(
     directory: str = typer.Argument(
-        ".",
-        help="Library directory (removes rebrew-libraries.toml here)",
+        ".", help="Library directory (removes rebrew-libraries.toml here)"
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -820,8 +815,7 @@ def adopt_cmd(
         if not chosen:
             listed = "; ".join(f"{sym} in {obj}" for sym, obj in sorted(pairs))
             error_exit(
-                f"0x{address:x} has no candidate named {symbol} ({listed})",
-                json_mode=json_output,
+                f"0x{address:x} has no candidate named {symbol} ({listed})", json_mode=json_output
             )
         pairs = chosen
     if len(pairs) > 1:

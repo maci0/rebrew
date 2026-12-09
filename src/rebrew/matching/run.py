@@ -217,9 +217,7 @@ def run_single_ga(
                 # bidi first, so an ESC or RLO pasted into the source cannot
                 # drive the terminal the operator is reading the prompt in.
                 console.print(
-                    untrusted_literal(build_prompt(p.seed_src)),
-                    markup=False,
-                    highlight=False,
+                    untrusted_literal(build_prompt(p.seed_src)), markup=False, highlight=False
                 )
                 console.print("\n[dim]Dry run: prompt only — no LLM request and no GA run.[/dim]")
                 return
@@ -454,9 +452,7 @@ def _patch_verify_cache_best_effort(
         )
     except Exception:  # cache patch is best-effort
         log.warning(
-            "Verify-cache patch failed for %s (status may be stale)",
-            stub.symbol,
-            exc_info=True,
+            "Verify-cache patch failed for %s (status may be stale)", stub.symbol, exc_info=True
         )
 
 
@@ -828,10 +824,7 @@ def _run_one_stub_ga(
 
 
 def _classify_ga_ceiling(
-    ga: BinaryMatchingGA,
-    best_src: str,
-    target_bytes: bytes,
-    va_int: int,
+    ga: BinaryMatchingGA, best_src: str, target_bytes: bytes, va_int: int
 ) -> str | None:
     """The ceiling kind of the GA champion's residual, or None.
 
@@ -1793,11 +1786,7 @@ def _run_batch_flag_sweep(
                             f"{untrusted_ident(truncate_text(cmp_res.message, 80))}) — not promoting"
                         )
             except Exception as exc:  # validation is best-effort
-                log.warning(
-                    "Match validation failed for %s — not promoting: %s",
-                    stub.symbol,
-                    exc,
-                )
+                log.warning("Match validation failed for %s — not promoting: %s", stub.symbol, exc)
         # The report's `exact` field is the sweep's score-based finding and is
         # NEVER downgraded: the console marks every row scoring below
         # EXACT_SCORE_THRESHOLD as EXACT, so the JSON must agree.  Promotion is the

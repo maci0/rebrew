@@ -111,11 +111,7 @@ def main(
         "-o",
         help="Override rebuilt image path (default: <binary>.reasm next to target)",
     ),
-    no_write: bool = typer.Option(
-        False,
-        "--dry-run",
-        help="Preview changes without writing",
-    ),
+    no_write: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     symbol_filter: str | None = typer.Option(
         None, "--filter", help="Only round-trip functions whose symbol contains this substring"
     ),
@@ -523,10 +519,7 @@ def _resolve_string_symbols_in_target(
 
 
 def _extract_local_labels(
-    obj_path: str | Path,
-    fn_symbol: str,
-    fn_va: int,
-    referenced: set[str] | None = None,
+    obj_path: str | Path, fn_symbol: str, fn_va: int, referenced: set[str] | None = None
 ) -> dict[str, int]:
     """Map MSVC ``$``-prefixed compiler labels to their target VAs.
 
@@ -743,12 +736,7 @@ def _run_round_trip(
                 _catalog_resolver=catalog_factory(extra_string_syms),
             )
             try:
-                patched = apply_coff_relocations(
-                    text,
-                    relocs,
-                    resolve_va,
-                    section_va=fn.va,
-                )
+                patched = apply_coff_relocations(text, relocs, resolve_va, section_va=fn.va)
             except UnresolvedSymbolError as exc:
                 # Catalog gap: we can't splice but the original bytes are still
                 # in the reasm buffer, so SHA equality is preserved.  Don't count
@@ -821,13 +809,7 @@ def _run_round_trip(
                                     f" ({name_src}), target → {target_orig:#x} ({name_orig})"
                                 )
                             break
-                mismatches.append(
-                    _mismatch(
-                        fn,
-                        reason,
-                        detail,
-                    )
-                )
+                mismatches.append(_mismatch(fn, reason, detail))
                 continue
             # Splice only the verified real-code span; any trailing padding
             # stays untouched in the buffer (already byte-identical to the
@@ -848,14 +830,8 @@ def _run_round_trip(
     # reasm reports match=True.
     header_parity: list[dict[str, object]] = []
     if fix_headers and target_fmt in ("", "pe") and original[:2] == b"MZ":
-        from rebrew.formats.pe_headers import (
-            PATCHABLE,
-            patch_pe_headers,
-            read_pe_header_fields,
-        )
-        from rebrew.formats.pe_headers import (
-            header_parity as _header_parity,
-        )
+        from rebrew.formats.pe_headers import PATCHABLE, patch_pe_headers, read_pe_header_fields
+        from rebrew.formats.pe_headers import header_parity as _header_parity
 
         original_fields = read_pe_header_fields(original)
         if original_fields is not None:
@@ -1154,8 +1130,7 @@ def _render_rich(report: dict[str, Any]) -> None:
             byte_bar.append("█" * pr_filled, style="cyan")
         byte_bar.append("░" * pass_filled, style="dim")
         byte_bar.append(
-            f"  {spliced_b:,}/{text_size:,}B compiled ({spliced_pct:.1f}%)",
-            style="bold",
+            f"  {spliced_b:,}/{text_size:,}B compiled ({spliced_pct:.1f}%)", style="bold"
         )
         summary_items.append(byte_bar)
         breakdown = Text.from_markup(
@@ -1203,12 +1178,7 @@ def _render_rich(report: dict[str, Any]) -> None:
         subtitle = f"[bold red]{n} mismatch{'es' if n != 1 else ''}[/bold red]"
 
     all_content: list[Text | TerminalTable] = [*summary_items, *table_items]
-    panel = Panel(
-        Group(*all_content),
-        title=title,
-        subtitle=subtitle,
-        border_style="blue",
-    )
+    panel = Panel(Group(*all_content), title=title, subtitle=subtitle, border_style="blue")
     console.print(panel)
 
 

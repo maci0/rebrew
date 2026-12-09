@@ -102,11 +102,7 @@ AMBIGUOUS_VA = -1
 # ``none`` denotes an entry with no patch or symbol. Applying an unsupported
 # relocation raises NotImplementedError. Tolerant comparison may mask it.
 _RELOC_TABLES: dict[str, dict[int, str]] = {
-    "coff-i386": {
-        _REL_ABSOLUTE: "none",
-        _REL_DIR32: "abs32",
-        _REL_REL32: "rel32",
-    },
+    "coff-i386": {_REL_ABSOLUTE: "none", _REL_DIR32: "abs32", _REL_REL32: "rel32"},
     "elf-mips": {
         2: "abs32",  # R_MIPS_32
         3: "rel32",  # R_MIPS_REL32
@@ -376,8 +372,7 @@ def build_symbol_resolver(
 
 
 def build_symbol_resolver_with_extras(
-    funcs_by_va: dict[int, str],
-    data_by_name: dict[str, int],
+    funcs_by_va: dict[int, str], data_by_name: dict[str, int]
 ) -> Callable[[dict[str, int]], Callable[[str], int | None]]:
     """Bind catalog indexes once; each call adds one per-function extra map.
 
@@ -1077,10 +1072,7 @@ def binding_evidence_current(evidence: object, name_to_va: dict[str, int]) -> bo
 
 
 def refresh_binding_evidence(
-    evidence: list[dict[str, Any]],
-    target_bytes: bytes,
-    *,
-    iat_region: frozenset[int] | None = None,
+    evidence: list[dict[str, Any]], target_bytes: bytes, *, iat_region: frozenset[int] | None = None
 ) -> list[dict[str, Any]]:
     """Re-evaluate recorded operand expectations against a complete native window."""
     refreshed = []
@@ -1111,10 +1103,7 @@ def refresh_binding_evidence(
 
 
 def known_bindings_match(
-    evidence: list[dict[str, Any]],
-    target_bytes: bytes,
-    *,
-    iat_region: frozenset[int] | None = None,
+    evidence: list[dict[str, Any]], target_bytes: bytes, *, iat_region: frozenset[int] | None = None
 ) -> bool:
     """Recheck mapped operands in an extended comparison before writing a new SIZE."""
     return all(

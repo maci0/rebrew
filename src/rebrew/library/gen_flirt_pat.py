@@ -172,9 +172,7 @@ def _needs_i386_starts(section_syms: list[tuple[Any, str]], external_class: Any)
 
 
 def parse_coff_obj(
-    obj_data: bytes,
-    *,
-    loaded: tuple[Any, list[Any], list[str]] | None = None,
+    obj_data: bytes, *, loaded: tuple[Any, list[Any], list[str]] | None = None
 ) -> Iterator[ObjectFunction]:
     """Parse a COFF .obj and yield its functions (:class:`ObjectFunction`).
 
@@ -218,10 +216,7 @@ def parse_coff_obj(
     # index. They are still linked into the target and still need signatures,
     # and code that looks only at EXTERNAL reports them as "not in the library".
     external_class = lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
-    _FUNC_CLASSES = (
-        external_class,
-        lief.COFF.Symbol.STORAGE_CLASS.STATIC,
-    )
+    _FUNC_CLASSES = (external_class, lief.COFF.Symbol.STORAGE_CLASS.STATIC)
     # Named symbols of each code section, by section index (names can repeat).
     # STATIC is also the class of section symbols (".text"), which alias the
     # first function; "$" labels are the compiler's own.
@@ -353,9 +348,7 @@ def parse_coff_obj(
 
 
 def parse_coff_aliases(
-    obj_data: bytes,
-    *,
-    loaded: tuple[Any, list[Any], list[str]] | None = None,
+    obj_data: bytes, *, loaded: tuple[Any, list[Any], list[str]] | None = None
 ) -> Iterator[tuple[str, str]]:
     """Yield weak SEARCH_ALIAS names and their targets, including MSVC tcmap objects."""
 

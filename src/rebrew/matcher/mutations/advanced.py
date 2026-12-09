@@ -10,12 +10,7 @@ import re
 lazy import random
 lazy from typing import Any
 
-from rebrew.matcher.ast_engine import (
-    C_LANGUAGE,
-    decode_source,
-    encode_source,
-    parse_c_ast,
-)
+from rebrew.matcher.ast_engine import C_LANGUAGE, decode_source, encode_source, parse_c_ast
 from rebrew.matcher.mutations.queries import (
     QUERY_BIN_COND_IF,
     QUERY_LOCAL_DECL,
@@ -298,9 +293,7 @@ def mut_widen_local_type(s: str, rng: random.Random) -> str | None:
     return result if result != s else None
 
 
-_DLLIMPORT_RE = re.compile(
-    rb"__declspec\s*\(\s*dllimport\s*\)\s*",
-)
+_DLLIMPORT_RE = re.compile(rb"__declspec\s*\(\s*dllimport\s*\)\s*")
 _EXTERN_DECL_RE = re.compile(
     rb"^(extern\s+)((?:int|void|BOOL|DWORD|HANDLE|HRESULT|UINT|LRESULT|"
     rb"char|short|long|unsigned|FARPROC|LPVOID)\s+\w+\s*\()",
@@ -339,9 +332,7 @@ def mut_toggle_dllimport(s: str, rng: random.Random) -> str | None:
     return None
 
 
-_MEMCPY_RE = re.compile(
-    rb"memcpy\s*\(\s*([^,]+),\s*([^,]+),\s*(\d+)\s*\)\s*;",
-)
+_MEMCPY_RE = re.compile(rb"memcpy\s*\(\s*([^,]+),\s*([^,]+),\s*(\d+)\s*\)\s*;")
 #: A bare name, the only operand ``mut_loop_to_memcpy`` reads back.
 _RE_NAME = re.compile(rb"\w+")
 
@@ -401,7 +392,7 @@ def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
 
 _BYTE_COPY_LOOP_RE = re.compile(
     rb"for\s*\(\s*(\w+)\s*=\s*0\s*;\s*\1\s*<\s*(\d+)\s*;\s*\1\s*\+\+\s*\)"
-    rb"\s*\(\(char\s*\*\)\s*(\w+)\)\s*\[\s*\1\s*\]\s*=\s*\(\(char\s*\*\)\s*(\w+)\)\s*\[\s*\1\s*\]\s*;",
+    rb"\s*\(\(char\s*\*\)\s*(\w+)\)\s*\[\s*\1\s*\]\s*=\s*\(\(char\s*\*\)\s*(\w+)\)\s*\[\s*\1\s*\]\s*;"
 )
 
 
@@ -426,8 +417,7 @@ def mut_loop_to_memcpy(s: str, rng: random.Random) -> str | None:
 
 
 _QUERY_FLOAT_BINOP = LazyQuery(
-    C_LANGUAGE,
-    "(binary_expression left: (_) @left operator: _ @op right: (_) @right) @expr",
+    C_LANGUAGE, "(binary_expression left: (_) @left operator: _ @op right: (_) @right) @expr"
 )
 
 # Float-context hints: variable/function names or types

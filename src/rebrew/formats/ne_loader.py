@@ -397,11 +397,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
             if 3 <= size <= len(raw) - start:
                 funcs.append(
                     NeFunction(
-                        va=va,
-                        segment=seg.index,
-                        offset=start,
-                        size=size,
-                        name=f"sub_{va:05x}",
+                        va=va, segment=seg.index, offset=start, size=size, name=f"sub_{va:05x}"
                     )
                 )
     # De-duplicate overlaps: an inner prolog (`push bp`/`enter`) truncates the
@@ -649,10 +645,7 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
         header.imported_names_offset,
         header.entry_table_offset,
     ]
-    end = h + min(
-        (o for o in candidates if o > header.resident_names_offset),
-        default=len(data),
-    )
+    end = h + min((o for o in candidates if o > header.resident_names_offset), default=len(data))
     exports: list[NeExport] = []
     try:
         while pos < end and pos + 2 <= len(data):

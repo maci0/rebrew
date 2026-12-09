@@ -26,11 +26,7 @@ def _ar_member_size(field: bytes) -> int:
     return int(digits)
 
 
-def _resolve_member_name(
-    name_field: bytes,
-    long_names: bytes,
-    lib_path: str,
-) -> str | None:
+def _resolve_member_name(name_field: bytes, long_names: bytes, lib_path: str) -> str | None:
     """Resolve an archive member header name, or None for skipped special members."""
     raw_name = (
         name_field.decode("ascii") if name_field.isascii() else decode_binary_name(name_field)
