@@ -447,6 +447,7 @@ _VERIF_COUNT_FIELDS: tuple[str, ...] = (
     "candidate_instructions",
     "hunks",
 )
+_MISSING: Any = object()
 _VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
 _VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -476,53 +477,74 @@ def validate_provenance_table(key: str, value: Any) -> Any:
                 if not isinstance(k, str) or not isinstance(v, str):
                     raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
-        if not value.keys() >= _VERIF_REQUIRED:
+        get = value.get
+        missing = _MISSING
+        raw_status = get("status", missing)
+        writer = get("writer", missing)
+        input_hash = get("input_hash", missing)
+        if not (
+            type(raw_status) is str and type(writer) is str and type(input_hash) is str
+        ) and not (
+            isinstance(raw_status, str) and isinstance(writer, str) and isinstance(input_hash, str)
+        ):
             raise ValueError("verification requires string status, writer and input_hash")
-        for k, v in value.items():
-            if k not in _VERIF_NON_STR and not isinstance(v, str):
-                raise ValueError("verification requires string status, writer and input_hash")
-        if "similarity" in value:
-            validate_metadata_field("similarity", value["similarity"])
-        for count in _VERIF_COUNT_FIELDS:
-            # isinstance, not type(): rows read through tomlkit hold int subclasses.
-            if count in value:
-                cval = value[count]
-                if isinstance(cval, bool) or not isinstance(cval, int) or cval < 0:
-                    raise ValueError(f"verification {count} must be a non-negative int")
-        if _HEX64_RE.match(value["input_hash"]) is None:
+        if _HEX64_RE.match(input_hash) is None:
             raise ValueError("verification input_hash must be a SHA256 digest")
-        if value["writer"] not in _VERIF_WRITERS:
+        if writer not in _VERIF_WRITERS:
             raise ValueError("verification evidence is produced only by test/verify")
-        raw_status = value["status"]
-        if _ALL_VERIF_STATUSES is None:
+        all_statuses = _ALL_VERIF_STATUSES
+        if all_statuses is None:
             with _ALL_VERIF_STATUSES_LOCK:
                 if _ALL_VERIF_STATUSES is None:
                     from rebrew.metadata.data import DATA_STATUSES
 
                     _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
-        if raw_status in _ALL_VERIF_STATUSES:
+                all_statuses = _ALL_VERIF_STATUSES
+        if raw_status in all_statuses:
             evidence_status = raw_status
         else:
             evidence_status = workspace_canonical_status(raw_status)
             if not evidence_status:
                 raise ValueError("verification requires a non-empty status")
-            if evidence_status not in _ALL_VERIF_STATUSES:
+            if evidence_status not in all_statuses:
                 raise ValueError(
                     f"unknown verification STATUS {evidence_status!r} "
-                    f"(expected one of {sorted(_ALL_VERIF_STATUSES)})"
+                    f"(expected one of {sorted(all_statuses)})"
                 )
-        if evidence_status != raw_status:
-            value = {**value, "status": evidence_status}
-        if "linked_image" in value and not portable_path_parts(value["linked_image"]):
+        non_str = _VERIF_NON_STR
+        for k, v in value.items():
+            if type(v) is not str and k not in non_str and not isinstance(v, str):
+                raise ValueError("verification requires string status, writer and input_hash")
+        sim = get("similarity", missing)
+        if sim is not missing and not (
+            (type(sim) is float or type(sim) is int) and 0.0 <= sim <= 1.0
+        ):
+            validate_metadata_field("similarity", sim)
+        for count in _VERIF_COUNT_FIELDS:
+            cval = get(count, missing)
+            if (
+                cval is not missing
+                and not (type(cval) is int and cval >= 0)
+                and (isinstance(cval, bool) or not isinstance(cval, int) or cval < 0)
+            ):
+                raise ValueError(f"verification {count} must be a non-negative int")
+        linked_image = get("linked_image", missing)
+        if linked_image is not missing and not portable_path_parts(linked_image):
             raise ValueError("verification linked_image must be a path inside the project")
-        if "measured_at" in value:
-            measured_at = value["measured_at"]
-            if not (isinstance(measured_at, str) and _UTC_ISO_FAST_RE.match(measured_at)):
-                # Readers compare stamps as text, where a zone-less or offset
-                # spelling names another instant (or none): store only aware
-                # stamps, normalized to UTC like status_history changed_at.
-                stamp = parse_stamp(str(measured_at), field="verification measured_at")
-                value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
+        measured_at = get("measured_at", missing)
+        norm_measured_at: str | None = None
+        if measured_at is not missing and _UTC_ISO_FAST_RE.match(measured_at) is None:
+            # Readers compare stamps as text, where a zone-less or offset
+            # spelling names another instant (or none): store only aware
+            # stamps, normalized to UTC like status_history changed_at.
+            stamp = parse_stamp(measured_at, field="verification measured_at")
+            norm_measured_at = stamp.astimezone(UTC).isoformat()
+        if evidence_status != raw_status or norm_measured_at is not None:
+            value = dict(value)
+            if evidence_status != raw_status:
+                value["status"] = evidence_status
+            if norm_measured_at is not None:
+                value["measured_at"] = norm_measured_at
     return value
 
 
@@ -1839,23 +1861,18 @@ _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
 def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[Any, Any]:
     """Fast shallow copy for plain dicts of atomic values (or nested flat string dicts)."""
     if type(value) is dict:
-        all_atomic = True
-        for k, v in value.items():
-            if type(k) not in _BINDING_ATOMIC_TYPES or type(v) not in _BINDING_ATOMIC_TYPES:
-                all_atomic = False
-                break
-        if all_atomic:
+        atomic = _BINDING_ATOMIC_TYPES
+        if atomic.issuperset(map(type, value.values())) and atomic.issuperset(
+            map(type, value.keys())
+        ):
             return value.copy()
         if not deep_fallback:
             out: dict[Any, Any] = {}
             for k, v in value.items():
-                if type(v) is dict:
-                    flat = True
-                    for sk, sv in v.items():
-                        if type(sk) is not str or type(sv) is not str:
-                            flat = False
-                            break
-                    out[k] = v.copy() if flat else clone_plain(v)
+                if type(v) is dict and all(
+                    type(sk) is str and type(sv) is str for sk, sv in v.items()
+                ):
+                    out[k] = v.copy()
                 else:
                     out[k] = clone_plain(v)
             return out
@@ -1876,17 +1893,31 @@ def apply_metadata_entry(
     ``origins``, ``verification``, ``locals``, ``comments``, or
     ``prove_constraints``.
     """
+    get = entry.get
+    missing = _MISSING
     if include_evidence:
-        origins = entry.get("origins")
+        origins = get("origins")
         if isinstance(origins, dict):
             ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
-
-        verification = entry.get("verification")
+        verification = get("verification")
         if isinstance(verification, dict):
             ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
+        raw_locals = get("locals")
+        if isinstance(raw_locals, dict):
+            ann.locals = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
+            }
+        raw_comments = get("comments")
+        if isinstance(raw_comments, dict):
+            ann.comments = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
+            }
+        raw_pc = get("prove_constraints")
+        if isinstance(raw_pc, dict):
+            ann.prove_constraints = clone_plain(raw_pc)
 
-    raw_size = entry.get("size")
-    if raw_size is not None or "size" in entry:
+    raw_size = get("size", missing)
+    if raw_size is not missing:
         if type(raw_size) is int:
             ann.size = raw_size
         else:
@@ -1904,32 +1935,33 @@ def apply_metadata_entry(
                     exc,
                 )
 
-    cflags = entry.get("cflags")
-    if cflags is not None or "cflags" in entry:
+    status = get("status", missing)
+    if status is not missing:
+        ann.status = (
+            status
+            if type(status) is str and status in KNOWN_STATUSES
+            else canonical_status(str(status))
+        )
+
+    cflags = get("cflags", missing)
+    if cflags is not missing:
         ann.cflags = cflags if type(cflags) is str else str(cflags)
 
-    toolchain = entry.get("toolchain")
-    if toolchain is not None or "toolchain" in entry:
+    toolchain = get("toolchain", missing)
+    if toolchain is not missing:
         ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
 
-    status = entry.get("status")
-    if status is not None or "status" in entry:
-        if type(status) is str and status in KNOWN_STATUSES:
-            ann.status = status
-        else:
-            ann.status = canonical_status(str(status))
-
-    blocker = entry.get("blocker")
-    if blocker is not None or "blocker" in entry:
+    blocker = get("blocker", missing)
+    if blocker is not missing:
         ann.blocker = blocker if type(blocker) is str else str(blocker)
 
-    if "blocker_delta" in entry:
-        raw = entry["blocker_delta"]
-        if type(raw) is int:
-            ann.blocker_delta = raw
+    raw_delta = get("blocker_delta", missing)
+    if raw_delta is not missing:
+        if type(raw_delta) is int:
+            ann.blocker_delta = raw_delta
         else:
             try:
-                ann.blocker_delta = as_metadata_int(raw)
+                ann.blocker_delta = as_metadata_int(raw_delta)
             except (ValueError, TypeError) as exc:
                 # A silently dropped delta makes prove classify the function
                 # undocumented without saying a value was lost.
@@ -1938,72 +1970,55 @@ def apply_metadata_entry(
                     "the annotation carries no delta",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
-                    raw,
+                    raw_delta,
                     exc,
                 )
                 ann.blocker_delta = None
 
-    note = entry.get("note")
-    if note is not None or "note" in entry:
+    note = get("note", missing)
+    if note is not missing:
         ann.note = note if type(note) is str else str(note)
 
-    ghidra = entry.get("ghidra")
-    if ghidra is not None or "ghidra" in entry:
+    ghidra = get("ghidra", missing)
+    if ghidra is not missing:
         ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
 
-    if "analysis" in entry and not ann.note:
-        analysis = entry["analysis"]
-        ann.note = analysis if type(analysis) is str else str(analysis)
+    if not ann.note:
+        analysis = get("analysis", missing)
+        if analysis is not missing:
+            ann.note = analysis if type(analysis) is str else str(analysis)
 
     # METADATA_FIELD_TYPES admits str | int | bool; str() keeps it comparable to
     # the raw entry, and the SKIP check reads falsy spellings itself.
-    skip = entry.get("skip")
-    if skip is not None or "skip" in entry:
+    skip = get("skip", missing)
+    if skip is not missing:
         ann.skip = skip if type(skip) is str else str(skip)
 
-    raw_g = entry.get("globals")
+    raw_g = get("globals")
     if raw_g is not None:
         if isinstance(raw_g, list):
             ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
         elif isinstance(raw_g, str):
             ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    if include_evidence:
-        raw_locals = entry.get("locals")
-        if isinstance(raw_locals, dict):
-            ann.locals = {
-                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
-            }
-
-        raw_comments = entry.get("comments")
-        if isinstance(raw_comments, dict):
-            ann.comments = {
-                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
-            }
-
-    src_val = entry.get("source")
-    if src_val is not None or "source" in entry:
+    src_val = get("source", missing)
+    if src_val is not missing:
         ann.source = src_val if type(src_val) is str else str(src_val)
 
-    struct_val = entry.get("struct")
-    if struct_val is not None or "struct" in entry:
+    struct_val = get("struct", missing)
+    if struct_val is not missing:
         ann.struct = struct_val if type(struct_val) is str else str(struct_val)
 
-    callers_val = entry.get("callers")
-    if callers_val is not None or "callers" in entry:
+    callers_val = get("callers", missing)
+    if callers_val is not missing:
         ann.callers = callers_val if type(callers_val) is str else str(callers_val)
 
-    if include_evidence:
-        raw_pc = entry.get("prove_constraints")
-        if isinstance(raw_pc, dict):
-            ann.prove_constraints = clone_plain(raw_pc)
-
-    updated_by = entry.get("updated_by")
-    if updated_by is not None or "updated_by" in entry:
+    updated_by = get("updated_by", missing)
+    if updated_by is not missing:
         ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
 
-    updated_at = entry.get("updated_at")
-    if updated_at is not None or "updated_at" in entry:
+    updated_at = get("updated_at", missing)
+    if updated_at is not missing:
         ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
 
 

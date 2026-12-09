@@ -23,6 +23,7 @@ lazy from rebrew.metadata.document import copy_file_index
 lazy from rebrew.utils import (
     fold_ident,
     is_library_header_name,
+    posix_child,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -960,7 +961,6 @@ def _relative_posix(path: Path, base: Path) -> str:
     Returned NFC so it keys the metadata file index, whose stored identities
     are NFC: an NFD filename from a decomposing volume must hit them.
     """
-    from rebrew.utils import posix_child
 
     child = posix_child(os.fspath(path), os.fspath(base))
     rel = (child or ".") if child is not None else os.path.relpath(path, base).replace(os.sep, "/")
@@ -1166,14 +1166,22 @@ def _function_annotations_from_metadata(
     # whole-tree pass from normalizing the same name per metadata row.
     target_key = preset_module_key(target_name) if target_name else ""
     for module, va, entry in rows:
-        if target_key and module and preset_module_key(module) != target_key:
+        if (
+            target_key
+            and module
+            and module != target_name
+            and preset_module_key(module) != target_key
+        ):
             continue
+        kind = entry.get("kind", "FUNCTION")
+        symbol = entry.get("symbol", "")
+        name = entry.get("name", "")
         ann = SourceBinding(
             va=va,
             module=module,
-            kind=str(entry.get("kind", "FUNCTION")),
-            symbol=str(entry.get("symbol", "")),
-            name=str(entry.get("name", "")),
+            kind=kind if type(kind) is str else str(kind),
+            symbol=symbol if type(symbol) is str else str(symbol),
+            name=name if type(name) is str else str(name),
             filepath=rel,
         )
         apply_metadata_entry(ann, entry, include_evidence=include_evidence)
@@ -1376,7 +1384,6 @@ def iter_source_bindings(
             Readers that serve the stored identity as is leave it false.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
-    from rebrew.utils import posix_child
 
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
