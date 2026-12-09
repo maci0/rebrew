@@ -1625,8 +1625,9 @@ old-name declarations must agree with the replacement's types. Target linker
 response references are included; comments and literals stay unchanged.
 
 An old source file is removed only when it has one function body, no file-scope
-storage, and no other function row, data row or support-file record names it;
-multi-body and still-owned files stay, with references in their other functions
+storage, and no other function row, data row or support-file record names it,
+and neither the `CMakeLists.txt` source list nor an `#include` in a discovered
+source names its file name; multi-body and still-owned files stay, with references in their other functions
 retargeted and the previous definition intact. The replacement source is never
 removed. `file_changes` lists each source or response file rewrite and removal.
 The digest covers their bytes and modes, all rename review inputs, metadata and

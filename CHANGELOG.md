@@ -40,6 +40,7 @@
 - **Fixed:** a refusal detail or log line keeps a decorated x86 symbol followed by a `.` or `-`, such as a stdcall name ending a sentence (`unresolved external symbol _WndProc@16.`). The email redaction read the all-digit decoration with that character as a host and replaced the symbol with `[redacted-email]`. (D-engines14-001)
 - **Fixed:** `rebrew source organize review` (and `guards`) and `rebrew types contracts` stop with an error naming the file and line when a source carries a metadata comment or a malformed or conflicting `ADDRESS:` anchor, as before 6.119.0. Their batch binding read logged the refusal and skipped the source, so the review reported its functions as unknown and the audit read them with default compile settings. (D-engines15-320)
 - **Fixed:** `rebrew status` prints a data section name from the reference binary as text in its data table. It was read as Rich markup, so a section named with a `[link=...]` tag printed a terminal hyperlink. (D-engines10-1010)
+- **Fixed:** `rebrew source binding rebind --retarget-references` keeps the previous definition's file when the `CMakeLists.txt` source list or an `#include` in a discovered source names its file name. It removed the file as unowned, and the next configure or compile failed on the missing source. (D-engines10-051)
 
 ## [6.142.0] - 2026-12-09
 

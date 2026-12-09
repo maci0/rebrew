@@ -412,7 +412,40 @@ def _obsolete_body(
     tree, _ = parse_c_source(mask_msvc_syntax(text))
     if tree.root_node.has_error:
         return None
+    if _named_by_build(cfg, old):
+        return None
     return old
+
+
+def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
+    """Whether the ``CMakeLists.txt`` source list or a discovered source's ``#include`` names
+    *path*'s file name.
+
+    Matching the file name alone keeps the file whenever the build may still read it: an
+    include resolves through the compiler's search path, and a list entry may start with a
+    CMake variable.
+    """
+    from rebrew.buildsys.link_order import find_sources_block
+    from rebrew.compiler.cache import include_specs
+    from rebrew.source.discovery import iter_sources_and_headers, source_exts
+
+    def names_it(spelling: str) -> bool:
+        return spelling.replace("\\", "/").rsplit("/", 1)[-1].casefold() == path.name.casefold()
+
+    cmake = cfg.root / "CMakeLists.txt"
+    if cmake.is_file():
+        text, _ = read_source_text(cmake)
+        block = find_sources_block(text, {ext.lower() for ext in source_exts(cfg)})
+        if block is not None and any(names_it(token) for token in block.managed):
+            return True
+    resolved = resolved_path(path)
+    for source in iter_sources_and_headers(cfg.reversed_dir, cfg):
+        if resolved_path(source) == resolved:
+            continue
+        text, _ = read_source_text(source)
+        if any(names_it(spelling) for _kind, spelling in include_specs(text)):
+            return True
+    return False
 
 
 def _change(

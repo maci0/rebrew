@@ -1622,6 +1622,24 @@ class TestRetargetReferences:
         assert (cfg.reversed_dir / "f.c").exists()
         assert "return twin();" in caller.read_text()
 
+    @pytest.mark.parametrize("build", ["cmake", "include"])
+    def test_a_file_the_build_names_is_kept(self, tmp_path: Path, build: str) -> None:
+        cfg, twin, caller = self.setup_twin(tmp_path)
+        if build == "cmake":
+            (tmp_path / "CMakeLists.txt").write_text(
+                "add_library(game SHARED src/f.c src/g.c src/twin.c)\n"
+            )
+        else:
+            (cfg.reversed_dir / "unity.c").write_text('#include "f.c"\n')
+        preview = self.invoke(cfg, twin, "--dry-run")
+        assert preview.exit_code == 0, preview.output
+        changes = cli_payload(preview)["file_changes"]
+        assert {"file": "src/f.c", "action": "remove"} not in changes
+        applied = self.invoke(cfg, twin, "--expected-digest", cli_payload(preview)["input_digest"])
+        assert applied.exit_code == 0, applied.output
+        assert (cfg.reversed_dir / "f.c").exists()
+        assert "return twin();" in caller.read_text()
+
     def test_retarget_keeps_name_collision_guard(self, tmp_path):
         cfg, twin, caller = self.setup_twin(tmp_path)
         caller.write_text("extern void twin(int);\nint g(void) { return f(); }\n")
