@@ -3,7 +3,7 @@
 Byte-identity rebuilds of a whole binary need every symbol the reversed
 sources reference to link.  This command turns the linker's unresolved
 external symbols into a typed ``symbol_stubs.c`` TU: it parses
-``LNK2001``/``LNK2019`` errors from a build (or a saved log / stdin),
+``LNK2001``/``LNK2019`` or Borland TLINK32 errors from a build (or a saved log / stdin),
 derives each symbol's type from ``extern`` declarations in the reversed
 sources, and emits zero-init globals, string globals (``s_*``) and stub
 functions with simplified C89 types.
@@ -83,7 +83,7 @@ _EPILOG = (
 
 
 app = typer.Typer(
-    help="Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019).",
+    help="Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019, TLINK32).",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -348,12 +348,12 @@ def demangle_cdecl(mangled: str) -> str:
 
 
 def parse_unresolved_symbols(linker_output: str) -> set[str]:
-    """Parse MSVC LNK2001/LNK2019 errors to extract unresolved symbol names."""
+    """Unresolved symbol names from MSVC LNK2001/LNK2019 or Borland TLINK32 errors."""
     symbols: set[str] = set()
     for line in linker_output.splitlines():
         m = _UNRESOLVED_SYMBOL_RE.search(line)
         if m:
-            symbols.add(m.group(1).strip('"'))
+            symbols.add((m.group(1) or m.group(2)).strip('"'))
     return symbols
 
 
@@ -1090,7 +1090,11 @@ _ULONG_RE = re.compile(r"\bulong\b")
 _UCHAR_RE = re.compile(r"\buchar\b")
 _STRUCT_PTR_RE = re.compile(r"struct\s+\w+\*")
 _STRUCT_RE = re.compile(r"struct\s+\w+")
-_UNRESOLVED_SYMBOL_RE = re.compile(r"error LNK20(?:01|19): unresolved external symbol (\S+)")
+_UNRESOLVED_SYMBOL_RE = re.compile(
+    r"error LNK20(?:01|19): unresolved external symbol (\S+)"
+    # Borland TLINK32: Error: Unresolved external '_name' referenced from module a.c
+    r"|Error: Unresolved external '([^']+)'"
+)
 _TYPE_WORDS = _C_PRIMITIVES | {"volatile"}
 
 
@@ -2011,7 +2015,7 @@ def main(
     build_cmd: str | None = typer.Option(
         None,
         "--build-cmd",
-        help="Build argv to run for LNK2001/2019 output (no shell; pipe for redirects)",
+        help="Build argv to run for LNK2001/2019 or TLINK32 output (no shell; pipe for redirects)",
     ),
     exclude_file: Path | None = typer.Option(
         None,

@@ -714,6 +714,25 @@ class TestCli:
         assert "int g_counter = 0;" in out.read_text(encoding="utf-8")
         assert "int __cdecl write_log(char* a)" in out.read_text(encoding="utf-8")
 
+    def test_tlink32_log_writes_out(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Borland TLINK32 reports ``Error: Unresolved external '<sym>'`` lines."""
+        from rebrew.buildsys.gen_stubs import app
+
+        monkeypatch.chdir(tmp_path)
+        _write_src(tmp_path, "extern int g_counter;\nextern int __cdecl write_log(char*);\n")
+        log = tmp_path / "build.log"
+        log.write_text(
+            "Turbo Link  Version 1.6.71.0 Copyright (c) 1993,1996 Borland International\n"
+            "Error: Unresolved external '_g_counter' referenced from module a.c\n"
+            "Error: Unresolved external '_write_log' referenced from module a.c\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "stubs.c"
+        result = CliRunner().invoke(app, ["--log", str(log), "--output", str(out)])
+        assert result.exit_code == 0, result.output
+        assert "int g_counter = 0;" in out.read_text(encoding="utf-8")
+        assert "int __cdecl write_log(char* a)" in out.read_text(encoding="utf-8")
+
     def test_rdata_row_regenerates_a_const_stub(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

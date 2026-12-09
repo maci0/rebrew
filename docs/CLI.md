@@ -4704,7 +4704,7 @@ Generate build configuration, drive external build tools, and measure linked art
 | `rebrew build order-sources` | Order source files by their first function's original VA (position-aligned .text). |
 | `rebrew build calibrate-bss` | Calibrate a BSS tail pad so the raw link's .data VirtualSize matches the reference. |
 | `rebrew build link-stubs` | Generate a link_stubs.c-style BSS placeholder TU from the data metadata. |
-| `rebrew build symbol-stubs` | Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019). |
+| `rebrew build symbol-stubs` | Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019, TLINK32). |
 | `rebrew build check-data-placement` | Compare .data symbol VAs of the current build against the data metadata. |
 | `rebrew build check-text-placement` | Compare .text function VAs of the current build against metadata addresses. |
 | `rebrew build sweep-link-flags` | Sweep LINK options to reproduce the reference PE header. |
