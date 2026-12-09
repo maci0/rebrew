@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [6.130.0] - 2026-12-09
+
+- **Changed:** sped up live coverage and report generation: `coverage/project.py:coverage_inputs` is 2.53x faster (`649.0ms -> 256.1ms` on 5,601 paths via `str`-keyed dedup/stat cache and POSIX sort key); `depgraph.py:render_mermaid` is 3.75x faster, `coverage/report.py:_adjacency_list` is 3.89x faster, and `_render_index` is 2.86x faster with 100% byte-identical report output.
+- **Changed:** removed 375+ net lines of duplicated boilerplate and dead code: compressed `msvc-*-win32` entries in `compiler/toolchain_data.py` (-164 LOC), deduplicated `tests/test_ops.py` (-94 LOC plus eliminated 6 supervised forks and 2 duplicate intakes), and consolidated helpers in `metadata/{functions,files,bindings,lazydoc}.py`, `lint/__init__.py` (-60 LOC), `matcher/mutations/{advanced,basic}.py`, `formats/omf16.py`, and `matcher/compiler.py` (-58 LOC).
+
 ## [6.129.0] - 2026-12-09
 
 - **Changed:** sped up `catalog/loaders.py:read_function_structure` by 50x warm (`91ms -> 1.8ms` on 7,475 functions) via cached immutable entry tuples and single-pass `cached_function_list`.
