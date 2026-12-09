@@ -12,12 +12,12 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 lazy import hashlib
 lazy import json
 lazy import time
 lazy import weakref
 lazy from collections.abc import Iterable
-lazy from pathlib import Path
 lazy from typing import Any, Self
 
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
@@ -342,6 +342,49 @@ def cflags_equivalent(stored: str, current: str) -> bool:
         return False
 
 
+_ORIG_PATH_STAT = Path.stat
+
+
+def _scandir_py_entries(pkg_root_str: str) -> list[tuple[str, int, int, int, int, str]]:
+    """Fast recursive ``.py`` stat walk using ``os.scandir``, skipping ``__pycache__``."""
+    import os
+
+    entries: list[tuple[str, int, int, int, int, str]] = []
+    append = entries.append
+    stack = [pkg_root_str]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for de in it:
+                    name = de.name
+                    try:
+                        if de.is_dir(follow_symlinks=True):
+                            if name != "__pycache__":
+                                stack.append(de.path)
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(".py"):
+                        continue
+                    p_str = de.path
+                    try:
+                        st = de.stat(follow_symlinks=True)
+                    except OSError:
+                        append((f"{p_str}\0unreadable", 0, 0, 0, 0, ""))
+                        continue
+                    content = ""
+                    if _is_racy(st.st_mtime_ns):
+                        try:
+                            content = sha256_file(Path(p_str))
+                        except OSError:
+                            content = "unreadable"
+                    append((p_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
+        except OSError:
+            continue
+    return entries
+
+
 def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], ...]:
     """``(path, mtime_ns, size, ino, ctime_ns)`` for every ``.py`` file in the package.
 
@@ -359,25 +402,30 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], 
         if cached_fp is not None and now - cached_at < _PACKAGE_FP_TTL_SECONDS:
             return cached_fp
     pkg_root = Path(rebrew.__file__).resolve().parent
-    entries: list[tuple[str, int, int, int, int, str]] = []
-    for path in pkg_root.rglob("*.py"):
-        try:
-            st = path.stat()
-        except OSError:
-            # Dropping the module makes this digest identical to a tree that
-            # never contained it, so a verify result earned before it
-            # existed is re-served as current.  An unreadable marker keeps
-            # the key distinct (same rule as
-            # ``compiler.cache.include_fingerprint``).
-            entries.append((f"{path}\0unreadable", 0, 0, 0, 0, ""))
-            continue
-        content = ""
-        if _is_racy(st.st_mtime_ns):
+    if Path.stat is _ORIG_PATH_STAT:
+        entries = _scandir_py_entries(str(pkg_root))
+    else:
+        entries = []
+        for path in pkg_root.rglob("*.py"):
             try:
-                content = sha256_file(path)
+                st = path.stat()
             except OSError:
-                content = "unreadable"
-        entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
+                # Dropping the module makes this digest identical to a tree that
+                # never contained it, so a verify result earned before it
+                # existed is re-served as current.  An unreadable marker keeps
+                # the key distinct (same rule as
+                # ``compiler.cache.include_fingerprint``).
+                entries.append((f"{path}\0unreadable", 0, 0, 0, 0, ""))
+                continue
+            content = ""
+            if _is_racy(st.st_mtime_ns):
+                try:
+                    content = sha256_file(path)
+                except OSError:
+                    content = "unreadable"
+            entries.append(
+                (str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)
+            )
     fingerprint = tuple(sorted(entries))
     with _PACKAGE_FP_LOCK:
         # Never overwrite a fresher peer's entry: a walk that started before
@@ -406,6 +454,43 @@ _COMPARE_LOGIC_MEMO_LOCK = threading.Lock()
 _COMPARE_LOGIC_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...], str] | None = None
 
 
+def _logic_hash_cache_path() -> Path:
+    """User-cache path for the fingerprint-validated package logic hash."""
+    import os
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "rebrew" / "logic_hash_v1.json"
+
+
+def _read_disk_logic_hash(fp_key: str) -> str | None:
+    """Return the cached logic digest if *fp_key* matches the on-disk record."""
+    try:
+        raw = json.loads(_logic_hash_cache_path().read_text(encoding="utf-8"))
+        if (
+            isinstance(raw, dict)
+            and raw.get("fp_key") == fp_key
+            and isinstance(raw.get("digest"), str)
+            and len(raw["digest"]) == 64
+        ):
+            return str(raw["digest"])
+    except OSError, ValueError, TypeError:
+        return None
+    return None
+
+
+def _write_disk_logic_hash(fp_key: str, digest: str) -> None:
+    """Best-effort atomic write of the fingerprint-validated logic hash."""
+    try:
+        from rebrew.utils import atomic_write_text
+
+        path = _logic_hash_cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps({"fp_key": fp_key, "digest": digest}), durable=False)
+    except OSError:
+        return
+
+
 def _compare_logic_hash() -> str:
     """Hash of the rebrew modules whose logic changes verification RESULTS.
 
@@ -424,6 +509,13 @@ def _compare_logic_hash() -> str:
         if memo is not None and memo[0] == fingerprint:
             return memo[1]
 
+    fp_key = hashlib.sha256(repr(fingerprint).encode("utf-8", errors="surrogateescape")).hexdigest()
+    disk_digest = _read_disk_logic_hash(fp_key)
+    if disk_digest is not None:
+        with _COMPARE_LOGIC_MEMO_LOCK:
+            _COMPARE_LOGIC_MEMO = (fingerprint, disk_digest)
+        return disk_digest
+
     h = hashlib.sha256()
     # Deterministic order; only .py source (skip vendored binaries,
     # __pycache__, .so/.pyd extensions).
@@ -433,15 +525,14 @@ def _compare_logic_hash() -> str:
             h.update(b"\x00")
             continue
         try:
-            with Path(path_str).open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1 << 20), b""):
-                    h.update(chunk)
+            h.update(Path(path_str).read_bytes())
         except OSError:
             # The stat succeeded but the read did not: fold the same
             # unreadable marker in rather than skipping the module.
             h.update(f"\0unreadable\0{path_str}\0".encode("utf-8", errors="surrogateescape"))
         h.update(b"\x00")
     digest = h.hexdigest()
+    _write_disk_logic_hash(fp_key, digest)
     with _COMPARE_LOGIC_MEMO_LOCK:
         _COMPARE_LOGIC_MEMO = (fingerprint, digest)
     return digest
@@ -1004,6 +1095,11 @@ def comparison_inputs_current(cfg: Any, source: Path, inputs: dict[str, str] | N
     )
 
 
+_REQUIRED_EVIDENCE_KEYS: frozenset[str] = frozenset(
+    ("source_hash", "cflags", "headers_hash", "compiler_hash")
+)
+
+
 class _SimilarityChecker:
     """Batch checker for :func:`current_similarity` rows sharing one *cfg*.
 
@@ -1068,15 +1164,21 @@ class _SimilarityChecker:
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
-            with self._lock:
-                if self._compiler_hash is None:
-                    self._compiler_hash = compiler_config_hash(self._cfg)
-                compiler_hash = self._compiler_hash
-                if compiler_hash != evidence["compiler_hash"]:
-                    return False
-                if self._defines is None:
-                    self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
-                return self._defines == evidence.get("defines")
+            compiler_hash = self._compiler_hash
+            if compiler_hash is None:
+                with self._lock:
+                    if self._compiler_hash is None:
+                        self._compiler_hash = compiler_config_hash(self._cfg)
+                    compiler_hash = self._compiler_hash
+            if compiler_hash != evidence["compiler_hash"]:
+                return False
+            defines = self._defines
+            if defines is None:
+                with self._lock:
+                    if self._defines is None:
+                        self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
+                    defines = self._defines
+            return defines == evidence.get("defines")
         except OSError, AttributeError, TypeError, ValueError:
             return False
 
@@ -1105,18 +1207,20 @@ class _SimilarityChecker:
         cfg = self._cfg
         value = entry.get("similarity")
         evidence = entry.get("verification")
-        if value is None or not isinstance(evidence, dict) or not entry.get("file"):
+        if value is None or type(evidence) is not dict or not entry.get("file"):
             return None
-        if not {"source_hash", "cflags", "headers_hash", "compiler_hash"} <= evidence.keys():
+        if not evidence.keys() >= _REQUIRED_EVIDENCE_KEYS:
             return None
         if evidence.get("status") != entry.get("status") or evidence.get("similarity") != value:
             return None
-        try:
-            validate_metadata_field("similarity", value)
-        except ValueError:
-            return None
-        if str(entry.get("size")) != evidence.get("reference_size") or not self._compiler_current(
-            evidence
+        tv = type(value)
+        if not ((tv is float and 0.0 <= value <= 100.0) or (tv is int and 0 <= value <= 100)):
+            try:
+                validate_metadata_field("similarity", value)
+            except ValueError:
+                return None
+        if not self._compiler_current(evidence) or str(entry.get("size")) != evidence.get(
+            "reference_size"
         ):
             return None
         # A row's file identity is relative to the metadata root (identity_file).
