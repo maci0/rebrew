@@ -8026,33 +8026,16 @@ def test_handler_timeout_is_counted_and_named(
     """
     from rebrew.ops import OpsServer, stamp_request
 
-    server = OpsServer.__new__(OpsServer)
-    server._metrics_lock = threading.Lock()
-    server._idle = threading.Condition()
-    server._active = 0
-    server._draining = False
-    server._unhandled_errors = 0
-    server._timeouts = 0
-    server._request_count = 0
-    server._error_count = 0
-    server._server_error_count = 0
-    server._client_error_count = 0
-    server._latency_ns_total = 0
-    server._latency_ms_max = 0.0
-    server._latency_ms_buckets = [0] * 12
-    server._busy_refusals = 0
-    server._started_at = 0.0
-    server._per_op = {}
-
-    stamp_request("r9")
-    try:
-        raise TimeoutError("slow reader")
-    except TimeoutError:
-        with caplog.at_level(logging.WARNING, logger="rebrew.ops"):
-            server.handle_error(None, ("127.0.0.1", 9))
-    assert server._timeouts == 1
-    assert server._unhandled_errors == 0
-    assert server.metrics_snapshot()[0]["timeouts"] == 1
+    with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
+        stamp_request("r9")
+        try:
+            raise TimeoutError("slow reader")
+        except TimeoutError:
+            with caplog.at_level(logging.WARNING, logger="rebrew.ops"):
+                server.handle_error(None, ("127.0.0.1", 9))
+        assert server._timeouts == 1
+        assert server._unhandled_errors == 0
+        assert server.metrics_snapshot()[0]["timeouts"] == 1
     assert "r9" in caplog.text
 
 
@@ -9439,20 +9422,18 @@ class TestCallerOpTable:
         import rebrew.ops.http as http_mod
 
         monkeypatch.setattr(http_mod, "IDEMPOTENCY_MAX_ENTRIES", 8)
-        server = object.__new__(http_mod.OpsServer)
-        server._idempotency_lock = threading.Lock()
-        server._idempotency = {}
-        for index in range(40):
-            key = f"call-{index}"
-            assert server._idempotency_claim(key, b"{}") is None
-            server._idempotency_complete(server._idempotency[key], 200, b"{}", {})
-        assert len(server._idempotency) == 8
-        assert server._idempotency_completed == 8
-        assert len(server._idempotency_heap) <= 16
-        # The newest key still replays; the oldest was evicted, so a retry
-        # of it owns a fresh run instead of answering from a dead entry.
-        assert server._idempotency_claim("call-39", b"{}") is not None
-        assert server._idempotency_claim("call-0", b"{}") is None
+        with http_mod.OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
+            for index in range(40):
+                key = f"call-{index}"
+                assert server._idempotency_claim(key, b"{}") is None
+                server._idempotency_complete(server._idempotency[key], 200, b"{}", {})
+            assert len(server._idempotency) == 8
+            assert server._idempotency_completed == 8
+            assert len(server._idempotency_heap) <= 16
+            # The newest key still replays; the oldest was evicted, so a retry
+            # of it owns a fresh run instead of answering from a dead entry.
+            assert server._idempotency_claim("call-39", b"{}") is not None
+            assert server._idempotency_claim("call-0", b"{}") is None
 
     def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
         """Two same-key requests at once run the op once; the duplicate replays."""

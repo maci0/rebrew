@@ -672,10 +672,7 @@ def collect_new_functions(
 
         want_size = probe_size or 64
         try:
-            if (
-                binary_info is not None
-                and extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
-            ):
+            if binary_info is not None:
                 extracted = extract_bytes_at_va(binary_info, probe, want_size, trim_padding=False)
                 if extracted is None:
                     raise ValueError(f"VA 0x{probe:08x} not in binary")

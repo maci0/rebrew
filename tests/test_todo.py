@@ -1124,9 +1124,14 @@ class TestCollectors:
             candidates.append(("_another", "another.obj"))
         monkeypatch.setattr("rebrew.library.match.match_bytes", lambda index, data: candidates)
         monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes", lambda path, va, size: b"\x90" * size
+            "rebrew.formats.binary_loader.load_binary", lambda path: SimpleNamespace()
+        )
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.extract_bytes_at_va",
+            lambda info, va, size, trim_padding: b"\x90" * size,
         )
         cfg = _make_cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"MZ")
         items = _collect_new_functions(
             [FunctionEntry(va=0x1002350A, size=43, name="fcn")], {}, {}, cfg
         )

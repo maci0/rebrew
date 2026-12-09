@@ -412,26 +412,6 @@ class OpsServer(ThreadingHTTPServer):
             self._idle.wait_for(lambda: self._active == 0, timeout=timeout)
             return self._active
 
-    def _idempotency_ledger(self) -> list[tuple[float, int, _IdempotencyEntry]]:
-        """The completion heap, created for a server built without ``__init__``.
-
-        Tests construct the server via ``object.__new__`` and seed only
-        ``_idempotency``; the heap and counter are derived from the live
-        entries on first use instead of assuming ``__init__`` ran.
-        Caller holds ``_idempotency_lock``.
-        """
-        heap: list[tuple[float, int, _IdempotencyEntry]] | None = getattr(
-            self, "_idempotency_heap", None
-        )
-        if heap is None:
-            heap = []
-            self._idempotency_heap = heap
-            self._idempotency_seq = 0
-            self._idempotency_completed = sum(
-                1 for item in self._idempotency.values() if item.when is not None
-            )
-        return heap
-
     def _idempotency_claim(self, key: str, fingerprint: bytes) -> _IdempotencyEntry | None:
         """Claim *key* for one run, or return the entry a retry must answer from.
 
@@ -448,7 +428,7 @@ class OpsServer(ThreadingHTTPServer):
             # stale when its entry is no longer the ledger's entry for
             # its key (cap-evicted or abandoned) or carries a later
             # stamp (re-completed); skip those without counting.
-            heap = self._idempotency_ledger()
+            heap = self._idempotency_heap
             while heap and now - heap[0][0] > IDEMPOTENCY_RETENTION_SECONDS:
                 when, _seq, stale = heapq.heappop(heap)
                 if stale.when != when or self._idempotency.get(stale.key) is not stale:
@@ -480,7 +460,7 @@ class OpsServer(ThreadingHTTPServer):
             entry.headers = dict(headers)
             entry.when = ops_binding("time", time).monotonic()
             entry.done.set()
-            heap = self._idempotency_ledger()
+            heap = self._idempotency_heap
             if not was_completed and self._idempotency.get(entry.key) is entry:
                 # Counted once per ledger stay: a re-completion of an entry
                 # already counted would inflate the gauge the cap reads.
@@ -522,10 +502,8 @@ class OpsServer(ThreadingHTTPServer):
         with self._idempotency_lock:
             if self._idempotency.get(key) is entry:
                 del self._idempotency[key]
-                if entry.when is not None:
-                    completed = getattr(self, "_idempotency_completed", 0)
-                    if completed > 0:
-                        self._idempotency_completed = completed - 1
+                if entry.when is not None and self._idempotency_completed > 0:
+                    self._idempotency_completed -= 1
             entry.done.set()
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
@@ -564,10 +542,7 @@ class OpsServer(ThreadingHTTPServer):
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             slow = elapsed_ms >= SLOW_REQUEST_MS
             if slow:
-                # ``getattr``: a server built without __init__ (tests) may
-                # lack the counter; creating it here keeps record_request
-                # usable there without a separate init path.
-                self._slow_requests = getattr(self, "_slow_requests", 0) + 1
+                self._slow_requests += 1
                 entry["slow_requests"] += 1
             if code >= 500:
                 entry["server_errors"] += 1
@@ -673,14 +648,8 @@ class OpsServer(ThreadingHTTPServer):
         with self._idle:
             active = self._active
             draining = self._draining
-        # ``getattr``: a server built without ``__init__`` (tests) has no
-        # connections gauge to read; report 0 rather than raise in a scrape.
-        _lock = getattr(self, "_connections_lock", None)
-        if _lock is None:
-            connections = 0
-        else:
-            with _lock:
-                connections = self._connections
+        with self._connections_lock:
+            connections = self._connections
         with self._metrics_lock:
             # Guarded like every other elapsed read in this module: a
             # non-finite or backwards clock step would otherwise serve
@@ -705,7 +674,7 @@ class OpsServer(ThreadingHTTPServer):
                     "connections": connections,
                     "draining": int(draining),
                     "busy_refusals": self._busy_refusals,
-                    "slow_requests": getattr(self, "_slow_requests", 0),
+                    "slow_requests": self._slow_requests,
                     "unhandled_errors": self._unhandled_errors,
                     "timeouts": self._timeouts,
                     "uptime_seconds": uptime,

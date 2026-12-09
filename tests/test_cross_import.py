@@ -1158,12 +1158,13 @@ class TestSizelessMatching:
             sized.append(va)
             return len(F1), "ret"
 
-        def extract(_binary: Path, va: int, size: int) -> bytes:
+        def extract(_info: object, va: int, size: int, *, trim_padding: bool) -> bytes:
+            assert not trim_padding
             reads.append(va)
             return F1[:size]
 
         monkeypatch.setattr("rebrew.formats.binary_loader.function_extent_from_disasm", extent)
-        monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", extract)
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_bytes_at_va", extract)
         assert ci.matched_source_bytes(cfg, only_va=A_F1) == {A_F1: F1}
         assert sized == reads == [A_F1]
 
