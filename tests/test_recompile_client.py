@@ -2384,7 +2384,9 @@ class TestCountedOnlyWhenStored:
         instead of being written into the renamed inode after they were
         read (or lost when the path vanished).
         """
+        import contextlib
         import threading
+        from collections.abc import Iterator
 
         from rebrew.compiler.compile import RemoteCompiles
 
@@ -2392,6 +2394,39 @@ class TestCountedOnlyWhenStored:
         ledger.touch()
         remote = RemoteCompiles(ledger)
         call = remote.begin()
+
+        # Set when the closer reaches either append lock or, lock-free, reads the totals.
+        closer_arrived = threading.Event()
+
+        def note_closer() -> None:
+            if threading.current_thread().name == "closer":
+                closer_arrived.set()
+
+        real_lock = compile_mod._REMOTE_LEDGER_LOCK
+        real_append_lock = compile_mod._ledger_append_lock
+        real_totals = compile_mod._ledger_totals
+
+        class SignallingLock:
+            def __enter__(self) -> bool:
+                note_closer()
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc: object) -> None:
+                real_lock.__exit__(*exc)
+
+        @contextlib.contextmanager
+        def signalling_append_lock(path: Path) -> Iterator[None]:
+            note_closer()
+            with real_append_lock(path):
+                yield
+
+        def signalling_totals(text: str) -> dict[str, int]:
+            note_closer()
+            return real_totals(text)
+
+        monkeypatch.setattr(compile_mod, "_REMOTE_LEDGER_LOCK", SignallingLock())
+        monkeypatch.setattr(compile_mod, "_ledger_append_lock", signalling_append_lock)
+        monkeypatch.setattr(compile_mod, "_ledger_totals", signalling_totals)
 
         paused = threading.Event()
         release = threading.Event()
@@ -2410,10 +2445,11 @@ class TestCountedOnlyWhenStored:
         assert paused.wait(5)
 
         closed: list[dict[str, int]] = []
-        closer = threading.Thread(target=lambda: closed.append(remote.close()))
+        closer = threading.Thread(target=lambda: closed.append(remote.close()), name="closer")
         closer.start()
-        closer.join(0.05)
-        assert closer.is_alive()  # blocked on the recorder's append lock
+        # Released only once the closer is at a lock or reading: a lock-free close
+        # has then read totals without the recorder's line.
+        assert closer_arrived.wait(5)
         assert closed == []
 
         release.set()

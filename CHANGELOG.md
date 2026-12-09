@@ -32,6 +32,7 @@
 - **Changed:** the concurrent `rebrew toolchain vendor` test fails when the install lock is missing: it releases the first run only after the second reaches a lock or the extract, and requires one extraction. It passed with both locks removed. (D-engines16-608)
 - **Changed:** the optimized-mode profiling-recipe gate catches combined interpreter flags such as `python -BO` and `python -sO`; its prefilter required the substring `-O` and dropped those lines before the pattern saw them. (D-engines16-611)
 - **Changed:** the set-order tests run their script under six `PYTHONHASHSEED` values again, not three: three seeds left a two-string set in one order for 49 of 200 random sets, six for 6. (D-engines16-612)
+- **Changed:** three lock tests (the decompiler backend refresh, concurrent `rebrew cfg` writers, and the recompile ledger close) no longer prove a lock by waiting 50 to 300 ms for a forbidden event: the guarded side now signals when it reaches the lock or, lock-free, the guarded read, and the holder releases only then, so a missing lock fails on any load. (D-engines16-610)
 
 ## [6.134.0] - 2026-12-09
 

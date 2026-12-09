@@ -2170,7 +2170,9 @@ class TestConfigWriteLock:
         parse, which has no PNG module, and the first writer's edit is gone
         with no error and no trace.
         """
+        import contextlib
         import threading
+        from collections.abc import Iterator
 
         from rebrew.binary import cfg as cfg_mod
 
@@ -2183,7 +2185,22 @@ class TestConfigWriteLock:
 
         real_load = cfg_mod.load_toml
 
+        # Set when the second writer reaches the lock or, lock-free, the load.
+        second_arrived = threading.Event()
+        real_lock = cfg_mod.project_toml_lock
+
+        @contextlib.contextmanager
+        def _signalling_lock(root: Path | str) -> Iterator[Path]:
+            if threading.current_thread().name == "second":
+                second_arrived.set()
+            with real_lock(root) as held:
+                yield held
+
+        monkeypatch.setattr(cfg_mod, "project_toml_lock", _signalling_lock)
+
         def _slow_load(root=None, *, json_mode: bool = False):
+            if threading.current_thread().name == "second":
+                second_arrived.set()
             # Only the add-module writer stalls, and only the first time.
             if threading.current_thread().name == "first" and not first_inside.is_set():
                 doc, path = real_load(root, json_mode=json_mode)
@@ -2215,19 +2232,18 @@ class TestConfigWriteLock:
         t1 = _run(_first, "first")
         assert first_inside.wait(5), "first writer never reached the load"
         t2 = _run(_second, "second")
-        # With the lock the second writer blocks here; without it it finishes
-        # and its replace clobbers the first writer's parse.
-        t2.join(0.05)
-        second_blocked = t2.is_alive()
+        # With the lock the second writer now waits on it; without it it has read
+        # the document the first writer is about to replace, so one edit is lost.
+        assert second_arrived.wait(5), "second writer never reached the lock or the load"
         release_first.set()
         t1.join(5)
         t2.join(5)
+        assert not t1.is_alive() and not t2.is_alive()
 
         assert not errors, errors
         doc = tomlkit.parse((tmp_path / "rebrew-project.toml").read_text(encoding="utf-8"))
         assert doc["compiler"]["cflags"] == "/O2 /Gd /MT"
         assert "PNG" in list(doc["targets"]["server.dll"]["origins"])
-        assert second_blocked, "the second writer never waited for the lock"
 
     def test_the_writers_take_the_shared_project_lock(self) -> None:
         """Static check: each cfg writer's body is inside project_toml_lock."""

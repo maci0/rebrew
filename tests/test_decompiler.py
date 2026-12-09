@@ -6,7 +6,6 @@ import json
 import shutil
 import subprocess
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -1899,32 +1898,40 @@ class TestConcurrentRegistryRefresh:
         """
         import rebrew.decompiler as dc
 
-        started = threading.Event()
-        observed: list[str] = []
+        real_lock = dc._BACKEND_REFRESH_LOCK
+        # Set when the reader reaches the lock or, lock-free, walks the probe list.
+        arrived = threading.Event()
+        walked = threading.Event()
+
+        class SignallingLock:
+            def __enter__(self) -> bool:
+                arrived.set()
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc: object) -> None:
+                real_lock.__exit__(*exc)
+
+        class RecordingProbeList(list[str]):
+            def __iter__(self) -> Iterator[str]:
+                walked.set()
+                arrived.set()
+                return super().__iter__()
+
+        monkeypatch.setattr(dc, "_BACKEND_REFRESH_LOCK", SignallingLock())
+        monkeypatch.setattr(dc, "_AUTO_PROBE_BACKENDS", RecordingProbeList(dc._AUTO_PROBE_BACKENDS))
 
         def _probe() -> tuple[str | None, str]:
-            started.set()
             return fetch_decompilation("auto", Path("/f"), 0x1000, Path("/f"))
 
         with ThreadPoolExecutor(max_workers=1) as reader:
-            with dc._BACKEND_REFRESH_LOCK:
+            with real_lock:
                 probed = reader.submit(_probe)
-                # ``started`` proves the reader ran, but is set before the probe
-                # takes the refresh lock, so a done-check after a fixed sleep still
-                # passes vacuously if the reader was descheduled between the two.
-                # Poll until the future settles or the deadline expires: under a
-                # correct lock it never completes here, so expiry is the proof; a
-                # lock-free reader completes promptly.
-                assert started.wait(timeout=5.0)
-                deadline = time.monotonic() + 0.3
-                while not probed.done() and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                assert not probed.done(), "auto probe read a half-published refresh"
-                observed.append("blocked")
+                assert arrived.wait(timeout=10)
+                assert not walked.is_set(), "auto probe read a half-published refresh"
             # The lock is released before the pool joins: the reader thread
             # needs it to finish.
             assert probed.result(timeout=10)[1] == "auto"
-        assert observed == ["blocked"]
+        assert walked.is_set()
 
     def test_concurrent_refresh_never_torn_for_auto_probe(
         self, monkeypatch: pytest.MonkeyPatch
