@@ -40,6 +40,7 @@ uv tool install ./rebrew-*.whl
 
 In PowerShell or `cmd` (which do not expand the glob), name the downloaded
 wheel exactly, e.g. `uv tool install .\rebrew-X.Y.Z-py3-none-any.whl`.
+See the [Windows setup guide](https://github.com/maci0/rebrew/blob/main/docs/GETTING_STARTED.md#windows).
 
 Or install from source at a pinned release tag (an unpinned `git+` URL
 tracks the moving default branch):

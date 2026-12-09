@@ -2230,7 +2230,7 @@ def fsync_path(path: Path) -> None:
                 os.close(fd)
 
 
-def _make_writable_for_replace(filepath: Path) -> bool:
+def make_writable_for_replace(filepath: Path) -> bool:
     """Chmod *filepath* writable so a Windows replace can displace it.
 
     Returns False when the target is absent, a symlink (never followed: the
@@ -2277,7 +2277,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             # permission. Retry once after making the target writable --
             # the temp already carries the final mode, so the replaced
             # file lands locked again.
-            if not _make_writable_for_replace(filepath):
+            if not make_writable_for_replace(filepath):
                 raise PermissionError(
                     f"{exc}: cannot write next to {filepath} (directory is read-only?) — "
                     "pass an explicit output path"

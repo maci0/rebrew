@@ -1042,6 +1042,50 @@ packaged 16-bit profiles.  Plugin CLI commands (entry-point groups
 may override a packaged name.  `rebrew.toolchain_detectors` extends the
 packaged family sets (union).
 
+#### Local Borland 5.0 through Wine
+
+To use your own Borland 5.0 install on Linux, create an executable launcher
+at `/absolute/project/tools/bcc32-wine`. Adjust the paths for your install.
+
+```sh
+#!/bin/sh
+exec /usr/bin/wine /absolute/project/tools/BC5/BIN/bcc32.exe "$@"
+```
+
+Save `borland.toml` in the directory selected by `REBREW_TOOLCHAIN_OVERLAY_DIR`.
+Omitting `image` selects the native runner. The packaged `borland-5.0` profile
+uses a container.
+
+```toml
+["borland-5.0-local"]
+binary = "bcc32-wine"
+host_path = "/absolute/project/tools"
+flags_style = "posix"
+arg_style = "borland"
+bits = 32
+```
+
+Set these fields in `rebrew-project.toml` and keep your project's other
+compiler settings.
+
+```toml
+[compiler]
+profile = "borland-5.0-local"
+command = "./tools/bcc32-wine"
+includes = "tools/BC5/INCLUDE"
+```
+
+```bash
+chmod +x tools/bcc32-wine
+export REBREW_TOOLCHAIN_OVERLAY_DIR="$PWD/overlay"
+rebrew test src/example.c --toolchain borland-5.0-local --no-promote
+```
+
+Use local execution with no Recompile URL. Rebrew runs the launcher from a
+staging directory and searches the original source and configured include
+directories. Run `rebrew cache clear` after replacing Wine or Borland without
+changing the launcher.
+
 ### Archived MSVC Toolchains (additional MSVC versions)
 
 The most complete collection is the **`archaic-msvc`** GitHub org: one repo

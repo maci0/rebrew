@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 lazy from pathlib import Path
+lazy from typing import Any
 
 lazy import pytest
 
@@ -45,6 +46,23 @@ def test_every_rebrew_module_imports() -> None:
         except Exception as exc:  # any other import failure is the module's fault
             failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
     assert failures == []
+
+
+def test_native_toolchain_runs_with_its_platform_environment(tmp_path: Path) -> None:
+    from rebrew.compiler.toolchain import ToolchainSpec, run_toolchain
+
+    binary = Path(sys.executable)
+    spec = ToolchainSpec(
+        name="platform-test", image=None, binary=binary.name, host_path=binary.parent
+    )
+    result = run_toolchain(
+        spec,
+        ["-c", "import os; print(os.environ.get('SYSTEMROOT', 'unset'))"],
+        workdir=tmp_path,
+        timeout=WAIT_SECONDS,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (os.environ["SYSTEMROOT"] if os.name == "nt" else "unset")
 
 
 def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
@@ -249,36 +267,59 @@ def test_remove_call_dir_clears_readonly_entries(
     assert not call_dir.exists()
 
 
-def test_sqlite_restore_survives_unopenable_parent_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("replace_fails", [False, True])
+def test_sqlite_restore_with_windows_file_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace_fails: bool
 ) -> None:
-    """Windows cannot ``os.open`` a directory: restore publishes, then fsyncs the parent.
-
-    The directory fsync after ``os.replace`` must be best-effort; unguarded
-    it raised after publishing and rolled siblings back. Simulated by
-    refusing directory opens; the platforms job runs the real branch too.
-    """
-    from rebrew.metadata.sqlite import backup_metadata_database, restore_metadata_database
+    """Exercise Windows flush and replace rules on every CI platform."""
+    from rebrew.metadata.sqlite import (
+        DATABASE_FILENAME,
+        METADATA_BACKUP_FILENAME,
+        backup_metadata_database,
+        restore_metadata_database,
+    )
     from rebrew.metadata.storage import metadata_store
 
+    location = tmp_path / DATABASE_FILENAME
     real_open = os.open
+    real_replace = os.replace
 
-    def _no_dir_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
-        if Path(str(path)).is_dir():
+    def _windows_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        candidate = Path(os.fsdecode(path))
+        if candidate == tmp_path and flags == os.O_RDONLY:
             raise PermissionError("cannot open directory")
-        return real_open(path, flags, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if candidate.name == METADATA_BACKUP_FILENAME or (
+            candidate.name.startswith(f"{DATABASE_FILENAME}.") and candidate.suffix == ".tmp"
+        ):
+            assert flags & os.O_RDWR
+        return real_open(path, flags, *args, **kwargs)
+
+    def _windows_replace(src: Any, dst: Any, **kwargs: Any) -> None:
+        if Path(dst) == location:
+            if not location.stat().st_mode & 0o200:
+                raise PermissionError("read-only destination")
+            if replace_fails:
+                raise PermissionError("destination still blocked")
+        real_replace(src, dst, **kwargs)
 
     (tmp_path / "rebrew-project.toml").write_text("format=3\n", encoding="utf-8")
     store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
     store.write({"format": 2}, "test")
-    backup = backup_metadata_database(tmp_path, tmp_path.parent / (tmp_path.name + "-off-tree"))
-    monkeypatch.setattr(os, "open", _no_dir_open)
-    try:
-        installed = restore_metadata_database(backup, tmp_path)
-    finally:
-        monkeypatch.undo()
-    assert installed.is_file()
-    assert installed.read_bytes()
+    with monkeypatch.context() as patches:
+        patches.setattr(os, "open", _windows_open)
+        backup = backup_metadata_database(tmp_path, tmp_path.parent / (tmp_path.name + "-off-tree"))
+        store.write({"format": 3}, "changed")
+        original = location.read_bytes()
+        patches.setattr(os, "replace", _windows_replace)
+        if replace_fails:
+            with pytest.raises(PermissionError, match="destination still blocked"):
+                restore_metadata_database(backup, tmp_path)
+            assert location.read_bytes() == original
+        else:
+            assert restore_metadata_database(backup, tmp_path) == location
+            assert store.read("test") == {"format": 2}
+    assert not location.stat().st_mode & 0o200
+    assert not list(tmp_path.glob(f"{DATABASE_FILENAME}.*.tmp"))
 
 
 def _exchange_trees(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:

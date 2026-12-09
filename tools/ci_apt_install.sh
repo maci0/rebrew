@@ -137,6 +137,7 @@ retry() {
 # Development packages provide build capabilities rather than a namesake executable.
 package_available() {
   case "$1" in
+    binutils) command -v objdump >/dev/null 2>&1 && command -v nm >/dev/null 2>&1 && command -v strip >/dev/null 2>&1 ;;
     build-essential) command -v cc >/dev/null 2>&1 && command -v make >/dev/null 2>&1 ;;
     default-jdk) command -v javac >/dev/null 2>&1 && command -v java >/dev/null 2>&1 ;;
     libjson-c-dev) command -v pkg-config >/dev/null 2>&1 && pkg-config --exists json-c ;;

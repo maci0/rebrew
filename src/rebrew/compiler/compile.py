@@ -2098,13 +2098,10 @@ def compile_to_obj(
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
-    Local Windows/DOS toolchains are container-only (all MSVC versions,
-    Borland, Watcom, the 16-bit DOS compilers, via docker, podman, or
-    experimental unshare): the image encapsulates the runtime (wine / DOSBox)
-    and the host never calls CL.EXE / DCC.EXE / TCC.EXE / bcc32.exe directly.
-    There is no host wine/wibo/dosbox fallback.  A configured remote recompile
-    service handles the compile instead of a local image; a plugin toolchain
-    registered without an image runs through the standardized native backend.
+    Packaged Windows and DOS toolchains use images through Docker, Podman,
+    or experimental unshare. The image supplies the runtime, with no host
+    Wine, Wibo, or DOSBox fallback. A configured Recompile service takes
+    precedence. Image-less toolchains run through the native backend.
 
     The source file is copied into ``workdir`` (mounted at /work in the
     container).  Relative /I flags are rewritten to container paths;
@@ -2282,6 +2279,16 @@ def compile_to_obj(
     all_flags = effective_compile_flags(
         cfg, spec, cflags, src_parent, extra_include_dirs=extra_include_dirs
     )
+    if (
+        spec is not None
+        and spec.image is None
+        and spec.effective_arg_style == "borland"
+        and recompile_url(cfg) is None
+    ):
+        # Borland runs from the staging directory. Search the original source
+        # directory and project includes, and key the cache on that order.
+        lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
+        all_flags = [*(f"-I{d}" for d in lead), *all_flags, *(f"-I{d}" for d in tail)]
 
     # --- Compile cache lookup ---
     cc = cache if use_cache else None

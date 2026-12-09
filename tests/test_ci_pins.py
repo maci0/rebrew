@@ -612,6 +612,7 @@ class TestCiPins:
             step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
         )
         assert setup.get("id") == "setup-uv"
+        assert setup["with"]["ignore-nothing-to-cache"] is True
         report = steps[steps.index(setup) + 1]
         assert "steps.setup-uv.outputs.cache-hit" in report["env"]["CACHE_HIT"]
         assert "steps.setup-uv.outputs.python-cache-hit" in report["env"]["PYTHON_CACHE_HIT"]
@@ -6251,6 +6252,8 @@ unshare() {
         assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert "tools/c_compile_cost.py" in recipe
+        assert recipe.count("$(UV_RUN_TOOLS) python tools/c_compile_cost.py") == 2
+        assert "unset UV_PYTHON_INSTALL_DIR" in recipe
         assert "--check" in recipe
         assert "C_COMPILE_BASELINE" in recipe
         tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
@@ -6642,6 +6645,20 @@ class TestCiAptInstall:
     """CI apt steps share the retry policy in ``tools/ci_apt_install.sh``."""
 
     HELPER = ROOT / "tools" / "ci_apt_install.sh"
+
+    def test_binutils_probes_its_tools(self, tmp_path: Path) -> None:
+        bash = shutil.which("bash")
+        if not bash or os.name != "posix":
+            pytest.skip("requires Bash and POSIX executable bits")
+        source = self.HELPER.read_text(encoding="utf-8")
+        probe = source.split("\npackage_available() {", 1)[1].split("\n}", 1)[0]
+        args = [bash, "-c", f"package_available() {{{probe}\n}}\npackage_available binutils"]
+        for name in ("objdump", "nm", "strip"):
+            tool = tmp_path / name
+            tool.touch(mode=0o755)
+        assert subprocess.run(args, env={"PATH": str(tmp_path)}, check=False).returncode == 0
+        (tmp_path / "strip").unlink()
+        assert subprocess.run(args, env={"PATH": str(tmp_path)}, check=False).returncode == 1
 
     def test_helper_retries_and_reports_the_package(self) -> None:
         assert self.HELPER.is_file()

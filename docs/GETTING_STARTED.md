@@ -12,6 +12,22 @@ runtime requirements there). `rizin` adds function analysis for PE/ELF/Mach-O;
 NE/MZ use Rebrew's 16-bit passes. Optional `diec` identifies the compiler.
 See [compiler detection](TOOLCHAIN.md#toolchain-detection-doctor-alignment-check).
 
+### Windows
+
+On Windows AMD64, use CPython 3.15 or later. Install from a release wheel as
+shown in the README, or use a pinned source install in PowerShell.
+
+```powershell
+uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.120.0
+rebrew --version
+```
+
+Run analysis commands such as `rebrew binary functions` and project commands such
+as `rebrew status` directly. A local compiler overlay can launch a compatible
+Windows executable from its declared `host_path`. Use WSL2 for the packaged
+Linux-container compiler profiles or configure a remote Recompile service.
+Supervised ops require a Linux worker. See [compile backends](TOOLCHAIN.md#compile-backends).
+
 ## Walkthrough
 
 ### 1. Create a project directory

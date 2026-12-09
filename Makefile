@@ -1607,10 +1607,11 @@ c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
 	if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
+	  unset UV_PYTHON_INSTALL_DIR; \
 	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
+	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
 	  elif [ -n "$(C_COMPILE_BASELINE)" ]; then \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)" $(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict); \
+	    $(UV_RUN_TOOLS) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)" $(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict); \
 	  else \
 	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
 	    [ -z "$(C_COMPILE_REQUIRE_VERDICT)" ] || exit 2; \

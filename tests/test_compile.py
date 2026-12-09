@@ -1350,6 +1350,37 @@ class TestCompileToObjBorlandc55:
             compile_timeout=30,
         )
 
+    def test_native_borland_searches_original_headers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler import compile as compiler
+        from rebrew.compiler import toolchain
+
+        root = tmp_path.resolve()
+        src = root / "src" / "t.c"
+        src.parent.mkdir()
+        src.write_text('#include "own.h"\n', encoding="utf-8")
+        workdir = root / "work"
+        workdir.mkdir()
+        spec = toolchain.ToolchainSpec(
+            name="borland-local", image=None, flags_style="posix", arg_style="borland"
+        )
+        monkeypatch.setattr(toolchain, "TOOLCHAINS", {spec.name: spec})
+        cfg: Any = self._cfg(root)
+        cfg.compiler_profile = spec.name
+        extra = str(root / "other source")
+
+        def run(spec: Any, args: list[str], *, workdir: Path, **options: Any) -> Any:
+            assert args == [f"-I{src.parent}", f"-I{extra}", "-O2", f"-I{root / 'h'}", "-c", "t.c"]
+            (workdir / "t.obj").write_bytes(b"OMF")
+            return toolchain.RunResult(0, "", "", backend="native")
+
+        monkeypatch.setattr(compiler, "run_toolchain", run)
+        obj, error = compiler.compile_to_obj(
+            cfg, src, ["-O2"], workdir, use_cache=False, extra_include_dirs=[extra]
+        )
+        assert (obj, error) == (str(workdir / "t.obj"), "")
+
     def test_borlandc55_uses_toolchain_runner(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.compiler.compile import compile_to_obj
         from rebrew.compiler.toolchain import RunResult

@@ -1462,6 +1462,9 @@ def native_compiler_env(
     archive-test differently under the same cache key.
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
+    if os.name == "nt":
+        # Windows needs SystemRoot to load side-by-side assemblies.
+        names |= {"SYSTEMROOT"}
     env = {name: value for name, value in source.items() if name in names}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC0"

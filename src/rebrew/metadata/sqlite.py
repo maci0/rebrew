@@ -3425,7 +3425,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
     # bytes as durable state (backup bundles, transfer snapshots, ops
     # captures), and an acked-but-not-durable snapshot loses exactly the
     # generation it claims to preserve on power loss.
-    fd = os.open(dest, os.O_RDONLY)
+    fd = os.open(dest, os.O_RDWR)
     try:
         os.fsync(fd)
     finally:
@@ -3844,6 +3844,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
 
         from rebrew.utils import atomic_write_bytes as _awb
         from rebrew.utils import file_bytes_equal as _fbe
+        from rebrew.utils import make_writable_for_replace, unlink_readonly
 
         # Snapshot the extras' current bytes first, so a failure while
         # staging the database rolls the extras back instead of leaving a
@@ -3929,7 +3930,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             if staged_integrity != "ok" or staged_count != count:
                 raise MetadataStorageError(f"{backup}: restored copy verification failed")
             # fsync the staged file, publish atomically, fsync the directory.
-            fd = os.open(tmp, os.O_RDONLY)
+            fd = os.open(tmp, os.O_RDWR)
             try:
                 os.fsync(fd)
             finally:
@@ -3950,7 +3951,16 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                         raise MetadataStorageError(
                             f"{sidecar}: cannot remove stale SQLite sidecar before restore: {exc}"
                         ) from exc
-            os.replace(tmp, location)
+            try:
+                os.replace(tmp, location)
+            except PermissionError:
+                if not make_writable_for_replace(location):
+                    raise
+                try:
+                    os.replace(tmp, location)
+                except BaseException:
+                    location.chmod(0o444)
+                    raise
             published = True
             # Directory fsync is best-effort: Windows cannot open a
             # directory O_RDONLY, and the replace above already published.
@@ -3965,7 +3975,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     os.close(dir_fd)
         except BaseException as original_error:
             with contextlib.suppress(OSError):
-                tmp.unlink()
+                unlink_readonly(tmp, missing_ok=True)
             if not published:
                 restore_errors = rollback_siblings()
                 if restore_errors:
