@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync compiler flag definitions from decomp.me into rebrew.
 
-Sparse depth-1 clones decomp.me, reads its flags.py, and generates
+Sparse depth-1 fetches one decomp.me commit, reads its flags.py, and generates
 src/rebrew/flag_data.py with rebrew's FlagSet/Checkbox classes (decomp.me's
 data structure). ``--ref`` pins the upstream commit (40 hex); each run prints
 the resolved commit. SOURCE_DATE_EPOCH sets the ``Synced:`` date.
@@ -90,45 +90,37 @@ MSVC_SWEEP_TIERS = {
 
 
 def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
-    """Sparse-clone decomp.me into tmp_dir at *ref*, return repo root.
+    """Sparse-fetch decomp.me commit *ref* into tmp_dir, return repo root.
 
     *ref* must be a full 40-hex commit: a branch or retargetable tag would
-    regenerate different ``flag_data.py`` bytes as upstream moves.
+    regenerate different ``flag_data.py`` bytes as upstream moves. ``git clone
+    --branch`` takes only branch and tag names, so the commit is fetched by id
+    into a fresh repository and checked out detached.
     """
-    repo_dir = Path(tmp_dir) / "decomp.me"
-    command = [
-        "git",
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "protocol.https.allow=always",
-        "clone",
-        "--depth",
-        "1",
-        "--filter=blob:none",
-        "--sparse",
-    ]
-    # Only a full 40-hex commit names one tree (a `--branch` tag or branch can
-    # move). resolved_commit() records what was cloned for the header stamp.
+    # resolved_commit() records what was checked out for the header stamp.
     if not (len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)):
         raise ValueError(
             f"--ref must be a full 40-hex decomp.me commit, got {ref!r}; "
             "a tag/branch name can be retargeted upstream"
         )
-    command += ["--branch", ref]
-    subprocess.run(
-        [*command, REPO_URL, str(repo_dir)],
-        capture_output=True,
-        check=True,
-        timeout=GIT_NETWORK_TIMEOUT,
-    )
-    subprocess.run(
-        ["git", "-c", "protocol.allow=never", "sparse-checkout", "set", "backend/coreapp"],
-        cwd=str(repo_dir),
-        capture_output=True,
-        check=True,
-        timeout=GIT_NETWORK_TIMEOUT,
-    )
+    repo_dir = Path(tmp_dir) / "decomp.me"
+    repo_dir.mkdir()
+    # Every step carries the HTTPS-only policy: the fetch and the blob:none
+    # checkout's lazy blob fetch both reach the remote.
+    for step in (
+        ["init", "--quiet"],
+        ["remote", "add", "origin", REPO_URL],
+        ["sparse-checkout", "set", "backend/coreapp"],
+        ["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", ref],
+        ["checkout", "--quiet", "--detach", "FETCH_HEAD"],
+    ):
+        subprocess.run(
+            ["git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", *step],
+            cwd=str(repo_dir),
+            capture_output=True,
+            check=True,
+            timeout=GIT_NETWORK_TIMEOUT,
+        )
     return repo_dir
 
 
@@ -331,7 +323,7 @@ def main() -> None:
     parser.add_argument(
         "--ref",
         default=None,
-        help="Commit or tag to sync from (required; Makefile defaults to the Commit: stamp in flag_data.py when present)",
+        help="40-hex decomp.me commit to sync from (required; Makefile defaults to the Commit: stamp in flag_data.py when present)",
     )
     parser.add_argument(
         "--output",

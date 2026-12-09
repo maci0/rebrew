@@ -58,6 +58,7 @@
 - **Fixed:** `CONTRIBUTING.md` says a missing `unshare` or a denied user namespace fails `make test` and `make coverage` through `ensure-unshare-build`, as the recipe does, instead of saying the probe warns. (D-engines15-017)
 - **Fixed:** the `gen-fixtures`, `gen-dispatch-schema`, `gen-skills` and `gen-flags` targets (and their `-check` forms) lose a `@set -eu;` recipe line of its own: without `.ONESHELL` it ran in a separate shell and bound none of the lines after it. (D-engines15-018)
 - **Fixed:** `make ensure-rust` no longer advises pointing `RUSTUP_HOME`/`CARGO_HOME` at an installed toolchain when rustup cannot reach its home: `make setup` syncs with both unset (`tools/ci_uv_sync.sh`), so that advice passed the probe and failed the sync. It now says to install the pin under the default `~/.rustup`, and `CONTRIBUTING.md` says the sync runs with both unset. (D-engines15-012)
+- **Fixed:** `make gen-flags` and `make gen-flags-check` sync again: `tools/sync_decomp_flags.py` passed the required 40-hex commit to `git clone --branch`, which takes only branch and tag names and exited 128 on every ref. It now fetches the commit by id into a fresh sparse repository and checks it out detached. (D-engines15-019)
 
 ## [6.142.0] - 2026-12-09
 

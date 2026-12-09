@@ -1,5 +1,6 @@
 """Tests for tools/sync_decomp_flags.py — flag formatting, combo counting, sync inputs."""
 
+import subprocess
 from typing import Any
 
 import pytest
@@ -159,17 +160,47 @@ class TestCheckedInStamp:
 
 
 class TestCloneRef:
-    def test_ref_is_passed_to_git(self, monkeypatch: Any, tmp_path: Any) -> None:
-        commands: list[list[str]] = []
+    def test_commit_below_the_tip_is_checked_out_sparse(
+        self, monkeypatch: Any, tmp_path: Any
+    ) -> None:
+        # `git clone --branch <sha>` exits 128 ("Remote branch not found"), so
+        # the sync runs real git against a local upstream, never decomp.me.
+        upstream = tmp_path / "upstream"
+        flags = upstream / sdf.FLAGS_PATH
+        flags.parent.mkdir(parents=True)
+        (upstream / "frontend").mkdir()
 
-        def fake_run(command: list[str], **kwargs: Any) -> Any:
-            commands.append(command)
-            return None
+        def git(*args: str) -> str:
+            identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+            return subprocess.run(
+                ["git", *identity, *args],
+                cwd=upstream,
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout.strip()
 
-        monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
-        sha = "a" * 40
-        sdf.clone_decomp_me(str(tmp_path), sha)
-        assert commands[0][commands[0].index("--branch") + 1] == sha
+        git("init", "--quiet")
+        git("config", "uploadpack.allowFilter", "true")
+        git("config", "uploadpack.allowReachableSHA1InWant", "true")
+        flags.write_text("COMMON_MSVC_FLAGS = []\n", encoding="utf-8")
+        (upstream / "frontend" / "app.js").write_text("x\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "--quiet", "-m", "pinned")
+        sha = git("rev-parse", "HEAD")
+        flags.write_text("COMMON_MSVC_FLAGS = None\n", encoding="utf-8")
+        git("commit", "--quiet", "-am", "moved on")
+
+        monkeypatch.setattr(sdf, "REPO_URL", upstream.as_uri())
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+        work = tmp_path / "work"
+        work.mkdir()
+        repo_dir = sdf.clone_decomp_me(str(work), sha)
+        assert sdf.resolved_commit(repo_dir) == sha
+        assert (repo_dir / sdf.FLAGS_PATH).read_text(encoding="utf-8") == "COMMON_MSVC_FLAGS = []\n"
+        assert not (repo_dir / "frontend").exists()
 
     def test_tag_or_branch_ref_is_refused_before_clone(
         self, monkeypatch: Any, tmp_path: Any
