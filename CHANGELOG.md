@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.124.0] - 2026-12-09
+
+- **Changed:** sped up startup and imports by converting 180+ eager module imports and 70+ repeated local imports to PEP 810 `lazy` imports across `metadata/`, `source/`, `data/`, `buildsys/`, `coverage/`, `status/`, `todo/`, `c_syntax/`, `lint/`, `matcher/`, `matching/`, `compare/`, `library/`, `formats/`, `binary/`, `binsync/`, `toolchain_detect/`, `cross_import/`, `ghidra/`, `decompiler.py`, and `cli.py` (`formats.coff` 5.1x, `data` 3.58x, `symbolize_cli` 3.0x, `coverage` 2.78x, `pdb_info` 2.7x, `status` 2.55x faster).
+- **Changed:** sped up `rebrew todo --json` by 2.35x via similarity-check gating in `naming.load_data` and a POSIX fast-path in `utils.posix_child`; added `slots=True` across 135+ dataclasses and single-pass `iterdir()` in `doctor/checks.py`.
+- **Changed:** removed >315 net lines via shared helper extraction and compact `__init__.py` re-exports across `metadata/`, `source/`, `status/`, `data/`, `formats/`, `c_syntax/`, `binsync/`, `doctor/`, `matcher/`, and `lint/`.
+- **Changed:** sped up `test_main.py` and `test_telemetry.py` (-8.34s) with in-process CLI dispatch and a shared `ops serve` server fixture.
+
 ## [6.123.0] - 2026-12-09
 
 - **Fixed:** eliminated quadratic/ReDoS backtracking in 10+ regex patterns across `data/layout.py`, `matcher/mutations/basic.py`, `c_syntax/parser.py`, `source/units.py`, `theme.py`, `binary/jump_table.py`, `binsync/state.py`, `formats/pdb.py`, `ghidra/commands.py`, and `tools/generate_sbom.py`.
