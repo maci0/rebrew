@@ -23,6 +23,7 @@
 - **Fixed:** a `library_*.h` header whose name the directory lists in decomposed (NFD) form keeps its LIBRARY rows in `rebrew report`'s table, the call graph and the status cards; since 6.128.0 the per-basename lookup casefolded but did not NFC-normalize the listed name, so it missed the NFC stored identity. (D-engines16-603, D-engines16-1505)
 - **Added:** `rebrew.metadata.bindings.library_basename_key` and `library_rows_by_basename`, the one NFC-normalized, casefolded basename key the report, call graph and naming use to find a header's LIBRARY rows. (D-engines16-603)
 - **Fixed:** the confined coverage snapshot check accepts a `compile_commands.json` that starts with a UTF-8 BOM, as the coverage reader does; since 6.120.0 it refused the file as "invalid compile commands", and ops answered `COVERAGE_INPUT_UNVERIFIED` for coverage it could compute. (D-engines16-604)
+- **Fixed:** after an address-anchor scan, function definitions that share a source line come back in source order; since 6.134.0 the scan seeded the definitions memo in an order that changed with `PYTHONHASHSEED`. (D-engines16-605)
 
 ## [6.134.0] - 2026-12-09
 

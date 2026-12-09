@@ -371,3 +371,19 @@ class TestMetadataInventory:
         source.write_text("/* ADDRESS: S 0x1000 */\n")
         with pytest.raises(ValueError):
             read_source_bindings(source, metadata_dir=tmp_path)
+
+
+def test_an_anchor_scan_leaves_same_line_definitions_in_source_order() -> None:
+    """The anchor scan seeds the definitions memo; same-line definitions keep the
+    parser's (line, start byte, name) order, not a hash-seeded set order."""
+    names = ["ff", "ee", "dd", "cc", "bb", "aa"]
+    source = (
+        "/* ADDRESS: SERVER 0x1000 */\nint a(void) { return 0; }\n"
+        + " ".join(f"int {name}(void) {{ return 1; }}" for name in names)
+        + "\n"
+    )
+    parse_address_anchors(source)
+    assert c_parser.find_c_function_definitions(source) == [
+        ("a", 2),
+        *((name, 3) for name in names),
+    ]

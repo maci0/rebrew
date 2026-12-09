@@ -209,7 +209,8 @@ def _declarations_from_fn_nodes(
 ) -> dict[int, list[tuple[str, str, str]]]:
     """Build function declarations directly from error-free AST nodes without re-parsing."""
     declarations: dict[int, list[tuple[str, str, str]]] = {}
-    sites: set[tuple[str, int]] = set()
+    # (name, line) -> first start byte, ordered as find_c_function_definitions orders its memo.
+    sites: dict[tuple[str, int], int] = {}
     sigs: dict[tuple[int, str], str] = {}
     for node in fn_nodes:
         declarator = node.child_by_field_name("declarator")
@@ -219,7 +220,7 @@ def _declarations_from_fn_nodes(
         if not name:
             continue
         node_line = node.start_point[0] + 1
-        sites.add((name, node_line))
+        sites.setdefault((name, node_line), node.start_byte)
         if node_line in target_lines and (node_line, name) not in sigs:
             body = node.child_by_field_name("body")
             if body is not None:
@@ -227,14 +228,13 @@ def _declarations_from_fn_nodes(
                     "utf-8", errors="surrogateescape"
                 )
                 sigs[(node_line, name)] = " ".join(text.split())
-    for name, node_line in sites:
+    ordered = sorted(sites, key=lambda site: (site[1], sites[site], site[0]))
+    for name, node_line in ordered:
         declarations.setdefault(node_line, []).append(
             (name, "FUNCTION", sigs.get((node_line, name), ""))
         )
-    if len(sites) > 1:
-        store_source_value(
-            "function_definitions_memo", source, tuple(sorted(sites, key=lambda site: site[1]))
-        )
+    if len(ordered) > 1:
+        store_source_value("function_definitions_memo", source, tuple(ordered))
     return declarations
 
 
