@@ -1918,11 +1918,15 @@ def _merged_definition_line(dtyp: str, dsize: int | None, name: str, def_line: s
     return f"{dtyp} {name}[{size}] = {init};"
 
 
-def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[int, str]]:
-    """``{name: (full VA, type)}`` for the .data symbols in the metadata."""
+def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[int, str, int]]:
+    """``{name: (full VA, type, recorded SIZE or 0)}`` for the .data symbols in the metadata."""
     db = load_data_document(metadata)
     return {
-        str(val["name"]): (va, str(val.get("type", "int")))
+        str(val["name"]): (
+            va,
+            str(val.get("type", "int")),
+            size if isinstance(size := val.get("size"), int) and size > 0 else 0,
+        )
         for row_module, va, val in iter_data_symbols(db)
         if val.get("name")
         and (module is None or preset_module_key(row_module) == preset_module_key(module))
@@ -1944,7 +1948,8 @@ def fix_ownership(
     between TUs: .data-contributing TUs (in link order) are partitioned at the
     largest address gaps of the metadata symbols, each symbol moves to its
     partition's TU (the old TU keeps an ``extern``), and unowned symbols are
-    emitted with their original bytes.
+    emitted with their original bytes: the recorded SIZE when the row has
+    one, else one element (a char array up to its first NUL).
     """
     build_target = _converge_target(root, target)
     toml = _data_symbol_types(metadata, _target_module(root, build_target))
@@ -1996,7 +2001,7 @@ def fix_ownership(
     definitions_by_tu: dict[Path, dict[str, tuple[int, int, str, str]]] = {
         path: _definitions_in_text(text) for path, text in source_text.items()
     }
-    for name, (addr, typ) in sorted(toml.items(), key=lambda kv: kv[1][0]):
+    for name, (addr, typ, recorded) in sorted(toml.items(), key=lambda kv: kv[1][0]):
         cur = original_owner.get(name)
         tu = new_owner.get(name) or cur
         if tu is None:
@@ -2022,8 +2027,16 @@ def fix_ownership(
             cap = min(next_va.get(name, raw_end), raw_end) - addr
             if cap < elemsize:
                 continue  # slot narrower than the declared type
-            end = orig.find(b"\x00", off, off + cap)
-            size = end - off + 1 if elemsize == 1 and end >= 0 else elemsize
+            if recorded:
+                # The recorded SIZE is the symbol's extent; a char array's
+                # first NUL is not, and a shorter array moves every later
+                # global of the unit.
+                if recorded > cap:
+                    continue  # it would overlap the next symbol
+                size = recorded
+            else:
+                end = orig.find(b"\x00", off, off + cap)
+                size = end - off + 1 if elemsize == 1 and end >= 0 else elemsize
             data = orig[off : off + size]
             try:
                 init, count = typed_array_literal(typ, data, byte_order)

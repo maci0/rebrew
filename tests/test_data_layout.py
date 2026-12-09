@@ -1067,6 +1067,33 @@ def test_fix_ownership_keeps_const_pointer_array_extern(tmp_path: Path) -> None:
     assert "extern int (* const table[2])[3];" in a_text
 
 
+def test_fix_ownership_sizes_an_unowned_char_array_by_its_recorded_size(tmp_path: Path) -> None:
+    """A 16-byte ``char`` row holding ``"hi"`` is emitted as ``char g_name[16]``.
+
+    The unowned definition was sized to the first NUL (``char g_name[3]``),
+    ignoring the recorded SIZE, so every later global of the unit moved.
+    """
+    from rebrew.data.layout import fix_ownership
+
+    meta, binp = _fix_ownership_two_tu(tmp_path, "int g_a = 1;\n")
+    data = bytearray(0x2000)
+    data[4112:4114] = b"hi"
+    binp.write_bytes(_make_pe(bytes(data)))
+    write_store_fixture(
+        meta,
+        "format = 2\n"
+        '["SERVER.0x10027000"]\nname = "g_a"\nsection = ".data"\ntype = "int"\n'
+        '["SERVER.0x10028004"]\nname = "g_b"\nsection = ".data"\ntype = "int"\n'
+        '["SERVER.0x10028010"]\nname = "g_name"\nsection = ".data"\ntype = "char"\nsize = 16\n',
+        encoding="utf-8",
+    )
+
+    fix_ownership(tmp_path, meta, binp, tmp_path / "src")
+
+    b_text = (tmp_path / "src" / "b.c").read_text(encoding="utf-8")
+    assert "\nchar g_name[16] = {" in b_text
+
+
 # ---------------------------------------------------------------------------
 # rebrew data layout converge and built_data_va
 # ---------------------------------------------------------------------------
