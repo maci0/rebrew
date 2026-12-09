@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+lazy import dataclasses
 lazy import sys
 lazy import uuid
 lazy from pathlib import Path, PurePosixPath
@@ -298,17 +299,17 @@ def compile_and_compare_linked(
             # classify_compare_result recounts mismatches with numpy; a
             # Python per-byte loop here only re-derived the same count
             # (and its message) at ~200x the cost on large functions.
-            return classify_compare_result(
-                False,
-                (
-                    f"SIZE_MISMATCH: linked slice {len(linked_bytes)}B vs target "
-                    f"{len(target_bytes)}B (linked .text too short at pad 0x{pad:x})"
-                ),
-                target_bytes,
-                linked_bytes,
-                None,
-                size_mismatch=True,
+            message = (
+                f"SIZE_MISMATCH: linked slice {len(linked_bytes)}B vs target "
+                f"{len(target_bytes)}B (linked .text too short at pad 0x{pad:x})"
             )
+            counted = classify_compare_result(
+                False, message, target_bytes, linked_bytes, None, size_mismatch=True
+            )
+            # The slice ends where the link's .text does, not where the
+            # compiled body does, so its STUB verdict ("never implemented")
+            # does not apply.
+            return dataclasses.replace(counted, status="SIZE_MISMATCH", message=message)
         matched = linked_bytes == target_bytes
         msg = "LINKED EXACT MATCH (linker-resolved bytes)" if matched else "LINKED COMPARE"
         return classify_compare_result(matched, msg, target_bytes, linked_bytes, None)

@@ -1687,6 +1687,52 @@ class TestCompileEdgeCases:
 # ---------------------------------------------------------------------------
 
 
+class TestLinkedCompare:
+    def test_short_linked_slice_is_a_size_mismatch_not_a_stub(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A linked .text that ends inside the function is a link problem.
+
+        The compiled body is not known to be short, so the STUB verdict
+        ("the skeleton default was never implemented") must not replace it.
+        """
+        from bin_util import make_pe
+
+        import rebrew.compiler.compile as compile_mod
+        from rebrew.compiler import linked
+
+        pad = 0x3F8
+        target_body = bytes(range(1, 33))
+        target = tmp_path / "game.exe"
+        target.write_bytes(make_pe(b"\x90" * pad + target_body))
+        source = tmp_path / "f.c"
+        source.write_text("int f(void) { return 1; }\n")
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        monkeypatch.setattr(linked, "linked_spec", lambda cfg, toolchain: (object(), ""))
+
+        def compile_to_obj(cfg: Any, shell: Path, flags: Any, workdir: Path, **kw: Any) -> Any:
+            obj = workdir / "f.obj"
+            obj.write_bytes(b"")
+            return obj, ""
+
+        def link(cfg: Any, spec: Any, obj: str, dll: str, **kw: Any) -> tuple[bool, str]:
+            # Section raw data ends 8 bytes into the function.
+            Path(dll).write_bytes(make_pe(b"\x90" * pad + target_body[:4]))
+            return True, ""
+
+        monkeypatch.setattr(compile_mod, "compile_to_obj", compile_to_obj)
+        monkeypatch.setattr(linked, "_link_obj_docker", link)
+        result = linked.compile_and_compare_linked(
+            cast("ProjectConfig", SimpleNamespace(target_binary=target)),
+            source,
+            target_body,
+            "/O2",
+            va=0x401000 + pad,
+        )
+        assert result.status == "SIZE_MISMATCH"
+        assert "linked .text too short at pad 0x3f8" in result.message
+
+
 class TestLinkedShell:
     """Pure helpers of compile_and_compare_linked."""
 
