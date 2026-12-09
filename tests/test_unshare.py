@@ -1981,13 +1981,29 @@ class TestRecordedImageTag:
     def test_exported_tag_needs_no_runtime(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        from rebrew.compiler import toolchain
         from rebrew.compiler.toolchain import unshare_image_id
 
-        asked = self._setup(monkeypatch, tmp_path)
+        self._setup(monkeypatch, tmp_path)
         self._export(tmp_path / "cache", [self.TAG])
+        unshare.record_image_tag(self.TAG, _IMAGE_ID)
+        monkeypatch.setattr(toolchain, "cached_image_digest", lambda image, **_: "")
         assert unshare_image_id(self.TAG) == _IMAGE_ID
-        assert unshare_image_id(self.TAG) == _IMAGE_ID
-        assert asked == [self.TAG]
+
+    def test_tag_rebuilt_outside_rebrew_is_followed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A local ``docker build -t`` over the tag must reach the next compile."""
+        from rebrew.compiler import toolchain
+        from rebrew.compiler.toolchain import unshare_image_id
+
+        self._setup(monkeypatch, tmp_path)
+        self._export(tmp_path / "cache", [self.TAG])
+        unshare.record_image_tag(self.TAG, _IMAGE_ID)
+        rebuilt = "sha256:" + "b" * 64
+        monkeypatch.setattr(toolchain, "cached_image_digest", lambda image, **_: rebuilt)
+        assert unshare_image_id(self.TAG) == rebuilt
+        assert unshare._tags(tmp_path / "cache")[self.TAG] == rebuilt
 
     def test_record_without_export_asks_the_runtime(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the unshare backend follows a toolchain tag rebuilt outside rebrew (for example `docker build -t rebrew/borland:5.0-win32`). It asks the container runtime for the tag's ID on each compile and uses its recorded export only when the runtime cannot answer. Before, it kept compiling with the old image until `rebrew toolchain pull`, which replaces a local build with the registry's.
 - **Fixed:** Borland CMake links accept the `@file` object list Ninja passes for long links. Before, the driver refused it as an unrecognized TLINK32 argument. The file must be a regular file inside the project, like other response files.
 - **Changed:** the experimental unshare backend runs image-backed 32-bit Borland Wine profiles (such as `borland-5.0`) as well as MSVC ones. Before, it refused them.
 - **Fixed:** `rebrew build cmake-sources` names the source file when an `ADDRESS` anchor in it fails to parse. Before, it reported only `line N: ...`.

@@ -907,20 +907,17 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
 def unshare_image_id(image: str) -> str:
     """Image id for an unshare compile of tag *image*, or ``""`` when it cannot be admitted.
 
-    A tag whose admitted image is already exported to the unshare cache is
-    answered from that record without the container runtime, so compiles run
-    while Docker is stopped. Otherwise the runtime is asked once and the answer
-    recorded. Retagging through rebrew (pull, swap) drops the record; a tag
-    rebuilt outside rebrew keeps the exported image until
-    ``rebrew toolchain pull`` or ``invalidate_toolchain_digest`` runs.
+    The container runtime answers first, so a tag rebuilt outside rebrew
+    reaches the next compile, and its answer is recorded. When the runtime
+    cannot answer (Docker stopped or absent), a tag whose admitted image is
+    already exported to the unshare cache is answered from that record.
     """
     from rebrew.compiler.unshare import record_image_tag, recorded_image_id
 
-    recorded = recorded_image_id(image)
-    if recorded:
-        return recorded
     digest = cached_image_digest(image, refresh=True)
-    if digest:
+    if not digest:
+        return recorded_image_id(image)
+    if recorded_image_id(image) != digest:
         record_image_tag(image, digest)
     return digest
 
