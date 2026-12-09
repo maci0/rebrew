@@ -1307,12 +1307,32 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     must know that before the tree is lost, not after.
     """
     backend = getattr(cfg, "metadata_backend", "toml")
+    root = Path(cfg.root)
+    from rebrew.metadata.sqlite import (
+        BACKUP_RECEIPT_STALE_SECONDS,
+        MetadataStorageError,
+        backup_receipt_age,
+        extra_durable_sources,
+        toml_store_trees,
+        uncarried_backup_references,
+    )
+
+    try:
+        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
+    except MetadataStorageError as exc:
+        return CheckResult(
+            name="Backup readiness",
+            status=WARN,
+            message=f"Project config unreadable; backup coverage cannot be verified: {exc}",
+            fix="Fix rebrew-project.toml, then re-run doctor.",
+        )
+
     if backend == "pgsql":
         # Any `.rebrew/pgsql-before-transfer/` snapshot is the only copy
         # of the destination a migrate replaced; the pgsql WARN must not
         # swallow that the snapshots themselves ride in the metadata
         # backup bundle (extra_durable_sources covers them).
-        snapshot_dir = Path(cfg.root) / ".rebrew" / "pgsql-before-transfer"
+        snapshot_dir = root / ".rebrew" / "pgsql-before-transfer"
         # Count matches extra_durable_sources: latest *.toml plus rotated
         # *.toml.<n> copies; rglob("*.toml") alone undercounts the latter.
         snapshot_count = (
@@ -1325,20 +1345,6 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             if snapshot_dir.is_dir()
             else ""
         )
-        from rebrew.metadata.sqlite import (
-            MetadataStorageError,
-            uncarried_backup_references,
-        )
-
-        try:
-            skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(Path(cfg.root))
-        except MetadataStorageError as exc:
-            return CheckResult(
-                name="Backup readiness",
-                status=WARN,
-                message=f"Project config unreadable; backup coverage cannot be verified: {exc}",
-                fix="Fix rebrew-project.toml, then re-run doctor.",
-            )
         skipped_note = " ".join(
             [
                 *(
@@ -1369,25 +1375,6 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             "the project-file copy is a manual tree copy, not `rebrew metadata backup`. "
             "Back up the target binary and any out-of-tree BinSync state separately "
             "(see docs/METADATA.md#backup-and-restore).",
-        )
-    root = Path(cfg.root)
-    from rebrew.metadata.sqlite import (
-        BACKUP_RECEIPT_STALE_SECONDS,
-        MetadataStorageError,
-        backup_receipt_age,
-        extra_durable_sources,
-        toml_store_trees,
-        uncarried_backup_references,
-    )
-
-    try:
-        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
-    except MetadataStorageError as exc:
-        return CheckResult(
-            name="Backup readiness",
-            status=WARN,
-            message=f"Project config unreadable; backup coverage cannot be verified: {exc}",
-            fix="Fix rebrew-project.toml, then re-run doctor.",
         )
 
     def _extras_count() -> int:

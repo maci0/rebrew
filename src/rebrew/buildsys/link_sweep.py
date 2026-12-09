@@ -233,6 +233,15 @@ def main(
                 options=" ".join(cand.options),
                 out=subprocess.list2cmdline([str(out)]),
             )
+
+            def _failed(err: str, _cand: Any = cand) -> dict[str, Any]:
+                return {
+                    "candidate": _cand.name,
+                    "options": _cand.options,
+                    "link_failed": True,
+                    "stderr": err,
+                }
+
             try:
                 # Group kill: a wrapper's linker must not outlive a timeout.
                 proc = run_process_group(
@@ -246,24 +255,10 @@ def main(
                 )
             except subprocess.TimeoutExpired:
                 # Record hung links and continue the sweep.
-                results.append(
-                    {
-                        "candidate": cand.name,
-                        "options": cand.options,
-                        "link_failed": True,
-                        "stderr": f"link timed out after 300s: {cmd}",
-                    }
-                )
+                results.append(_failed(f"link timed out after 300s: {cmd}"))
                 continue
             if not out.exists():
-                results.append(
-                    {
-                        "candidate": cand.name,
-                        "options": cand.options,
-                        "link_failed": True,
-                        "stderr": (proc.stderr or "")[-400:],
-                    }
-                )
+                results.append(_failed((proc.stderr or "")[-400:]))
                 continue
             try:
                 fields = _read_fields(out)
@@ -271,14 +266,7 @@ def main(
                 # A garbage/partial DLL must not abort the whole sweep: the
                 # link exited 0 but wrote no readable PE.  Record it as a
                 # failed candidate so the remaining probes still run.
-                results.append(
-                    {
-                        "candidate": cand.name,
-                        "options": cand.options,
-                        "link_failed": True,
-                        "stderr": f"unreadable candidate output: {exc}",
-                    }
-                )
+                results.append(_failed(f"unreadable candidate output: {exc}"))
                 continue
             diffs = {k: (ref[k], fields[k]) for k in ref if ref[k] != fields.get(k)}
             if not keep:

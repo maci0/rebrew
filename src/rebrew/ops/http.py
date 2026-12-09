@@ -1154,31 +1154,31 @@ class OpsHandler(BaseHTTPRequestHandler):
         from the status.  Authenticated answers keep the statuses and
         envelopes they already carried.
         """
-        peer = str(self.client_address[0])
-        if server._auth_throttled(peer):
-            ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
+
+        def _reject_unauth(
+            code: str, detail: str, status: int, headers: dict[str, str] | None = None
+        ) -> bool:
             logger.warning(
                 "%s rejected unauthenticated request trace_id=%s",
                 self.request_id,
                 trace_id(),
             )
-            self._refuse(
+            self._refuse(code, detail, status, headers)
+            return False
+
+        peer = str(self.client_address[0])
+        if server._auth_throttled(peer):
+            ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
+            return _reject_unauth(
                 AUTH_THROTTLED,
                 "too many authentication failures; retry later",
                 429,
                 {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
             )
-            return False
         given = self.headers.get("Authorization", "").encode("utf-8")
         if not hmac.compare_digest(given, f"Bearer {server.token}".encode()):
             server._record_auth_failure(peer)
-            logger.warning(
-                "%s rejected unauthenticated request trace_id=%s",
-                self.request_id,
-                trace_id(),
-            )
-            self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
-            return False
+            return _reject_unauth(UNAUTHORIZED, "a valid bearer token is required", 401)
         # A success must not erase the peer's failure count: peer is the
         # source IP, shared by every client behind loopback/a proxy, so
         # clearing would let an unauthenticated guest reset its own

@@ -348,6 +348,18 @@ def _wineprefix(spec: ToolchainSpec) -> Path:
     return xdg_cache_home() / f"rebrew-{spec.name}-wineprefix"
 
 
+def _container_run_prefix(name: str, runtime: str | None) -> list[str]:
+    return [
+        container_runtime(runtime) if runtime else container_runtime(),
+        "run",
+        "--rm",
+        *docker_hardening_args(backend=runtime),
+        "--name",
+        name,
+        *_docker_user_args(),
+    ]
+
+
 def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None = None) -> None:
     """Initialize the shared prefix exactly once (parallel builds race)."""
     if (prefix / ".update-timestamp").exists():
@@ -362,13 +374,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
         try:
             r = run_process_group(
                 [
-                    container_runtime(runtime) if runtime else container_runtime(),
-                    "run",
-                    "--rm",
-                    *docker_hardening_args(backend=runtime),
-                    "--name",
-                    name,
-                    *_docker_user_args(),
+                    *_container_run_prefix(name, runtime),
                     "-e",
                     f"WINEPREFIX={prefix}",
                     "-v",
@@ -523,15 +529,7 @@ def _docker_run(
         env.update(WINEPREFIX=str(prefix), XDG_CACHE_HOME=str(prefix / "xdg-cache"))
 
     name = f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}"
-    cmd = [
-        container_runtime(runtime) if runtime else container_runtime(),
-        "run",
-        "--rm",
-        *docker_hardening_args(backend=runtime),
-        "--name",
-        name,
-        *_docker_user_args(),
-    ]
+    cmd = _container_run_prefix(name, runtime)
     for key, value in env.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += ["-v", bind_mount(root, root)]
