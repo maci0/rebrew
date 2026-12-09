@@ -89,18 +89,31 @@ def stored_file(config: WorkerConfig, key: str, sha256: str) -> Path:
     return path
 
 
-#: IPv6 forms that carry an IPv4 address in their low 32 bits: NAT64's
-#: well-known prefix and the deprecated IPv4-compatible ``::a.b.c.d``.
-_IPV4_EMBEDDING_NETS = (
-    ipaddress.IPv6Network("64:ff9b::/96"),
-    ipaddress.IPv6Network("::/96"),
-)
+_IPV6_NETS: (
+    tuple[
+        tuple[ipaddress.IPv6Network, ipaddress.IPv6Network],
+        ipaddress.IPv6Network,
+        ipaddress.IPv6Network,
+    ]
+    | None
+) = None
 
-#: 6to4 (2002::/16) carries the IPv4 endpoint in bits 16-48, not the low 32.
-_SIXTOFOUR_NET = ipaddress.IPv6Network("2002::/16")
 
-#: Teredo (2001:0000::/32) carries the peer IPv4 (obfuscated) in the low 32.
-_TEREDO_NET = ipaddress.IPv6Network("2001::/32")
+def _ipv6_nets() -> tuple[
+    tuple[ipaddress.IPv6Network, ipaddress.IPv6Network],
+    ipaddress.IPv6Network,
+    ipaddress.IPv6Network,
+]:
+    """Lazily construct IPv6 embedding networks so ``lazy import ipaddress`` stays deferred."""
+    global _IPV6_NETS
+    if _IPV6_NETS is None:
+        _IPV6_NETS = (
+            # NAT64 well-known prefix and deprecated IPv4-compatible ::a.b.c.d
+            (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("::/96")),
+            ipaddress.IPv6Network("2002::/16"),  # 6to4
+            ipaddress.IPv6Network("2001::/32"),  # Teredo
+        )
+    return _IPV6_NETS
 
 
 def _embedded_ipv4_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -115,13 +128,14 @@ def _embedded_ipv4_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) 
         return True
     if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped.is_global
-    if ip in _SIXTOFOUR_NET:
+    embedding_nets, sixtofour_net, teredo_net = _ipv6_nets()
+    if ip in sixtofour_net:
         embedded = ip.sixtofour
         return embedded is not None and _is_public_unicast(embedded)
-    if ip in _TEREDO_NET:
+    if ip in teredo_net:
         peer = ip.teredo
         return peer is not None and _is_public_unicast(peer[1])
-    if any(ip in net for net in _IPV4_EMBEDDING_NETS):
+    if any(ip in net for net in embedding_nets):
         return _is_public_unicast(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     return True
 

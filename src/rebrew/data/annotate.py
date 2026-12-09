@@ -568,17 +568,11 @@ def gen_globals_header(
                 header_lines.append(f"{decl} /* {', '.join(note_parts)} */")
         header_lines.append("")
 
-    section_order = [".data", ".rdata", ".bss", ""]
-    emitted: set[str] = set()
-    for sec in section_order:
-        if sec not in by_section:
-            continue
-        _emit_section(sec or "(unknown section)", by_section[sec])
-        emitted.add(sec)
-
-    for sec in sorted(by_section):
-        if sec not in emitted:
-            _emit_section(sec or _UNKNOWN_SECTION_LABEL, by_section[sec])
+    section_order = (".data", ".rdata", ".bss", "")
+    ordered_sections = [sec for sec in section_order if sec in by_section]
+    ordered_sections += sorted(sec for sec in by_section if sec not in section_order)
+    for sec in ordered_sections:
+        _emit_section(sec or _UNKNOWN_SECTION_LABEL, by_section[sec])
 
     header_lines += ["#endif /* REBREW_GLOBALS_H */", ""]
 
@@ -596,19 +590,15 @@ def gen_globals_header(
         if not is_identical and not force:
             raise FileExistsError(f"{out} already exists. Use --force to overwrite.")
 
-    def _header_payload(written: bool) -> dict[str, Any]:
-        ordered = [sec for sec in section_order if sec in by_section]
-        ordered += sorted(sec for sec in by_section if sec not in emitted)
-        return {
-            "path": str(out),
-            "written": written,
-            "dry_run": dry_run,
-            "globals": len(rows),
-            "sections": {(sec or _UNKNOWN_SECTION_LABEL): len(by_section[sec]) for sec in ordered},
-        }
-
-    if dry_run or is_identical:
-        return _header_payload(written=False)
-
-    atomic_write_text(out, content, encoding="utf-8")
-    return _header_payload(written=True)
+    written = not (dry_run or is_identical)
+    if written:
+        atomic_write_text(out, content, encoding="utf-8")
+    return {
+        "path": str(out),
+        "written": written,
+        "dry_run": dry_run,
+        "globals": len(rows),
+        "sections": {
+            (sec or _UNKNOWN_SECTION_LABEL): len(by_section[sec]) for sec in ordered_sections
+        },
+    }

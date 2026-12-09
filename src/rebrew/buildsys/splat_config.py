@@ -1963,21 +1963,10 @@ def main(
     """Seed a rebrew project from a splat config (dry run by default)."""
     try:
         cfg_splat = parse_splat_config(Path(config))
-    except ValueError as exc:
-        error_exit(str(exc), json_mode=json_output)
-
-    try:
         plan = build_plan(cfg_splat, target)
+        result = apply_plan(plan, force=force, dry_run=not apply)
     except (ValueError, FileNotFoundError, KeyError) as exc:
         error_exit(str(exc), json_mode=json_output)
-
-    if apply:
-        try:
-            result = apply_plan(plan, force=force)
-        except ValueError as exc:
-            error_exit(str(exc), json_mode=json_output)
-    else:
-        result = apply_plan(plan, force=force, dry_run=True)
 
     if json_output:
         json_print(_plan_payload(plan, result, written=apply))
