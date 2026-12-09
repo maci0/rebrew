@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 lazy import hashlib
 lazy import heapq
-lazy import logging
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from typing import Any
 

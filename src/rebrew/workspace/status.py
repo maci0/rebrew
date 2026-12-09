@@ -34,7 +34,7 @@ class TrustedCoverage:
 
     records: tuple[TrustedVerification, ...]
     _by_va: Mapping[int, TrustedVerification] = field(init=False, repr=False, compare=False)
-    _roots: dict[Path, Path] = field(init=False, repr=False, compare=False, default_factory=dict)
+    _roots: dict[str, Path] = field(init=False, repr=False, compare=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         records = {record.va: record for record in self.records}
@@ -48,9 +48,10 @@ class TrustedCoverage:
         if record is None:
             return None
         # One resolution per root for this invocation: a report asks per binding.
-        resolved_root = self._roots.get(root)
+        root_key = str(root)
+        resolved_root = self._roots.get(root_key)
         if resolved_root is None:
-            resolved_root = self._roots.setdefault(root, root.resolve())
+            resolved_root = self._roots.setdefault(root_key, root.resolve())
         # A parent symlink can change while the final file's stat stays the same.
         source = source.resolve()
         if not source.is_relative_to(resolved_root):

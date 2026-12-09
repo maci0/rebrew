@@ -252,6 +252,10 @@ def promote_to_shared(
             "message": "shared_dir is disabled — set project.shared_dir first",
         }
     shared_path = Path(shared_root).resolve()
+
+    def _res(action: str, message: str, status: str = "") -> dict[str, Any]:
+        return {"action": action, "status": status, "filepath": src_file, "message": message}
+
     src_path = contained_path(source_roots(cfg_src), src_file)
     shared_candidate = contained_path(shared_path, src_file)
     if (
@@ -262,38 +266,18 @@ def promote_to_shared(
         # After a completed move, accept the shared copy so a retry can finish the retarget.
         src_path = shared_candidate
     if src_path is None:
-        return {
-            "action": "error",
-            "status": "READ_ERROR",
-            "filepath": src_file,
-            "message": f"file escapes its tree: {src_file!r}",
-        }
+        return _res("error", f"file escapes its tree: {src_file!r}", "READ_ERROR")
     if not src_path.is_file():
-        return {
-            "action": "error",
-            "status": "READ_ERROR",
-            "filepath": src_file,
-            "message": f"source not found: {src_path}",
-        }
+        return _res("error", f"source not found: {src_path}", "READ_ERROR")
     if src_path.is_relative_to(shared_path):
         if not dry_run and getattr(cfg_src, "metadata_dir", None) is not None:
             previous = Path(cfg_src.reversed_dir).resolve() / src_path.relative_to(shared_path)
             if not previous.exists():
                 retarget_moved_identity(cfg_src, previous, src_path)
-        return {
-            "action": "already-shared",
-            "status": "",
-            "filepath": src_file,
-            "message": f"source is already in the shared tree: {src_path}",
-        }
+        return _res("already-shared", f"source is already in the shared tree: {src_path}")
     dst_path = contained_path(shared_root, src_file)
     if dst_path is None:
-        return {
-            "action": "error",
-            "status": "READ_ERROR",
-            "filepath": src_file,
-            "message": f"file escapes its tree: {src_file!r}",
-        }
+        return _res("error", f"file escapes its tree: {src_file!r}", "READ_ERROR")
     if dst_path.exists():
         if not dry_run:
             try:
@@ -310,50 +294,20 @@ def promote_to_shared(
                 try:
                     src_path.unlink()
                 except OSError as exc:
-                    return {
-                        "action": "error",
-                        "status": "WRITE_ERROR",
-                        "filepath": src_file,
-                        "message": str(exc),
-                    }
+                    return _res("error", str(exc), "WRITE_ERROR")
                 retarget_moved_identity(cfg_src, src_path, dst_path)
-                return {
-                    "action": "promoted",
-                    "status": "",
-                    "filepath": src_file,
-                    "message": f"completed interrupted move from {src_path} to {dst_path}",
-                }
-        return {
-            "action": "error",
-            "status": "TARGET_CONFLICT",
-            "filepath": src_file,
-            "message": f"shared destination already exists: {dst_path}",
-        }
+                return _res("promoted", f"completed interrupted move from {src_path} to {dst_path}")
+        return _res("error", f"shared destination already exists: {dst_path}", "TARGET_CONFLICT")
     if dry_run:
-        return {
-            "action": "would-promote",
-            "status": "",
-            "filepath": src_file,
-            "message": f"would move {src_path} to {dst_path}",
-        }
+        return _res("would-promote", f"would move {src_path} to {dst_path}")
     try:
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         # shared_dir is config-set and may sit on another mount; rename raises EXDEV there.
         shutil.move(src_path, dst_path)
     except OSError as exc:
-        return {
-            "action": "error",
-            "status": "WRITE_ERROR",
-            "filepath": src_file,
-            "message": str(exc),
-        }
+        return _res("error", str(exc), "WRITE_ERROR")
     retarget_moved_identity(cfg_src, src_path, dst_path)
-    return {
-        "action": "promoted",
-        "status": "",
-        "filepath": src_file,
-        "message": f"moved {src_path} to {dst_path}",
-    }
+    return _res("promoted", f"moved {src_path} to {dst_path}")
 
 
 def retarget_moved_identity(cfg: Any, old_path: Path, new_path: Path) -> None:
@@ -503,32 +457,24 @@ def import_shared_function(
     blanked, preserving line numbers and other owners. An unverified import
     leaves the stub.
     """
+
+    def _err(status: str, message: str, filepath: str = src_file) -> dict[str, Any]:
+        return _import_result(
+            dst_va, src_va, action="error", status=status, filepath=filepath, message=message
+        )
+
     shared_root = getattr(cfg_src, "shared_dir", None)
     shared_path = contained_path(shared_root, src_file) if shared_root is not None else None
     reversed_path = contained_path(source_roots(cfg_src), src_file)
     if reversed_path is None:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="READ_ERROR",
-            filepath=src_file,
-            message=f"file escapes reversed_dir: {src_file!r}",
-        )
+        return _err("READ_ERROR", f"file escapes reversed_dir: {src_file!r}")
     target_path = (
         shared_path if shared_path is not None and shared_path.is_file() else reversed_path
     )
     try:
         text, _encoding = read_source_text(target_path)
     except OSError as exc:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="READ_ERROR",
-            filepath=src_file,
-            message=str(exc),
-        )
+        return _err("READ_ERROR", str(exc))
     module = target_module(cfg_dst) or cfg_dst.target_name
 
     from rebrew.metadata.bindings import (
@@ -780,27 +726,19 @@ def import_function(
 
     Returns a per-function result dict for the CLI/JSON report.
     """
+
+    def _err(status: str, message: str, filepath: str = src_file) -> dict[str, Any]:
+        return _import_result(
+            dst_va, src_va, action="error", status=status, filepath=filepath, message=message
+        )
+
     src_path = contained_path(source_roots(cfg_src), src_file)
     if src_path is None:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="READ_ERROR",
-            filepath=src_file,
-            message=f"file escapes reversed_dir: {src_file!r}",
-        )
+        return _err("READ_ERROR", f"file escapes reversed_dir: {src_file!r}")
     try:
         text, src_encoding = read_source_text(src_path)
     except OSError as exc:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="READ_ERROR",
-            filepath=src_file,
-            message=str(exc),
-        )
+        return _err("READ_ERROR", str(exc))
 
     module = target_module(cfg_dst) or cfg_dst.target_name
     src_module = target_module(cfg_src) or cfg_src.target_name
@@ -825,14 +763,7 @@ def import_function(
         else None
     )
     if donor is None or extracted is None:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="NO_DEFINITION",
-            filepath=src_file,
-            message=f"source {src_file} has no definition for 0x{src_va:x}",
-        )
+        return _err("NO_DEFINITION", f"source {src_file} has no definition for 0x{src_va:x}")
     copied_name = donor.name
     copied_symbol = donor.symbol or ("_" + donor.name)
     rewritten = rewrite_address(
@@ -850,14 +781,7 @@ def import_function(
     dst_path = contained_path(source_roots(cfg_dst), dst_file)
     rel_dst = str(Path(dst_file))
     if dst_path is None:
-        return _import_result(
-            dst_va,
-            src_va,
-            action="error",
-            status="READ_ERROR",
-            filepath=rel_dst,
-            message=f"destination file escapes reversed_dir: {dst_file!r}",
-        )
+        return _err("READ_ERROR", f"destination file escapes reversed_dir: {dst_file!r}", rel_dst)
 
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 
@@ -878,14 +802,7 @@ def import_function(
         try:
             dst_text, dst_encoding = read_source_text(dst_path)
         except OSError as exc:
-            return _import_result(
-                dst_va,
-                src_va,
-                action="error",
-                status="READ_ERROR",
-                filepath=rel_dst,
-                message=str(exc),
-            )
+            return _err("READ_ERROR", str(exc), rel_dst)
         existing = source_bindings(
             dst_text,
             dst_path,
