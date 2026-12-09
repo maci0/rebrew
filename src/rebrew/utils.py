@@ -66,7 +66,7 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import IO, Any, override
+from typing import IO, TYPE_CHECKING, Any, override
 lazy import signal
 lazy import stat
 lazy import subprocess
@@ -75,11 +75,10 @@ lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Sequence
 
-from rich.console import Console
 lazy import httpx
 lazy import tomlkit
 lazy from cachetools import LRUCache
-lazy from rich.console import ConsoleOptions, RenderResult
+lazy from rich.console import Console, ConsoleOptions, RenderResult
 lazy from rich.errors import MarkupError
 lazy from rich.markup import escape as rich_escape
 lazy from rich.table import Table
@@ -541,49 +540,135 @@ class TerminalTable(Table):
         yield stacked
 
 
-class _TargetSafeConsole(Console):
-    """Console a hostile target string cannot crash or hijack.
+if TYPE_CHECKING:
 
-    Rich interprets bracketed binary-derived names as markup. Strip terminal
-    controls and invisible formatting before printing. If markup parsing
-    fails, retry with literal text. Use :func:`untrusted_text` at call sites
-    to keep surrounding trusted markup styled.
-    """
+    class _TargetSafeConsole(Console):
+        def disable_color(self) -> None: ...
+        def redetect_color_system(self) -> None: ...
+
+
+_TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
+
+
+def _get_target_safe_console_cls() -> type[Any]:
+    """Build ``_TargetSafeConsole`` on first use so importing ``utils`` avoids ``rich.console``."""
+    global _TARGET_SAFE_CONSOLE_CLS
+    if _TARGET_SAFE_CONSOLE_CLS is not None:
+        return _TARGET_SAFE_CONSOLE_CLS
+
+    class _TargetSafeConsole(Console):
+        """Console a hostile target string cannot crash or hijack.
+
+        Rich interprets bracketed binary-derived names as markup. Strip terminal
+        controls and invisible formatting before printing. If markup parsing
+        fails, retry with literal text. Use :func:`untrusted_text` at call sites
+        to keep surrounding trusted markup styled.
+        """
+
+        def disable_color(self) -> None:
+            """Turn color off, clearing Rich's cached color-system verdict."""
+            self.no_color = True
+            self._color_system = None  # rich internal, cleared via this owner
+
+        def redetect_color_system(self) -> None:
+            """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
+            self._color_system = self._detect_color_system()  # rich internal
+
+        @override
+        def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
+            scrubbed = tuple(
+                untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
+            )
+            try:
+                super().print(*scrubbed, **kwargs)
+            except MarkupError:
+                # The offending markup is a hostile (or malformed) tag inside the
+                # data, not rebrew's own styling. Re-emit without markup: the tags
+                # show as the literal text they are, and a table cell's row
+                # survives instead of taking the whole command down.
+                kwargs.pop("markup", None)
+                kwargs.pop("highlight", None)
+                super().print(*scrubbed, markup=False, highlight=False, **kwargs)
+
+    _TARGET_SAFE_CONSOLE_CLS = _TargetSafeConsole
+    return _TARGET_SAFE_CONSOLE_CLS
+
+
+_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real")
+
+
+class _LazyConsole:
+    """Deferred stderr console that avoids importing ``rich`` until first output."""
+
+    __slots__ = _LAZY_CONSOLE_SLOTS
+
+    def __init__(self) -> None:
+        super().__setattr__("_real", None)
+        super().__setattr__("_pending_themes", [])
+        super().__setattr__("_color_disabled", False)
+
+    def _materialize(self) -> Any:
+        real = self._real
+        if real is not None:
+            return real
+        cls = _get_target_safe_console_cls()
+        real = cls(stderr=True, highlight=False)
+        for pending in self._pending_themes:
+            real.push_theme(pending() if callable(pending) else pending)
+        self._pending_themes.clear()
+        if self._color_disabled:
+            real.disable_color()
+        super().__setattr__("_real", real)
+        return real
+
+    def push_theme(self, theme: Any, *, inherit: bool = True) -> None:
+        real = self._real
+        if real is not None:
+            real.push_theme(theme() if callable(theme) else theme, inherit=inherit)
+            return
+        if inherit:
+            self._pending_themes.append(theme)
+        else:
+            self._materialize().push_theme(theme() if callable(theme) else theme, inherit=False)
 
     def disable_color(self) -> None:
-        """Turn color off, clearing Rich's cached color-system verdict."""
-        self.no_color = True
-        self._color_system = None  # rich internal, cleared via this owner
+        real = self._real
+        if real is not None:
+            real.disable_color()
+        else:
+            super().__setattr__("_color_disabled", True)
 
     def redetect_color_system(self) -> None:
-        """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
-        self._color_system = self._detect_color_system()  # rich internal
+        real = self._real
+        if real is not None:
+            real.redetect_color_system()
 
-    @override
-    def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
-        scrubbed = tuple(untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects)
-        try:
-            super().print(*scrubbed, **kwargs)
-        except MarkupError:
-            # The offending markup is a hostile (or malformed) tag inside the
-            # data, not rebrew's own styling. Re-emit without markup: the tags
-            # show as the literal text they are, and a table cell's row
-            # survives instead of taking the whole command down.
-            kwargs.pop("markup", None)
-            kwargs.pop("highlight", None)
-            super().print(*scrubbed, markup=False, highlight=False, **kwargs)
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._materialize(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _LAZY_CONSOLE_SLOTS:
+            super().__setattr__(name, value)
+        else:
+            setattr(self._materialize(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name in _LAZY_CONSOLE_SLOTS:
+            super().__delattr__(name)
+        else:
+            delattr(self._materialize(), name)
 
 
 #: Every module's user-facing stderr output goes through this one console, so
 #: the guard covers the whole CLI rather than only commands that remembered
 #: :func:`untrusted_text`. Import it instead of constructing a bare
 #: ``_TargetSafeConsole(stderr=True)``.
-console = _TargetSafeConsole(stderr=True, highlight=False)
+console: Any = _LazyConsole()
 
 
 #: Every stdout console ``make_stdout_console`` handed out, so one
 #: ``disable_color`` call silences color on stderr and stdout together.
-STDOUT_CONSOLES: list[_TargetSafeConsole] = []
+STDOUT_CONSOLES: list[Any] = []
 
 #: Guards :data:`STDOUT_CONSOLES` registration against a concurrent
 #: ``disable_color`` walk: a console registered mid-walk would otherwise
@@ -603,7 +688,7 @@ def make_stdout_console() -> _TargetSafeConsole:
     only ``console``) also strips ANSI from piped stdout: ``--version`` and
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
-    instance = _TargetSafeConsole(highlight=False)
+    instance = _get_target_safe_console_cls()(highlight=False)
     with _STDOUT_CONSOLES_LOCK:
         if _STDOUT_COLOR_DISABLED:
             instance.disable_color()

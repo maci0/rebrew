@@ -1092,11 +1092,11 @@ def _run_fast_callable(fn: Callable[[], None]) -> None:
         raise
 
 
-def _load_cmd_main(module_name: str) -> Callable[..., None]:
-    """Load a built-in command's ``main`` callable dynamically (matching plugin activation)."""
+def _load_cmd_main(module_name: str, attr: str = "main") -> Callable[..., None]:
+    """Load a built-in command callable dynamically (matching plugin activation)."""
     import importlib
 
-    return importlib.import_module(module_name).main
+    return getattr(importlib.import_module(module_name), attr)
 
 
 def _fast_dispatch(argv: list[str]) -> bool:
@@ -1333,6 +1333,110 @@ def _fast_dispatch(argv: list[str]) -> bool:
             )
 
         _run_fast_callable(_run_cmake_sources)
+        return True
+
+    if cmd == "data" and rest and rest[0] == "status":
+        sub = rest[1:]
+        json_output = False
+        target = None
+        all_targets = False
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--json":
+                json_output = True
+            elif tok == "--all-targets":
+                all_targets = True
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or sub[i + 1].startswith("-"):
+                    return False
+                target = sub[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            else:
+                return False
+            i += 1
+
+        def _run_data_status() -> None:
+            _load_cmd_main("rebrew.data.cli", "data_status")(
+                json_output=json_output,
+                target=target,
+                all_targets=all_targets,
+            )
+
+        _run_fast_callable(_run_data_status)
+        return True
+
+    if cmd == "lint":
+        fix = False
+        dry_run = False
+        quiet = False
+        pedantic = False
+        summary = False
+        warnings_as_errors = False
+        json_output = False
+        target = None
+        all_targets = False
+        file_args: list[str] = []
+        i = 0
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--fix":
+                fix = True
+            elif tok == "--dry-run":
+                dry_run = True
+            elif tok in ("--quiet", "-q"):
+                quiet = True
+            elif tok == "--pedantic":
+                pedantic = True
+            elif tok == "--summary":
+                summary = True
+            elif tok == "--warnings-as-errors":
+                warnings_as_errors = True
+            elif tok == "--json":
+                json_output = True
+            elif tok == "--all-targets":
+                all_targets = True
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or rest[i + 1].startswith("-"):
+                    return False
+                target = rest[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            elif tok.startswith("-"):
+                return False
+            else:
+                file_args.append(tok)
+            i += 1
+
+        def _run_lint() -> None:
+            from pathlib import Path
+
+            files_arg = [Path(f) for f in file_args] if file_args else None
+            _load_cmd_main("rebrew.lint")(
+                fix=fix,
+                dry_run=dry_run,
+                quiet=quiet,
+                pedantic=pedantic,
+                files=files_arg,
+                summary=summary,
+                warnings_as_errors=warnings_as_errors,
+                json_output=json_output,
+                target=target,
+                all_targets=all_targets,
+            )
+
+        _run_fast_callable(_run_lint)
         return True
 
     return False
