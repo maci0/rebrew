@@ -1254,6 +1254,42 @@ def test_borland_driver_refuses_what_it_cannot_bridge(
         _docker_run(TOOLCHAINS["borland-5.0"], mode, args)
 
 
+def test_borland_link_expands_cmakes_object_response_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Ninja passes a long object list as ``@<rsp>``; its objects join TLINK32's object field."""
+    proj = _borland_project(tmp_path, monkeypatch)
+    (proj / "build/CMakeFiles").mkdir(parents=True, exist_ok=True)
+    (proj / "build/CMakeFiles/t.rsp").write_text(
+        "CMakeFiles/t.dir/a.c.obj CMakeFiles/t.dir/b.c.obj\n", encoding="ascii"
+    )
+    seen: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        seen.append(Path(cmd[-1][3:].replace("\\", "/")).read_bytes().decode("ascii"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    args = ["/Tpe", "c0w32.obj", "@CMakeFiles/t.rsp", "/OUT:game.exe", "import32.lib"]
+    assert _docker_run(TOOLCHAINS["borland-5.0"], "link", args) == 0
+    build = f"{proj}/build"
+    assert seen[0].split("\r\n")[:3] == [
+        r"/Tpe /LZ:\opt\bcc50\LIB c0w32.obj +",
+        _to_w(f"{build}/CMakeFiles/t.dir/a.c.obj") + " +",
+        _to_w(f"{build}/CMakeFiles/t.dir/b.c.obj"),
+    ]
+
+
+def test_borland_link_refuses_a_response_file_outside_the_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _borland_project(tmp_path, monkeypatch)
+    outside = tmp_path / "outside.rsp"
+    outside.write_text("x.obj\n", encoding="ascii")
+    with pytest.raises(ValueError, match="escapes the project"):
+        _docker_run(TOOLCHAINS["borland-5.0"], "link", [f"@{outside}", "/OUT:game.exe"])
+
+
 def test_borland_toolchain_drives_compile_and_link(tmp_path: Path) -> None:
     """A real CMake configure and build runs each rule through the driver."""
     cmake = shutil.which("cmake")
