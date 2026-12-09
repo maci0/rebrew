@@ -1175,6 +1175,79 @@ def source_headers(lines: list[str]) -> list[tuple[dict[str, str], dict[str, boo
     ]
 
 
+_DEFERRED_TLS = threading.local()
+
+
+def lint_file_deferred(
+    filepath: Path,
+    **kwargs: Any,
+) -> tuple[LintResult, dict[str, Any]]:
+    """Run :func:`lint_file` with cross-file E013/W021 checks deferred for parallel batches."""
+    bucket: dict[str, Any] = {"e013": [], "w021": None}
+    _DEFERRED_TLS.bucket = bucket
+    try:
+        result = lint_file(filepath, **kwargs)
+    finally:
+        _DEFERRED_TLS.bucket = None
+    return result, bucket
+
+
+def replay_cross_file_checks(
+    result: LintResult,
+    filepath: Path,
+    bucket: dict[str, Any],
+    seen_vas: dict[Any, str],
+    seen_va_defines: dict[Any, bool],
+    seen_globals: dict[str, tuple[str, int, bool]],
+) -> bool:
+    """Replay deferred E013/W021 checks in deterministic file order.
+
+    Returns True if a collision emitted a diagnostic onto a file that already
+    had other errors/warnings so the caller can re-lint that single file to
+    preserve exact intra-file diagnostic ordering.
+    """
+    had_existing = bool(result.errors or result.warnings)
+    emitted = False
+    saved_line = result.binding_line
+    saved_prefix = result.context_prefix
+    for va_int, va_str, mod, kind, binding_line, context_prefix in bucket["e013"]:
+        before = len(result.errors)
+        result.binding_line = binding_line
+        result.context_prefix = context_prefix
+        check_E013_duplicate_va(
+            result,
+            va_int,
+            va_str,
+            filepath,
+            seen_vas,
+            module=mod,
+            kind=kind,
+            lines=result.lines,
+            binding_line=binding_line,
+            seen_va_defines=seen_va_defines,
+        )
+        if len(result.errors) > before:
+            emitted = True
+    result.binding_line = saved_line
+    result.context_prefix = saved_prefix
+    w021 = bucket["w021"]
+    if w021 is not None:
+        bindings, extern_vars, text = w021
+        before_e, before_w = len(result.errors), len(result.warnings)
+        check_W021_duplicate_globals(
+            result,
+            result.lines,
+            filepath,
+            seen_globals,
+            bindings,
+            text,
+            extern_variables=extern_vars,
+        )
+        if len(result.errors) > before_e or len(result.warnings) > before_w:
+            emitted = True
+    return had_existing and emitted
+
+
 def lint_file(
     filepath: Path,
     cfg: ProjectConfig | None = None,
@@ -1241,6 +1314,7 @@ def lint_file(
 
     """
     result = LintResult(filepath)
+    deferred: dict[str, Any] | None = getattr(_DEFERRED_TLS, "bucket", None)
 
     # A caller may pass a shared seen_vas dict for cross-file duplicate
     # detection; with None (single-file lint) duplicate VAs WITHIN this file
@@ -1533,18 +1607,23 @@ def lint_file(
             # DATA/GLOBAL also pass the binding kind + body so the check can
             # tell a second definition (real collision) from an extern/bare
             # claim beside the single definition (progressive ownership).
-            check_E013_duplicate_va(
-                result,
-                va_int,
-                va_str,
-                filepath,
-                seen_vas,
-                module=mod,
-                kind=kind,
-                lines=lines,
-                binding_line=result.binding_line,
-                seen_va_defines=seen_va_defines,
-            )
+            if deferred is not None:
+                deferred["e013"].append(
+                    (va_int, va_str, mod, kind, result.binding_line, result.context_prefix)
+                )
+            else:
+                check_E013_duplicate_va(
+                    result,
+                    va_int,
+                    va_str,
+                    filepath,
+                    seen_vas,
+                    module=mod,
+                    kind=kind,
+                    lines=lines,
+                    binding_line=result.binding_line,
+                    seen_va_defines=seen_va_defines,
+                )
 
             if kind in ("FUNCTION", "STUB") and va_int is not None:
                 check_W028_stale_annotation(
@@ -1682,17 +1761,22 @@ def lint_file(
             relative_path=relative,
         )
     _extern_vars: list[Any] | None = None
-    if seen_globals is not None and any(binding.kind in DATA_KINDS for binding in bindings):
-        _extern_vars = find_extern_variables(text, include_definitions=True)
-    check_W021_duplicate_globals(
-        result,
-        lines,
-        filepath,
-        seen_globals,
-        bindings,
-        text,
-        extern_variables=_extern_vars,
-    )
+    if deferred is not None:
+        if any(binding.kind in DATA_KINDS for binding in bindings):
+            _extern_vars = find_extern_variables(text, include_definitions=True)
+            deferred["w021"] = (bindings, _extern_vars, text)
+    else:
+        if seen_globals is not None and any(binding.kind in DATA_KINDS for binding in bindings):
+            _extern_vars = find_extern_variables(text, include_definitions=True)
+        check_W021_duplicate_globals(
+            result,
+            lines,
+            filepath,
+            seen_globals,
+            bindings,
+            text,
+            extern_variables=_extern_vars,
+        )
     check_W022_zero_init_bss(
         result, code_lines, _data_section_names, source=text, code_text=code_text
     )

@@ -126,6 +126,9 @@ def lint_file(
     )
 
 
+_DEFAULT_LINT_FILE = lint_file
+
+
 def _print_summary(results: list[LintResult]) -> None:
     """Print a breakdown table by status and binding kind.
 
@@ -399,43 +402,129 @@ def main(
     )
     address_syntax_cache: dict[Path, Any] = {}
     display_buf: list[str] = []
-    for cfile in c_files:
-        total += 1
-        result = lint_file(
-            cfile,
-            cfg=cfg,
-            seen_vas=seen_vas,
-            seen_va_defines=seen_va_defines,
-            seen_globals=seen_globals,
-            preloaded_metadata=_preloaded_metadata,
-            preloaded_data_metadata=_preloaded_data_metadata,
-            preloaded_data_index=data_index,
-            preloaded_data_section_names=data_section_names,
-            preloaded_known_folded=known_folded,
-            preloaded_historical_sources=historical_sources,
-            preloaded_source_files=source_files,
-            preloaded_provenance=provenance_by_file,
-            metadata_directory=metadata_directory,
-            resolved_metadata_dir=resolved_metadata_dir,
-            address_syntax_cache=address_syntax_cache,
-            function_index=function_index,
-            pedantic=pedantic,
-            section_for_va=section_for_va,
-            section_hits=section_hits,
-        )
-        if result.headers is not None:
-            result.lines = []
-        if total & 255 == 0:
-            # Each file is linted once; clearing per-thread tree-sitter memos
-            # every 256 files keeps every intra-file hit while capping C-heap RSS.
-            clear_parse_caches()
-        all_results.append(result)
-        if result.passed:
-            passed += 1
-        if not json_output and (not result.passed or (not quiet and result.warnings)):
-            display_buf.extend(result.display_lines(quiet))
-        error_count += len(result.errors)
-        warning_count += len(result.warnings)
+    import os
+
+    n_workers = min(os.cpu_count() or 1, 8)
+    use_parallel = len(c_files) >= 64 and n_workers > 1 and lint_file is _DEFAULT_LINT_FILE
+    if use_parallel:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.config import address_comments_for_file
+        from rebrew.lint.source_rules import lint_file_deferred, replay_cross_file_checks
+
+        project_root = getattr(cfg, "root", None)
+        for cfile in c_files:
+            parent_dir = resolved_path(cfile).parent
+            if parent_dir not in address_syntax_cache:
+                address_syntax_cache[parent_dir] = address_comments_for_file(
+                    cfile, project_root=project_root
+                )
+        worker_tls = threading.local()
+
+        def _lint_worker(
+            cfile: Path,
+        ) -> tuple[Path, LintResult, dict[str, Any], list[MissingSection]]:
+            local_hits: list[MissingSection] = []
+            res, bucket = lint_file_deferred(
+                cfile,
+                cfg=cfg,
+                preloaded_metadata=_preloaded_metadata,
+                preloaded_data_metadata=_preloaded_data_metadata,
+                preloaded_data_index=data_index,
+                preloaded_data_section_names=data_section_names,
+                preloaded_known_folded=known_folded,
+                preloaded_historical_sources=historical_sources,
+                preloaded_source_files=source_files,
+                preloaded_provenance=provenance_by_file,
+                metadata_directory=metadata_directory,
+                resolved_metadata_dir=resolved_metadata_dir,
+                address_syntax_cache=address_syntax_cache,
+                function_index=function_index,
+                pedantic=pedantic,
+                section_for_va=section_for_va,
+                section_hits=local_hits,
+            )
+            seen = getattr(worker_tls, "count", 0) + 1
+            worker_tls.count = seen
+            if seen & 255 == 0:
+                clear_parse_caches()
+            return cfile, res, bucket, local_hits
+
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            for cfile, result, bucket, local_hits in pool.map(_lint_worker, c_files, chunksize=16):
+                total += 1
+                section_hits.extend(local_hits)
+                if replay_cross_file_checks(
+                    result, cfile, bucket, seen_vas, seen_va_defines, seen_globals
+                ):
+                    result = lint_file(
+                        cfile,
+                        cfg=cfg,
+                        seen_vas=seen_vas,
+                        seen_va_defines=seen_va_defines,
+                        seen_globals=seen_globals,
+                        preloaded_metadata=_preloaded_metadata,
+                        preloaded_data_metadata=_preloaded_data_metadata,
+                        preloaded_data_index=data_index,
+                        preloaded_data_section_names=data_section_names,
+                        preloaded_known_folded=known_folded,
+                        preloaded_historical_sources=historical_sources,
+                        preloaded_source_files=source_files,
+                        preloaded_provenance=provenance_by_file,
+                        metadata_directory=metadata_directory,
+                        resolved_metadata_dir=resolved_metadata_dir,
+                        address_syntax_cache=address_syntax_cache,
+                        function_index=function_index,
+                        pedantic=pedantic,
+                        section_for_va=section_for_va,
+                    )
+                if result.headers is not None:
+                    result.lines = []
+                all_results.append(result)
+                if result.passed:
+                    passed += 1
+                if not json_output and (not result.passed or (not quiet and result.warnings)):
+                    display_buf.extend(result.display_lines(quiet))
+                error_count += len(result.errors)
+                warning_count += len(result.warnings)
+    else:
+        for cfile in c_files:
+            total += 1
+            result = lint_file(
+                cfile,
+                cfg=cfg,
+                seen_vas=seen_vas,
+                seen_va_defines=seen_va_defines,
+                seen_globals=seen_globals,
+                preloaded_metadata=_preloaded_metadata,
+                preloaded_data_metadata=_preloaded_data_metadata,
+                preloaded_data_index=data_index,
+                preloaded_data_section_names=data_section_names,
+                preloaded_known_folded=known_folded,
+                preloaded_historical_sources=historical_sources,
+                preloaded_source_files=source_files,
+                preloaded_provenance=provenance_by_file,
+                metadata_directory=metadata_directory,
+                resolved_metadata_dir=resolved_metadata_dir,
+                address_syntax_cache=address_syntax_cache,
+                function_index=function_index,
+                pedantic=pedantic,
+                section_for_va=section_for_va,
+                section_hits=section_hits,
+            )
+            if result.headers is not None:
+                result.lines = []
+            if total & 255 == 0:
+                # Each file is linted once; clearing per-thread tree-sitter memos
+                # every 256 files keeps every intra-file hit while capping C-heap RSS.
+                clear_parse_caches()
+            all_results.append(result)
+            if result.passed:
+                passed += 1
+            if not json_output and (not result.passed or (not quiet and result.warnings)):
+                display_buf.extend(result.display_lines(quiet))
+            error_count += len(result.errors)
+            warning_count += len(result.warnings)
 
     if display_buf:
         # One Rich print for the whole batch: nothing else prints during the

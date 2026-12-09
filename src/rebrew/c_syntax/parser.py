@@ -58,12 +58,26 @@ _CALLING_CONVENTIONS_BY_LENGTH: tuple[str, ...] = tuple(
     sorted(_CALLING_CONVENTIONS, key=len, reverse=True)
 )
 
+_NON_DUNDER_CC: tuple[str, ...] = ("WINAPI", "CALLBACK", "APIENTRY", "REBREW_NAKED", "_CRTIMP")
+
 # Pre-compiled regex for stripping calling conventions (used by strip_cc).
 _CC_PATTERN = re.compile(
     r"\b("
     + "|".join(re.escape(cc) for cc in sorted(_CALLING_CONVENTIONS, key=len, reverse=True))
     + r")\b"
 )
+
+
+def _has_cc_keyword(source: str) -> bool:
+    """Fast O(1)-branch substring guard before running ``_CC_PATTERN``."""
+    return "__" in source or any(kw in source for kw in _NON_DUNDER_CC)
+
+
+def _blank_cc_match(match: re.Match[str]) -> str:
+    """Return same-length spaces for an ASCII calling-convention match."""
+    return " " * (match.end() - match.start())
+
+
 _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _BLANK_NON_NEWLINE = bytes(b if b in (10, 13) else 32 for b in range(256))
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
@@ -1395,6 +1409,8 @@ def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
 
 
 def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
+    if "__declspec" not in source:
+        return source
     parts: list[str] = []
     previous = 0
     for start, end in _declspec_spans(source):
@@ -1417,7 +1433,9 @@ def strip_cc(source: str) -> str:
     Tree-sitter's standard C grammar doesn't recognise ``__cdecl``,
     ``__stdcall``, etc., causing parse errors.
     """
-    return strip_declspecs(_CC_PATTERN.sub("", source))
+    if _has_cc_keyword(source):
+        source = _CC_PATTERN.sub("", source)
+    return strip_declspecs(source)
 
 
 def _find_child(node: Any, *types: str) -> Any | None:
@@ -3041,6 +3059,10 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
 
 def _mask_cc(source: str) -> str:
     """Hide compiler extensions while retaining AST byte offsets in the original text."""
+    if _has_cc_keyword(source):
+        source = _CC_PATTERN.sub(_blank_cc_match, source)
+    if "__declspec" not in source:
+        return source
 
     def blank(text: str) -> str:
         if text.isascii() and "\n" not in text and "\r" not in text:
@@ -3048,7 +3070,6 @@ def _mask_cc(source: str) -> str:
         raw = text.encode("utf-8", errors="surrogateescape")
         return _NON_NEWLINE_RE.sub(b" ", raw).decode("ascii")
 
-    source = _CC_PATTERN.sub(lambda match: blank(match[0]), source)
     return _replace_declspecs(source, blank)
 
 
@@ -3204,6 +3225,8 @@ def mask_msvc_syntax(source: str) -> str:
     Every byte offset of the result is the offset of the same text in
     *source*, so a tree parsed from it addresses *source* directly.
     """
+    if not _has_cc_keyword(source) and "_asm" not in source:
+        return source
     cached: str | None = recall_source_value("msvc_mask_memo", source)
     if cached is not None:
         return cached
@@ -3246,6 +3269,8 @@ def mask_old_style_parameters(source: str) -> str:
     list and the block, except newlines and comments, becomes a space, so the definition parses
     with its identifier list as the parameters. Byte offsets are unchanged.
     """
+    if "*" not in source or "{" not in source or ";" not in source:
+        return source
     tree, data = parse_c_source(source)
     spans = []
     pending = [tree.root_node]
