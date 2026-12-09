@@ -403,34 +403,34 @@ VIEWS_JS = (
         ),
     )
 )
+
+
+def _versioned_asset(text: str, path: str) -> tuple[bytes, str, str, str]:
+    raw = text.encode("utf-8")
+    ver = hashlib.sha256(raw).hexdigest()[:16]
+    return raw, ver, f'"{ver}"', f"{path}?v={ver}"
+
+
 VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
-VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")
-VIEWS_JS_VERSION = hashlib.sha256(VIEWS_JS_BYTES).hexdigest()[:16]
-VIEWS_JS_ETAG = f'"{VIEWS_JS_VERSION}"'
-VIEWS_JS_URL = f"/views.js?v={VIEWS_JS_VERSION}"
+VIEWS_JS_BYTES, VIEWS_JS_VERSION, VIEWS_JS_ETAG, VIEWS_JS_URL = _versioned_asset(
+    VIEWS_JS_WIRE, "/views.js"
+)
 
 #: What ``/app.js`` sends. ``APP_JS`` keeps comments for the tests and bun
 #: harness; the wire copy is the same program stripped.
 APP_JS = APP_JS.replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
 APP_JS_WIRE = script_for_wire(APP_JS)
-APP_JS_BYTES = APP_JS_WIRE.encode("utf-8")
-APP_JS_VERSION = hashlib.sha256(APP_JS_BYTES).hexdigest()[:16]
-APP_JS_ETAG = f'"{APP_JS_VERSION}"'
+APP_JS_BYTES, APP_JS_VERSION, APP_JS_ETAG, APP_JS_URL = _versioned_asset(APP_JS_WIRE, "/app.js")
 BOOT_GUARD_JS_BYTES = script_for_wire(BOOT_GUARD_JS).encode("utf-8")
 #: ``script-src`` expression for the inline guard, keeping a strict policy.
 BOOT_GUARD_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(BOOT_GUARD_JS_BYTES).digest()).decode()
 )
-#: Content-hashed so the shell can cache each client immutable.
-APP_JS_URL = f"/app.js?v={APP_JS_VERSION}"
 #: Cold-load requests for the document and its clients, in document order;
 #: their wire bytes share one initial congestion window.
 ENTRY_PATHS = ("/", APP_JS_URL)
 #: The mark, linked not inlined: a data URI adds 443 B of near-incompressible
 #: payload to the cold flight, and a tab icon is not first paint.
-FAVICON_SVG_BYTES = FAVICON_SVG.encode("utf-8")
-FAVICON_VERSION = hashlib.sha256(FAVICON_SVG_BYTES).hexdigest()[:16]
-FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: Content-hashed like the client, so it is immutable and fetched once
 #: (``private, no-cache`` cost a revalidation round trip per page).
 #: ``fetchpriority="low"``: it shares the cold connection with the two entry
@@ -438,13 +438,14 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: bytes plus ~600 B header reserve of the initial window ahead of them.
 #: Precompressed (324 B raw -> 188 B br / 226 B zstd / 232 B gzip); fetched
 #: once, so encoding cache variants cost no repeat transfer.
-FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
+FAVICON_SVG_BYTES, FAVICON_VERSION, FAVICON_ETAG, FAVICON_URL = _versioned_asset(
+    FAVICON_SVG, FAVICON_PATH
+)
 #: Share card, content-hashed and precompressed like the mark (crawlers fetch
 #: once; a token retune is a new URL): 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
-SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
-SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
-SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
-SOCIAL_URL = f"{SOCIAL_PATH}?v={SOCIAL_VERSION}"
+SOCIAL_SVG_BYTES, SOCIAL_VERSION, SOCIAL_ETAG, SOCIAL_URL = _versioned_asset(
+    SOCIAL_SVG, SOCIAL_PATH
+)
 
 
 # The heading carries the report pages' ink title band and header padding, bled

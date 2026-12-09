@@ -545,6 +545,25 @@ def _pager_nav(
     )
 
 
+def _pager_pair(
+    stem: str, page: int, total_pages: int, total_rows: int, noun: str, span: str
+) -> tuple[str, str]:
+    """Top and bottom pagers for one slice of a multi-page report table."""
+    return (
+        _pager_nav(stem, page, total_pages, total_rows, noun, span=span),
+        _pager_nav(
+            stem,
+            page,
+            total_pages,
+            total_rows,
+            noun,
+            label="Table pages, bottom",
+            span=span,
+            bottom=True,
+        ),
+    )
+
+
 #: A file that carries none of the withheld kinds.
 _NO_WITHHELD: tuple[SiteDataKind, ...] = ("none",)
 
@@ -1055,24 +1074,9 @@ def _render_index(
             _function_rows_html(chunk),
         )
         span = _page_va_span([int(fn["va"]) for fn in chunk])
-        pager = _pager_nav("index", page_num, total_pages, total, "functions", span=span)
-        pager_end = _pager_nav(
-            "index",
-            page_num,
-            total_pages,
-            total,
-            "functions",
-            label="Table pages, bottom",
-            span=span,
-            bottom=True,
-        )
-        if page_num == 1:
-            heading = "Function index"
-            title = "Function index"
-        else:
-            # Every page has the coloured Status column, so every page carries its key.
-            heading = "Function index (continued)"
-            title = f"Function index ({page_num}/{total_pages})"
+        pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)
+        heading = "Function index" if page_num == 1 else "Function index (continued)"
+        title = "Function index" if page_num == 1 else f"Function index ({page_num}/{total_pages})"
         body = _render_template(
             "index_body.html.j2",
             heading=heading,
@@ -1186,17 +1190,7 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
             rows,
         )
         span = _page_va_span([s.va for s in chunk])
-        pager = _pager_nav("strings", page_num, total_pages, total, "strings", span=span)
-        pager_end = _pager_nav(
-            "strings",
-            page_num,
-            total_pages,
-            total,
-            "strings",
-            label="Table pages, bottom",
-            span=span,
-            bottom=True,
-        )
+        pager, pager_end = _pager_pair("strings", page_num, total_pages, total, "strings", span)
         heading = "Strings" if page_num == 1 else "Strings (continued)"
         title = "Strings" if page_num == 1 else f"Strings ({page_num}/{total_pages})"
         body = _render_template(
@@ -1280,17 +1274,7 @@ def _paginate_rows(
         chunk = rows[start : start + _TABLE_PAGE_SIZE]
         table = _data_table(caption, headers, _render_template(row_template, rows=chunk))
         span = _page_va_span([row[0] for row in chunk])
-        pager = _pager_nav(stem, page_num, total_pages, total, noun, span=span)
-        pager_end = _pager_nav(
-            stem,
-            page_num,
-            total_pages,
-            total,
-            noun,
-            label="Table pages, bottom",
-            span=span,
-            bottom=True,
-        )
+        pager, pager_end = _pager_pair(stem, page_num, total_pages, total, noun, span)
         heading = first_heading if page_num == 1 else continued_heading
         page_title = title if page_num == 1 else f"{title} ({page_num}/{total_pages})"
         body = _render_template(
@@ -1696,7 +1680,7 @@ def _collect_bound_sources(
         with binding_conflicts() as chunk_conflicts:
             return _bind(chunk), chunk_conflicts
 
-    by_path: dict[Path, list[Any]] = {}
+    by_path: dict[str, list[Any]] = {}
     all_conflicts: set[tuple[str, int]] = set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [
@@ -1704,11 +1688,16 @@ def _collect_bound_sources(
         ]
         for fut in futures:
             rows, chunk_conflicts = fut.result()
-            by_path.update(rows)
+            by_path.update((str(src_path), annos) for src_path, annos in rows)
             all_conflicts.update(chunk_conflicts)
     if all_conflicts:
         note_skipped_records(all_conflicts)
-    return [(src_path, by_path[src_path]) for src_path in sources if src_path in by_path]
+    by_path_get = by_path.get
+    return [
+        (src_path, annos)
+        for src_path in sources
+        if (annos := by_path_get(str(src_path))) is not None
+    ]
 
 
 def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> dict[str, Any]:
