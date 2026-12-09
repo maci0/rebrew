@@ -1645,16 +1645,89 @@ class TestW021W022:
         result = lint_file(_write_c(tmp_path, "conflict.c", conflict), seen_globals=seen)
         assert any(code == "W021" for _, code, _ in result.warnings)
 
-    def test_zero_init_global_warns(self, tmp_path: Path) -> None:
-        from rebrew.lint import lint_file
-
-        content = SourceFixture(
-            "\nint g_buf[256] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+    @staticmethod
+    def _w021_pair(
+        tmp_path: Path,
+        body: str,
+        *,
+        prefix: str = "f",
+        va1: int = 0x10001000,
+        va2: int = 0x10002000,
+    ) -> list[str]:
+        seen: dict[str, tuple[str, int, bool]] = {}
+        first = lint_file(
+            _write_c(
+                tmp_path,
+                f"{prefix}-one.c",
+                SourceFixture(
+                    f"/* ADDRESS: SERVER 0x{va1:08x} */\n{body}",
+                    {f"SERVER.0x{va1:08x}": {"kind": "DATA"}},
+                ),
+            ),
+            seen_globals=seen,
         )
-        f = _write_c(tmp_path, "z.c", content)
-        result = lint_file(f)
-        assert any(c == "W022" for _, c, _ in result.warnings)
+        assert not any(c == "W021" for _, c, _ in first.warnings)
+        second = lint_file(
+            _write_c(
+                tmp_path,
+                f"{prefix}-two.c",
+                SourceFixture(
+                    f"/* ADDRESS: SERVER 0x{va2:08x} */\n{body}",
+                    {f"SERVER.0x{va2:08x}": {"kind": "DATA"}},
+                ),
+            ),
+            seen_globals=seen,
+        )
+        return [m for _, c, m in second.warnings if c == "W021"]
+
+    @staticmethod
+    def _w022_lines(
+        tmp_path: Path,
+        decls: str,
+        *,
+        name: str = "z.c",
+        data_meta: dict[tuple[str, int], dict[str, Any]] | None = None,
+        data_toml: str | None = None,
+        raw_body: str | None = None,
+    ) -> list[int]:
+        if data_toml is not None:
+            write_store_fixture(tmp_path / "rebrew-data.toml", data_toml, encoding="utf-8")
+        body = (
+            raw_body
+            if raw_body is not None
+            else f"\n{decls}\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {{}}\n"
+        )
+        f = _write_c(tmp_path, name, SourceFixture(body, {"SERVER.0x1000": {"kind": "FUNCTION"}}))
+        if data_meta is not None:
+            result = lint_file(f, preloaded_metadata={}, preloaded_data_metadata=data_meta)
+        else:
+            result = lint_file(f)
+        return [line for line, c, _ in result.warnings if c == "W022"]
+
+    @classmethod
+    def _assert_w022_with_exemption(
+        cls,
+        tmp_path: Path,
+        decls: str,
+        expected_all: list[int],
+        exempt_name: str,
+        expected_kept: list[int],
+        *,
+        name: str = "w.c",
+    ) -> None:
+        assert cls._w022_lines(tmp_path, decls, name=name) == expected_all
+        assert (
+            cls._w022_lines(
+                tmp_path,
+                decls,
+                name=name,
+                data_meta={("SERVER", 0x10034628): {"name": exempt_name, "section": ".data"}},
+            )
+            == expected_kept
+        )
+
+    def test_zero_init_global_warns(self, tmp_path: Path) -> None:
+        assert self._w022_lines(tmp_path, "int g_buf[256] = {0};") == [2]
 
     def test_zero_init_nested_bracket_bound_warns(self, tmp_path: Path) -> None:
         """A bound that contains brackets is still a file-scope zero initializer.
@@ -1663,24 +1736,13 @@ class TestW021W022:
         stopped at the first ``]``, so W022 never fired. A recorded ``.data``
         name with the nested bound stays exempt.
         """
-        content = SourceFixture(
-            "\nchar g_wide[sizeof(wchar_t[3])] = {0};\nchar g_rows[2][4] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        self._assert_w022_with_exemption(
+            tmp_path,
+            "char g_wide[sizeof(wchar_t[3])] = {0};\nchar g_rows[2][4] = {0};",
+            [2, 3],
+            "g_wide",
+            [3],
         )
-        f = _write_c(tmp_path, "w.c", content)
-        result = lint_file(f)
-        w022 = [line for line, c, _ in result.warnings if c == "W022"]
-        assert w022 == [2, 3]
-
-        exempt = lint_file(
-            f,
-            preloaded_metadata={},
-            preloaded_data_metadata={
-                ("SERVER", 0x10034628): {"name": "g_wide", "section": ".data"}
-            },
-        )
-        kept = [line for line, c, _ in exempt.warnings if c == "W022"]
-        assert kept == [3]
 
     def test_zero_init_link_symbol_exempt(self, tmp_path: Path) -> None:
         """A ``.bss`` row whose source defines it under ``link_symbol`` is a placement pin."""
@@ -1701,32 +1763,7 @@ class TestW021W022:
 
     def test_duplicate_nested_bracket_global(self, tmp_path: Path) -> None:
         """W021 names the global when its bound contains a bracket."""
-        seen: dict[str, tuple[str, int, bool]] = {}
-        body = "char g_wide[sizeof(wchar_t[3])] = {0};\n"
-        first = lint_file(
-            _write_c(
-                tmp_path,
-                "one.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10001000 */\n" + body,
-                    {"SERVER.0x10001000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
-        )
-        assert not any(c == "W021" for _, c, _ in first.warnings)
-        second = lint_file(
-            _write_c(
-                tmp_path,
-                "two.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10002000 */\n" + body,
-                    {"SERVER.0x10002000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
-        )
-        assert any(c == "W021" for _, c, _ in second.warnings)
+        assert self._w021_pair(tmp_path, "char g_wide[sizeof(wchar_t[3])] = {0};\n")
 
     def test_zero_init_pointer_array_warns(self, tmp_path: Path) -> None:
         """A pointer array's ``= {0}`` is still a file-scope zero initializer.
@@ -1735,22 +1772,14 @@ class TestW021W022:
         ``int (*rows[4]) = {0}`` puts the brackets inside the parentheses,
         so W022 never fired. A recorded ``.data`` name stays exempt.
         """
-        content = SourceFixture(
-            "\nint *table[4] = {0};\nint (*rows[4]) = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        self._assert_w022_with_exemption(
+            tmp_path,
+            "int *table[4] = {0};\nint (*rows[4]) = {0};",
+            [2, 3],
+            "table",
+            [3],
+            name="p.c",
         )
-        f = _write_c(tmp_path, "p.c", content)
-        result = lint_file(f)
-        w022 = [line for line, c, _ in result.warnings if c == "W022"]
-        assert w022 == [2, 3]
-
-        exempt = lint_file(
-            f,
-            preloaded_metadata={},
-            preloaded_data_metadata={("SERVER", 0x10034628): {"name": "table", "section": ".data"}},
-        )
-        kept = [line for line, c, _ in exempt.warnings if c == "W022"]
-        assert kept == [3]
 
     def test_zero_init_cdecl_pointer_array_warns(self, tmp_path: Path) -> None:
         """``int (__cdecl *table[2])[3] = {0}`` is a file-scope zero initializer.
@@ -1760,22 +1789,18 @@ class TestW021W022:
         A recorded ``.data`` name stays exempt. ``int (*plain[2])[3]``
         stays a warning.
         """
-        content = SourceFixture(
-            "\nint (__cdecl *table[2])[3] = {0};\nint (__stdcall *rows[2])[3] = {0};\nchar (__cdecl *row)[4] = {0};\nint (*plain[2])[3] = {0};\nint g_a = 0;\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        self._assert_w022_with_exemption(
+            tmp_path,
+            "int (__cdecl *table[2])[3] = {0};\n"
+            "int (__stdcall *rows[2])[3] = {0};\n"
+            "char (__cdecl *row)[4] = {0};\n"
+            "int (*plain[2])[3] = {0};\n"
+            "int g_a = 0;",
+            [2, 3, 4, 5, 6],
+            "table",
+            [3, 4, 5, 6],
+            name="cdecl.c",
         )
-        f = _write_c(tmp_path, "cdecl.c", content)
-        result = lint_file(f)
-        w022 = [line for line, c, _ in result.warnings if c == "W022"]
-        assert w022 == [2, 3, 4, 5, 6]
-
-        exempt = lint_file(
-            f,
-            preloaded_metadata={},
-            preloaded_data_metadata={("SERVER", 0x10034628): {"name": "table", "section": ".data"}},
-        )
-        kept = [line for line, c, _ in exempt.warnings if c == "W022"]
-        assert kept == [3, 4, 5, 6]
 
     def test_zero_init_const_pointer_array_warns(self, tmp_path: Path) -> None:
         """``int (* const table[2])[3] = {0}`` is a file-scope zero initializer.
@@ -1784,22 +1809,18 @@ class TestW021W022:
         ``char (* const row)[4]`` is one pointer and still warns.
         A recorded ``.data`` name stays exempt.
         """
-        content = SourceFixture(
-            "\nint (* const table[2])[3] = {0};\nint (* volatile rows[2])[4] = {0};\nchar (* const row)[4] = {0};\nint (__cdecl * const hooks[2])[3] = {0};\nint (*plain[2])[3] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        self._assert_w022_with_exemption(
+            tmp_path,
+            "int (* const table[2])[3] = {0};\n"
+            "int (* volatile rows[2])[4] = {0};\n"
+            "char (* const row)[4] = {0};\n"
+            "int (__cdecl * const hooks[2])[3] = {0};\n"
+            "int (*plain[2])[3] = {0};",
+            [2, 3, 4, 5, 6],
+            "table",
+            [3, 4, 5, 6],
+            name="const.c",
         )
-        f = _write_c(tmp_path, "const.c", content)
-        result = lint_file(f)
-        w022 = [line for line, c, _ in result.warnings if c == "W022"]
-        assert w022 == [2, 3, 4, 5, 6]
-
-        exempt = lint_file(
-            f,
-            preloaded_metadata={},
-            preloaded_data_metadata={("SERVER", 0x10034628): {"name": "table", "section": ".data"}},
-        )
-        kept = [line for line, c, _ in exempt.warnings if c == "W022"]
-        assert kept == [3, 4, 5, 6]
 
     def test_array_of_pointers_to_array_is_named(self, tmp_path: Path) -> None:
         """``int (*table[2])[3]`` is the global ``table``.
@@ -1807,48 +1828,16 @@ class TestW021W022:
         The pointee brackets sat after the closing parenthesis, so W021
         never named it and a recorded ``.data`` ``= {0}`` was not exempt.
         """
-        seen: dict[str, tuple[str, int, bool]] = {}
-        body = "int (*table[2])[3];\n"
-        first = lint_file(
-            _write_c(
+        msgs = self._w021_pair(tmp_path, "int (*table[2])[3];\n")
+        assert msgs and "table" in msgs[0]
+        assert (
+            self._w022_lines(
                 tmp_path,
-                "one.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10001000 */\n" + body,
-                    {"SERVER.0x10001000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
+                "int (*table[2])[3] = {0};",
+                data_meta={("SERVER", 0x10034628): {"name": "table", "section": ".data"}},
+            )
+            == []
         )
-        assert not any(c == "W021" for _, c, _ in first.warnings)
-        second = lint_file(
-            _write_c(
-                tmp_path,
-                "two.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10002000 */\n" + body,
-                    {"SERVER.0x10002000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
-        )
-        assert any(c == "W021" for _, c, _ in second.warnings)
-        msg = next(m for _, c, m in second.warnings if c == "W021")
-        assert "table" in msg
-
-        zero = lint_file(
-            _write_c(
-                tmp_path,
-                "z.c",
-                SourceFixture(
-                    "\nint (*table[2])[3] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-                    {"SERVER.0x1000": {"kind": "FUNCTION"}},
-                ),
-            ),
-            preloaded_metadata={},
-            preloaded_data_metadata={("SERVER", 0x10034628): {"name": "table", "section": ".data"}},
-        )
-        assert not any(c == "W022" for _, c, _ in zero.warnings)
 
     def test_function_pointer_array_is_named(self, tmp_path: Path) -> None:
         """``void (*cbs[4])(int)`` is the global ``cbs``.
@@ -1857,62 +1846,16 @@ class TestW021W022:
         declarator did, so W021 reported ``int``. ``__cdecl`` and ``const``
         before the name are the same global.
         """
-        seen: dict[str, tuple[str, int, bool]] = {}
-        body = "void (*cbs[4])(int);\n"
-        first = lint_file(
-            _write_c(
-                tmp_path,
-                "cbs-one.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10001000 */\n" + body,
-                    {"SERVER.0x10001000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
+        cbs_msgs = self._w021_pair(tmp_path, "void (*cbs[4])(int);\n", prefix="cbs")
+        assert cbs_msgs and "'cbs'" in cbs_msgs[0] and "'int'" not in cbs_msgs[0]
+        hook_msgs = self._w021_pair(
+            tmp_path,
+            "void (__cdecl * const hooks[4])(int);\n",
+            prefix="hooks",
+            va1=0x10003000,
+            va2=0x10004000,
         )
-        assert not any(c == "W021" for _, c, _ in first.warnings)
-        second = lint_file(
-            _write_c(
-                tmp_path,
-                "cbs-two.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10002000 */\n" + body,
-                    {"SERVER.0x10002000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen,
-        )
-        msg = next(m for _, c, m in second.warnings if c == "W021")
-        assert "'cbs'" in msg
-        assert "'int'" not in msg
-
-        seen_hooks: dict[str, tuple[str, int, bool]] = {}
-        hooks = "void (__cdecl * const hooks[4])(int);\n"
-        lint_file(
-            _write_c(
-                tmp_path,
-                "hooks-one.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10003000 */\n" + hooks,
-                    {"SERVER.0x10003000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen_hooks,
-        )
-        hooked = lint_file(
-            _write_c(
-                tmp_path,
-                "hooks-two.c",
-                SourceFixture(
-                    "/* ADDRESS: SERVER 0x10004000 */\n" + hooks,
-                    {"SERVER.0x10004000": {"kind": "DATA"}},
-                ),
-            ),
-            seen_globals=seen_hooks,
-        )
-        hook_msg = next(m for _, c, m in hooked.warnings if c == "W021")
-        assert "'hooks'" in hook_msg
-        assert "'int'" not in hook_msg
+        assert hook_msgs and "'hooks'" in hook_msgs[0] and "'int'" not in hook_msgs[0]
 
     def test_zero_init_function_pointer_array_warns(self, tmp_path: Path) -> None:
         """``void (*cbs[4])(int) = {0}`` is a file-scope zero initializer.
@@ -1921,148 +1864,95 @@ class TestW021W022:
         ``void (*cb)(int) = 0`` is one function pointer and still warns.
         A recorded ``.data`` name stays exempt. ``int g_a = 0`` stays a warning.
         """
-        content = SourceFixture(
-            "\nvoid (*cbs[4])(int) = {0};\nvoid (__cdecl *hooks[4])(int) = {0};\nvoid (* const slots[2])(int) = {0};\nint (*fns[4])(int) = {0};\nvoid (*cb)(int) = 0;\nint g_a = 0;\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        self._assert_w022_with_exemption(
+            tmp_path,
+            "void (*cbs[4])(int) = {0};\n"
+            "void (__cdecl *hooks[4])(int) = {0};\n"
+            "void (* const slots[2])(int) = {0};\n"
+            "int (*fns[4])(int) = {0};\n"
+            "void (*cb)(int) = 0;\n"
+            "int g_a = 0;",
+            [2, 3, 4, 5, 6, 7],
+            "cbs",
+            [3, 4, 5, 6, 7],
+            name="fn.c",
         )
-        f = _write_c(tmp_path, "fn.c", content)
-        result = lint_file(f)
-        w022 = [line for line, c, _ in result.warnings if c == "W022"]
-        assert w022 == [2, 3, 4, 5, 6, 7]
-
-        exempt = lint_file(
-            f,
-            preloaded_metadata={},
-            preloaded_data_metadata={("SERVER", 0x10034628): {"name": "cbs", "section": ".data"}},
-        )
-        kept = [line for line, c, _ in exempt.warnings if c == "W022"]
-        assert kept == [3, 4, 5, 6, 7]
 
     def test_zero_init_inside_function_no_warning(self, tmp_path: Path) -> None:
-        from rebrew.lint import lint_file
-
-        content = SourceFixture(
-            "/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {\n    int local[4] = {0};\n    (void)local;\n}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "l.c", content)
-        result = lint_file(f)
-        assert not any(c == "W022" for _, c, _ in result.warnings)
+        body = "/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {\n    int local[4] = {0};\n    (void)local;\n}\n"
+        assert self._w022_lines(tmp_path, "", name="l.c", raw_body=body) == []
 
     def test_zero_init_in_comment_no_warning(self, tmp_path: Path) -> None:
-        from rebrew.lint import lint_file
-
         # A commented-out zero-init at file scope must not warn, and a
         # string literal that looks like one must not either.
-        content = SourceFixture(
-            '\n// int g_buf[4] = {0};  // old layout\nconst char *kMsg = "= 0";\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n',
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
+        assert (
+            self._w022_lines(
+                tmp_path,
+                '// int g_buf[4] = {0};  // old layout\nconst char *kMsg = "= 0";',
+                name="c.c",
+            )
+            == []
         )
-        f = _write_c(tmp_path, "c.c", content)
-        result = lint_file(f)
-        assert not any(c == "W022" for _, c, _ in result.warnings)
 
     def test_zero_init_after_multiline_comment_warns(self, tmp_path: Path) -> None:
-        from rebrew.lint import lint_file
-
         # The file-scope preamble spans lines; the declaration after it must
         # still be seen (block-comment state must not leak).
-        content = SourceFixture(
-            "/*\n * preamble\n */\n\nint g_buf[4] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "m.c", content)
-        result = lint_file(f)
-        assert any(c == "W022" for _, c, _ in result.warnings)
+        body = "/*\n * preamble\n */\n\nint g_buf[4] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n"
+        assert self._w022_lines(tmp_path, "", name="m.c", raw_body=body) == [5]
 
     def test_zero_init_data_section_name_no_warning(self, tmp_path: Path) -> None:
         """A zero-init global annotated section='.data' in rebrew-data.toml
         is exempt — the original stored the zero-init data in .data."""
-        from rebrew.lint import lint_file
-
-        data_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            data_toml,
-            'format = 2\n["SERVER.0x10034628"]\nname = "g_stat1"\nsection = ".data"\n',
-            encoding="utf-8",
+        assert (
+            self._w022_lines(
+                tmp_path,
+                "int g_stat1 = 0;",
+                name="d.c",
+                data_toml='format = 2\n["SERVER.0x10034628"]\nname = "g_stat1"\nsection = ".data"\n',
+            )
+            == []
         )
-        content = SourceFixture(
-            "\nint g_stat1 = 0;\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "d.c", content)
-        result = lint_file(f)
-        assert not any(c == "W022" for _, c, _ in result.warnings)
 
     def test_zero_init_bss_section_name_no_warning(self, tmp_path: Path) -> None:
         """A recorded .bss symbol may keep = 0; that pin holds raw .data pointers."""
-        from rebrew.lint import lint_file
-
-        data_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            data_toml,
-            'format = 2\n["SERVER.0x1004a000"]\nname = "g_buf"\nsection = ".bss"\n',
-            encoding="utf-8",
+        assert (
+            self._w022_lines(
+                tmp_path,
+                "int g_buf[4] = {0};",
+                name="b.c",
+                data_toml='format = 2\n["SERVER.0x1004a000"]\nname = "g_buf"\nsection = ".bss"\n',
+            )
+            == []
         )
-        content = SourceFixture(
-            "\nint g_buf[4] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "b.c", content)
-        result = lint_file(f)
-        assert not any(c == "W022" for _, c, _ in result.warnings)
 
     def test_zero_init_different_name_still_warns(self, tmp_path: Path) -> None:
         """A .data exemption for another symbol does not suppress this global."""
-        from rebrew.lint import lint_file
-
-        data_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            data_toml,
-            'format = 2\n["SERVER.0x10034628"]\nname = "g_other"\nsection = ".data"\n',
-            encoding="utf-8",
-        )
-        content = SourceFixture(
-            "\nint g_buf = 0;\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "n.c", content)
-        result = lint_file(f)
-        assert any(c == "W022" for _, c, _ in result.warnings)
+        assert self._w022_lines(
+            tmp_path,
+            "int g_buf = 0;",
+            name="n.c",
+            data_toml='format = 2\n["SERVER.0x10034628"]\nname = "g_other"\nsection = ".data"\n',
+        ) == [2]
 
     def test_zero_init_exempt_and_warn_in_same_file(self, tmp_path: Path) -> None:
         """Exempt .data globals are skipped; a later non-exempt zero-init warns."""
-        from rebrew.lint import lint_file
-
-        data_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            data_toml,
-            'format = 2\n["SERVER.0x10034628"]\nname = "g_stat1"\nsection = ".data"\n',
-            encoding="utf-8",
-        )
-        content = SourceFixture(
-            "\nint g_stat1 = 0;\nint g_bss_var = 0;\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "mx.c", content)
-        result = lint_file(f)
-        w022 = [(line, m) for line, c, m in result.warnings if c == "W022"]
-        assert len(w022) == 1
-        assert w022[0][0] == 3
+        assert self._w022_lines(
+            tmp_path,
+            "int g_stat1 = 0;\nint g_bss_var = 0;",
+            name="mx.c",
+            data_toml='format = 2\n["SERVER.0x10034628"]\nname = "g_stat1"\nsection = ".data"\n',
+        ) == [3]
 
     def test_all_zero_inits_reported(self, tmp_path: Path) -> None:
         """Every file-scope zero initializer warns — the check must not stop
         after the first site."""
-        from rebrew.lint import lint_file
-
-        content = SourceFixture(
-            "\nint g_a[4] = {0};\nint g_b = 0;\nint g_c[8] = {0};\n/* ADDRESS: SERVER 0x1000 */\nvoid f(void) {}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "all.c", content)
-        result = lint_file(f)
-        w022 = sorted(line for line, c, _ in result.warnings if c == "W022")
-        assert w022 == [2, 3, 4]
+        assert sorted(
+            self._w022_lines(
+                tmp_path,
+                "int g_a[4] = {0};\nint g_b = 0;\nint g_c[8] = {0};",
+                name="all.c",
+            )
+        ) == [2, 3, 4]
 
 
 class TestDuplicateVAMultiBlock:
