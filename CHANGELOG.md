@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.128.0] - 2026-12-09
+
+- **Changed:** removed 2,130+ net lines of duplicated boilerplate and dead code: compressed `BUILTIN_TOOLCHAINS` in `compiler/toolchain_data.py` (-1,763 LOC) and `ARCH_PRESETS` in `config/constants.py` (-61 LOC) with 100% identical runtime tables, and deduplicated helpers across `metadata/`, `source/`, `c_syntax/`, `binary/`, `formats/`, `library/`, `compare/`, `binsync/`, `toolchain_detect/`, `data/`, `doctor/`, `coverage/`, `status/`, `todo/`, and `orphans.py`.
+- **Changed:** improved performance with zero-copy `bytearray` `_pe_checksum` in `formats/pe_headers.py`, single-pass `sync_health` in `binsync/state.py`, bucketed `LIBRARY` metadata by header basename and hoisted `safe_cutoff_ns` in `naming.py`/`todo/models.py`/`depgraph.py`/`coverage/report.py`, and O(1) `next_start` clipping in `coverage/toml.py`.
+- **Fixed:** restored monkeypatchable lazy module imports in `binary/asm.py` and `binsync/importer.py`.
+- **Changed:** sped up the test suite (`test_pe_layout_cache.py` 5.7x, `test_ne_info_and_readset_limits.py` 12.7x, `test_rename_identifier.py` 34x, and `test_ops.py` down to 50.0s).
+
 ## [6.127.0] - 2026-12-09
 
 - **Changed:** sped up `rebrew lint --json` by 40% single-threaded (-68.8% `posix.lstat`, -99.3% `realpath` lstats, 100% byte-identical output) via cache-miss direct return in `metadata/files.py`, parent-cached `historical_source_paths`, overlapped `check_W031_metadata_store`, native `Query` in `c_syntax/conditionals.py`, and unrolled `_has_cc_keyword`.
