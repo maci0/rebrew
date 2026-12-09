@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any, cast, override
 lazy import tomllib
 
+lazy import rtoml
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 lazy from tomlkit.items import Item
@@ -139,8 +140,6 @@ class LazyDocument(MutableMapping[str, Any]):
                 if pre_text and not pre_text.endswith("\n\n"):
                     self._preamble.add(tomlkit.nl())
             if type(value) is dict and _is_plain_toml_value(value):
-                import rtoml
-
                 piece = rtoml.dumps({key: value})
                 chunk = _Chunk(piece, key)
                 self._chunks.append(chunk)
@@ -462,6 +461,11 @@ def render(doc: Any) -> str:
     """Render a round-trip document, writing a :class:`LazyDocument`'s untouched records verbatim."""
     if isinstance(doc, LazyDocument):
         return doc.render()
+    if type(doc) is dict and _is_plain_toml_value(doc):
+        try:
+            return rtoml.dumps(doc)
+        except rtoml.TomlSerializationError, ValueError, TypeError:
+            pass
     return tomlkit.dumps(doc)
 
 

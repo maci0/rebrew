@@ -84,6 +84,17 @@ def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
         connection.execute(pragma)
 
 
+def _sqlite_ro_uri(path: Path) -> str:
+    """Build a read-only SQLite ``file:`` URI without importing ``urllib.request``."""
+    if os.name == "nt":
+        return path.as_uri() + "?mode=ro"
+    raw = os.fspath(path)
+    if not raw.startswith("/"):
+        raise ValueError(f"relative path can't be expressed as a file URI: {path!r}")
+    encoded = raw.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
+    return f"file://{encoded}?mode=ro"
+
+
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
 _SCHEMA_VERSION = 8
 #: Canonical-key CHECK on ``path``, the writer's
@@ -322,16 +333,26 @@ def _check_database_schema(
             return False
     if version != _SCHEMA_VERSION:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+    rows = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+    table_ddl: str | None = None
+    trigger_ddl: str | None = None
+    indexes: dict[str, str] = {}
+    allowed = _allowed_schema_objects()
+    for obj_type, name, sql in rows:
+        name_str = str(name)
+        if not name_str.startswith("sqlite_") and (obj_type, name_str) not in allowed:
+            raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+        if obj_type == "table" and name_str == "metadata_documents":
+            table_ddl = " ".join(str(sql).split())
+        elif obj_type == "index":
+            indexes[name_str] = " ".join(str(sql).split())
+        elif obj_type == "trigger" and name_str == _SHA256_TRIGGER_NAME:
+            trigger_ddl = " ".join(str(sql).split())
+    if table_ddl != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    _reject_extra_schema_objects(connection, location, version)
-    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+    if not all(indexes.get(name) == ddl for name, ddl in _expected_indexes(with_root=True).items()):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    trigger = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
-        (_SHA256_TRIGGER_NAME,),
-    ).fetchone()
-    if trigger is None or " ".join(str(trigger[0]).split()) != _SHA256_TRIGGER_DDL:
+    if trigger_ddl != _SHA256_TRIGGER_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
 
@@ -584,7 +605,7 @@ def _has_upgradable_schema(
 ) -> bool:
     try:
         with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != version:
                 return False
@@ -640,7 +661,7 @@ def _is_migratable_legacy(location: Path) -> bool:
     """Whether *location* is a 6.24.0 database eligible for in-place upgrade."""
     try:
         with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         ) as connection:
             return connection.execute("PRAGMA user_version").fetchone()[0] == 1 and (
                 _table_ddl_matches(connection, _LEGACY_DDL)
@@ -790,7 +811,7 @@ class SqliteStore:
 
     def _open_reader(self) -> sqlite3.Connection | None:
         """Open a checked read-only connection, or return None before the first commit."""
-        connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        connection = sqlite3.connect(_sqlite_ro_uri(self.location), uri=True, timeout=30)
         try:
             try:
                 _apply_reader_pragmas(connection)
@@ -862,39 +883,38 @@ class SqliteStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
-        clone: bool = True,  # noqa: ARG002 - protocol parity; cache hits always clone
+        clone: bool = True,
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
         if not roundtrip:
             cache_key: tuple[str, str, int, str] | None = None
-            with self._reader() as (connection, _stat, reader_cache):
+            with self._reader() as (connection, _stat, _reader_cache):
                 if connection is None:
                     return {}
-                if reader_cache is not None:
-                    try:
-                        meta = connection.execute(
-                            "SELECT revision, content_sha256 FROM metadata_documents WHERE path = ?",
-                            (self.key,),
-                        ).fetchone()
-                    except sqlite3.OperationalError:
-                        meta = None
-                    else:
-                        if meta is None:
-                            return {}
-                        rev, sha = meta
-                        if isinstance(rev, int) and isinstance(sha, str) and sha:
-                            cache_key = (str(self.location), self.key, rev, sha)
-                            with _SQLITE_PARSED_LOCK:
-                                hit = _SQLITE_PARSED_DOCS.get(cache_key)
-                                if hit is not None:
-                                    _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                try:
+                    meta = connection.execute(
+                        "SELECT revision, content_sha256 FROM metadata_documents WHERE path = ?",
+                        (self.key,),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    meta = None
+                else:
+                    if meta is None:
+                        return {}
+                    rev, sha = meta
+                    if isinstance(rev, int) and isinstance(sha, str) and sha:
+                        cache_key = (str(self.location), self.key, rev, sha)
+                        with _SQLITE_PARSED_LOCK:
+                            hit = _SQLITE_PARSED_DOCS.get(cache_key)
                             if hit is not None:
-                                # Never hand out the cached parse: a reader
-                                # mutating it would corrupt others' entry.
-                                doc = cast("dict[str, Any]", clone_plain(hit))
-                                if validate is not None:
-                                    validate(doc)
-                                return doc
+                                _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                        if hit is not None:
+                            # Never hand out the cached parse: a reader
+                            # mutating it would corrupt others' entry.
+                            doc = cast("dict[str, Any]", clone_plain(hit))
+                            if validate is not None:
+                                validate(doc)
+                            return doc
                 row = connection.execute(
                     "SELECT content, revision FROM metadata_documents WHERE path = ?",
                     (self.key,),
@@ -906,6 +926,7 @@ class SqliteStore:
                 content = row[0]
             if (
                 cache_key is not None
+                and clone
                 and hashlib.sha256(content.encode("utf-8")).hexdigest() != cache_key[3]
             ):
                 # A commit landed between the probe and the content read.
@@ -916,7 +937,7 @@ class SqliteStore:
                 raise MetadataStorageError(
                     f"{self.location}: invalid {description} for {self.key}: {exc}"
                 ) from exc
-            if cache_key is not None:
+            if cache_key is not None and clone:
                 retained = parsed
                 with _SQLITE_PARSED_LOCK:
                     existing = _SQLITE_PARSED_DOCS.get(cache_key)
@@ -1648,7 +1669,7 @@ def _validate_extra(source: Path) -> None:
             )
         ):
             return
-        check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
+        check = sqlite3.connect(_sqlite_ro_uri(source), uri=True, timeout=30)
         try:
             _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -1987,7 +2008,7 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
                 f"{root_dir / database_rel}: database is absent from the backup manifest"
             )
         database = root_dir / database_rel
-        check = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
+        check = sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
         try:
             _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3245,7 +3266,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
                 f"{dest}: cannot make the previous backup writable for replacement: {exc}"
             ) from exc
     with file_transaction(location.parent, location.name):
-        db_source = sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        db_source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         try:
             with contextlib.closing(sqlite3.connect(dest, timeout=30)) as target:
                 db_source.backup(target)
@@ -3269,7 +3290,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         finally:
             os.close(dir_fd)
     os.chmod(dest, 0o444)
-    check = sqlite3.connect(dest.as_uri() + "?mode=ro", uri=True, timeout=30)
+    check = sqlite3.connect(_sqlite_ro_uri(dest), uri=True, timeout=30)
     try:
         _check_database_schema(check, dest)
         if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3282,7 +3303,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
     if count == 0:
         # An empty database is a valid state only if the source is empty;
         # re-check the source so a torn copy cannot pass silently.
-        src = sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        src = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         try:
             src_count = src.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
         finally:
@@ -3305,7 +3326,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
             raise MetadataStorageError(f"{database}: isolated metadata has a {suffix} sidecar")
     try:
         with contextlib.closing(
-            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
+            sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
         ) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, database.stat().st_size)
             _check_isolated_schema(connection, database)
@@ -3484,7 +3505,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     verified = {Path(name) for name in verify_backup_manifest(_backup_root)}
     if Path(backup.name) not in verified:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
-    check = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
+    check = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
     try:
         _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
@@ -3557,7 +3578,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
 
             def _snapshot_file(db: Path) -> tuple[str, ...] | None:
                 try:
-                    conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
+                    conn = sqlite3.connect(_sqlite_ro_uri(db), uri=True, timeout=30)
                     try:
                         return _snapshot(db, conn)
                     finally:
@@ -3616,7 +3637,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             f"{preserved}: cannot make the preserved database writable "
                             f"for replacement: {exc}"
                         ) from exc
-                source = sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+                source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
                 try:
                     with contextlib.closing(sqlite3.connect(staged, timeout=30)) as target:
                         source.backup(target)
@@ -3663,7 +3684,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         tmp = location.with_name(f"{location.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
         published = False
         try:
-            db_source = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
+            db_source = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
             try:
                 with contextlib.closing(
                     sqlite3.connect(tmp, timeout=30, isolation_level=None)
@@ -3677,7 +3698,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             finally:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
-            check = sqlite3.connect(tmp.as_uri() + "?mode=ro", uri=True, timeout=30)
+            check = sqlite3.connect(_sqlite_ro_uri(tmp), uri=True, timeout=30)
             try:
                 _check_database_schema(check, tmp)
                 staged_integrity = check.execute("PRAGMA integrity_check").fetchone()[0]

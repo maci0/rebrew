@@ -549,58 +549,61 @@ def load_metadata_doc(
                     exc,
                 )
                 digest = None
-    # Same composite key as the store below: fingerprint plus a one-str digest
-    # part (the cast admits it; opaque like the sixth stat element). The
-    # known-field set joins the key since it changes which rows
-    # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
-    # reader.
-    fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
-    cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
-    use_slim = slim and path.name == "rebrew-functions.toml"
-    with _METADATA_DOC_CACHE_LOCK:
-        publish_seq = _METADATA_DOC_PUBLISH_SEQ
-        cached = cache.get(path)
-        if cached is not None and cached[0] == cache_key and digest is not None:
-            # Deep copy: callers mutate entries (merge overlays, status
-            # promotion); aliasing would corrupt the cache.
-            return clone_plain(cached[1]) if deepcopy else cached[1]
+        # Same composite key as the store below: fingerprint plus a one-str digest
+        # part (the cast admits it; opaque like the sixth stat element). The
+        # known-field set joins the key since it changes which rows
+        # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
+        # reader.
+        fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
+        cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
+        use_slim = slim and path.name == "rebrew-functions.toml"
+        with _METADATA_DOC_CACHE_LOCK:
+            publish_seq = _METADATA_DOC_PUBLISH_SEQ
+            cached = cache.get(path)
+            if cached is not None and cached[0] == cache_key and digest is not None:
+                # Deep copy: callers mutate entries (merge overlays, status
+                # promotion); aliasing would corrupt the cache.
+                return clone_plain(cached[1]) if deepcopy else cached[1]
+            if use_slim:
+                slim_cached = _SLIM_DOC_CACHE.get(path)
+                if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
+                    return clone_plain(slim_cached[1]) if deepcopy else slim_cached[1]
         if use_slim:
-            slim_cached = _SLIM_DOC_CACHE.get(path)
-            if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
-                return clone_plain(slim_cached[1]) if deepcopy else slim_cached[1]
-    if use_slim:
-        slim_result = _read_doc_cache(
-            path,
-            current_fp,
-            known_fields,
-            digest,
-            cache_path=_slim_doc_cache_file(path),
-        )
-        if slim_result is not None:
-            published = _publish_doc_cache(
-                _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
+            slim_result = _read_doc_cache(
+                path,
+                current_fp,
+                known_fields,
+                digest,
+                cache_path=_slim_doc_cache_file(path),
             )
+            if slim_result is not None:
+                published = _publish_doc_cache(
+                    _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
+                )
+                return clone_plain(published) if deepcopy else published
+        result = _read_doc_cache(path, current_fp, known_fields, digest)
+        if result is not None:
+            published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
+            if use_slim:
+                _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
             return clone_plain(published) if deepcopy else published
-    result = _read_doc_cache(path, current_fp, known_fields, digest)
-    if result is not None:
-        published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
-        if use_slim:
-            _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
-        return clone_plain(published) if deepcopy else published
-    parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
+        parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
 
-    def validate(doc: Any) -> None:
-        # Only the last call's rows are kept (TOML also validates each fragment).
-        rows = parse_metadata_doc(
-            doc,
-            known_fields=known_fields,
-            source=str(path),
-            version=version,
-            deepcopy=False,
-        )
-        parsed[:] = [rows]
+        def validate(doc: Any) -> None:
+            # Only the last call's rows are kept (TOML also validates each fragment).
+            rows = parse_metadata_doc(
+                doc,
+                known_fields=known_fields,
+                source=str(path),
+                version=version,
+                deepcopy=False,
+            )
+            parsed[:] = [rows]
 
-    store.read(description, validate=validate)
+        if isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
+            store.read(description, validate=validate, clone=False)
+        else:
+            store.read(description, validate=validate)
     result = parsed[0] if parsed else {}
     # RoutedStore and SqliteStore parse fresh rows; a class declaring
     # detaches_validated_rows=True (TomlStore) clones members before
