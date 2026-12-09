@@ -2876,6 +2876,8 @@ class TestRefusals:
         ("op", "detail"),
         [
             ("_WndProc@16", "unknown op: _WndProc@16"),
+            ("_WndProc@16.", "unknown op: _WndProc@16."),
+            ("_f@8-", "unknown op: _f@8-"),
             ("@f@8", "unknown op: @f@8"),
             ("?f@@YAHH@Z", "unknown op: ?f@@YAHH@Z"),
             ("?draw@Sprite@@QAEXH@Z", "unknown op: ?draw@Sprite@@QAEXH@Z"),
