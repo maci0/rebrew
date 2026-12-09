@@ -5801,6 +5801,7 @@ class TestConnectionCap:
                 assert "1 of 1" in json.loads(body)["error"]
                 # The response is complete: the length is the body it sent.
                 assert int(headers["Content-Length"]) == len(body)
+            # Proves the parked socket gets no reply: a short wait can only let a broken build pass.
             first.settimeout(0.05)
             with pytest.raises(TimeoutError):
                 first.recv(1)

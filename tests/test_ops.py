@@ -96,7 +96,8 @@ ENTRY_SIZE = 11
 TOKEN = secrets.token_hex(16)
 #: Bound on any child process or HTTP wait, so a wedged worker fails the test.
 WAIT_SECONDS = 120
-#: Longest a stub recompile holds its first compile waiting for a concurrent one.
+#: Longest a stub recompile holds its first compile waiting for a concurrent one, to prove
+#: none comes: a short hold can only let an unclamped build pass, never fail a clamped one.
 _HOLD_SECONDS = 0.15
 #: The `remote_compile` of a compiling op that called no recompile service.
 NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
