@@ -826,6 +826,17 @@ class TestEstimateTypeSize:
         assert type_size("int (*[4])") == 16
         assert type_size("char[sizeof(int (*[4]))]") == 16
 
+    def test_win32_names_have_a_declared_extent(self) -> None:
+        """Fixed-size Win32 names and, on x86_32, pointer-sized ones need no explicit SIZE."""
+        from rebrew.data.layout import data_symbol_size
+
+        assert data_symbol_size({"type": "UINT[3]"}) == 12
+        assert data_symbol_size({"type": "unsigned"}) == 4
+        assert data_symbol_size({"type": "uint16_t[2]"}) == 4
+        assert data_symbol_size({"type": "HANDLE[2]"}) == 8
+        assert data_symbol_size({"type": "WPARAM"}) == 4
+        assert data_symbol_size({"type": "HANDLE"}, arch="x86_64") == 0
+
     def test_named_array_of_pointers_to_array_counts_the_pointers(self) -> None:
         """``int (*table[2])[3]`` is two pointers. The name sits in the parentheses.
 

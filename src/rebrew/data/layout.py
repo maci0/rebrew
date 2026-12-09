@@ -410,20 +410,22 @@ def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, st
     )
 
 
-def _data_raw_and_byte_order(bin_path: Path) -> tuple[bytes, str]:
-    """(.data raw bytes, byte-order prefix) from one binary load."""
+def _reference_data(bin_path: Path) -> tuple[bytes, str, int | None]:
+    """(.data raw bytes, byte-order prefix, pointer width or None) from one binary load."""
     info = load_binary(bin_path)
     sec = info.sections.get(".data")
     if sec is None:
         raise ValueError("no .data section in the reference binary")
-    return info.data[sec.file_offset : sec.file_offset + sec.raw_size], (
-        ">" if info.endian == "big" else "<"
+    return (
+        info.data[sec.file_offset : sec.file_offset + sec.raw_size],
+        ">" if info.endian == "big" else "<",
+        _POINTER_WIDTHS.get(info.arch),
     )
 
 
 def data_raw_from_binary(bin_path: Path) -> bytes:
     """The reference's raw .data bytes."""
-    return _data_raw_and_byte_order(bin_path)[0]
+    return _reference_data(bin_path)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1148,7 +1150,105 @@ _TYPE_SIZES: dict[str, int] = {
     "long long int": 8,
     "signed long long int": 8,
     "unsigned long long int": 8,
+    # Bare ``unsigned`` is ``unsigned int``.
+    "unsigned": 4,
+    # Fixed-size Windows and <stdint.h> names (same size on every Win32/Win64 target).
+    "CHAR": 1,
+    "UCHAR": 1,
+    "INT8": 1,
+    "UINT8": 1,
+    "int8_t": 1,
+    "uint8_t": 1,
+    "SHORT": 2,
+    "USHORT": 2,
+    "WCHAR": 2,
+    "ATOM": 2,
+    "LANGID": 2,
+    "INT16": 2,
+    "UINT16": 2,
+    "int16_t": 2,
+    "uint16_t": 2,
+    "INT": 4,
+    "UINT": 4,
+    "INT32": 4,
+    "UINT32": 4,
+    "LONG32": 4,
+    "ULONG32": 4,
+    "DWORD32": 4,
+    "int32_t": 4,
+    "uint32_t": 4,
+    "HRESULT": 4,
+    "COLORREF": 4,
+    "LCID": 4,
+    "ULONGLONG": 8,
+    "DWORDLONG": 8,
+    "DWORD64": 8,
+    "INT64": 8,
+    "UINT64": 8,
+    "LONG64": 8,
+    "ULONG64": 8,
+    "int64_t": 8,
+    "uint64_t": 8,
 }
+
+#: Windows pointer typedefs (handles, ``LP*``): pointer-width elements whose
+#: initializers are written as pointers. Sized only when the width is known.
+_POINTER_TYPEDEFS = frozenset(
+    {
+        "HANDLE",
+        "HINSTANCE",
+        "HMODULE",
+        "HWND",
+        "HDC",
+        "HMENU",
+        "HICON",
+        "HCURSOR",
+        "HBRUSH",
+        "HFONT",
+        "HBITMAP",
+        "HPEN",
+        "HRGN",
+        "HPALETTE",
+        "HGDIOBJ",
+        "HKEY",
+        "HGLOBAL",
+        "HLOCAL",
+        "HRSRC",
+        "PVOID",
+        "LPVOID",
+        "LPCVOID",
+        "LPSTR",
+        "LPCSTR",
+        "LPWSTR",
+        "LPCWSTR",
+        "LPBYTE",
+        "LPDWORD",
+    }
+)
+
+#: Pointer-sized integer names. Sized only when the pointer width is known.
+_POINTER_SIZED_INTS = frozenset(
+    {
+        "WPARAM",
+        "LPARAM",
+        "LRESULT",
+        "INT_PTR",
+        "UINT_PTR",
+        "LONG_PTR",
+        "ULONG_PTR",
+        "DWORD_PTR",
+        "SIZE_T",
+        "SSIZE_T",
+        "size_t",
+        "ptrdiff_t",
+        "intptr_t",
+        "uintptr_t",
+    }
+)
+
+#: Pointer width by reference-binary arch. x86_32 only: the initializer writers
+#: below emit 4-byte pointers, so another arch's pointer-sized names stay unsized.
+_POINTER_WIDTHS: dict[str, int] = {"x86_32": 4}
 
 _ARRAY_SUFFIX_RE = re.compile(r"\[\s*((?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)\s*\]")
 
@@ -1232,9 +1332,10 @@ def c_type_size(ctype: str) -> int:
     return 4 if size is None else size
 
 
-def _known_type_size(ctype: str) -> int | None:
+def _known_type_size(ctype: str, pointer_width: int | None = None) -> int | None:
     """Byte size of a C type on the 32-bit target (pointers are 4), or ``None``
-    for a type it cannot size (a struct, an unknown typedef)."""
+    for a type it cannot size (a struct, an unknown typedef). Pointer-sized
+    names (``HANDLE``, ``WPARAM``) take *pointer_width*, unknown when it is None."""
     if "*" in ctype:
         return 4
     # Strip the declared name (trailing identifier) and any [] suffix, then
@@ -1245,14 +1346,24 @@ def _known_type_size(ctype: str) -> int | None:
     drop = 0
     while drop < len(words) and words[drop] in _NON_TYPE_WORDS:
         drop += 1
+    bare_signed = "signed" in words[:drop]
     if drop:
         del words[:drop]
+    for word in words:
+        if word in _POINTER_TYPEDEFS or word in _POINTER_SIZED_INTS:
+            return pointer_width
     while words and words[-1] not in _TYPE_SIZES and " ".join(words[-2:]) not in _TYPE_PHRASES:
         words.pop()
     for width in (4, 3, 2, 1):
         if len(words) >= width and " ".join(words[-width:]) in _TYPE_SIZES:
             return _TYPE_SIZES[" ".join(words[-width:])]
-    return None
+    # `signed g;` is `signed int`.
+    return _TYPE_SIZES["int"] if bare_signed else None
+
+
+def _is_pointer_type(ctype: str) -> bool:
+    """A ``T *`` declaration or a Windows pointer typedef (``HANDLE``, ``LPSTR``)."""
+    return "*" in ctype or any(w in _POINTER_TYPEDEFS for w in _C_IDENT_RE.findall(ctype))
 
 
 def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
@@ -1303,7 +1414,11 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     if "(" in base or ")" in base:
         return 0
     # shortcut: type inference uses the 32-bit model. Other ABIs need explicit SIZE.
-    width = 4 if base.endswith("*") else _TYPE_SIZES.get(base, 0)
+    width = (
+        _POINTER_WIDTHS["x86_32"]
+        if base.endswith("*") or base in _POINTER_TYPEDEFS or base in _POINTER_SIZED_INTS
+        else _TYPE_SIZES.get(base, 0)
+    )
     return _multiply_bounds(width, dimensions)
 
 
@@ -1399,7 +1514,7 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     count = len(data) // elemsize
     if count == 0:
         return "{\n\n}", 0
-    is_ptr = "*" in ctype
+    is_ptr = _is_pointer_type(ctype)
     base = "" if is_ptr else ctype.rstrip("*").strip().lower()
     if is_ptr and elemsize == 4:
         vals_u = struct.unpack_from(f"{byte_order}{count}I", data)
@@ -1449,7 +1564,7 @@ def _scalar_literal(data: bytes, ctype: str, size: int, byte_order: str = "<") -
     None: C89 has no NaN/Inf literal, and an integer fallback would be
     implicitly converted to a completely different value.
     """
-    if "*" in ctype:
+    if _is_pointer_type(ctype):
         if len(data) >= 4:
             v = struct.unpack_from(byte_order + "I", data)[0]
             return "0" if v == 0 else f"(void*) 0x{v:08x}"
@@ -1507,7 +1622,7 @@ def own_data_globals(
     (``rebrew build symbol-stubs``).
     """
     data_base, raw_end, _section_end = layout_geometry(root / "rebrew-project.toml", target=target)
-    orig, byte_order = _data_raw_and_byte_order(bin_path)
+    orig, byte_order, pointer_width = _reference_data(bin_path)
     toml = data_symbols(metadata, module=_target_module(root, _converge_target(root, target)))
     stub_resolved = stub_file.resolve()
     # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
@@ -1536,7 +1651,7 @@ def own_data_globals(
             continue  # BSS region: zero-init, nothing to materialize
         base = _ARRAY_SUFFIX_RE.sub("", ctype).strip()
         base_ctype = base
-        elemsize = _known_type_size(base)
+        elemsize = _known_type_size(base, pointer_width)
         if elemsize is None:
             # A struct or unknown typedef: its bytes are not 4-byte ints.
             skipped.append(name)
@@ -1825,7 +1940,7 @@ def fix_ownership(
     data_base, raw_end, _section_end = layout_geometry(
         root / "rebrew-project.toml", target=build_target
     )
-    orig, byte_order = _data_raw_and_byte_order(bin_path)
+    orig, byte_order, pointer_width = _reference_data(bin_path)
     files = scan_files(src_dir, shared_dir)
 
     owner: dict[str, Path] = {}
@@ -1889,7 +2004,7 @@ def fix_ownership(
                 # Below the section base ``orig`` has no bytes at this
                 # address; a negative offset would read the section tail.
                 continue
-            elemsize = _known_type_size(typ)
+            elemsize = _known_type_size(typ, pointer_width)
             if elemsize is None:
                 continue  # a struct or unknown typedef: its bytes are not 4-byte ints
             off = addr - data_base

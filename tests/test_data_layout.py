@@ -347,7 +347,9 @@ def test_insert_definition_preserves_shift_jis(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _make_pe(data_raw: bytes, image_base: int = 0x10000000, data_va: int = 0x18000) -> bytes:
+def _make_pe(
+    data_raw: bytes, image_base: int = 0x10000000, data_va: int = 0x18000, machine: int = 0x14C
+) -> bytes:
     """A minimal PE32 whose .data section carries *data_raw* (raw at file 0x800)."""
     import struct
 
@@ -361,7 +363,7 @@ def _make_pe(data_raw: bytes, image_base: int = 0x10000000, data_va: int = 0x180
     struct.pack_into("<I", d, 0x3C, pe_off)
     struct.pack_into("<I", d, pe_off, 0x00004550)  # "PE\0\0"
     coff = pe_off + 4
-    struct.pack_into("<H", d, coff, 0x14C)  # I386
+    struct.pack_into("<H", d, coff, machine)  # 0x14C I386, 0x8664 AMD64
     struct.pack_into("<H", d, coff + 2, nsec)
     struct.pack_into("<I", d, coff + 8, 0)  # symbols
     struct.pack_into("<H", d, coff + 16, opt_size)
@@ -725,6 +727,73 @@ def test_own_data_globals_skips_a_struct_stub(tmp_path: Path) -> None:
     assert owner.read_text(encoding="utf-8") == (
         "struct Big { int f[9]; };\nextern struct Big g_big;\nextern struct Big g_tbl[3];\n"
     )
+
+
+_WIN32_NAMES_OWNER = (
+    "extern UINT g_u;\nextern unsigned g_v;\nextern signed g_s;\n"
+    "extern HANDLE g_h;\nextern WPARAM g_w;\n"
+)
+
+
+def _own_win32_names(tmp_path: Path, machine: int) -> tuple[dict[str, Any], str]:
+    """own_data_globals over UINT/unsigned/signed/HANDLE/WPARAM stubs on a *machine* PE."""
+    import struct
+
+    from rebrew.data.layout import own_data_globals
+
+    data_base = 0x10027000
+    raw = struct.pack("<5I", 7, 5, 3, 0x10001234, 9) + b"\x00" * 12
+    binp = tmp_path / "original" / "x.dll"
+    _own_fixture(tmp_path, raw, data_base)
+    binp.write_bytes(_make_pe(raw, image_base=data_base - 0x18000, machine=machine))
+    owner = tmp_path / "src" / "mod.c"
+    owner.write_text(_WIN32_NAMES_OWNER, encoding="utf-8")
+    names = ["g_u", "g_v", "g_s", "g_h", "g_w"]
+    meta = tmp_path / "rebrew-data.toml"
+    write_store_fixture(
+        meta,
+        "format = 2\n"
+        + "".join(
+            f'["SERVER.0x{data_base + 4 * i:x}"]\nname = "{n}"\nsection = ".data"\n'
+            for i, n in enumerate(names)
+        ),
+        encoding="utf-8",
+    )
+    stub = tmp_path / "src" / "link_stubs.c"
+    stub.write_text(
+        "UINT g_u = 0;\nunsigned g_v = 0;\nsigned g_s = 0;\nHANDLE g_h = 0;\nWPARAM g_w = 0;\n",
+        encoding="utf-8",
+    )
+    result = own_data_globals(tmp_path, meta, binp, tmp_path / "src", stub, dry_run=False)
+    return result, owner.read_text(encoding="utf-8")
+
+
+def test_own_data_globals_sizes_fixed_size_and_pointer_sized_win32_names(tmp_path: Path) -> None:
+    """``UINT``, bare ``unsigned`` and ``signed`` are 4 bytes on every target; ``HANDLE``
+    and ``WPARAM`` take the x86_32 reference's 4-byte pointer width, and a handle is
+    written as a pointer."""
+    result, text = _own_win32_names(tmp_path, machine=0x14C)
+    assert result == {"owned": 5, "skipped": []}
+    for line in (
+        "UINT g_u = 7;",
+        "unsigned g_v = 5;",
+        "signed g_s = 3;",
+        "HANDLE g_h = (void*) 0x10001234;",
+        "WPARAM g_w = 9;",
+    ):
+        assert line in text, text
+
+
+def test_own_data_globals_skips_pointer_sized_names_without_a_known_width(
+    tmp_path: Path,
+) -> None:
+    """On an x86_64 reference the pointer width has no initializer writer, so
+    ``HANDLE`` and ``WPARAM`` stay externs; the fixed-size names are still owned."""
+    result, text = _own_win32_names(tmp_path, machine=0x8664)
+    assert result["owned"] == 3
+    assert set(result["skipped"]) == {"g_h", "g_w"}
+    assert "UINT g_u = 7;" in text
+    assert "extern HANDLE g_h;" in text and "extern WPARAM g_w;" in text
 
 
 def test_own_data_globals_scalar_and_string(tmp_path: Path) -> None:
