@@ -71,6 +71,7 @@ _REAL_SUBPROCESS_CLASSES = frozenset(
 _REAL_SUBPROCESS_TESTS = frozenset(
     {
         "test_a_child_command_rejection_keeps_its_lines_without_host_paths",
+        "test_a_child_refusal_maps_by_kind_past_a_trailing_warning",
     }
 )
 
@@ -79,7 +80,7 @@ _REAL_SUBPROCESS_TESTS = frozenset(
 def _in_process_rebrew(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.node.get_closest_marker("supervised") is not None:
         return
-    if request.node.name in _REAL_SUBPROCESS_TESTS:
+    if request.node.name.split("[", 1)[0] in _REAL_SUBPROCESS_TESTS:
         return
     cls = getattr(request.node, "cls", None)
     if cls is not None and cls.__name__ in _REAL_SUBPROCESS_CLASSES:
@@ -10429,38 +10430,41 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
 
 
 @pytest.mark.parametrize(
-    ("kind", "code"),
+    ("kind", "error", "code"),
     [
-        ("usage", "invalid-request"),
-        ("compiler_not_offered", "compiler-not-offered"),
-        ("toolchain_rejected", "toolchain-rejected"),
+        ("usage", "OpsError", "invalid-request"),
+        ("conflicting_externs", "OpsError", "invalid-request"),
+        ("compiler_not_offered", "OpsError", "compiler-not-offered"),
+        ("toolchain_rejected", "OpsError", "toolchain-rejected"),
+        ("binding_conflict", "BindingConflictError", None),
+        ("decompme_context_changed", "DecompmeContextChanged", None),
     ],
 )
 def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
-    tmp_path: Path, kind: str, code: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, error: str, code: str | None
 ) -> None:
-    """The JSON error line counts wherever it sits in stderr, as the real child runner reads it."""
-    from rebrew.ops.core import OpsError
-    from rebrew.ops.handlers_analysis import _child_report
-
-    stderr = json.dumps({"error": {"kind": kind, "message": "m"}}) + "\nWARNING: x\n"
-    with pytest.raises(OpsError) as refused:
-        _child_report("test", tmp_path, 2, "", stderr, outcome_exit=False)
-    assert refused.value.code == code
-
-
-def test_a_child_refusal_of_another_kind_keeps_its_own_error(tmp_path: Path) -> None:
+    """A spawned child's JSON error line maps by kind when a warning follows it on stderr."""
     from rebrew.metadata.bindings import BindingConflictError
-    from rebrew.ops.core import DecompmeContextChanged
-    from rebrew.ops.handlers_analysis import _child_report
+    from rebrew.ops.core import DecompmeContextChanged, OpsError
+    from rebrew.ops.handlers_analysis import run_rebrew_child
 
-    for kind, error in (
-        ("binding_conflict", BindingConflictError),
-        ("decompme_context_changed", DecompmeContextChanged),
-    ):
-        stderr = json.dumps({"error": {"kind": kind, "message": "m"}}) + "\nWARNING: x\n"
-        with pytest.raises(error):
-            _child_report("test", tmp_path, 2, "", stderr, outcome_exit=False)
+    line = json.dumps({"error": {"kind": kind, "message": "m"}})
+    child = tmp_path / "refusing-python"
+    child.write_text(f"#!/bin/sh\necho '{line}' >&2\necho 'WARNING: x' >&2\nexit 2\n")
+    child.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(child))
+    with pytest.raises((OpsError, BindingConflictError, DecompmeContextChanged)) as refused:
+        run_rebrew_child(
+            ["test", "a.c"],
+            tmp_path,
+            WAIT_SECONDS,
+            outcome_exit=False,
+            skipped_file=tmp_path / "skipped.jsonl",
+        )
+    assert type(refused.value).__name__ == error
+    if code is not None:
+        assert isinstance(refused.value, OpsError)
+        assert refused.value.code == code
 
 
 def test_a_child_without_an_error_line_or_report_is_named_so(tmp_path: Path) -> None:
