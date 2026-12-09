@@ -464,11 +464,17 @@ _MISSING: Any = object()
 _VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
 _VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
-# Fast path for canonical UTC ISO-8601 stamps (days 01..28 are valid in every
-# month; days 29..31 fall through to parse_stamp).
+_HEX64_MATCH = _HEX64_RE.match
+# Fast path for canonical UTC ISO-8601 stamps (all valid calendar days 01..31;
+# Feb 29 leap years and non-UTC offsets fall through to parse_stamp).
 _UTC_ISO_FAST_RE = re.compile(
-    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+    r"^\d{4}-(?:"
+    r"(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+    r"|02-(?:0[1-9]|1\d|2[0-8])"
+    r")T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
 )
+_UTC_ISO_FAST_MATCH = _UTC_ISO_FAST_RE.match
 _ALL_VERIF_STATUSES: frozenset[str] | None = None
 _ALL_VERIF_STATUSES_LOCK = threading.Lock()
 _METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_FIELDS)
@@ -477,17 +483,21 @@ _METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_F
 def validate_provenance_table(key: str, value: Any) -> Any:
     """Validate durable evidence or per-field external origins at the write boundary."""
     global _ALL_VERIF_STATUSES
-    if not isinstance(value, dict):
+    if type(value) is not dict and not isinstance(value, dict):
         raise ValueError(f"{key} must be a table")
     if key == "origins":
-        origin_fields = _origin_fields()
+        rule_tables = tuple(SYNC_FIELD_RULES.values())
         for field, origin in value.items():
-            if not isinstance(field, str) or field not in origin_fields:
+            if (type(field) is not str and not isinstance(field, str)) or not any(
+                field in rules for rules in rule_tables
+            ):
                 raise ValueError(f"unknown origin field {field!r}")
-            if not isinstance(origin, dict):
+            if type(origin) is not dict and not isinstance(origin, dict):
                 raise ValueError(f"origin for {field!r} must contain string facts")
             for k, v in origin.items():
-                if not isinstance(k, str) or not isinstance(v, str):
+                if not (type(k) is str and type(v) is str) and (
+                    not isinstance(k, str) or not isinstance(v, str)
+                ):
                     raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
         get = value.get
@@ -501,7 +511,7 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             isinstance(raw_status, str) and isinstance(writer, str) and isinstance(input_hash, str)
         ):
             raise ValueError("verification requires string status, writer and input_hash")
-        if _HEX64_RE.match(input_hash) is None:
+        if _HEX64_MATCH(input_hash) is None:
             raise ValueError("verification input_hash must be a SHA256 digest")
         if writer not in _VERIF_WRITERS:
             raise ValueError("verification evidence is produced only by test/verify")
@@ -529,7 +539,7 @@ def validate_provenance_table(key: str, value: Any) -> Any:
         for k, v in value.items():
             if k in non_str:
                 if k == "similarity":
-                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 1.0):
+                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 100.0):
                         validate_metadata_field("similarity", v)
                 elif not (type(v) is int and v >= 0) and (
                     isinstance(v, bool) or not isinstance(v, int) or v < 0
@@ -541,7 +551,7 @@ def validate_provenance_table(key: str, value: Any) -> Any:
                         raise ValueError(
                             "verification linked_image must be a path inside the project"
                         )
-                elif k == "measured_at" and _UTC_ISO_FAST_RE.match(v) is None:
+                elif k == "measured_at" and _UTC_ISO_FAST_MATCH(v) is None:
                     # Readers compare stamps as text, where a zone-less or offset
                     # spelling names another instant (or none): store only aware
                     # stamps, normalized to UTC like status_history changed_at.
@@ -1835,20 +1845,25 @@ def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[A
     """Fast shallow copy for plain dicts of atomic values (or nested flat string dicts)."""
     if type(value) is dict:
         atomic = _BINDING_ATOMIC_TYPES
-        if atomic.issuperset(map(type, value.values())) and atomic.issuperset(
-            map(type, value.keys())
-        ):
-            return value.copy()
-        if not deep_fallback:
-            out: dict[Any, Any] = {}
+        if deep_fallback:
             for k, v in value.items():
-                if type(v) is dict and all(
-                    type(sk) is str and type(sv) is str for sk, sv in v.items()
-                ):
-                    out[k] = v.copy()
-                else:
-                    out[k] = clone_plain(v)
-            return out
+                if type(k) not in atomic or type(v) not in atomic:
+                    return copy.deepcopy(value)
+            return value.copy()
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            if type(v) is dict:
+                flat_str = True
+                for sk, sv in v.items():
+                    if type(sk) is not str or type(sv) is not str:
+                        flat_str = False
+                        break
+                out[k] = v.copy() if flat_str else clone_plain(v)
+            elif type(v) in atomic:
+                out[k] = v
+            else:
+                out[k] = clone_plain(v)
+        return out
     return copy.deepcopy(value) if deep_fallback else clone_plain(value)
 
 
@@ -1870,23 +1885,27 @@ def apply_metadata_entry(
     missing = _MISSING
     if include_evidence:
         origins = get("origins")
-        if isinstance(origins, dict):
+        if origins is not None and (type(origins) is dict or isinstance(origins, dict)):
             ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
         verification = get("verification")
-        if isinstance(verification, dict):
+        if verification is not None and (
+            type(verification) is dict or isinstance(verification, dict)
+        ):
             ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
         raw_locals = get("locals")
-        if isinstance(raw_locals, dict):
+        if raw_locals is not None and (type(raw_locals) is dict or isinstance(raw_locals, dict)):
             ann.locals = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
             }
         raw_comments = get("comments")
-        if isinstance(raw_comments, dict):
+        if raw_comments is not None and (
+            type(raw_comments) is dict or isinstance(raw_comments, dict)
+        ):
             ann.comments = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
             }
         raw_pc = get("prove_constraints")
-        if isinstance(raw_pc, dict):
+        if raw_pc is not None and (type(raw_pc) is dict or isinstance(raw_pc, dict)):
             ann.prove_constraints = clone_plain(raw_pc)
 
     raw_size = get("size", missing)
