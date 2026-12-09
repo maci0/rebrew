@@ -2044,9 +2044,10 @@ def _iter_function_defs(root: Any) -> Iterator[Any]:
 
 
 _BODY_SCAN_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
     re.MULTILINE | re.DOTALL,
 )
+_PP_KW_RE = re.compile(r"^[ \t]*#[ \t]*([A-Za-z_]+)")
 
 
 def _blank_top_level_bodies(source: str) -> str | None:
@@ -2059,13 +2060,41 @@ def _blank_top_level_bodies(source: str) -> str | None:
         return source
     depth = 0
     body_start = -1
+    body_pp_depth = 0
+    body_pp_ok = True
     is_init = False
     out: list[str] = []
     last = 0
+    pp_stack: list[tuple[int, list[int], bool]] = []
     for match in _BODY_SCAN_RE.finditer(source):
-        if match.lastindex is None:
+        li = match.lastindex
+        if li is None:
             continue
-        tok = match.group(1)
+        if li == 1:
+            pm = _PP_KW_RE.match(match.group(1))
+            if pm is None:
+                continue
+            kw = pm.group(1)
+            if kw in ("if", "ifdef", "ifndef"):
+                pp_stack.append((depth, [], False))
+            elif kw in ("elif", "else") and pp_stack:
+                entry_d, ends, _has_else = pp_stack[-1]
+                ends.append(depth)
+                if kw == "else":
+                    pp_stack[-1] = (entry_d, ends, True)
+                depth = entry_d
+                if len(pp_stack) <= body_pp_depth:
+                    body_pp_ok = False
+            elif kw == "endif" and pp_stack:
+                entry_d, ends, has_else = pp_stack.pop()
+                ends.append(depth)
+                if not has_else:
+                    ends.append(entry_d)
+                if len(set(ends)) != 1 or len(pp_stack) < body_pp_depth:
+                    body_pp_ok = False
+                depth = ends[0]
+            continue
+        tok = match.group(2)
         if tok == "{":
             if depth == 0:
                 idx = match.start() - 1
@@ -2073,9 +2102,13 @@ def _blank_top_level_bodies(source: str) -> str | None:
                     idx -= 1
                 if idx >= 0 and source[idx] == ")":
                     body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
                     is_init = False
                 elif idx >= 0 and source[idx] == "=":
                     body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
                     is_init = True
                 else:
                     body_start = -1
@@ -2087,16 +2120,19 @@ def _blank_top_level_bodies(source: str) -> str | None:
             depth -= 1
             if depth == 0 and body_start >= 0:
                 end = match.start()
+                if not body_pp_ok or len(pp_stack) != body_pp_depth:
+                    body_start = -1
+                    continue
                 body = source[body_start:end]
                 if is_init:
-                    if len(body) <= 32 or "," not in body or "#" in body or "ADDRESS:" in body:
+                    if len(body) <= 32 or "," not in body or "ADDRESS:" in body:
                         body_start = -1
                         continue
                     out.append(source[last:body_start])
                     nl_count = body.count("\n")
                     out.append("1" + ("\n" * nl_count) if nl_count else "1")
                 else:
-                    if "#" in body or "ADDRESS:" in body or "extern" in body:
+                    if "ADDRESS:" in body or "extern" in body:
                         body_start = -1
                         continue
                     out.append(source[last:body_start])
@@ -2127,7 +2163,7 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     if cached is not None:
         return list(cached)
     try:
-        parse_input = _blank_top_level_bodies(source) if len(source) > 1024 else None
+        parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
         trees = _function_trees(parse_input if parse_input is not None else source)
     except ImportError:
         return []
