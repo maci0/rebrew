@@ -51,8 +51,10 @@ build/coverage`); the full gates run in CI.
 | venv `prove` extra and `similarity` group | | `make types`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
 `ensure-unshare-build` also probes `unshare --user --map-root-user true` (as CI
-does after relaxing AppArmor's `kernel.apparmor_restrict_unprivileged_userns`)
-and warns when namespaces are denied instead of letting native tests skip silently.
+does after relaxing AppArmor's `kernel.apparmor_restrict_unprivileged_userns`).
+A missing `unshare` or a denied namespace fails `make test` / `make coverage`
+(and `make all` through `coverage`) instead of letting native tests skip silently;
+`make test-one` does not probe namespaces, and those tests skip there.
 
 ```bash
 # from the directory that will hold both checkouts:

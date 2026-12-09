@@ -4425,6 +4425,10 @@ class TestCiPins:
         assert "SKIPPED-unshare:" in recipe
         denied = recipe.split("SKIPPED-unshare:", 1)[1]
         assert "exit 1" in denied.split("fi;")[0], "denied probe must fail, not warn green"
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        probe = contributing.split("`ensure-unshare-build` also probes", 1)[1].split("\n\n", 1)[0]
+        assert "denied namespace fails `make test` / `make coverage`" in probe
+        assert "warns" not in probe
 
     @pytest.mark.parametrize(
         ("key_exists", "set_exit", "probe_exit", "expected"),
