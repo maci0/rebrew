@@ -962,12 +962,6 @@ def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     return compact in ("0", "{0}")
 
 
-def _eq_could_be_zero_init(line: str, eq_idx: int) -> bool:
-    """True when text after ``=`` at *eq_idx* could start a ``0`` or ``{ 0 }`` initializer."""
-    rest = line[eq_idx + 1 :].lstrip()
-    return not rest or rest[0] in ("0", "{")
-
-
 def check_W022_zero_init_bss(
     result: LintResult,
     code_lines: list[str],
@@ -980,40 +974,7 @@ def check_W022_zero_init_bss(
     if source is not None:
         if "=" not in source or "0" not in source:
             return
-        if code_text is not None and ("=" not in code_text or "0" not in code_text):
-            return
-        # File-scope zero initializers only occur at brace depth 0. Skip
-        # tree-sitter parsing when every '=' in stripped code sits inside a
-        # function body or initializes to a non-zero non-brace expression.
-        depth = 0
-        has_top_eq = False
-        for line in code_lines:
-            if depth == 0 and "=" in line and "{" not in line:
-                pos = line.find("=")
-                while pos >= 0:
-                    if _eq_could_be_zero_init(line, pos):
-                        has_top_eq = True
-                        break
-                    pos = line.find("=", pos + 1)
-                if has_top_eq:
-                    break
-            elif "=" in line and (depth == 0 or ("}" in line and depth <= line.count("}"))):
-                for idx, ch in enumerate(line):
-                    if ch == "{":
-                        depth += 1
-                    elif ch == "}":
-                        if depth > 0:
-                            depth -= 1
-                    elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
-                        has_top_eq = True
-                        break
-                if has_top_eq:
-                    break
-            elif "}" in line:
-                depth = max(depth + line.count("{") - line.count("}"), 0)
-            elif "{" in line:
-                depth += line.count("{")
-        if not has_top_eq:
+        if code_text and ("=" not in code_text or "0" not in code_text):
             return
         text = source
     else:
@@ -1716,7 +1677,6 @@ def lint_file(
         or "__declspec" in text
         or "__asm" in text
         or "_emit" in text
-        or ("=" in text and "0" in text)
     )
     if _needs_strip:
         code_lines, code_text = _strip_all_with_text(

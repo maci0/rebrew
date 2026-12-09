@@ -1835,7 +1835,7 @@ def source_bindings(
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: set[tuple[str, int, bool]] = set()
-    history_funcs: tuple[Any, Any, Any, Any] | None = None
+    history_funcs: tuple[Any, Any] | None = None
     for anchor in anchors:
         mod_key = preset_module_key(anchor.module)
         if target and mod_key != target:
@@ -1862,48 +1862,41 @@ def source_bindings(
             if stored and stored.get("binding_history"):
                 if history_funcs is None:
                     from rebrew.metadata.binding_history import (
-                        historical_source_anchor,
                         retired_binding,
-                        retired_source_elsewhere,
                         validated_history,
                     )
 
                     history_funcs = (
-                        historical_source_anchor,
                         retired_binding,
-                        retired_source_elsewhere,
                         validated_history,
                     )
-                (
-                    historical_source_anchor,
-                    retired_binding,
-                    retired_source_elsewhere,
-                    validated_history,
-                ) = history_funcs
+                retired_binding, validated_history = history_funcs
                 stored_history = validated_history(stored)
                 if stored_history:
                     if binding_project_root is None:
                         binding_project_root = _binding_project_root(metadata_dir)
                     history_root = binding_project_root
-                    if historical_source_anchor(
-                        stored,
-                        filepath,
-                        anchor.name,
-                        metadata_dir,
-                        history_root,
-                        validated=stored_history,
+                    # Equivalent to ``historical_source_anchor(...) or retired_source_elsewhere(...)``:
+                    # unless *stored* currently claims (filepath, anchor.name), any prior event
+                    # for anchor.name with a non-empty previous file either matches or differs
+                    # from filepath, so we skip without resolving every retired path on disk.
+                    current_file = str(stored.get("file") or "")
+                    is_current_claim = bool(
+                        current_file
+                        and stored.get("name") == anchor.name
+                        and resolved_path(
+                            resolved_path(
+                                history_root if stored.get("kind") == "LIBRARY" else metadata_dir
+                            )
+                            / current_file
+                        )
+                        == resolved_path(filepath)
+                    )
+                    if not is_current_claim and any(
+                        event["previous"].get("name") in (None, "", anchor.name)
+                        and event["previous"].get("file")
+                        for event in stored_history
                     ):
-                        continue
-                    if retired_source_elsewhere(
-                        stored,
-                        anchor.name,
-                        filepath,
-                        metadata_dir,
-                        history_root,
-                        validated=stored_history,
-                    ):
-                        # The claim moved: a reorganised tree keeps the old file beside
-                        # the new one, and its anchors describe history, not a conflict.
                         continue
                     if retired_binding(stored, validated=stored_history):
                         # A retired binding with a remaining ADDRESS comment is stale

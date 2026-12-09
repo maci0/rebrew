@@ -107,9 +107,37 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
 def _resolved_root(resolved_roots: dict[Path, Path], root: Path) -> Path:
     hit = resolved_roots.get(root)
     if hit is None:
-        hit = root.resolve()
+        hit = resolved_path(root)
         resolved_roots[root] = hit
     return hit
+
+
+def _resolve_validated_rel(
+    resolved_root: Path, rel: str, dir_cache: dict[tuple[Path, str], Path]
+) -> Path:
+    """Resolve *resolved_root / rel* (validated relative POSIX path) caching parent dirs.
+
+    Retired files often no longer exist on disk; ``resolved_path`` falls back to
+    ``Path.resolve()`` (unmemoized multi-component ``lstat`` walk) on ``ENOENT``.
+    Caching each parent directory once avoids re-walking ancestor components.
+    """
+    parent_rel, sep, name = rel.rpartition("/")
+    if sep:
+        key = (resolved_root, parent_rel)
+        parent = dir_cache.get(key)
+        if parent is None:
+            parent = _resolve_validated_rel(resolved_root, parent_rel, dir_cache)
+            dir_cache[key] = parent
+    else:
+        parent = resolved_root
+    candidate = parent / name
+    try:
+        candidate.lstat()
+    except FileNotFoundError:
+        return candidate
+    except OSError:
+        return resolved_path(candidate)
+    return resolved_path(candidate)
 
 
 def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:
@@ -169,6 +197,9 @@ def historical_source_files(
     return paths
 
 
+_DEFAULT_HISTORICAL_SOURCE_FILES = historical_source_files
+
+
 def historical_source_paths(
     entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
 ) -> set[Path]:
@@ -179,12 +210,31 @@ def historical_source_paths(
     repeat O(files x history rows) validations and one ``Path.resolve()``
     per event. The contents match the per-file calls.
     """
-    paths: set[Path] = set()
+    if historical_source_files is not _DEFAULT_HISTORICAL_SOURCE_FILES:
+        paths: set[Path] = set()
+        for row in entries.values():
+            if row.get("binding_history", []) == []:
+                continue
+            paths.update(historical_source_files(row, metadata_dir, project_root))
+        return paths
+    raw_pairs: set[tuple[bool, str]] = set()
     for row in entries.values():
         if row.get("binding_history", []) == []:
             continue
-        paths.update(historical_source_files(row, metadata_dir, project_root))
-    return paths
+        for event in validated_history(row):
+            claim = event["previous"]
+            claim_file = claim.get("file")
+            if claim_file:
+                raw_pairs.add((claim.get("kind") == "LIBRARY", validate_identity_file(claim_file)))
+    if not raw_pairs:
+        return set()
+    res_meta = resolved_path(metadata_dir)
+    res_proj = resolved_path(project_root)
+    dir_cache: dict[tuple[Path, str], Path] = {}
+    return {
+        _resolve_validated_rel(res_proj if is_lib else res_meta, rel, dir_cache)
+        for is_lib, rel in raw_pairs
+    }
 
 
 #: Per-store retired-claim index, keyed by (store identity, roots), and
@@ -343,16 +393,21 @@ def _matches_retired_source(
 ) -> bool:
     if not entry.get("binding_history"):
         return False
-    path = filepath.resolve()
+    path = resolved_path(filepath)
     # Resolve each root once: per-event resolve() re-walks the same parents
     # for every history event (and every anchor sharing this entry).
     resolved_roots: dict[Path, Path] = {}
     current_file = str(entry.get("file") or "")
-    current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     if (
         current_file
-        and resolved_path(_resolved_root(resolved_roots, current_root) / current_file) == path
         and entry.get("name") == name
+        and resolved_path(
+            _resolved_root(
+                resolved_roots, project_root if entry.get("kind") == "LIBRARY" else metadata_dir
+            )
+            / current_file
+        )
+        == path
     ):
         return False
     for event in validated if validated is not None else validated_history(entry):

@@ -88,12 +88,6 @@ _WORD_TOKEN_BYTES_RE = re.compile(rb"\b\w+\b")
 _BYTES_WORD_RE = re.compile(rb"\w+")
 
 
-@lru_cache(maxsize=1024)
-def _word_re(name: str) -> re.Pattern[str]:
-    """Whole-word pattern for *name*; cached because a file inlines many names."""
-    return re.compile(r"\b" + re.escape(name) + r"\b")
-
-
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Preview the globals, write nothing\n"

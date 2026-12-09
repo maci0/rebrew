@@ -58,8 +58,6 @@ _CALLING_CONVENTIONS_BY_LENGTH: tuple[str, ...] = tuple(
     sorted(_CALLING_CONVENTIONS, key=len, reverse=True)
 )
 
-_NON_DUNDER_CC: tuple[str, ...] = ("WINAPI", "CALLBACK", "APIENTRY", "REBREW_NAKED", "_CRTIMP")
-
 # Pre-compiled regex for stripping calling conventions (used by strip_cc).
 _CC_PATTERN = re.compile(
     r"\b("
@@ -70,7 +68,14 @@ _CC_PATTERN = re.compile(
 
 def _has_cc_keyword(source: str) -> bool:
     """Fast O(1)-branch substring guard before running ``_CC_PATTERN``."""
-    return "__" in source or any(kw in source for kw in _NON_DUNDER_CC)
+    return (
+        "__" in source
+        or "WINAPI" in source
+        or "CALLBACK" in source
+        or "APIENTRY" in source
+        or "REBREW_NAKED" in source
+        or "_CRTIMP" in source
+    )
 
 
 def _blank_cc_match(match: re.Match[str]) -> str:
@@ -78,7 +83,6 @@ def _blank_cc_match(match: re.Match[str]) -> str:
     return " " * (match.end() - match.start())
 
 
-_NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _BLANK_NON_NEWLINE = bytes(b if b in (10, 13) else 32 for b in range(256))
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
 _PUNCT_SPACE_RE = re.compile(r"(?:(?<!\s)\s++)?([(),*\[\]])\s*+")
@@ -347,7 +351,10 @@ def _function_trees(source: str) -> Iterator[tuple[Any, bytes, list[tuple[int, i
     # them, so the MSVC masking and structural reparses run once per text.
     cached = recall_source_value("function_trees_memo", source)
     if cached is None:
-        tree, parser_bytes = parse_c_source(mask_old_style_parameters(mask_msvc_syntax(source)))
+        tree, parser_bytes = parse_c_source(mask_msvc_syntax(source))
+        masked_kr = _mask_old_style_bytes(tree, parser_bytes)
+        if masked_kr is not None:
+            tree, parser_bytes = parse_c_source(masked_kr)
         raw = source.encode("utf-8", errors="surrogateescape")
         cached = tuple(_structure_trees(tree, raw, parser_bytes))
         store_source_value("function_trees_memo", source, cached)
@@ -3068,7 +3075,7 @@ def _mask_cc(source: str) -> str:
         if text.isascii() and "\n" not in text and "\r" not in text:
             return " " * len(text)
         raw = text.encode("utf-8", errors="surrogateescape")
-        return _NON_NEWLINE_RE.sub(b" ", raw).decode("ascii")
+        return raw.translate(_BLANK_NON_NEWLINE).decode("ascii")
 
     return _replace_declspecs(source, blank)
 
@@ -3247,7 +3254,9 @@ def mask_msvc_syntax(source: str) -> str:
                         data = masked.encode("utf-8", errors="surrogateescape")
                         out = bytearray(data)
                     assert data is not None
-                    out[node_start:node_end] = _NON_NEWLINE_RE.sub(b" ", data[node_start:node_end])
+                    out[node_start:node_end] = data[node_start:node_end].translate(
+                        _BLANK_NON_NEWLINE
+                    )
         if out is not None:
             masked = bytes(out).decode("utf-8", errors="surrogateescape")
     # Definition hashes and the asm-dump lint mask the texts the definition
@@ -3261,17 +3270,10 @@ _KR_BLOCK_PARENTS = frozenset(
 )
 
 
-def mask_old_style_parameters(source: str) -> str:
-    """Same-length copy of *source* whose pointer-returning K&R parameter declarations are blanked.
-
-    The grammar parses ``int f(a) int a; {...}`` but turns ``char *f(a) int a; {...}`` into a
-    declaration followed by a top-level block. For that shape every byte between the identifier
-    list and the block, except newlines and comments, becomes a space, so the definition parses
-    with its identifier list as the parameters. Byte offsets are unchanged.
-    """
-    if "*" not in source or "{" not in source or ";" not in source:
-        return source
-    tree, data = parse_c_source(source)
+def _mask_old_style_bytes(tree: Any, data: bytes) -> bytes | None:
+    """Return masked bytes when *tree* has pointer-returning K&R parameter declarations, else None."""
+    if b"*" not in data or b"{" not in data or b";" not in data:
+        return None
     spans = []
     pending = [tree.root_node]
     while pending:
@@ -3283,11 +3285,11 @@ def mask_old_style_parameters(source: str) -> str:
             if end is not None:
                 spans.append((end, int(node.start_byte)))
     if not spans:
-        return source
+        return None
     out = bytearray(data)
     spans.sort()
     for start, end in spans:
-        out[start:end] = _NON_NEWLINE_RE.sub(b" ", data[start:end])
+        out[start:end] = data[start:end].translate(_BLANK_NON_NEWLINE)
     if b"/*" in data or b"//" in data:
         # Two-pointer overlap check over sorted spans and sorted comment_nodes:
         # O(comments + spans) instead of O(comments * spans).
@@ -3300,7 +3302,22 @@ def mask_old_style_parameters(source: str) -> str:
                 s_idx += 1
             if s_idx < n_spans and spans[s_idx][0] < c_end:
                 out[c_start:c_end] = data[c_start:c_end]
-    return bytes(out).decode("utf-8", errors="surrogateescape")
+    return bytes(out)
+
+
+def mask_old_style_parameters(source: str) -> str:
+    """Same-length copy of *source* whose pointer-returning K&R parameter declarations are blanked.
+
+    The grammar parses ``int f(a) int a; {...}`` but turns ``char *f(a) int a; {...}`` into a
+    declaration followed by a top-level block. For that shape every byte between the identifier
+    list and the block, except newlines and comments, becomes a space, so the definition parses
+    with its identifier list as the parameters. Byte offsets are unchanged.
+    """
+    if "*" not in source or "{" not in source or ";" not in source:
+        return source
+    tree, data = parse_c_source(source)
+    masked = _mask_old_style_bytes(tree, data)
+    return source if masked is None else masked.decode("utf-8", errors="surrogateescape")
 
 
 def mask_va_arg_types(source: str) -> str:
@@ -3362,7 +3379,7 @@ def mask_va_arg_types(source: str) -> str:
             continue
         if masked is None:
             masked = bytearray(data)
-        masked[start:end] = _NON_NEWLINE_RE.sub(b" ", data[start:end])
+        masked[start:end] = data[start:end].translate(_BLANK_NON_NEWLINE)
         masked[start + type_node.start_byte - 1] = ord("0")
     if masked is None:
         return source

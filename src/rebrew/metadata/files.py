@@ -24,11 +24,11 @@ lazy from rebrew.utils import (
     atomic_write_locked,
     clone_plain,
     is_racy_stat,
-    load_toml_for_write_strict,
     read_toml_text,
     sha256_file,
     unlink_readonly,
 )
+lazy from rebrew.utils import load_toml_for_write_strict as load_toml_for_write_strict
 
 logger = logging.getLogger(__name__)
 
@@ -245,11 +245,14 @@ def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
     return rendered_toml.loads(raw.decode("utf-8-sig"))
 
 
-def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
-    """Reuse parsed input; callers receive copies and still run every validator.
+def _parsed_member(
+    path: Path, fingerprint: tuple[int, int, int, int], *, clone: bool = True
+) -> dict[str, Any]:
+    """Reuse parsed input; callers always receive owned copies.
 
-    The cached parse is never handed out: concurrent readers validating or
-    mutating their own copy must not race mutation of the shared cache entry.
+    When ``clone=False`` misses the cache, return the freshly parsed document
+    directly without caching or cloning it (avoids a full ``clone_plain`` on
+    one-shot read-only lint passes while preserving non-aliasing).
     """
     # A same-size rewrite in one stat tick, or one restoring mtime, keeps the
     # fingerprint, so hash the content on every read. Hash the parsed bytes:
@@ -264,6 +267,8 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     if cached is not None:
         return cast("dict[str, Any]", clone_plain(cached))
     document = _load_member(path, raw)
+    if not clone:
+        return document
     retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
     # ``replace_where`` returns ours or a concurrent winner's; copy either
     # way so callers never mutate an entry another thread validates.
@@ -329,23 +334,14 @@ def load_metadata_collection(
 ) -> dict[str, Any]:
     """Merge validated records, refusing duplicates rather than hiding durable state."""
     paths = metadata_paths(path)
-
-    def load(member: Path) -> dict[str, Any]:
-        if roundtrip:
-            return load_toml_for_write_strict(member, description)
-        stat = member.stat()
-        fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
-        return _parsed_member(member, fingerprint)
+    clone_member = clone or validate is not None
 
     if len(paths) == 1:
         if roundtrip:
             return _load_roundtrip(paths[0], description, validate)
-        doc = load(paths[0])
-        if not clone:
-            if validate is not None:
-                validate(doc)
-            return doc
-        # ``_parsed_member`` returned an owned copy; validate it directly.
+        stat = paths[0].stat()
+        fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+        doc = _parsed_member(paths[0], fingerprint, clone=clone_member)
         if validate is not None:
             validate(doc)
         return doc
@@ -357,7 +353,7 @@ def load_metadata_collection(
     for member in paths:
         stat = member.stat()
         fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
-        doc = _parsed_member(member, fingerprint)
+        doc = _parsed_member(member, fingerprint, clone=clone_member)
         if validate is not None:
             validate(doc)
         for container in ("definitions", "files", "types"):

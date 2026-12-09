@@ -425,6 +425,27 @@ def main(
 
     n_workers = min(os.cpu_count() or 1, 8)
     use_parallel = len(c_files) >= 64 and n_workers > 1 and lint_file is _DEFAULT_LINT_FILE
+    raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
+    w031_store_results: list[LintResult] | None = None
+
+    batch_lint_kwargs: dict[str, Any] = {
+        "cfg": cfg,
+        "preloaded_metadata": _preloaded_metadata,
+        "preloaded_data_metadata": _preloaded_data_metadata,
+        "preloaded_data_index": data_index,
+        "preloaded_data_section_names": data_section_names,
+        "preloaded_known_folded": known_folded,
+        "preloaded_historical_sources": historical_sources,
+        "preloaded_source_files": source_files,
+        "preloaded_provenance": provenance_by_file,
+        "metadata_directory": metadata_directory,
+        "resolved_metadata_dir": resolved_metadata_dir,
+        "address_syntax_cache": address_syntax_cache,
+        "function_index": function_index,
+        "pedantic": pedantic,
+        "section_for_va": section_for_va,
+    }
+
     if use_parallel:
         from concurrent.futures import ThreadPoolExecutor
 
@@ -451,21 +472,7 @@ def main(
             local_hits: list[MissingSection] = []
             res, bucket = lint_file_deferred(
                 cfile,
-                cfg=cfg,
-                preloaded_metadata=_preloaded_metadata,
-                preloaded_data_metadata=_preloaded_data_metadata,
-                preloaded_data_index=data_index,
-                preloaded_data_section_names=data_section_names,
-                preloaded_known_folded=known_folded,
-                preloaded_historical_sources=historical_sources,
-                preloaded_source_files=source_files,
-                preloaded_provenance=provenance_by_file,
-                metadata_directory=metadata_directory,
-                resolved_metadata_dir=resolved_metadata_dir,
-                address_syntax_cache=address_syntax_cache,
-                function_index=function_index,
-                pedantic=pedantic,
-                section_for_va=section_for_va,
+                **batch_lint_kwargs,
                 section_hits=local_hits,
             )
             seen = getattr(worker_tls, "count", 0) + 1
@@ -475,6 +482,11 @@ def main(
             return cfile, res, bucket, local_hits
 
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            w031_future = (
+                pool.submit(check_W031_metadata_store, cfg, raw_docs=raw_docs)
+                if cfg is not None
+                else None
+            )
             for cfile, result, bucket, local_hits in pool.map(_lint_worker, c_files, chunksize=16):
                 total += 1
                 section_hits.extend(local_hits)
@@ -483,24 +495,10 @@ def main(
                 ):
                     result = lint_file(
                         cfile,
-                        cfg=cfg,
                         seen_vas=seen_vas,
                         seen_va_defines=seen_va_defines,
                         seen_globals=seen_globals,
-                        preloaded_metadata=_preloaded_metadata,
-                        preloaded_data_metadata=_preloaded_data_metadata,
-                        preloaded_data_index=data_index,
-                        preloaded_data_section_names=data_section_names,
-                        preloaded_known_folded=known_folded,
-                        preloaded_historical_sources=historical_sources,
-                        preloaded_source_files=source_files,
-                        preloaded_provenance=provenance_by_file,
-                        metadata_directory=metadata_directory,
-                        resolved_metadata_dir=resolved_metadata_dir,
-                        address_syntax_cache=address_syntax_cache,
-                        function_index=function_index,
-                        pedantic=pedantic,
-                        section_for_va=section_for_va,
+                        **batch_lint_kwargs,
                     )
                 if result.headers is not None:
                     result.lines = []
@@ -511,29 +509,17 @@ def main(
                     display_buf.extend(result.display_lines(quiet))
                 error_count += len(result.errors)
                 warning_count += len(result.warnings)
+            if w031_future is not None:
+                w031_store_results = w031_future.result()
     else:
         for cfile in c_files:
             total += 1
             result = lint_file(
                 cfile,
-                cfg=cfg,
                 seen_vas=seen_vas,
                 seen_va_defines=seen_va_defines,
                 seen_globals=seen_globals,
-                preloaded_metadata=_preloaded_metadata,
-                preloaded_data_metadata=_preloaded_data_metadata,
-                preloaded_data_index=data_index,
-                preloaded_data_section_names=data_section_names,
-                preloaded_known_folded=known_folded,
-                preloaded_historical_sources=historical_sources,
-                preloaded_source_files=source_files,
-                preloaded_provenance=provenance_by_file,
-                metadata_directory=metadata_directory,
-                resolved_metadata_dir=resolved_metadata_dir,
-                address_syntax_cache=address_syntax_cache,
-                function_index=function_index,
-                pedantic=pedantic,
-                section_for_va=section_for_va,
+                **batch_lint_kwargs,
                 section_hits=section_hits,
             )
             if result.headers is not None:
@@ -627,9 +613,10 @@ def main(
     # metadata store or the scaffold, so each finding lands on the artifact it
     # describes and the per-file loop stays untouched.
     if cfg is not None:
-        raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
+        if w031_store_results is None:
+            w031_store_results = check_W031_metadata_store(cfg, raw_docs=raw_docs)
         for artifact_result in (
-            *check_W031_metadata_store(cfg, raw_docs=raw_docs),
+            *w031_store_results,
             *check_W031_source_provenance(
                 cfg, preloaded_records=provenance_records, preloaded_error=provenance_error
             ),

@@ -512,33 +512,30 @@ def validate_provenance_table(key: str, value: Any) -> Any:
                     f"(expected one of {sorted(all_statuses)})"
                 )
         non_str = _VERIF_NON_STR
-        for k, v in value.items():
-            if type(v) is not str and k not in non_str and not isinstance(v, str):
-                raise ValueError("verification requires string status, writer and input_hash")
-        sim = get("similarity", missing)
-        if sim is not missing and not (
-            (type(sim) is float or type(sim) is int) and 0.0 <= sim <= 1.0
-        ):
-            validate_metadata_field("similarity", sim)
-        for count in _VERIF_COUNT_FIELDS:
-            cval = get(count, missing)
-            if (
-                cval is not missing
-                and not (type(cval) is int and cval >= 0)
-                and (isinstance(cval, bool) or not isinstance(cval, int) or cval < 0)
-            ):
-                raise ValueError(f"verification {count} must be a non-negative int")
-        linked_image = get("linked_image", missing)
-        if linked_image is not missing and not portable_path_parts(linked_image):
-            raise ValueError("verification linked_image must be a path inside the project")
-        measured_at = get("measured_at", missing)
         norm_measured_at: str | None = None
-        if measured_at is not missing and _UTC_ISO_FAST_RE.match(measured_at) is None:
-            # Readers compare stamps as text, where a zone-less or offset
-            # spelling names another instant (or none): store only aware
-            # stamps, normalized to UTC like status_history changed_at.
-            stamp = parse_stamp(measured_at, field="verification measured_at")
-            norm_measured_at = stamp.astimezone(UTC).isoformat()
+        for k, v in value.items():
+            if k in non_str:
+                if k == "similarity":
+                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 1.0):
+                        validate_metadata_field("similarity", v)
+                elif not (type(v) is int and v >= 0) and (
+                    isinstance(v, bool) or not isinstance(v, int) or v < 0
+                ):
+                    raise ValueError(f"verification {k} must be a non-negative int")
+            elif type(v) is str or isinstance(v, str):
+                if k == "linked_image":
+                    if not portable_path_parts(v):
+                        raise ValueError(
+                            "verification linked_image must be a path inside the project"
+                        )
+                elif k == "measured_at" and _UTC_ISO_FAST_RE.match(v) is None:
+                    # Readers compare stamps as text, where a zone-less or offset
+                    # spelling names another instant (or none): store only aware
+                    # stamps, normalized to UTC like status_history changed_at.
+                    stamp = parse_stamp(v, field="verification measured_at")
+                    norm_measured_at = stamp.astimezone(UTC).isoformat()
+            else:
+                raise ValueError("verification requires string status, writer and input_hash")
         if evidence_status != raw_status or norm_measured_at is not None:
             value = dict(value)
             if evidence_status != raw_status:
@@ -967,7 +964,8 @@ def _validate_status_history_readonly(value: Any) -> None:
             raise ValueError(f"unknown history status {old_s!r}")
         if new_s and new_s not in valid_statuses:
             raise ValueError(f"unknown history status {new_s!r}")
-        parse_stamp(changed_at, field="status history changed_at")
+        if _UTC_ISO_FAST_RE.match(changed_at) is None:
+            parse_stamp(changed_at, field="status history changed_at")
 
 
 def _history_event(row: Any) -> dict[str, str]:

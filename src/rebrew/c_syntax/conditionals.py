@@ -11,6 +11,7 @@ lazy from collections.abc import Callable, Iterator
 lazy from typing import Any
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.M)
+_COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.M)
 _BRACE = re.compile(rb"[{}]")
 _MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 
@@ -45,7 +46,7 @@ def conditional_fragments(
     raw: bytes, parse: Callable[[bytes], tuple[Any, bytes]]
 ) -> tuple[list[ConditionalFragment], list[tuple[int, int]]]:
     """Find equal, nonzero brace effects using AST-selected lexical exclusions."""
-    if b"#" not in raw:
+    if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return [], []
     # Removing only directive hashes leaves quotes, comments and continuations
     # intact, even when the original grammar swallowed a branch as preproc_arg.
@@ -96,10 +97,22 @@ def conditional_fragments(
 
 
 _LEXICAL_VIEW_LOCAL = threading.local()
-
-
-_LEXICAL_BLANK_KINDS = frozenset({"comment", "string_literal", "char_literal"})
 _LEXICAL_SCAN_RE = re.compile(rb'["\']|/[/*]')
+
+
+def _blank_query() -> Any:
+    """Thread-local native query matching comments, strings, and char literals."""
+    query = getattr(_LEXICAL_VIEW_LOCAL, "blank_query", None)
+    if query is None:
+        import tree_sitter_c
+        from tree_sitter import Language, Query
+
+        query = Query(
+            Language(tree_sitter_c.language()),
+            "[(comment) (string_literal) (char_literal)] @blank",
+        )
+        _LEXICAL_VIEW_LOCAL.blank_query = query
+    return query
 
 
 def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
@@ -114,20 +127,13 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
     if cached is not None and cached[0] is tree and cached[1] == raw:
         return cached[2], cached[3]
     lexical = bytearray(raw)
-    search = _LEXICAL_SCAN_RE.search
-    if search(raw) is not None:
-        pending = [tree.root_node]
-        pop = pending.pop
-        extend = pending.extend
-        blank_kinds = _LEXICAL_BLANK_KINDS
-        while pending:
-            node = pop()
-            if node.type in blank_kinds:
-                start_byte = node.start_byte
-                end_byte = node.end_byte
-                lexical[start_byte:end_byte] = raw[start_byte:end_byte].translate(_MASK)
-            elif search(raw, node.start_byte, node.end_byte) is not None:
-                extend(node.named_children)
+    if _LEXICAL_SCAN_RE.search(raw) is not None:
+        from tree_sitter import QueryCursor
+
+        for node in QueryCursor(_blank_query()).captures(tree.root_node).get("blank", ()):
+            start_byte = node.start_byte
+            end_byte = node.end_byte
+            lexical[start_byte:end_byte] = raw[start_byte:end_byte].translate(_MASK)
 
     directives: list[tuple[int, int, bytes]] = []
     consumed = 0
