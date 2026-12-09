@@ -128,15 +128,35 @@ def count_statuses(by_va: dict[int, list[SourceBinding]]) -> dict[str, int]:
     status groups: EXACT, RELOC, PROVEN, NEAR_MATCHING, STUB.
     """
     counters = dict.fromkeys((group[0] for group in _STATUS_PRIORITY), 0)
+    status_counters_get = _STATUS_COUNTERS.get
     for vas in by_va.values():
-        if not any(e.get("is_function", True) for e in vas):
-            continue
         if len(vas) == 1:
-            counter = _STATUS_COUNTERS.get(vas[0]["status"])
+            e = vas[0]
+            if type(e) is dict:
+                if not e.get("is_function", True):
+                    continue
+                st = e["status"]
+            else:
+                if not e.is_function:
+                    continue
+                st = e.status
+            counter = status_counters_get(st)
             if counter is not None:
                 counters[counter] += 1
             continue
-        statuses = {e["status"] for e in vas}
+        has_fn = False
+        statuses: set[str] = set()
+        for e in vas:
+            if type(e) is dict:
+                if e.get("is_function", True):
+                    has_fn = True
+                statuses.add(e["status"])
+            else:
+                if e.is_function:
+                    has_fn = True
+                statuses.add(e.status)
+        if not has_fn:
+            continue
         for status_group in _STATUS_PRIORITY:
             if not statuses.isdisjoint(status_group):
                 counters[status_group[0]] += 1
@@ -165,12 +185,28 @@ def covered_bytes(
     that do not know the section base pass ``None`` and get the merged total.
     """
     ranges: list[tuple[int, int]] = []
+    sizes_get = sizes.get
     for va, vas in by_va.items():
-        if not any(e.get("is_function", True) for e in vas):
-            continue
-        canonical = sizes.get(va)
+        if len(vas) == 1:
+            e0 = vas[0]
+            if type(e0) is dict:
+                if not e0.get("is_function", True):
+                    continue
+                e0_size = e0["size"]
+            else:
+                if not e0.is_function:
+                    continue
+                e0_size = e0.size
+        else:
+            if not any(
+                (e.get("is_function", True) if type(e) is dict else e.is_function) for e in vas
+            ):
+                continue
+            e0 = vas[0]
+            e0_size = e0["size"] if type(e0) is dict else e0.size
+        canonical = sizes_get(va)
         if not canonical:
-            canonical = vas[0]["size"]
+            canonical = e0_size
         if not canonical or canonical < 0:
             continue
         ranges.append((va, va + canonical))
@@ -463,15 +499,33 @@ def build_coverage_data(
     layout_omitted = 0
 
     functions: dict[str, _GridFunction] = {}
+    emitted_fn_vas: list[tuple[int, str, _GridFunction]] = []
     emitted_by_va: dict[int, list[SourceBinding]] = {}
     # Filtering the sorted superset above keeps order: one sort serves the
-    # next-start bisect and this emission walk.
-    for va in [start for start in function_starts if start in unique_vas]:
+    # next-start lookup and this emission walk.
+    n_starts = len(function_starts)
+    bin_data = _bin_info.data if _bin_info is not None else None
+    bin_sections = _bin_info.sections if _bin_info is not None else None
+    reg_get = registry.get if registry else None
+    funcs_by_va_get = funcs_by_va.get
+    matched_statuses = MATCHED_STATUSES
+    for start_idx, va in enumerate(function_starts):
+        if va not in unique_vas:
+            continue
         elist = by_va[va]
-        e = next(
-            (entry for group in _STATUS_PRIORITY for entry in elist if entry["status"] in group),
-            elist[0],
-        )
+        if len(elist) == 1:
+            e = elist[0]
+        else:
+            e = elist[0]
+            found_pri = False
+            for group in _STATUS_PRIORITY:
+                for entry in elist:
+                    if (entry["status"] if type(entry) is dict else entry.status) in group:
+                        e = entry
+                        found_pri = True
+                        break
+                if found_pri:
+                    break
 
         sec_name = ".text"
         file_off = 0
@@ -493,15 +547,41 @@ def build_coverage_data(
             if file_off < 0 or text_off < 0:
                 continue
 
-        reg = registry.get(va, {}) if registry else {}
-        canonical_size = reg.get("canonical_size", 0)
+        if type(e) is dict:
+            e_status = e["status"]
+            e_size = e["size"]
+            e_name = e["name"]
+            e_module = e["module"]
+            e_kind = e["kind"]
+            e_cflags = e["cflags"]
+            e_symbol = e["symbol"]
+            e_blocker = e.get("blocker", "")
+            e_blocker_delta = e.get("blocker_delta")
+            e_updated_by = e.get("updated_by", "")
+            e_updated_at = e.get("updated_at", "")
+        else:
+            e_status = e.status
+            e_size = e.size
+            e_name = e.name
+            e_module = e.module
+            e_kind = e.kind
+            e_cflags = e.cflags
+            e_symbol = e.symbol
+            e_blocker = e.blocker
+            e_blocker_delta = e.blocker_delta
+            e_updated_by = e.updated_by
+            e_updated_at = e.updated_at
+
+        reg = reg_get(va) if reg_get is not None else None
+        canonical_size = reg.get("canonical_size", 0) if reg is not None else 0
         if not canonical_size:
-            canonical_size = funcs_by_va[va]["size"] if va in funcs_by_va else e["size"]
-        elif e["status"] in MATCHED_STATUSES and e["size"] > canonical_size:
+            f_entry = funcs_by_va_get(va)
+            canonical_size = f_entry["size"] if f_entry is not None else e_size
+        elif e_status in matched_statuses and e_size > canonical_size:
             # A matched annotation's size is measured by `rebrew test`; a sweep
             # size truncated by a jump-table split (srv_LogWinsockError: 40 of
             # 768) must not shorten the cell, or case bodies become "none" gaps.
-            canonical_size = e["size"]
+            canonical_size = e_size
 
         # Skip entries with no resolvable size (e.g. library header markers
         # not present in the function list or registry)
@@ -509,48 +589,55 @@ def build_coverage_data(
             continue
 
         fn_hash = ""
-        if _bin_info is not None and sec_result is not None and sec_name in _bin_info.sections:
+        if (
+            bin_data is not None
+            and sec_result is not None
+            and bin_sections is not None
+            and sec_name in bin_sections
+        ):
             backed_size, zero_fill = walk_extents[sec_name]
             if not zero_fill and file_off >= 0 and text_off < backed_size:
                 hash_size = min(canonical_size, backed_size - text_off)
-                next_index = bisect.bisect_right(function_starts, va)
-                if next_index < len(function_starts):
+                next_index = start_idx + 1
+                if next_index < n_starts:
                     hash_size = min(hash_size, function_starts[next_index] - va)
-                raw = _bin_info.data[file_off : file_off + hash_size]
-                raw = raw[: trim_trailing_padding(raw)]
+                raw = bin_data[file_off : file_off + hash_size].rstrip(b"\x90\xcc")
                 if raw:
                     fn_hash = hashlib.sha256(raw).hexdigest()
 
-        functions[f"0x{va:08x}"] = {
-            "name": e["name"],
-            "vaStart": f"0x{va:08x}",
+        va_hex = f"0x{va:08x}"
+        fn_dict: _GridFunction = {
+            "name": e_name,
+            "vaStart": va_hex,
             "size": canonical_size,
-            "status": e["status"],
-            "module": e["module"],
-            "markerType": e["kind"],
-            "cflags": e["cflags"],
-            "symbol": e["symbol"],
+            "status": e_status,
+            "module": e_module,
+            "markerType": e_kind,
+            "cflags": e_cflags,
+            "symbol": e_symbol,
             "fileOffset": file_off,
             "textOffset": text_off,
             "sha256": fn_hash,
             "files": [x.filepath for x in elist],
-            "detected_by": reg.get("detected_by", []),
-            "size_by_tool": reg.get("size_by_tool", {}),
+            "detected_by": reg.get("detected_by", []) if reg is not None else [],
+            "size_by_tool": reg.get("size_by_tool", {}) if reg is not None else {},
             # The registry has one source (the inventory, list_name); the
             # document keeps the field, empty, for its readers.
             "ghidra_name": "",
-            "list_name": reg.get("list_name", ""),
-            "is_thunk": reg.get("is_thunk", False),
-            "is_export": reg.get("is_export", False),
-            "blocker": e.get("blocker", ""),
-            "blockerDelta": e.get("blocker_delta"),
-            "size_reason": reg.get("size_reason", ""),
-            "updated_by": getattr(e, "updated_by", ""),
-            "updated_at": getattr(e, "updated_at", ""),
+            "list_name": reg.get("list_name", "") if reg is not None else "",
+            "is_thunk": reg.get("is_thunk", False) if reg is not None else False,
+            "is_export": reg.get("is_export", False) if reg is not None else False,
+            "blocker": e_blocker,
+            "blockerDelta": e_blocker_delta,
+            "size_reason": reg.get("size_reason", "") if reg is not None else "",
+            "updated_by": e_updated_by,
+            "updated_at": e_updated_at,
         }
+        functions[va_hex] = fn_dict
+        emitted_fn_vas.append((va, va_hex, fn_dict))
         emitted_fn_count += 1
         emitted_by_va[va] = elist
-        if e["status"] in MATCHED_STATUSES:
+        if e_status in matched_statuses:
             emitted_matched += 1
 
     if layout_omitted:
@@ -575,8 +662,8 @@ def build_coverage_data(
 
         items_by_off: dict[int, _GridItem] = {}
         if sec_name == ".text":
-            for fname, fdata in functions.items():
-                off = int(fdata["vaStart"], 16) - sec_va
+            for va_int, fname, fdata in emitted_fn_vas:
+                off = va_int - sec_va
                 if 0 <= off < sec_size:
                     items_by_off[off] = {
                         "size": fdata["size"],
@@ -676,9 +763,11 @@ def build_coverage_data(
 
                     absorb_size = 0
 
-                    # trim_trailing_padding is a byte scan: compute once per
-                    # gap and reuse (was recomputed up to 4x on the same slice).
-                    pad_len = trim_trailing_padding(gap_bytes)
+                    # Pure NOP/INT3 padding gaps contribute 0 bytes to absorb:
+                    # skip data-label and jump-table checks entirely.
+                    pad_len = len(gap_bytes.rstrip(b"\x90\xcc"))
+                    if pad_len == 0:
+                        continue
 
                     dl_result = _find_ghidra_data_label(sec_va + func_end_off, label_index)
                     is_switch_data = False
@@ -696,12 +785,8 @@ def build_coverage_data(
                         absorb_size = pad_len
 
                     # Out-of-line code jumps back into the function body.
-                    if (
-                        absorb_size == 0
-                        and pad_len > 0
-                        and has_back_jumps(
-                            gap_bytes, parent_off, func_end_off, base_offset=func_end_off
-                        )
+                    if absorb_size == 0 and has_back_jumps(
+                        gap_bytes, parent_off, func_end_off, base_offset=func_end_off
                     ):
                         absorb_size = pad_len
 
@@ -713,8 +798,7 @@ def build_coverage_data(
                     if (
                         absorb_size == 0
                         and len(gap_bytes) <= _MAX_TAIL_ABSORB
-                        and pad_len > 0
-                        and trim_trailing_padding(gap_bytes[:1]) > 0
+                        and gap_bytes[0] not in (0x90, 0xCC)
                     ):
                         absorb_size = pad_len
 
