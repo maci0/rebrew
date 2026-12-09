@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.133.0] - 2026-12-09
+
+- **Changed:** improved performance and startup: added byte-level `b"ADDRESS:"` fast-skip and reused `parsed_bytes` in `metadata/anchors.py`, halved `stat()` syscalls and added `str`-keyed caching in `registry.py`, kept `metadata_sets.py` from eagerly importing `replication`/`sqlite`/`storage`, used zero-slice `.startswith` in `library/flirt.py`, and keyed `workspace/status.py` `_roots` on `str`.
+- **Changed:** removed 400+ net lines of duplicated boilerplate and dead code: compacted 37 POSIX specs and `_vendored` in `compiler/toolchain_data.py` (-218 LOC, now 2,078L down from 4,225L), and deduplicated `cross_import/importer.py` (-83 LOC), `tests/test_verify_extended.py` (-30 LOC), `doctor/checks.py` and `buildsys/{link_sweep,cmake_tc}.py` (-27 LOC), `binary/pe_info.py` (-15 LOC), `decompiler.py` (-15 LOC), and `metadata/{functions,sqlite}.py` + `source/inline_strings.py` (-14 LOC).
+- **Changed:** shared result emission and table creation in `binary/cfg.py` (-65 LOC), report rows in `verify/cli.py`, issue rows in `verify/test.py`, and capture file entries in `ops/handlers_analysis.py`; reused parsed bytes on unmasked `c_syntax/parser.py` memo hits, used a translate table for E023 blanking, and skipped `Path` overhead in `iter_source_bindings`; collapsed magic trailing commas across `matcher/`, `matching/`, `compare/`, `formats/`, `library/`, and `binsync/` (-711 LOC); and extracted shared W021/W022 helpers in `tests/test_lint.py` (-110 LOC).
+
 ## [6.132.0] - 2026-12-09
 
 - **Changed:** eliminated lazy-import leaks at startup: stopped `c_syntax/parser.py` and `verify/hash.py` from eagerly importing `rebrew.utils` via `BYTES_PER_MIB`, deferred `_STDLIB_JSON_LOADS` in `todo/models.py`, and wrapped `_git` in `source/check_symbol_rewrites.py`.
