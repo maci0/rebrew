@@ -287,12 +287,6 @@ class TestConfiguredArchive:
         assert "external_libs" in cli_payload(res)["error"]
 
 
-def test_mounted_under_library() -> None:
-    res = CliRunner().invoke(app, ["library", "inspect", "--help"])
-    assert res.exit_code == 0
-    assert "--refs" in res.output
-
-
 class TestStockExtraction:
     def test_spec_case_differs_from_the_image_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

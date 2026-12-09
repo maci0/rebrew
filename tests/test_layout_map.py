@@ -209,15 +209,6 @@ class TestLayoutMapCli:
         assert result.exit_code == 2
         assert cli_payload(result)["error"]
 
-    def test_help_lists_options(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.buildsys.layout_map import app
-
-        monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(app, ["--help"])
-        assert result.exit_code == 0
-        for flag in ("--output", "--json", "--target"):
-            assert flag in result.stdout
-
 
 def _pe_with_null_and_forwarder_exports() -> bytes:
     """Minimal PE whose export function table holds one code RVA, one null

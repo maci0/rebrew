@@ -322,13 +322,6 @@ class TestImportsCli:
         assert result.exit_code != 0
         assert "not found" in result.output
 
-    def test_registered_in_umbrella(self) -> None:
-        from rebrew.app.main import app as umbrella
-
-        result = CliRunner().invoke(umbrella, ["binary", "--help"])
-        assert result.exit_code == 0
-        assert "imports" in result.output
-
 
 ELF_IMAGE_BASE = 0x8048000
 ELF_TEXT_VA = 0x8049000

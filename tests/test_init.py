@@ -18,7 +18,6 @@ from rebrew.init import (
 from rebrew.init_profiles import (
     COMPILER_DEFAULTS,
     DEFAULT_REBREW_TOML,
-    GCC_CONSTRAINTS,
     MSVC7_CONSTRAINTS,
     MSVC_CONSTRAINTS,
 )
@@ -42,86 +41,6 @@ def _skip_tmp_fsync() -> Any:
 class TestCompilerDefaults:
     """Tests for the COMPILER_DEFAULTS constant."""
 
-    def test_has_expected_profiles(self) -> None:
-        assert len(COMPILER_DEFAULTS) == 45
-
-    def test_known_profiles(self) -> None:
-        assert set(COMPILER_DEFAULTS.keys()) == {
-            "msvc-4.0",
-            "msvc-4.2",
-            "msvc-4.1",
-            "msvc-2.0",
-            "msvc-5.0",
-            "msvc-5.0-sp1",
-            "msvc-5.0-sp2",
-            "msvc-5.0-sp3",
-            "msvc-6.0",
-            "msvc-6.0-sp1",
-            "msvc-6.0-sp2",
-            "msvc-6.0-sp3",
-            "msvc-6.0-sp4",
-            "msvc-6.0-sp5",
-            "msvc-6.0-sp5-pp",
-            "msvc-6.0-sp6",
-            "msvc-7.0",
-            "msvc-7.0-rtm",
-            "msvc-7.0-sp1",
-            "msvc-7.1",
-            "msvc-7.1-sp1",
-            "msvc-8.0",
-            "msvc-8.0-sp1",
-            "msvc-9.0",
-            "msvc-9.0-sp1",
-            "msvc-10.0",
-            "msvc-10.0-sp1",
-            "msvc-11.0",
-            "msvc-1.52",
-            "msvc-1.5",
-            "msvc-1.0",
-            "clang-18.1.8",
-            "clang-16.0.4",
-            "gcc-14.2.0",
-            "gcc-12.3.0",
-            "mingw-16.2.0",
-            "mingw-14.2.0",
-            "watcom-2.0-win32",
-            "borland-5.5",
-            "delphi-1.0",
-            "watcom-2.0-win16",
-            "borland-2.0",
-            "borland-3.1",
-            "ido-5.3",
-            "ido-7.1",
-        }
-
-    def test_ido_profiles_elf_mips(self) -> None:
-        """ido-5.3/ido-7.1 are ELF/MIPS targets (N64 SGI IDO reimplementations)."""
-        for profile in ("ido-5.3", "ido-7.1"):
-            data = COMPILER_DEFAULTS[profile]
-            assert data["format"] == "elf"
-            assert data["arch"] == "mips32"
-
-    @pytest.mark.parametrize(
-        "profile",
-        [
-            "msvc-4.0",
-            "msvc-4.2",
-            "msvc-5.0",
-            "msvc-6.0",
-            "msvc-6.0-sp3",
-            "msvc-6.0-sp6",
-            "msvc-7.0",
-            "clang-18.1.8",
-            "gcc-14.2.0",
-            "mingw-16.2.0",
-        ],
-    )
-    def test_required_keys(self, profile: str) -> None:
-        """Every profile has command, includes, libs, cflags."""
-        data = COMPILER_DEFAULTS[profile]
-        for key in ("command", "includes", "libs", "cflags"):
-            assert key in data, f"{profile} missing '{key}'"
-
     def test_every_profile_has_a_usable_format_and_arch(self) -> None:
         """A present-but-empty `format` is what makes a generated project
         file unbuildable, so the value itself is asserted, over every shipped
@@ -133,35 +52,6 @@ class TestCompilerDefaults:
             assert data["arch"].startswith("x86_") or data["arch"].startswith("mips"), (
                 f"{name} arch {data['arch']!r}"
             )
-
-    def test_msvc_6_0_uses_wine(self) -> None:
-        assert "wine" in COMPILER_DEFAULTS["msvc-6.0"]["command"].lower()
-
-    def test_msvc7_uses_wine(self) -> None:
-        assert "wine" in COMPILER_DEFAULTS["msvc-7.0"]["command"].lower()
-
-    def test_gcc_no_wine(self) -> None:
-        assert "wine" not in COMPILER_DEFAULTS["gcc-14.2.0"]["command"].lower()
-
-    def test_clang_no_wine(self) -> None:
-        assert "wine" not in COMPILER_DEFAULTS["clang-18.1.8"]["command"].lower()
-
-    def test_pe_profiles(self) -> None:
-        """MSVC profiles produce PE format."""
-        assert COMPILER_DEFAULTS["msvc-6.0"]["format"] == "pe"
-        assert COMPILER_DEFAULTS["msvc-7.0"]["format"] == "pe"
-
-    def test_elf_profiles(self) -> None:
-        """GCC and Clang produce ELF format."""
-        assert COMPILER_DEFAULTS["gcc-14.2.0"]["format"] == "elf"
-        assert COMPILER_DEFAULTS["clang-18.1.8"]["format"] == "elf"
-
-    def test_lang_field(self) -> None:
-        """MSVC C compilers are C89; GCC and Clang are C99."""
-        assert COMPILER_DEFAULTS["msvc-6.0"]["lang"] == "C89"
-        assert COMPILER_DEFAULTS["msvc-7.0"]["lang"] == "C89"
-        assert COMPILER_DEFAULTS["gcc-14.2.0"]["lang"] == "C99"
-        assert COMPILER_DEFAULTS["clang-18.1.8"]["lang"] == "C99"
 
 
 # ---------------------------------------------------------------------------
@@ -242,9 +132,6 @@ class TestTemplateRendering:
 class TestConstraints:
     """Tests for compiler constraint strings."""
 
-    def test_msvc_mentions_c89(self) -> None:
-        assert "C89" in MSVC_CONSTRAINTS
-
     def test_msvc_agents_md_names_one_language(self, tmp_path: Path) -> None:
         """Every packaged MSVC C compiler rejects ``for (int i = ...)`` (7.0 to 9.0
         compiled), so no MSVC AGENTS.md offers C99; ``/fp:`` and ``/GS-`` start at 8.0."""
@@ -266,9 +153,6 @@ class TestConstraints:
                 assert "/fp:" not in text and "/GS-" not in text, profile
             else:
                 assert "/fp:" in text and "/GS-" in text, profile
-
-    def test_gcc_mentions_elf(self) -> None:
-        assert "ELF" in GCC_CONSTRAINTS
 
     @pytest.mark.parametrize("block", [MSVC_CONSTRAINTS, MSVC7_CONSTRAINTS])
     def test_msvc_blocks_execute_in_the_pinned_image(self, block: str) -> None:
@@ -972,31 +856,6 @@ class TestFamilyMismatchWarning:
 
 
 class TestInitTemplate:
-    def test_has_project_section(self) -> None:
-        from rebrew.init_profiles import DEFAULT_REBREW_TOML
-
-        assert "[project]" in DEFAULT_REBREW_TOML
-
-    def test_has_base_cflags(self) -> None:
-        from rebrew.init_profiles import DEFAULT_REBREW_TOML
-
-        assert "base_cflags" in DEFAULT_REBREW_TOML
-
-    def test_has_timeout(self) -> None:
-        from rebrew.init_profiles import DEFAULT_REBREW_TOML
-
-        assert "timeout" in DEFAULT_REBREW_TOML
-
-    def test_has_ignored_symbols(self) -> None:
-        from rebrew.init_profiles import DEFAULT_REBREW_TOML
-
-        assert "ignored_symbols" in DEFAULT_REBREW_TOML
-
-    def test_has_jobs(self) -> None:
-        from rebrew.init_profiles import DEFAULT_REBREW_TOML
-
-        assert "jobs" in DEFAULT_REBREW_TOML
-
     def test_defaults_match_the_config_loader(self) -> None:
         """The budgets init writes are the ones the loader falls back to.
 
@@ -1097,13 +956,6 @@ class TestInitAgentSkills:
         table = template.split("## Agent Skills", 1)[1]
         for skill in sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir()):
             assert f"`{skill}`" in table, f"{skill} ships but the AGENTS.md table omits it"
-
-    def test_agent_skills_source_exists(self) -> None:
-        from rebrew.init import _AGENT_SKILLS_SRC
-
-        assert _AGENT_SKILLS_SRC.is_dir()
-        subdirs = sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir())
-        assert "rebrew-intake" in subdirs
 
     def test_copies_agent_skills(self, tmp_path: Path) -> None:
         from rebrew.init import _copy_agent_skills

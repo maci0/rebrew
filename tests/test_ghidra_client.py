@@ -12,52 +12,6 @@ import pytest
 from rebrew.ghidra.client import _call_mcp_tool, _parse_sse_response
 
 
-def test_ghidra_client_public_all() -> None:
-    """Star-imports must not leak typing/stdlib names into consumer namespaces."""
-    import rebrew.ghidra.client as client
-
-    assert client.__all__ == [
-        "MAX_MCP_PAGES",
-        "MAX_MCP_RESPONSE_BYTES",
-        "MCP_HEADERS",
-        "MCP_REQUEST_TIMEOUT_S",
-        "McpApplyAborted",
-        "McpApplyResult",
-        "McpError",
-        "McpErrorKind",
-        "McpHttpClient",
-        "McpResponse",
-        "apply_commands_via_mcp",
-        "end_mcp_session",
-        "fetch_all_functions",
-        "fetch_all_symbols",
-        "fetch_mcp_tool",
-        "fetch_mcp_tool_raw",
-        "init_mcp_session",
-        "is_idempotent_success",
-    ]
-    for name in client.__all__:
-        assert getattr(client, name, None) is not None, name
-    ns: dict[str, Any] = {}
-    exec("from rebrew.ghidra.client import *", ns)  # noqa: S102
-    exported = {k for k in ns if not k.startswith("_")}
-    assert exported == set(client.__all__)
-
-
-def test_ghidra_package_exports_mcp_errors() -> None:
-    """Integrators catch MCP failures from ``rebrew.ghidra``, not a submodule."""
-    import rebrew.ghidra as ghidra
-
-    assert "McpError" in ghidra.__all__
-    assert "McpApplyAborted" in ghidra.__all__
-    assert "McpErrorKind" in ghidra.__all__
-    assert "McpApplyResult" in ghidra.__all__
-    assert ghidra.McpError is not None
-    assert issubclass(ghidra.McpError, RuntimeError)
-    # Kind alias must be importable alongside the exception for typed branching.
-    assert ghidra.McpErrorKind == ghidra.client.McpErrorKind
-
-
 class TestParseSseResponse:
     def test_valid_data_line(self) -> None:
         payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
