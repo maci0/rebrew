@@ -372,6 +372,29 @@ def files_with_ext(
     *scanned* is a :func:`scan_files` result for the same directory.
     """
     folded = {fold_suffix(ext) for ext in wanted}
+    if len(folded) == 1:
+        (ext,) = folded
+        if ext.isascii() and len(ext) >= 2 and ext[0] == ".":
+            ext_upper = ext.upper()
+            ext_len = len(ext)
+            sep = os.sep
+            altsep = os.altsep or sep
+
+            exts = (ext, ext_upper)
+            bad_prev = (sep, altsep, ".")
+
+            def _match_single(s: str) -> bool:
+                if s.endswith(exts) and len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
+                    return True
+                return _str_folded_suffix(s) == ext
+
+            if scanned is not None:
+                return [p for p in scanned if _match_single(os.fspath(p))]
+            matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
+            if os.name == "posix":
+                return _sort_posix_paths(matched)
+            return sorted(Path(s) for s in matched)
+
     if scanned is not None:
         return [p for p in scanned if _str_folded_suffix(os.fspath(p)) in folded]
     matched = [s for s in _scan_file_strs(directory) if _str_folded_suffix(s) in folded]

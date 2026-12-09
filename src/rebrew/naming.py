@@ -20,16 +20,24 @@ lazy import capstone
 if TYPE_CHECKING:
     from rebrew.catalog import FunctionEntry
 
+lazy import os as _os
+
 lazy from rebrew.binary.analysis import capstone_handle, is_x86_padding_bytes
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
-    library_basename_key,
-    library_bindings_for_file,
-    library_rows_by_basename,
     min_valid_va_for,
+)
+lazy from rebrew.metadata.bindings import (
+    library_basename_key as library_basename_key,
+)
+lazy from rebrew.metadata.bindings import (
+    library_bindings_for_file as library_bindings_for_file,
+)
+lazy from rebrew.metadata.bindings import (
+    library_rows_by_basename as library_rows_by_basename,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
 lazy from rebrew.utils import (
@@ -41,6 +49,12 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.utils import (
     clip_span as clip_span,
+)
+lazy from rebrew.utils import (
+    posix_child as _posix_child,
+)
+lazy from rebrew.utils import (
+    resolved_path as _resolved_path,
 )
 
 # ---------------------------------------------------------------------------
@@ -319,19 +333,6 @@ def load_data(
     source_vas: set[int] = set()
     target_key = preset_module_key(module_name) if module_name else ""
     floor = min_valid_va_for(cfg)
-    bound_iter = (
-        source_bindings
-        if source_bindings is not None
-        else iter_source_bindings(
-            iter_sources(src_dir, cfg, scanned=tree),
-            target=module_name,
-            metadata_dir=metadata_root,
-            project_root=getattr(cfg, "root", None),
-            inventory_only=True,
-            function_entries=metadata,
-            include_evidence=False,
-        )
-    )
 
     def _existing_row(filename: str, entry: Any, *, default_status: str = "") -> dict[str, str]:
         return {
@@ -346,10 +347,10 @@ def load_data(
             "source": entry.source or "",
         }
 
-    src_dir_str = str(src_dir)
+    src_dir_str = _os.fspath(src_dir)
     src_prefix = (
         (src_dir_str if src_dir_str.endswith("/") else src_dir_str + "/")
-        if src_dir_str.startswith("/")
+        if _os.sep == "/" and src_dir_str.startswith("/")
         else ""
     )
     src_prefix_len = len(src_prefix)
@@ -362,21 +363,246 @@ def load_data(
             mod_keys[raw] = hit
         return hit
 
-    for cfile, entries in bound_iter:
-        if not entries:
-            continue
-        cfile_str = str(cfile)
-        if src_prefix and cfile_str.startswith(src_prefix) and "\\" not in cfile_str:
-            rel_name = cfile_str[src_prefix_len:]
+    def _rel_display(path: Path, path_str: str) -> str:
+        if src_prefix and path_str.startswith(src_prefix) and "\\" not in path_str:
+            return path_str[src_prefix_len:]
+        return rel_display_path(path, src_dir)
+
+    from rebrew.metadata.bindings import DATA_KINDS
+    from rebrew.metadata.functions import KNOWN_STATUSES, as_metadata_int, canonical_status
+
+    def _row_from_raw(filename: str, module: str, entry: dict[str, Any]) -> dict[str, str]:
+        get = entry.get
+        raw_size = get("size")
+        if type(raw_size) is int:
+            size_str = str(raw_size)
+        elif raw_size is None:
+            size_str = "0"
         else:
-            rel_name = rel_display_path(cfile, src_dir)
-        for entry in entries:
-            if entry.is_data or entry.va < floor:
+            try:
+                size_str = str(as_metadata_int(raw_size))
+            except ValueError, TypeError:
+                size_str = "0"
+        raw_status = get("status")
+        if raw_status is None:
+            status_str = ""
+        elif type(raw_status) is str and raw_status in KNOWN_STATUSES:
+            status_str = raw_status
+        else:
+            status_str = canonical_status(str(raw_status))
+        kind = get("kind", "FUNCTION")
+        kind_str = kind if type(kind) is str else str(kind)
+        blocker = get("blocker", "")
+        blocker_str = blocker if type(blocker) is str else str(blocker)
+        raw_delta = get("blocker_delta")
+        if raw_delta is None:
+            delta_str = ""
+        elif type(raw_delta) is int:
+            delta_str = str(raw_delta)
+        else:
+            try:
+                delta_str = str(as_metadata_int(raw_delta))
+            except ValueError, TypeError:
+                delta_str = ""
+        symbol = get("symbol", "")
+        symbol_str = symbol if type(symbol) is str else str(symbol)
+        source = get("source", "")
+        source_str = source if type(source) is str else str(source)
+        return {
+            "filename": filename,
+            "size": size_str,
+            "status": status_str,
+            "module": module or "",
+            "kind": kind_str,
+            "blocker": blocker_str,
+            "blocker_delta": delta_str,
+            "symbol": symbol_str,
+            "source": source_str,
+        }
+
+    project_root = getattr(cfg, "root", None)
+    metadata_root_str = _os.fspath(_resolved_path(metadata_root))
+    project_root_str = (
+        _os.fspath(_resolved_path(project_root)) if project_root is not None else metadata_root_str
+    )
+    same_roots = project_root_str == metadata_root_str
+
+    def _rel_nfc(path_str: str, base_str: str) -> str:
+        child = _posix_child(path_str, base_str)
+        rel = (
+            (child or ".")
+            if child is not None
+            else _os.path.relpath(path_str, base_str).replace(_os.sep, "/")
+        )
+        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+    sep = _os.sep
+    dir_cache: dict[str, str] = {}
+    meta_rel_dir_cache: dict[str, str] = {}
+    proj_rel_dir_cache: dict[str, str] = {}
+
+    def _dir_rel(res_parent_str: str, root_str: str, cache: dict[str, str]) -> str:
+        cached = cache.get(res_parent_str)
+        if cached is not None:
+            return cached
+        rel = _rel_nfc(res_parent_str, root_str)
+        prefix = "" if rel == "." else f"{rel}/"
+        cache[res_parent_str] = prefix
+        return prefix
+
+    def _resolve_parent_str(path_str: str) -> tuple[str, str]:
+        parent_str, _, fname = path_str.rpartition(sep)
+        res_parent_str = dir_cache.get(parent_str)
+        if res_parent_str is None:
+            res_parent_str = _os.fspath(_resolved_path(Path(parent_str))) if parent_str else ""
+            dir_cache[parent_str] = res_parent_str
+        return res_parent_str, fname
+
+    # Build a single-pass file index scoped to this target (plus external_libs
+    # for library headers), while recording all indexed file paths so foreign-
+    # bound files are not re-read as unindexed.
+    own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
+    if module_name:
+        own_modules.add(_mod_key(module_name))
+    indexed_files: set[str] = set()
+    indexed_lib_files: set[str] = set()
+    file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    lib_file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, va), entry in metadata.items():
+        raw_file = entry.get("file")
+        if not raw_file or type(raw_file) is not str:
+            continue
+        norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+        if not norm.isascii():
+            norm = unicodedata.normalize("NFC", norm)
+        is_lib = entry.get("kind") == "LIBRARY"
+        if same_roots:
+            indexed_files.add(norm)
+        elif is_lib:
+            indexed_lib_files.add(norm)
+        else:
+            indexed_files.add(norm)
+
+        if is_lib and (not module_name or _mod_key(module or "") in own_modules):
+            lbucket = lib_file_index.get(norm)
+            if lbucket is None:
+                lib_file_index[norm] = [(module, va, entry)]
+            else:
+                lbucket.append((module, va, entry))
+        if (same_roots or not is_lib) and (
+            not target_key or not module or module == module_name or _mod_key(module) == target_key
+        ):
+            bucket = file_index.get(norm)
+            if bucket is None:
+                file_index[norm] = [(module, va, entry)]
+            else:
+                bucket.append((module, va, entry))
+
+    if source_bindings is not None:
+        for cfile, entries in source_bindings:
+            if not entries:
                 continue
-            existing[entry.va] = _existing_row(rel_name, entry)
-            covered_vas[entry.va] = rel_name
-            if not target_key or _mod_key(entry.module or "") == target_key:
-                source_vas.add(entry.va)
+            rel_name = _rel_display(cfile, _os.fspath(cfile))
+            for entry in entries:
+                if entry.is_data or entry.va < floor:
+                    continue
+                existing[entry.va] = _existing_row(rel_name, entry)
+                covered_vas[entry.va] = rel_name
+                if not target_key or _mod_key(entry.module or "") == target_key:
+                    source_vas.add(entry.va)
+    else:
+        unindexed: list[Path] = []
+        for cfile in iter_sources(src_dir, cfg, scanned=tree):
+            cfile_str = _os.fspath(cfile)
+            res_parent_str, fname = _resolve_parent_str(cfile_str)
+            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            if same_roots:
+                if meta_rel not in indexed_files:
+                    unindexed.append(cfile)
+                    continue
+                rows = file_index.get(meta_rel)
+            else:
+                proj_rel = (
+                    _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+                )
+                if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
+                    unindexed.append(cfile)
+                    continue
+                rows = file_index.get(meta_rel)
+                lib_rows = lib_file_index.get(proj_rel)
+                if rows and lib_rows:
+                    seen_keys = {(r[0], r[1]) for r in rows}
+                    rows = [*rows, *(r for r in lib_rows if (r[0], r[1]) not in seen_keys)]
+                elif lib_rows:
+                    rows = lib_rows
+            if not rows:
+                continue
+            rel_name = _rel_display(cfile, cfile_str)
+            for module, va, entry in rows:
+                if va < floor:
+                    continue
+                kind = entry.get("kind", "FUNCTION")
+                kind_str = kind if type(kind) is str else str(kind)
+                if kind_str in DATA_KINDS or kind_str.upper() in DATA_KINDS:
+                    continue
+                existing[va] = _row_from_raw(rel_name, module, entry)
+                covered_vas[va] = rel_name
+                if not target_key or _mod_key(module or "") == target_key:
+                    source_vas.add(va)
+
+        if unindexed:
+            from rebrew.config import address_comments_for_file
+            from rebrew.metadata.anchors import parse_address_anchors
+
+            anchored_unindexed: list[Path] = []
+            for cfile in unindexed:
+                try:
+                    raw = cfile.read_bytes()
+                except OSError:
+                    continue
+                if b"ADDRESS:" not in raw:
+                    continue
+                try:
+                    anchors = parse_address_anchors(
+                        raw.decode("utf-8", errors="replace"),
+                        syntax=address_comments_for_file(
+                            cfile, module=module_name, project_root=project_root
+                        ),
+                    )
+                except ValueError:
+                    anchored_unindexed.append(cfile)
+                    continue
+                if any(
+                    a.kind not in DATA_KINDS
+                    and (
+                        not target_key
+                        or a.module == module_name
+                        or _mod_key(a.module) == target_key
+                    )
+                    for a in anchors
+                ):
+                    anchored_unindexed.append(cfile)
+            if anchored_unindexed:
+                for cfile, entries in iter_source_bindings(
+                    anchored_unindexed,
+                    target=module_name,
+                    metadata_dir=metadata_root,
+                    project_root=project_root,
+                    inventory_only=True,
+                    function_entries=metadata,
+                    include_evidence=False,
+                ):
+                    if not entries:
+                        continue
+                    rel_name = _rel_display(cfile, _os.fspath(cfile))
+                    for entry in entries:
+                        if entry.is_data or entry.va < floor:
+                            continue
+                        existing[entry.va] = _existing_row(rel_name, entry)
+                        covered_vas[entry.va] = rel_name
+                        if not target_key or _mod_key(entry.module or "") == target_key:
+                            source_vas.add(entry.va)
 
     # Scan library_*.h for identified CRT/zlib functions. A shared tree holds
     # every target's headers, so count a row only when its module is this
@@ -384,25 +610,30 @@ def load_data(
     # at the same VA must not replace this target's function.
     lib_headers = list(iter_library_headers(src_dir, cfg, scanned=tree))
     if lib_headers:
-        own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
-        if module_name:
-            own_modules.add(_mod_key(module_name))
-        lib_by_name = library_rows_by_basename(metadata)
         for hfile in lib_headers:
-            lib_entries = library_bindings_for_file(
-                hfile,
-                metadata_dir=metadata_root,
-                function_entries=lib_by_name.get(library_basename_key(hfile.name), {}),
-                inventory_only=True,
-            )
-            for entry in lib_entries:
-                if entry.va < floor:
+            hfile_str = _os.fspath(hfile)
+            res_parent_str, fname = _resolve_parent_str(hfile_str)
+            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            proj_rel = _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+            lib_rows = lib_file_index.get(proj_rel)
+            if not same_roots:
+                meta_rel = (
+                    _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                )
+                extra = lib_file_index.get(meta_rel)
+                if lib_rows and extra:
+                    seen_keys = {(r[0], r[1]) for r in lib_rows}
+                    lib_rows = [*lib_rows, *(r for r in extra if (r[0], r[1]) not in seen_keys)]
+                elif extra:
+                    lib_rows = extra
+            if not lib_rows:
+                continue
+            for module, va, entry in lib_rows:
+                if va < floor:
                     continue
-                if module_name and _mod_key(entry.module or "") not in own_modules:
-                    continue
-                existing[entry.va] = _existing_row(hfile.name, entry)
-                covered_vas[entry.va] = hfile.name
-                source_vas.discard(entry.va)
+                existing[va] = _row_from_raw(fname, module, entry)
+                covered_vas[va] = fname
+                source_vas.discard(va)
 
     # Managed source bindings can name a .c outside reversed_dir or override a
     # migrated library header. Skip VAs already bound from in-tree sources.
@@ -419,7 +650,12 @@ def load_data(
     check_similarity = None
     for va, values in existing.items():
         row = metadata.get((values["module"], va))
-        if row is None or row.get("similarity") is None:
+        if (
+            row is None
+            or row.get("similarity") is None
+            or not isinstance(row.get("verification"), dict)
+            or not row.get("file")
+        ):
             continue
         if check_similarity is None:
             from rebrew.verify.hash import similarity_checker

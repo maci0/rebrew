@@ -293,23 +293,18 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         suppressed.update(id(item) for item in failures if item is not first)
 
     def order(item: TodoItem) -> tuple[int, int, float, int]:
-        tier = (
-            0
-            if item.category == CAT_SETUP
-            else 3
-            if item.category == CAT_DOCUMENTED
-            else 2
-            if item.category in audits
-            else 1
-        )
+        cat = item.category
+        tier = 0 if cat == CAT_SETUP else 3 if cat == CAT_DOCUMENTED else 2 if cat in audits else 1
         # NaN compares false against every score, so a bare -roi_score key
         # leaves a NaN row's rank input-order-dependent (it can sort ahead
         # of a real 50.0). Read non-finite/huge scores as 0.0 (unmeasured),
         # matching to_dict; compare before float() so huge ints saturate.
         score = item.roi_score
-        if isinstance(score, bool) or (isinstance(score, float) and not math.isfinite(score)):
+        if type(score) is float:
+            key_score = score if math.isfinite(score) else 0.0
+        elif type(score) is bool:
             key_score = 0.0
-        elif isinstance(score, int):
+        elif type(score) is int:
             key_score = (
                 float(score)
                 if -(10**308) < score < 10**308
@@ -525,6 +520,8 @@ def caller_counts(
     the cache. Unchanged sources reuse ``.rebrew/extern-names.json``. A
     source that does not contain ``extern`` is stored empty and is not parsed.
     """
+    import os
+
     from rebrew.c_syntax.parser import find_extern_function_names
     from rebrew.source.discovery import iter_sources
     from rebrew.utils import read_source_text
@@ -538,13 +535,20 @@ def caller_counts(
     with cache["lock"]:
         files_snapshot = dict(cache["files"])
     base = Path(cfg.reversed_dir)
-    base_root = str(base).rstrip("/\\")
+    base_root = os.fspath(base).rstrip("/\\")
     snapshot_get = files_snapshot.get
     # Racy-stat window is a few seconds; files older than 10s cannot be racy.
     safe_cutoff_ns = time.time_ns() - 10_000_000_000
+    is_posix = os.sep == "/"
+    os_stat = os.stat
     for path in files:
-        key = extern_path_key(path)
-        stamp = extern_source_stamp(path)
+        path_str = os.fspath(path)
+        key = path_str if (is_posix and path_str.startswith("/")) else extern_path_key(path)
+        try:
+            st = os_stat(path_str)
+            stamp: list[int] | None = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+        except OSError:
+            stamp = None
         entry = snapshot_get(key)
         if (
             stamp is not None
