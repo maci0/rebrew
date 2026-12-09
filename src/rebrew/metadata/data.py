@@ -512,14 +512,22 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
     """Report declared allocation candidates without treating aliases as objects."""
     if width < 1:
         raise ValueError("data access width must be positive")
-    rows = [
-        (module, va, row)
-        for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
-        if module_visible_to_target(module, cfg)
-        and row.get("name")
-        and (row.get("size") or 0) > 0
-        and row.get("storage_kind", "object") in {"object", "literal"}
-    ]
+    scope = target_scope(cfg)
+    visible_cache: dict[str, bool] = {}
+    visible_get = visible_cache.get
+    rows: list[tuple[str, int, dict[str, Any]]] = []
+    for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+        visible = visible_get(module)
+        if visible is None:
+            visible = module_visible_in_scope(module, scope)
+            visible_cache[module] = visible
+        if (
+            visible
+            and row.get("name")
+            and (row.get("size") or 0) > 0
+            and row.get("storage_kind", "object") in {"object", "literal"}
+        ):
+            rows.append((module, va, row))
     # Sorted by VA so each address bisects to its window; the old per-address
     # scan was O(addresses * rows).
     rows.sort(key=lambda entry: entry[1])

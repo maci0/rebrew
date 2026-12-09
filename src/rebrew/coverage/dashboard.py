@@ -83,6 +83,7 @@ lazy from types import MappingProxyType
 lazy from urllib.parse import parse_qs, urlparse
 
 import typer
+lazy import msgspec
 lazy from rich.markup import escape
 
 from rebrew import __version__, telemetry
@@ -1256,10 +1257,15 @@ class Dashboard:
 
     @staticmethod
     def _json(status: int, payload: dict[str, Any]) -> tuple[int, str, str]:
+        scrubbed = _scrub_invisible(payload)
+        try:
+            body = msgspec.json.encode(scrubbed).decode("utf-8")
+        except TypeError:
+            body = json.dumps(scrubbed, separators=(",", ":"))
         return (
             status,
             "application/json; charset=utf-8",
-            json.dumps(_scrub_invisible(payload), separators=(",", ":")),
+            body,
         )
 
     @staticmethod
@@ -1294,18 +1300,67 @@ def _scrub_invisible(value: Any) -> Any:
     a proxy is not JSON-serializable.  Rebuilding is also what lets the keys be
     scrubbed, which a proxy cannot do in place.
     """
+    vtype = type(value)
+    if vtype is str:
+        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+    if vtype is int or vtype is bool or value is None:
+        return value
+    if vtype is float:
+        return value if math.isfinite(value) else 0.0
+    if vtype is list:
+        return [_scrub_invisible(item) for item in value]
+    if vtype is dict:
+        changed = False
+        for k, item in value.items():
+            if type(k) is str:
+                if not (k.isascii() and k.isprintable()):
+                    changed = True
+                    break
+            elif isinstance(k, str):
+                changed = True
+                break
+            itype = type(item)
+            if itype is str:
+                if not (item.isascii() and item.isprintable()):
+                    changed = True
+                    break
+            elif itype is int or itype is bool or item is None:
+                continue
+            elif itype is float:
+                if not math.isfinite(item):
+                    changed = True
+                    break
+            else:
+                changed = True
+                break
+        if not changed:
+            return value
+        return {
+            (
+                (key if (key.isascii() and key.isprintable()) else html_safe_text(key))
+                if isinstance(key, str)
+                else key
+            ): _scrub_invisible(item)
+            for key, item in value.items()
+        }
+    if vtype is tuple:
+        # The reader yields tuples for stored lists (a function's ``files``);
+        # handle them in case a route echoes one.
+        return [_scrub_invisible(item) for item in value]
     if isinstance(value, str):
-        return html_safe_text(value)
+        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
     if isinstance(value, list):
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, Mapping):
         return {
-            (html_safe_text(key) if isinstance(key, str) else key): _scrub_invisible(item)
+            (
+                (key if (key.isascii() and key.isprintable()) else html_safe_text(key))
+                if isinstance(key, str)
+                else key
+            ): _scrub_invisible(item)
             for key, item in value.items()
         }
     if isinstance(value, tuple):
-        # The reader yields tuples for stored lists (a function's ``files``);
-        # handle them in case a route echoes one.
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, float) and not math.isfinite(value):
         # NaN/Infinity read as unmeasured (0.0), never bare ``NaN`` (strict
