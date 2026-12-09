@@ -695,7 +695,9 @@ def apply_coff_relocations(
 
     For each relocation, read the addend at ``relocs[i].offset``, resolve the
     target VA via ``resolve_va(symbol)``, compute the patched value per the
-    relocation type, and write it back in *reloc_table*'s byte order.
+    relocation type, and write it back in *reloc_table*'s byte order. A MIPS
+    ``R_MIPS_26``/``HI16``/``LO16`` or Xtensa record with ``local_offset`` targets
+    ``section_va + local_offset`` instead of a name.
 
     :param text: Raw bytes for a single function as compiled.
     :param relocs: Relocation records from ``parse_obj_relocs_full``.
@@ -733,12 +735,16 @@ def apply_coff_relocations(
         if kind is None:
             raise NotImplementedError(f"reloc type 0x{r.type:04x} not supported ({rec_table})")
 
-        # Exact spelling first. ``hook@@12`` is ``hook``; one leading
-        # ``_`` left that relocation unresolved. ``__foo`` is ``_foo``.
-        c_name = c_name_from_symbol(r.symbol)
-        target_va = resolve_va(r.symbol)
-        if target_va is None:
-            target_va = resolve_va(c_name)
+        mips_linked = kind in _MIPS_LINKED_KINDS.values()
+        if mips_linked and r.local_offset is not None:
+            # A symbol in the function's own section binds as smart_reloc_compare binds it.
+            target_va = section_va + r.local_offset
+        else:
+            # Exact spelling first. ``hook@@12`` is ``hook``; one leading
+            # ``_`` left that relocation unresolved. ``__foo`` is ``_foo``.
+            target_va = resolve_va(r.symbol)
+            if target_va is None:
+                target_va = resolve_va(c_name_from_symbol(r.symbol))
         if target_va is None:
             raise UnresolvedSymbolError(r.symbol)
         if r.offset < 0 or r.offset + 4 > len(buf):
@@ -751,7 +757,7 @@ def apply_coff_relocations(
         elif kind == "rel32":
             pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
-        elif kind in {"mips26", "mips_hi16", "mips_lo16"}:
+        elif mips_linked:
             value = _mips_linked_word(relocs, idx, buf, rec_struct, target_va)
         elif kind == "ppc_rel24":
             imm26 = addend & 0x03FFFFFC

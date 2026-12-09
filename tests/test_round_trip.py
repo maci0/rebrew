@@ -1327,16 +1327,21 @@ class TestExtractStringSymbolsMangled:
 class TestElfRoundTrip:
     """ELF / PIE targets allow image_base == 0, arch padding, and skip PE header patching."""
 
-    def test_elf_pie_zero_image_base_and_mips_padding_splice(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def _run_mips(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        padded_code: bytes,
+        real_code: bytes,
+        relocs: list[Any],
+        *,
+        json_output: bool = False,
+    ) -> tuple[int, bytes, Path]:
+        """Round-trip one MIPS function at 0x1000 whose compiler output is *real_code*."""
         from bin_util import make_elf
 
         from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
-        # MIPS big-endian code: nop; jr $ra; addiu $v0, $zero, 1 + 4 bytes of 0x00 alignment padding.
-        real_code = bytes.fromhex("00000000 03e00008 24020001")
-        padded_code = real_code + b"\x00\x00\x00\x00"
         elf_bytes = make_elf(
             padded_code, image_base=0, text_va=0x1000, text_offset=0x1000, machine=8, endian=">"
         )
@@ -1384,7 +1389,7 @@ class TestElfRoundTrip:
         monkeypatch.setattr("rebrew.matching.round_trip._load_catalogs", lambda c: ({}, {}))
         monkeypatch.setattr(
             "rebrew.matching.round_trip._compile_and_extract",
-            lambda c, fn_, w: (real_code, [], {}, {}, "", ""),
+            lambda c, fn_, w: (real_code, relocs, {}, {}, "", ""),
         )
         monkeypatch.setattr("rebrew.matching.round_trip.load_binary", lambda p: info)
         monkeypatch.setattr("rebrew.matching.round_trip.va_to_file_offset", lambda i, va: 0x1000)
@@ -1395,9 +1400,41 @@ class TestElfRoundTrip:
             output=out,
             no_write=False,
             symbol_filter=None,
-            json_output=False,
+            json_output=json_output,
             fix_headers=True,
         )
+        return code_ret, elf_bytes, out
+
+    def test_elf_pie_zero_image_base_and_mips_padding_splice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # MIPS big-endian code: nop; jr $ra; addiu $v0, $zero, 1 + 4 bytes of 0x00 alignment padding.
+        real_code = bytes.fromhex("00000000 03e00008 24020001")
+        padded_code = real_code + b"\x00\x00\x00\x00"
+        code_ret, elf_bytes, out = self._run_mips(tmp_path, monkeypatch, padded_code, real_code, [])
+        assert code_ret == EXIT_OK
+        assert out.read_bytes() == elf_bytes
+
+    def test_mips_jal_to_a_static_helper_splices(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A ``jal`` against the function's own section (empty symbol, ``local_offset``)
+        links to ``section_va + local_offset`` plus the inline target, as ``rebrew test``
+        binds it, instead of being skipped as an unresolved symbol (D-engines10-1205)."""
+        import json
+
+        from rebrew.matcher.parsers import CoffRelocRecord
+
+        # jal <section+0x10>; nop; jr $ra; addiu $v0, $zero, 1 + 4 bytes of padding. The
+        # object holds index 0x10 >> 2, the target linked at 0x1000 holds 0x1010 >> 2.
+        compiled = bytes.fromhex("0c000004 00000000 03e00008 24020001")
+        linked = bytes.fromhex("0c000404 00000000 03e00008 24020001 00000000")
+        jal = CoffRelocRecord(offset=0, type=4, symbol="", format="elf-mips", local_offset=0)
+        code_ret, elf_bytes, out = self._run_mips(
+            tmp_path, monkeypatch, linked, compiled, [jal], json_output=True
+        )
+        report = json.loads(capsys.readouterr().out)
+        assert (report["spliced"], report["skipped_catalog"], report["mismatches"]) == (1, [], [])
         assert code_ret == EXIT_OK
         assert out.read_bytes() == elf_bytes
 
