@@ -1,6 +1,7 @@
 """Shared target participation for build providers and source-context audits."""
 
 lazy import os
+lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -143,7 +144,10 @@ def collect_target_sources(
         src_dmods: set[str] | None = None
         if data_modules_by_rel:
             if meta_prefix and resolved_str.startswith(meta_prefix) and "\\" not in resolved_str:
+                # Stored ``file`` values are NFC, as identity_file returns them.
                 relative = resolved_str[meta_prefix_len:]
+                if not relative.isascii():
+                    relative = unicodedata.normalize("NFC", relative)
             else:
                 if resolved is None:
                     resolved = Path(resolved_str)

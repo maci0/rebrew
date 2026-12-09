@@ -123,6 +123,27 @@ def test_foreign_only_file_excluded(tmp_path: Path) -> None:
     assert [p.name for p in foreign] == ["only_client.c"]
 
 
+def test_a_decomposed_name_bound_by_another_targets_data_stays_foreign(tmp_path: Path) -> None:
+    """Stored ``file`` values are NFC; an NFD spelling on disk names the same source."""
+    import unicodedata
+
+    from rebrew.metadata.data import save_data_metadata
+    from rebrew.metadata.functions import save_metadata
+
+    stored = "src/shared/caf\u00e9.c"
+    on_disk = unicodedata.normalize("NFD", stored)
+    cfg = _project(tmp_path, {on_disk: "int cafe_global = 1;\n"})
+    save_metadata(tmp_path, {})
+    save_data_metadata(
+        tmp_path,
+        {("CLIENT", 0x20003000): {"file": stored, "name": "cafe_global", "size": 4}},
+        expected_hash=None,
+    )
+    own, foreign = collect_target_sources(cfg, "SERVER")
+    assert own == []
+    assert foreign == [tmp_path / on_disk]
+
+
 def test_unannotated_helper_included(tmp_path: Path) -> None:
     """Helpers with no FUNCTION block belong to every target (as before)."""
     cfg = _project(
