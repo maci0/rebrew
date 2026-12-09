@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import fold_ident
-
-_LONG_NAME_END = re.compile(b"\0|/\n")
-_AR_SIZE_RE = re.compile(rb"[0-9]+\Z")
 
 
 def _ar_member_size(field: bytes) -> int:
@@ -21,35 +17,77 @@ def _ar_member_size(field: bytes) -> int:
     a member differently here than in the tool that later reads it.
     """
     digits = field.strip()
-    if not _AR_SIZE_RE.match(digits):
+    if not digits.isdigit():
         raise ValueError("invalid archive member size")
     return int(digits)
 
 
-def _resolve_member_name(name_field: bytes, long_names: bytes, lib_path: str) -> str | None:
+def _find_long_name_end(long_names: bytes, offset: int, has_nul: bool, has_gnu: bool) -> int:
+    """Return index of the first COFF NUL or GNU ``/\\n`` terminator at or after *offset*, or -1."""
+    if has_nul:
+        if not has_gnu:
+            return long_names.find(b"\0", offset)
+        n1 = long_names.find(b"\0", offset)
+        n2 = long_names.find(b"/\n", offset)
+        if n1 < 0:
+            return n2
+        if n2 < 0 or n1 < n2:
+            return n1
+        return n2
+    if has_gnu:
+        return long_names.find(b"/\n", offset)
+    return -1
+
+
+def _resolve_member_name(
+    name_field: bytes,
+    long_names: bytes,
+    lib_path: str,
+    *,
+    has_nul: bool | None = None,
+    has_gnu: bool | None = None,
+) -> str | None:
     """Resolve an archive member header name, or None for skipped special members."""
-    raw_name = (
-        name_field.decode("ascii") if name_field.isascii() else decode_binary_name(name_field)
-    )
-    name = raw_name.rstrip("/")
-    if not name:
+    name_bytes = name_field.rstrip(b"/")
+    if not name_bytes:
         return None
-    if name[0] == "/":
-        if not name[1:2].isdigit():
+    if name_bytes[0] != 47:  # b"/"
+        try:
+            return name_bytes.decode("ascii")
+        except UnicodeDecodeError:
+            return decode_binary_name(name_field).rstrip("/")
+
+    if name_bytes.isascii():
+        rest = name_bytes[1:]
+        if not rest or not (48 <= rest[0] <= 57):
             return None  # a special member such as the GNU "/SYM64/" symbol index
+        if not rest.isdigit():
+            raise ValueError(
+                f"{lib_path}: invalid long-name reference {name_bytes.decode('ascii')!r}"
+            )
+        offset = int(rest)
+    else:
+        name = decode_binary_name(name_field).rstrip("/")
+        if not name[1:2].isdigit():
+            return None
         if not name[1:].isdigit():
             raise ValueError(f"{lib_path}: invalid long-name reference {name!r}")
         offset = int(name[1:])
-        if offset >= len(long_names):
-            raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
-        ending = _LONG_NAME_END.search(long_names, offset)
-        if ending is None or ending.start() == offset:
-            raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
-        long_bytes = long_names[offset : ending.start()]
-        return (
-            long_bytes.decode("ascii") if long_bytes.isascii() else decode_binary_name(long_bytes)
-        )
-    return name
+
+    if offset >= len(long_names):
+        raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
+    if has_nul is None:
+        has_nul = b"\0" in long_names
+    if has_gnu is None:
+        has_gnu = b"/\n" in long_names
+    end = _find_long_name_end(long_names, offset, has_nul, has_gnu)
+    if end <= offset:
+        raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
+    long_bytes = long_names[offset:end]
+    try:
+        return long_bytes.decode("ascii")
+    except UnicodeDecodeError:
+        return decode_binary_name(long_bytes)
 
 
 def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
@@ -62,58 +100,7 @@ def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
     resolved before yielding their object bodies.  A malformed header, size,
     long-name reference or truncated member raises :class:`ValueError`.
     """
-    path = Path(lib_path)
-    file_size = path.stat().st_size
-    with path.open("rb") as fh:
-        magic = fh.read(8)
-        if magic != b"!<arch>\n":
-            raise ValueError(f"{lib_path} is not a valid archive")
-
-        pos = 8
-        long_names = b""
-        while pos < file_size:
-            if pos & 1:
-                pos += 1
-                fh.seek(pos)
-            if pos >= file_size:
-                break
-            if pos + 60 > file_size:
-                raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
-            header = fh.read(60)
-            if len(header) < 60:
-                raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
-            if header[58:60] != b"`\n":
-                raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
-            name_field = header[:16].rstrip(b" ")
-            try:
-                size = _ar_member_size(header[48:58])
-            except ValueError:
-                raise ValueError(
-                    f"{lib_path}: invalid archive member size at offset {pos}"
-                ) from None
-
-            pos += 60
-            if pos + size > file_size:
-                raise ValueError(f"{lib_path}: truncated archive member at offset {pos}")
-
-            if name_field == b"//":
-                long_names = fh.read(size)
-                if len(long_names) < size:
-                    raise ValueError(f"{lib_path}: truncated archive member at offset {pos}")
-                pos += size
-                continue
-
-            name = _resolve_member_name(name_field, long_names, lib_path)
-            if name is None:
-                pos += size
-                fh.seek(pos)
-                continue
-
-            member_data = fh.read(size)
-            if len(member_data) < size:
-                raise ValueError(f"{lib_path}: truncated archive member at offset {pos}")
-            pos += size
-            yield name, member_data
+    return parse_archive_bytes(Path(lib_path).read_bytes(), lib_path)
 
 
 def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes]]:
@@ -125,37 +112,86 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
     pos = 8
     data_len = len(data)
     long_names = b""
+    long_names_len = 0
+    long_delim: bytes | None = None
+    has_nul = False
+    has_gnu = False
     while pos < data_len:
         if pos & 1:
             pos += 1
-        if pos >= data_len:
-            break
+            if pos >= data_len:
+                break
         if pos + 60 > data_len:
             raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
 
-        if data[pos + 58 : pos + 60] != b"`\n":
+        if data[pos + 58] != 96 or data[pos + 59] != 10:  # b"`\n"
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
-        name_field = data[pos : pos + 16].rstrip(b" ")
-        try:
-            size = _ar_member_size(data[pos + 48 : pos + 58])
-        except ValueError:
-            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from None
+        size_digits = data[pos + 48 : pos + 58].strip()
+        if not size_digits.isdigit():
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
+        size = int(size_digits)
 
         member_start = pos + 60
         member_end = member_start + size
         if member_end > data_len:
             raise ValueError(f"{lib_path}: truncated archive member at offset {member_start}")
+
+        name_field = data[pos : pos + 16].rstrip(b" ")
         pos = member_end
+
+        if not name_field:
+            continue
+
+        if name_field[0] != 47:  # b"/" — common short member name
+            name_bytes = name_field.rstrip(b"/") if name_field[-1] == 47 else name_field
+            try:
+                name = name_bytes.decode("ascii")
+            except UnicodeDecodeError:
+                name = decode_binary_name(name_field).rstrip("/")
+            yield name, data[member_start:member_end]
+            continue
 
         if name_field == b"//":
             long_names = data[member_start:member_end]
+            long_names_len = len(long_names)
+            has_nul = b"\0" in long_names
+            has_gnu = b"/\n" in long_names
+            if has_nul and not has_gnu:
+                long_delim = b"\0"
+            elif has_gnu and not has_nul:
+                long_delim = b"/\n"
+            else:
+                long_delim = None
             continue
 
-        name = _resolve_member_name(name_field, long_names, lib_path)
-        if name is None:
+        name_bytes = name_field.rstrip(b"/") if name_field[-1] == 47 else name_field
+        if not name_bytes:
+            continue
+        rest = name_bytes[1:]
+        if rest and rest.isdigit():
+            offset = int(rest)
+            if offset >= long_names_len:
+                raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
+            if long_delim is not None:
+                end = long_names.find(long_delim, offset)
+            else:
+                end = _find_long_name_end(long_names, offset, has_nul, has_gnu)
+            if end <= offset:
+                raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
+            long_bytes = long_names[offset:end]
+            try:
+                name = long_bytes.decode("ascii")
+            except UnicodeDecodeError:
+                name = decode_binary_name(long_bytes)
+            yield name, data[member_start:member_end]
             continue
 
-        yield name, data[member_start:member_end]
+        resolved = _resolve_member_name(
+            name_field, long_names, lib_path, has_nul=has_nul, has_gnu=has_gnu
+        )
+        if resolved is None:
+            continue
+        yield resolved, data[member_start:member_end]
 
 
 def stock_lib_cache(root: Path, name: str, profile: str) -> Path:

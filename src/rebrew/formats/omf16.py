@@ -36,12 +36,15 @@ import re
 import threading
 from dataclasses import dataclass, field
 lazy import logging
+lazy from bisect import bisect_left, bisect_right
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
 
 _PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]*")
+# Legacy x86 prefix bytes that may precede a primary opcode.
+_X86_PREFIXES = frozenset((0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3))
 # A capstone handle is not thread-safe, so each thread keeps its own.
 _disassemblers = threading.local()
 
@@ -66,6 +69,18 @@ class Omf16Module:
     fixups: dict[int, str] = field(default_factory=dict)
 
 
+@dataclass(slots=True)
+class _MemoEntry:
+    """Cached parsed OMF16 module plus pre-built lookup indexes."""
+
+    data: bytes
+    mod: Omf16Module
+    public_offsets: tuple[int, ...]
+    name_index: dict[str, int]
+    fixup_keys: tuple[int, ...]
+    fixup_items: tuple[tuple[int, str], ...]
+
+
 def _record_len(data: bytes, pos: int) -> int:
     """Length (incl. checksum) of the record starting at *pos*, or 0."""
     if pos + 3 > len(data):
@@ -81,14 +96,17 @@ def _parse_name_list(body: bytes) -> list[str]:
     """Parse ``[len][name]...`` name lists (0x96 publics, 0xCA statics)."""
     names: list[str] = []
     i = 0
-    while i < len(body):
+    body_len = len(body)
+    fullmatch = _PRINTABLE_ASCII.fullmatch
+    while i < body_len:
         ln = body[i]
-        if ln == 0 or i + 1 + ln > len(body):
+        end = i + 1 + ln
+        if ln == 0 or end > body_len:
             break
-        raw = body[i + 1 : i + 1 + ln]
-        if _PRINTABLE_ASCII.fullmatch(raw):
+        raw = body[i + 1 : end]
+        if fullmatch(raw):
             names.append(raw.decode("ascii", "replace"))
-        i += 1 + ln
+        i = end
     return names
 
 
@@ -136,13 +154,18 @@ def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
     slots: dict[int, str] = {}
     disp_width = 4 if t == 0x9D else 2
     end = len(body) - 1  # trailing checksum byte
+    body_len = len(body)
+    get_loc = _FIXUP_LOCATIONS.get
     i = 0
     while i < end:
         lead = body[i]
         if not lead & 0x80:  # THREAD: method in bits 4-2; methods 0-2 carry an index
             i += 1
             if (lead >> 2) & 0x07 < 3:
-                _index, i = _omf_index(body, i)
+                if i < body_len and body[i] & 0x80 and i + 1 < body_len:
+                    i += 2
+                else:
+                    i += 1
             continue
         if i + 2 > end:
             break
@@ -150,33 +173,51 @@ def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
         fixdata = body[i + 2] if i + 2 < end else 0
         i += 3
         if not fixdata & 0x80 and (fixdata >> 4) & 0x07 < 3:  # frame datum
-            _index, i = _omf_index(body, i)
+            if i < body_len and body[i] & 0x80 and i + 1 < body_len:
+                i += 2
+            else:
+                i += 1
         if not fixdata & 0x08:  # target datum
-            _index, i = _omf_index(body, i)
+            if i < body_len and body[i] & 0x80 and i + 1 < body_len:
+                i += 2
+            else:
+                i += 1
         if not fixdata & 0x04:  # target displacement
             i += disp_width
-        location = _FIXUP_LOCATIONS.get((locat >> 10) & 0x0F)
+        location = get_loc((locat >> 10) & 0x0F)
         if location is not None:
-            _width, segment_kind, self_kind = location
-            slots[base + (locat & 0x3FF)] = segment_kind if locat & 0x4000 else self_kind
+            slots[base + (locat & 0x3FF)] = location[1] if locat & 0x4000 else location[2]
     return slots
 
 
 def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
     pos = 0
-    while pos + 3 <= len(data):
+    data_len = len(data)
+    while pos + 3 <= data_len:
         t = data[pos]
-        ln = _record_len(data, pos)
-        if ln == 0:
+        ln = data[pos + 1] | (data[pos + 2] << 8)
+        end = pos + 3 + ln
+        if ln < 1 or end > data_len:
             break
-        yield t, ln, data[pos + 3 : pos + 3 + ln]
-        pos += 3 + ln
+        yield t, ln, data[pos + 3 : end]
+        pos = end
 
 
 def is_omf16(data: bytes) -> bool:
     """True when *data* looks like the MSVC 1.52 16-bit OMF dialect (an
     ``0xA0`` or ``0xC2`` code record present)."""
-    return any(t in (0xA0, 0xC2) for t, _ln, _body in _iter_omf_records(data))
+    pos = 0
+    data_len = len(data)
+    while pos + 3 <= data_len:
+        t = data[pos]
+        ln = data[pos + 1] | (data[pos + 2] << 8)
+        end = pos + 3 + ln
+        if ln < 1 or end > data_len:
+            break
+        if t in (0xA0, 0xC2):
+            return True
+        pos = end
+    return False
 
 
 def parse_omf16(data: bytes) -> Omf16Module:
@@ -199,87 +240,115 @@ def parse_omf16(data: bytes) -> Omf16Module:
     c2_bodies: list[bytes] = []
     grp_names: list[str] = []
     lnames: list[str] = []
-    segments: list[tuple[str, int, bool]] = []  # (class, length, use32) per SEGDEF
-
-    def is_code_segment(index: int) -> bool:
-        if not segments:
-            return True
-        return 0 < index <= len(segments) and segments[index - 1][0].upper() == "CODE"
+    seg_is_code: list[bool] = []
+    seg_lengths: list[int] = []
+    publics = mod.publics
+    fixups = mod.fixups
+    names = mod.names
+    fullmatch = _PRINTABLE_ASCII.fullmatch
 
     ledata_base: int | None = None  # offset of the last code LEDATA, for FIXUPP
-    for t, ln, body in _iter_omf_records(data):
-        if t in (0xA0, 0xC2):
-            ledata_base = None
-        if t == 0x96:
-            # LNAMES: every name counts toward the index, the empty one too;
-            # the last byte is the checksum.
-            i = 0
-            while i < len(body) - 1 and i + 1 + body[i] <= len(body) - 1:
-                lnames.append(body[i + 1 : i + 1 + body[i]].decode("ascii", "replace"))
-                i += 1 + body[i]
-        elif t in (0x98, 0x99):
-            segment_def = _segment_def(body, t, lnames)
-            segments.append(segment_def)
-            if segment_def[2] and segment_def[0].upper() == "CODE":
-                mod.use32 = True
+    pos = 0
+    data_len = len(data)
+    while pos + 3 <= data_len:
+        t = data[pos]
+        ln = data[pos + 1] | (data[pos + 2] << 8)
+        rec_end = pos + 3 + ln
+        if ln < 1 or rec_end > data_len:
+            break
+        body = data[pos + 3 : rec_end]
+        pos = rec_end
+
         if t == 0xA0:
+            ledata_base = None
             saw_code = True
             segment, start = _omf_index(body, 0)
-            if not is_code_segment(segment):
+            n_segs = len(seg_is_code)
+            if n_segs and not (0 < segment <= n_segs and seg_is_code[segment - 1]):
                 continue
-            off = int.from_bytes(body[start : start + 2], "little")
+            off = (
+                body[start] | (body[start + 1] << 8)
+                if start + 2 <= len(body)
+                else int.from_bytes(body[start : start + 2], "little")
+            )
             ledata_base = off
             code_chunk = body[start + 2 :]
             # TCC/wcc16 end LEDATA with an OMF checksum byte (whole record
             # incl. type+length ≡ 0 mod 256); MSVC 1.52 does not. Drop it
             # when the sum says so, or a spurious byte breaks matching.
-            if code_chunk and ((sum(body) + t + (ln & 0xFF) + ((ln >> 8) & 0xFF)) % 256 == 0):
+            if code_chunk and ((sum(body) + t + (ln & 0xFF) + ((ln >> 8) & 0xFF)) & 0xFF == 0):
                 code_chunk = code_chunk[:-1]
             # Borland C++ 5.0 writes a zero checksum, which the sum test keeps:
             # no LEDATA runs past its SEGDEF length.
-            if 0 < segment <= len(segments):
-                code_chunk = code_chunk[: max(0, segments[segment - 1][1] - off)]
+            if 0 < segment <= n_segs:
+                max_len = seg_lengths[segment - 1] - off
+                if max_len < len(code_chunk):
+                    code_chunk = code_chunk[: max(0, max_len)]
             end = off + len(code_chunk)
             if len(code) < end:
                 code.extend(bytes(end - len(code)))
             code[off:end] = code_chunk
-        elif t in (0x9C, 0x9D) and ledata_base is not None:
-            mod.fixups.update(_fixup_slots(body, t, ledata_base))
         elif t == 0xC2:  # optimized dialect: one code record per function
+            ledata_base = None
             saw_code = True
             c2_bodies.append(body)
+        elif t in (0x9C, 0x9D) and ledata_base is not None:
+            fixups.update(_fixup_slots(body, t, ledata_base))
+        elif t == 0x96:
+            # LNAMES: every name counts toward the index, the empty one too;
+            # the last byte is the checksum.
+            body_end = len(body) - 1
+            i = 0
+            while i < body_end:
+                nlen = body[i]
+                nxt = i + 1 + nlen
+                if nxt > body_end:
+                    break
+                lnames.append(body[i + 1 : nxt].decode("ascii", "replace"))
+                i = nxt
+            if body:
+                if body[0] != 0x00:
+                    # optimized dialect: public name list (unoptimized GRPDEF
+                    # starts with a 00 group-index byte).
+                    names.extend(_parse_name_list(body))
+                else:
+                    # GRPDEF, capture the code-segment name to pick the 0xC2
+                    # header length (near "_TEXT" -> 9B, far "SRC_TEXT" -> 7B).
+                    grp_names.extend(_parse_name_list(body[1:]))
+        elif t in (0x98, 0x99):
+            cls_name, seg_len, use32 = _segment_def(body, t, lnames)
+            is_code = cls_name.upper() == "CODE"
+            seg_is_code.append(is_code)
+            seg_lengths.append(seg_len)
+            if use32 and is_code:
+                mod.use32 = True
         elif t == 0x90:  # PUBDEF: public name/offset pairs (unoptimized)
             i = 0
-            if segments:
+            n_segs = len(seg_is_code)
+            if n_segs:
                 _group, i = _omf_index(body, 0)
                 segment, i = _omf_index(body, i)
                 if segment == 0:
                     i += 2  # base frame
-                if not is_code_segment(segment):
+                if not (0 < segment <= n_segs and seg_is_code[segment - 1]):
                     continue
-            while i + 3 <= len(body):
+            body_len = len(body)
+            while i + 3 <= body_len:
                 ln2 = body[i]
-                if ln2 == 0 or i + 1 + ln2 + 2 > len(body):
+                name_end = i + 1 + ln2
+                if ln2 == 0 or name_end + 2 > body_len:
                     i += 1
                     continue
-                name = body[i + 1 : i + 1 + ln2]
-                if _PRINTABLE_ASCII.fullmatch(name):
-                    mod.publics[name.decode("ascii", "replace")] = int.from_bytes(
-                        body[i + 1 + ln2 : i + 3 + ln2], "little"
+                name = body[i + 1 : name_end]
+                if fullmatch(name):
+                    publics[name.decode("ascii", "replace")] = body[name_end] | (
+                        body[name_end + 1] << 8
                     )
-                    i += 1 + ln2 + 2
+                    i = name_end + 2
                 else:
                     i += 1
-        elif t == 0x96 and body and body[0] != 0x00:
-            # optimized dialect: public name list (unoptimized GRPDEF
-            # starts with a 00 group-index byte).
-            mod.names.extend(_parse_name_list(body))
-        elif t == 0x96 and body and body[0] == 0x00:
-            # GRPDEF, capture the code-segment name to pick the 0xC2
-            # header length (near "_TEXT" -> 9B, far "SRC_TEXT" -> 7B).
-            grp_names.extend(_parse_name_list(body[1:]))
         elif t == 0xCA:  # optimized dialect: static (local) name list
-            mod.names.extend(_parse_name_list(body))
+            names.extend(_parse_name_list(body))
     if not saw_code:
         raise Omf16Error("no 0xA0/0xC2 code record — not a 16-bit MSVC OMF")
     # Slice the collected 0xC2 bodies now that the code model is known:
@@ -292,6 +361,23 @@ def parse_omf16(data: bytes) -> Omf16Module:
             code += code_chunk
     mod.code = bytes(code)
     return mod
+
+
+def _has_abs_mem_operand(op_str: str) -> bool:
+    """Return True if *op_str* may contain an absolute (no base/index) memory operand."""
+    pos = 0
+    while True:
+        lb = op_str.find("[", pos)
+        if lb < 0:
+            return False
+        rb = op_str.find("]", lb + 1)
+        if rb < 0:
+            return True
+        if lb + 1 < rb:
+            c = op_str[lb + 1]
+            if "0" <= c <= "9" or c == "-":
+                return True
+        pos = rb + 1
 
 
 def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> dict[int, str]:
@@ -309,15 +395,20 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
     import capstone
 
     relocs: dict[int, str] = {}
+    buf = code[start:end]
+    if not buf:
+        return relocs
+
     mode = capstone.CS_MODE_32 if use32 else capstone.CS_MODE_16
     by_mode = getattr(_disassemblers, "by_mode", None)
     if by_mode is None:
         by_mode = _disassemblers.by_mode = {}
-    md = by_mode.get(mode)
-    if md is None:
+    pair = by_mode.get(mode)
+    if pair is None:
         try:
-            md = capstone.Cs(capstone.CS_ARCH_X86, mode)
-            md.detail = True
+            md_lite = capstone.Cs(capstone.CS_ARCH_X86, mode)
+            md_detail = capstone.Cs(capstone.CS_ARCH_X86, mode)
+            md_detail.detail = True
         except Exception:  # pragma: no cover: capstone is a core dep
             logging.getLogger(__name__).warning(
                 "capstone unavailable; OMF relocation inference at 0x%x..0x%x skipped",
@@ -326,64 +417,119 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
                 exc_info=True,
             )
             return relocs
-        by_mode[mode] = md
-    for insn in md.disasm(code[start:end], 0):
-        opcode = insn.opcode[0]
-        if opcode in (0xE8, 0xE9) and insn.imm_size in (2, 4):
-            offset, width = insn.imm_offset, insn.imm_size
-            kind = "rel16" if width == 2 else "rel32"
+        pair = (md_lite, md_detail)
+        by_mode[mode] = pair
+    md_lite, md_detail = pair
+    prefixes = _X86_PREFIXES
+    x86_op_mem = capstone.x86.X86_OP_MEM
+
+    for addr, size, _mnem, op_str in md_lite.disasm_lite(buf, 0):
+        p = addr
+        insn_end = addr + size
+        has_opsize = False
+        has_addrsize = False
+        while p < insn_end:
+            b = buf[p]
+            if b not in prefixes:
+                break
+            if b == 0x66:
+                has_opsize = True
+            elif b == 0x67:
+                has_addrsize = True
+            p += 1
+        if p >= insn_end:
+            continue
+        opcode = buf[p]
+        if opcode in (0xE8, 0xE9):
+            offset = (p - addr) + 1
+            width = size - offset
+            if width in (2, 4) and offset > 0:
+                relocs[addr + offset] = "rel16" if width == 2 else "rel32"
         elif opcode in (0x9A, 0xEA):
             # Capstone's immediate metadata describes the selector, not the
             # whole far pointer. Offset followed by selector ends the instruction.
-            override = insn.prefix[2] == capstone.x86.X86_PREFIX_OPSIZE
-            wide = use32 != override
+            wide = use32 != has_opsize
             width = 6 if wide else 4
-            offset = insn.size - width
-            kind = "far32" if wide else "far16"
-        elif insn.disp_size in (2, 4) and any(
-            op.type == capstone.x86.X86_OP_MEM and op.mem.base == 0 and op.mem.index == 0
-            for op in insn.operands
-        ):
-            offset, width = insn.disp_offset, insn.disp_size
-            kind = "disp16" if width == 2 else "disp32"
-        else:
-            continue
-        if offset > 0 and offset + width <= insn.size:
-            relocs[insn.address + offset] = kind
+            offset = size - width
+            if offset > 0 and offset + width <= size:
+                relocs[addr + offset] = "far32" if wide else "far16"
+        elif "[" in op_str and _has_abs_mem_operand(op_str):
+            addr32 = use32 != has_addrsize
+            if 0xA0 <= opcode <= 0xA3:
+                # Direct moffs8/16/32: displacement immediately follows opcode.
+                offset = (p - addr) + 1
+                width = 4 if addr32 else 2
+                if offset + width <= size:
+                    relocs[addr + offset] = "disp32" if addr32 else "disp16"
+                continue
+            if opcode == 0x0F:
+                modrm_pos = p + 2 if p + 1 < insn_end and buf[p + 1] not in (0x38, 0x3A) else -1
+            else:
+                modrm_pos = p + 1
+            if 0 <= modrm_pos < insn_end:
+                modrm_lo = buf[modrm_pos] & 0xC7
+                if not addr32:
+                    if modrm_lo == 0x06:
+                        offset = (modrm_pos - addr) + 1
+                        if offset + 2 <= size:
+                            relocs[addr + offset] = "disp16"
+                        continue
+                elif modrm_lo == 0x05:
+                    offset = (modrm_pos - addr) + 1
+                    if offset + 4 <= size:
+                        relocs[addr + offset] = "disp32"
+                    continue
+                elif (
+                    modrm_lo == 0x04
+                    and modrm_pos + 1 < insn_end
+                    and (buf[modrm_pos + 1] & 0x3F) == 0x25
+                ):
+                    offset = (modrm_pos - addr) + 2
+                    if offset + 4 <= size:
+                        relocs[addr + offset] = "disp32"
+                    continue
+            for insn in md_detail.disasm(buf[addr:insn_end], addr):
+                if insn.disp_size in (2, 4) and any(
+                    op.type == x86_op_mem and op.mem.base == 0 and op.mem.index == 0
+                    for op in insn.operands
+                ):
+                    offset, width = insn.disp_offset, insn.disp_size
+                    if offset > 0 and offset + width <= insn.size:
+                        relocs[insn.address + offset] = "disp16" if width == 2 else "disp32"
     return relocs
 
 
-def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int, str]]:
-    """Return ``(code_bytes, reloc_offsets)`` for *symbol*, or ``(None, {})``.
-
-    Tries both dialects: offset-based publics (unoptimized) and
-    order-mapped name records (optimized)."""
-    candidates = [symbol]
+def _symbol_candidates(symbol: str) -> tuple[str, str, str, str]:
+    """Candidate symbol spellings across MSVC/Watcom/Borland calling conventions."""
     if symbol.startswith("_"):
-        candidates += [symbol[1:], symbol[1:] + "_"]
-    else:
-        candidates += ["_" + symbol, symbol + "_"]
-    # Borland pascal convention emits the lowercase C name UPPERCASE with no
-    # underscore (``void far *pascal f(...)`` → ``F``); match it too.
-    candidates += [symbol.strip("_").upper()]
-    # First occurrence wins, matching list.index() on duplicate names.
-    name_index: dict[str, int] | None = None
-    for name in candidates:
-        if name in mod.publics:  # unoptimized dialect
-            off = mod.publics[name]
-            end = len(mod.code)
-            for other in mod.publics.values():
-                if other > off and other < end:
-                    end = other
+        stripped = symbol[1:]
+        return (symbol, stripped, stripped + "_", symbol.strip("_").upper())
+    return (symbol, "_" + symbol, symbol + "_", symbol.strip("_").upper())
+
+
+def _match_symbol_entry(entry: _MemoEntry, symbol: str) -> tuple[bytes | None, dict[int, str]]:
+    """Fast symbol lookup using pre-indexed offsets and name table."""
+    mod = entry.mod
+    publics = mod.publics
+    name_index = entry.name_index
+    for name in _symbol_candidates(symbol):
+        off = publics.get(name)
+        if off is not None:  # unoptimized dialect
+            offsets = entry.public_offsets
+            pos = bisect_right(offsets, off)
+            end = offsets[pos] if pos < len(offsets) else len(mod.code)
             relocs = code_relocs(mod.code, off, end, use32=mod.use32)
             # FIXUPP slots are the linker's own record; inference misses indexed tables.
-            relocs.update((o - off, k) for o, k in mod.fixups.items() if off <= o < end)
+            fixup_keys = entry.fixup_keys
+            if fixup_keys:
+                lo = bisect_left(fixup_keys, off)
+                hi = bisect_left(fixup_keys, end, lo)
+                fixup_items = entry.fixup_items
+                for idx in range(lo, hi):
+                    o, k = fixup_items[idx]
+                    relocs[o - off] = k
             return mod.code[off:end], relocs
-        if mod.names:  # optimized dialect: order-mapped records
-            if name_index is None:
-                name_index = {}
-                for index, candidate in enumerate(mod.names):
-                    name_index.setdefault(candidate, index)
+        if name_index:  # optimized dialect: order-mapped records
             idx = name_index.get(name)
             if idx is not None and idx < len(mod.code_records):
                 rec = mod.code_records[idx]
@@ -391,11 +537,31 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
     return None, {}
 
 
+def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int, str]]:
+    """Return ``(code_bytes, reloc_offsets)`` for *symbol*, or ``(None, {})``.
+
+    Tries both dialects: offset-based publics (unoptimized) and
+    order-mapped name records (optimized)."""
+    name_index: dict[str, int] = {}
+    for index, candidate in enumerate(mod.names):
+        name_index.setdefault(candidate, index)
+    fixup_items = tuple(sorted(mod.fixups.items()))
+    entry = _MemoEntry(
+        data=b"",
+        mod=mod,
+        public_offsets=tuple(sorted(set(mod.publics.values()))),
+        name_index=name_index,
+        fixup_keys=tuple(o for o, _ in fixup_items),
+        fixup_items=fixup_items,
+    )
+    return _match_symbol_entry(entry, symbol)
+
+
 #: Parsed objects by path, so comparing every function of one translation
 #: unit's object does not re-walk it each time. Entries are validated against
 #: the bytes read now, so a rewritten object never serves stale code.
 _OBJECT_MEMO_MAX = 8
-_OBJECT_MEMO: dict[str, tuple[bytes, Omf16Module]] = {}
+_OBJECT_MEMO: dict[str, _MemoEntry] = {}
 _OBJECT_MEMO_LOCK = threading.Lock()
 
 
@@ -405,38 +571,48 @@ def clear_object_memo() -> None:
         _OBJECT_MEMO.clear()
 
 
+def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
+    """Decode *data* once per unchanged object; evict the oldest path past the cap."""
+    key = str(path)
+    with _OBJECT_MEMO_LOCK:
+        hit = _OBJECT_MEMO.get(key)
+        if hit is not None and hit.data == data:
+            return hit
+    mod = parse_omf16(data)
+    name_index: dict[str, int] = {}
+    for index, candidate in enumerate(mod.names):
+        name_index.setdefault(candidate, index)
+    fixup_items = tuple(sorted(mod.fixups.items()))
+    entry = _MemoEntry(
+        data=data,
+        mod=mod,
+        public_offsets=tuple(sorted(set(mod.publics.values()))),
+        name_index=name_index,
+        fixup_keys=tuple(o for o, _ in fixup_items),
+        fixup_items=fixup_items,
+    )
+    with _OBJECT_MEMO_LOCK:
+        _OBJECT_MEMO.pop(key, None)
+        _OBJECT_MEMO[key] = entry
+        while len(_OBJECT_MEMO) > _OBJECT_MEMO_MAX:
+            _OBJECT_MEMO.pop(next(iter(_OBJECT_MEMO)))
+    return entry
+
+
 def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
     """Decode *data* once per unchanged object; evict the oldest path past the cap.
 
     Callers get a copy: the cached module's mutable fields are shared, so
     handing it out would let one consumer's edit poison the next lookup.
     """
-    key = str(path)
-    with _OBJECT_MEMO_LOCK:
-        hit = _OBJECT_MEMO.get(key)
-        if hit is not None and hit[0] == data:
-            cached = hit[1]
-            return Omf16Module(
-                code=cached.code,
-                publics=dict(cached.publics),
-                names=list(cached.names),
-                code_records=list(cached.code_records),
-                use32=cached.use32,
-                fixups=dict(cached.fixups),
-            )
-    mod = parse_omf16(data)
-    with _OBJECT_MEMO_LOCK:
-        _OBJECT_MEMO.pop(key, None)
-        _OBJECT_MEMO[key] = (data, mod)
-        while len(_OBJECT_MEMO) > _OBJECT_MEMO_MAX:
-            _OBJECT_MEMO.pop(next(iter(_OBJECT_MEMO)))
+    cached = _get_memo_entry(path, data).mod
     return Omf16Module(
-        code=mod.code,
-        publics=dict(mod.publics),
-        names=list(mod.names),
-        code_records=list(mod.code_records),
-        use32=mod.use32,
-        fixups=dict(mod.fixups),
+        code=cached.code,
+        publics=dict(cached.publics),
+        names=list(cached.names),
+        code_records=list(cached.code_records),
+        use32=cached.use32,
+        fixups=dict(cached.fixups),
     )
 
 
@@ -446,7 +622,7 @@ def omf_symbols(obj_path: str | Path) -> list[str]:
     Raises :class:`Omf16Error` when the object has no decodable code records.
     """
     path = Path(obj_path)
-    mod = _parse_object_memoized(path, path.read_bytes())
+    mod = _get_memo_entry(path, path.read_bytes()).mod
     return [*mod.publics, *(name for name in mod.names if name not in mod.publics)]
 
 
@@ -466,8 +642,8 @@ def parse_obj_omf16(
     path = Path(obj_path)
     if data is None:
         data = path.read_bytes()
-    mod = _parse_object_memoized(path, data)
-    return _match_symbol(mod, symbol)
+    entry = _get_memo_entry(path, data)
+    return _match_symbol_entry(entry, symbol)
 
 
 __all__ = [
