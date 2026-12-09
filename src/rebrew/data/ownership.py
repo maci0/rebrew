@@ -148,24 +148,25 @@ def library_key(name: str) -> str:
     return fold_ident(PureWindowsPath(name).stem)
 
 
-def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
-    """Paths that can change link-map storage attribution, including absent inputs."""
+def _external_lib_candidates(cfg: ProjectConfig, spec: str) -> tuple[bool, tuple[Path, ...]]:
+    """Return ``(is_explicit_path, candidate_paths)`` for one ``external_libs`` entry."""
     from rebrew.formats.archives import stock_lib_cache
 
+    if "/" in spec or "\\" in spec:
+        path = Path(spec.replace("\\", "/"))
+        return True, (path if path.is_absolute() else cfg.root / path,)
+    return False, (
+        stock_lib_cache(cfg.root, spec, cfg.compiler_profile),
+        stock_lib_cache(cfg.root, spec.upper(), cfg.compiler_profile),
+    )
+
+
+def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
+    """Paths that can change link-map storage attribution, including absent inputs."""
     paths: set[Path] = set()
     for spec in (getattr(cfg, "external_libs", None) or {}).values():
-        if not spec:
-            continue
-        if "/" in spec or "\\" in spec:
-            path = Path(spec.replace("\\", "/"))
-            paths.add(path if path.is_absolute() else cfg.root / path)
-        else:
-            paths.update(
-                (
-                    stock_lib_cache(cfg.root, spec, cfg.compiler_profile),
-                    stock_lib_cache(cfg.root, spec.upper(), cfg.compiler_profile),
-                )
-            )
+        if spec:
+            paths.update(_external_lib_candidates(cfg, spec)[1])
     if cfg.raw_link is not None:
         commands = cfg.raw_link.parent / "compile_commands.json"
         paths.add(commands)
@@ -194,26 +195,20 @@ def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
 
 def cached_data_archives(cfg: ProjectConfig) -> dict[str, Path]:
     """Configured archives already on disk; never extract or pull during a scan."""
-    from rebrew.formats.archives import stock_lib_cache, stock_lib_valid
+    from rebrew.formats.archives import stock_lib_valid
 
     archives: dict[str, Path] = {}
     ambiguous: set[str] = set()
     for spec in (getattr(cfg, "external_libs", None) or {}).values():
         if not spec:
             continue
-        if "/" in spec or "\\" in spec:
-            path = Path(spec.replace("\\", "/"))
-            if not path.is_absolute():
-                path = cfg.root / path
-            valid = path.is_file()
-        else:
-            path = stock_lib_cache(cfg.root, spec, cfg.compiler_profile)
-            valid = stock_lib_valid(path)
-            if not valid:
-                # Stock-lib CLI calls commonly use .LIB while config uses .lib.
-                path = stock_lib_cache(cfg.root, spec.upper(), cfg.compiler_profile)
-                valid = stock_lib_valid(path)
-        if valid:
+        is_explicit, candidates = _external_lib_candidates(cfg, spec)
+        # Stock-lib CLI calls commonly use .LIB while config uses .lib.
+        path = next(
+            (p for p in candidates if (p.is_file() if is_explicit else stock_lib_valid(p))),
+            None,
+        )
+        if path is not None:
             key = library_key(spec)
             if key in ambiguous:
                 continue

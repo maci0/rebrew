@@ -295,32 +295,20 @@ def check_ghidra_sync(cfg: ProjectConfig) -> CheckResult:
                     "binary at tools/ghidra-cli."
                 ),
             )
-        if not program_path:
-            return CheckResult(
-                name="Ghidra sync",
-                status=WARN,
-                message=f"ghidra-cli found ({found}), but ghidra_program_path is not set",
-                fix="Set targets.<name>.ghidra_program_path in rebrew-project.toml.",
-            )
-        return CheckResult(
-            name="Ghidra sync",
-            status=OK,
-            message=f"ghidra-cli backend ready ({found})",
-        )
+        missing_msg = f"ghidra-cli found ({found}), but ghidra_program_path is not set"
+        ready_msg = f"ghidra-cli backend ready ({found})"
+    else:
+        missing_msg = "ghidra_program_path is not set — sync may target the wrong program"
+        ready_msg = f"ReVa backend ready (program: {program_path})"
 
-    # ReVa (MCP) backend.
     if not program_path:
         return CheckResult(
             name="Ghidra sync",
             status=WARN,
-            message="ghidra_program_path is not set — sync may target the wrong program",
+            message=missing_msg,
             fix="Set targets.<name>.ghidra_program_path in rebrew-project.toml.",
         )
-    return CheckResult(
-        name="Ghidra sync",
-        status=OK,
-        message=f"ReVa backend ready (program: {program_path})",
-    )
+    return CheckResult(name="Ghidra sync", status=OK, message=ready_msg)
 
 
 def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> CheckResult:
