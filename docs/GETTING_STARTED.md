@@ -18,7 +18,7 @@ Windows AMD64 needs CPython 3.15+. Install a release wheel (README) or a
 pinned source install in PowerShell:
 
 ```powershell
-uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.126.0
+uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.127.0
 rebrew --version
 ```
 

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.127.0] - 2026-12-09
+
+- **Changed:** sped up `rebrew lint --json` by 40% single-threaded (-68.8% `posix.lstat`, -99.3% `realpath` lstats, 100% byte-identical output) via cache-miss direct return in `metadata/files.py`, parent-cached `historical_source_paths`, overlapped `check_W031_metadata_store`, native `Query` in `c_syntax/conditionals.py`, and unrolled `_has_cc_keyword`.
+- **Changed:** sped up `depgraph.build_graph` by 42.3% via `.rebrew/extern-names.json` cache reuse and parallel AST parsing, added O(1) `next_start` clipping and pre-filtered `LIBRARY` metadata in `naming.py`/`status/collect.py`/`coverage/report.py`, guarded ambiguous-symbol expansion in `compare/coff_reloc.py:build_name_to_va` (`412ms -> <1µs` on 50k symbols), sped up `cfg_ged` by 13.4%, and added `from __future__ import annotations` across 14 `lazy`-import modules.
+- **Changed:** removed 460+ net lines of duplicated boilerplate and dead code across 45+ modules (`buildsys/`, `compiler/`, `data/`, `doctor/`, `ops/`, `verify/`, `recommend.py`, `skeleton.py`, `utils.py`, `matching/`, `matcher/`, `binsync/`, `binary/`, `compare/`, `coverage/`).
+- **Changed:** sped up the test suite by ~50s+ (`test_ops.py` 40.2% faster `88.34s -> 52.80s`, `hash_seeds.py` 3 seeds, `test_data_ownership.py` `TestStoreSnapshot` 25x, `test_compile.py` 11.4x, `test_toolchain_detect.py` 8.3x, plus `test_report.py`/`test_ga.py`/`test_match.py`/`test_binsync_init.py`/`test_library.py`).
+
 ## [6.126.0] - 2026-12-09
 
 - **Changed:** sped up `rebrew build cmake-flags --dry-run` to sub-second (946.9ms on `guild-rebrew`, 1.34x faster) via direct slim metadata indexing and `str`-keyed caches, `source/discovery.py:scan_files` by 3.60x (`46.8ms -> 13.0ms`), and `source/selection.py:collect_target_sources` by 1.40x (-119ms).
