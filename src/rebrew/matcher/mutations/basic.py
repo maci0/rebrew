@@ -1193,8 +1193,9 @@ _RE_TRIPLE_LONG = re.compile(r"\blong\s+long\s+long\b")
 #: Comments, string/char literals, and `#include <...>` system headers blanked by `_code_only`.
 #: Closed delimiters only (`/*...*/`, `"..."`, `'...'`): an unclosed comment or literal is a
 #: tree-sitter ERROR node rather than a literal, so its brackets stay visible to `quick_validate`.
+#: A `//` comment runs on past a backslash-newline (C line splicing).
 _RE_CODE_ONLY_BLANK = re.compile(
-    r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?<=#include)[ \t]*<[^>\n]*>"
+    r"//(?:[^\n\\]|\\(?:\r\n|[\s\S]))*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?<=#include)[ \t]*<[^>\n]*>"
 )
 #: Statement-bearing AST nodes that can enclose a `labeled_statement` or `compound_statement`.
 _VALIDATE_STMT_CONTAINERS = frozenset(

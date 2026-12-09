@@ -15,6 +15,7 @@
 - **Fixed:** a `function_structure.json` row whose `va` is a `0x` string with digit-group underscores or non-ASCII digits (`"0x1_000"`) is refused again, as every other address reader refuses it. Since 6.125.0 the hex fast path in `FunctionEntry.from_dict` accepted it and bound the row to that address. (D-engines16-301)
 - **Fixed:** `rebrew binary analyze` with a project signature that python-flirt parses but cannot compile (an empty pattern) in `flirt_sigs/` leaves the `flirt` section null and names it in `unread`, as its other best-effort sections do. It compiled the signatures with the raw python-flirt call, whose Rust panic is not an `Exception`, so the whole command died with a traceback. (D-engines16-302)
 - **Fixed:** the Capstone discovery sweep (`rebrew binary functions`, `rebrew intake`) reads `.text` only up to its file-backed size. When VirtualSize exceeds SizeOfRawData, it decoded the next section's bytes or the overlay as code, and since 6.120.0 a direct call there aimed into `.text` became a discovered function start. (D-engines16-303)
+- **Fixed:** the matcher's pre-compile check (`quick_validate`, used by `rebrew match run` and the mutator) treats a `//` comment ending in a backslash as continuing onto the next line, as C does. Since 6.120.0 a bracket on that line counted as code, so every mutant of such a source was rejected before compiling and the GA did no work on it. (D-engines16-304)
 
 ## [6.134.0] - 2026-12-09
 

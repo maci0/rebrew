@@ -737,6 +737,11 @@ int f(int x) {
 """
         assert quick_validate(code) is True
 
+    def test_a_backslash_continues_a_line_comment(self) -> None:
+        """Line splicing makes the ``{`` on the next line comment text, not a bracket."""
+        code = "int f(int a) {\n    // note \\\n    {\n    return a;\n}\n"
+        assert quick_validate(code) is True
+
 
 class TestPopulationDiversity:
     def test_empty(self) -> None:
