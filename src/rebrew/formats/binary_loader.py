@@ -639,12 +639,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         byte read raises ``ValueError`` instead of mixing two images.
     """
     global _load_binary_cache_bytes
-    path = Path(path)
-
-    # Contract (and round_trip) expects FileNotFoundError; lief.parse only
-    # logs and returns None.
-    if not path.exists():
-        raise FileNotFoundError(f"Binary not found: {path}")
+    if not isinstance(path, Path):
+        path = Path(path)
 
     # Bounded cache keyed on resolved path + format. Invalidation: size
     # (same-ns rewrite that resized), inode (same-size rename-over in one
@@ -652,15 +648,19 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # racily-clean window all four can tie, so only there the content digest
     # joins the key; a same-size in-place rewrite in one tick (ext4: 4 ms)
     # is caught by checking a stat-matching entry against its parse digest.
-    resolved = str(path.resolve())
-    cache_key = (resolved, fmt)
     try:
         stat = _binary_stat(path)
         mtime_ns = stat.st_mtime_ns
         ctime_ns = stat.st_ctime_ns
         fsize = stat.st_size
         ino = stat.st_ino
+    except FileNotFoundError:
+        # Contract (and round_trip) expects FileNotFoundError; lief.parse only
+        # logs and returns None.
+        raise FileNotFoundError(f"Binary not found: {path}") from None
     except OSError:
+        if not path.exists():
+            raise FileNotFoundError(f"Binary not found: {path}") from None
         mtime_ns = 0
         ctime_ns = 0
         fsize = 0
@@ -668,6 +668,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         stat = None
     if fsize > MAX_BINARY_SIZE:
         raise ValueError(f"Binary file too large ({fsize} bytes): {path}")
+    resolved = os.path.realpath(path)
+    cache_key = (resolved, fmt)
     racy = bool(mtime_ns) and is_racy_stat(mtime_ns)
     # Only a racily fresh stat can hide a same-size rewrite, so only then is
     # the file hashed and a recorded digest consulted; otherwise (or with no

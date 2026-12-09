@@ -1206,7 +1206,9 @@ def smart_reloc_compare(
         (matched, match_count, total_bytes, valid_relocs, invalid_relocs)
 
     """
-    if isinstance(coff_relocs, (list, tuple)) and any(
+    is_seq = isinstance(coff_relocs, (list, tuple))
+    is_typed_seq = is_seq and bool(coff_relocs) and isinstance(coff_relocs[0], CoffRelocRecord)
+    if is_typed_seq and any(
         isinstance(rec, CoffRelocRecord) and rec.format == "elf-xtensa" for rec in coff_relocs
     ):
         records = cast("list[CoffRelocRecord]", coff_relocs)
@@ -1243,10 +1245,13 @@ def smart_reloc_compare(
     valid_relocs: list[int] = []
     invalid_relocs: list[int] = []
     mips_jump_conflict = False
+    is_dict = isinstance(coff_relocs, dict)
 
     # Set for absolute-address validation, memoised per ``name_to_va`` object
     # (built once per config and shared by the whole compare run).
-    catalog_vas: frozenset[int] = catalog_va_set(name_to_va)
+    catalog_vas: frozenset[int] = (
+        catalog_va_set(name_to_va) if (name_to_va and (is_typed_seq or is_dict)) else frozenset()
+    )
 
     if coff_relocs is not None:
         # Prefer typed CoffRelocRecord sequences. Fail closed without a VA
@@ -1256,11 +1261,7 @@ def smart_reloc_compare(
         # zero-span modes carry no symbol claims and still mask (bytes outside
         # the mask must agree).
         map_unusable = not name_to_va
-        if (
-            isinstance(coff_relocs, (list, tuple))
-            and coff_relocs
-            and isinstance(coff_relocs[0], CoffRelocRecord)
-        ):
+        if is_typed_seq:
             typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
             table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
             for idx, rec in enumerate(typed_relocs):
@@ -1365,9 +1366,10 @@ def smart_reloc_compare(
                     valid_relocs.append(r)
                 else:
                     invalid_relocs.append(r)
-        elif isinstance(coff_relocs, dict):
+        elif is_dict:
             # Dict branch: offset -> symbol_name with heuristic DIR32 validation.
-            for r, raw_sym in coff_relocs.items():
+            dict_relocs = cast("dict[int, str]", coff_relocs)
+            for r, raw_sym in dict_relocs.items():
                 if not _slot_in_prefix(r, min_len):
                     if strict:
                         invalid_relocs.append(r)
@@ -1392,13 +1394,12 @@ def smart_reloc_compare(
                     valid_relocs.append(r)
                 else:
                     invalid_relocs.append(r)
+        # List[int] branch: plain offset list (no symbol resolution)
+        elif strict:
+            invalid_relocs.extend(r for r in coff_relocs if type(r) is int)
         else:
-            # List[int] branch: plain offset list (no symbol resolution)
-            (invalid_relocs if strict else valid_relocs).extend(
-                r
-                for r in coff_relocs
-                if isinstance(r, int) and (strict or _slot_in_prefix(r, min_len))
-            )
+            slot_limit = min_len - 4
+            valid_relocs.extend(r for r in coff_relocs if type(r) is int and 0 <= r <= slot_limit)
     # Zero-reloc objects: candidate slots are zero dwords at offsets divisible
     # by _RELOC_ALIGNMENT that differ from the target (unaligned zeros are
     # data). Skip the scan when no zero dword exists, common in leaf functions.
@@ -1422,53 +1423,97 @@ def smart_reloc_compare(
                     valid_relocs.append(i)
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
-    claimed_records = (
-        coff_relocs.items()
-        if isinstance(coff_relocs, dict)
-        else (
-            (_record_slot(r), r.symbol)
-            for r in coff_relocs or []
-            if isinstance(r, CoffRelocRecord) and r.type and not _ppc_no_patch(r)
-        )
-    )
-    ambiguous_offsets = {
-        offset
-        for offset, name in claimed_records
-        if _resolve_exact_then_stripped(name_to_va or {}, name) == AMBIGUOUS_VA
-    }
+    ambiguous_offsets: set[int] = set()
+    if name_to_va and (is_dict or is_typed_seq):
+        if is_dict:
+            dict_relocs = cast("dict[int, str]", coff_relocs)
+            ambiguous_offsets = {
+                offset
+                for offset, name in dict_relocs.items()
+                if _resolve_exact_then_stripped(name_to_va, name) == AMBIGUOUS_VA
+            }
+        else:
+            typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
+            ambiguous_offsets = {
+                _record_slot(r)
+                for r in typed_relocs
+                if isinstance(r, CoffRelocRecord)
+                and r.type
+                and not _ppc_no_patch(r)
+                and _resolve_exact_then_stripped(name_to_va, r.symbol) == AMBIGUOUS_VA
+            }
     if ambiguous_offsets:
         valid_relocs = [offset for offset in valid_relocs if offset not in ambiguous_offsets]
         invalid_relocs = sorted(set(invalid_relocs) | ambiguous_offsets)
-    # Vectorized comparison: build a boolean relocation mask and use NumPy
-    # for the byte-level match instead of a Python-level per-byte loop.
-    reloc_mask = np.zeros(min_len, dtype=bool)
-    width_by_offset = (
+
+    width_by_offset: dict[int, int] = (
         {
             rec.offset: rec.width
-            for rec in coff_relocs
+            for rec in cast("Sequence[CoffRelocRecord]", coff_relocs)
             if isinstance(rec, CoffRelocRecord) and rec.width
         }
-        if isinstance(coff_relocs, (list, tuple))
+        if is_typed_seq
         else {}
     )
-    if valid_relocs and not width_by_offset:
-        r_arr = np.asarray(valid_relocs, dtype=np.intp)
-        r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
-        if r_arr.size:
-            for delta in range(4):
-                pos = r_arr + delta
-                reloc_mask[pos[pos < min_len]] = True
+
+    # Fast zero-NumPy paths for exact matches and masked-equal functions (the
+    # overwhelming majority of verify/test comparisons).
+    obj_prefix = obj_bytes if len(obj_bytes) == min_len else obj_bytes[:min_len]
+    target_prefix = target_bytes if len(target_bytes) == min_len else target_bytes[:min_len]
+    if obj_prefix == target_prefix:
+        match_count = min_len
+    elif valid_relocs and min_len <= 4096:
+        o_buf = bytearray(obj_prefix)
+        t_buf = bytearray(target_prefix)
+        if not width_by_offset:
+            zero4 = b"\x00\x00\x00\x00"
+            limit4 = min_len - 4
+            for r in valid_relocs:
+                if 0 <= r <= limit4:
+                    o_buf[r : r + 4] = zero4
+                    t_buf[r : r + 4] = zero4
+                elif 0 <= r < min_len:
+                    rem = min_len - r
+                    z = b"\x00" * rem
+                    o_buf[r:min_len] = z
+                    t_buf[r:min_len] = z
+        else:
+            for r in valid_relocs:
+                if 0 <= r < min_len:
+                    end = min(r + width_by_offset.get(r, 4), min_len)
+                    z = b"\x00" * (end - r)
+                    o_buf[r:end] = z
+                    t_buf[r:end] = z
+        if o_buf == t_buf:
+            match_count = min_len
+        else:
+            match_count = int(
+                np.count_nonzero(
+                    np.frombuffer(o_buf, dtype=np.uint8) == np.frombuffer(t_buf, dtype=np.uint8)
+                )
+            )
     else:
-        for r in valid_relocs:
-            if 0 <= r < min_len:
-                reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
+        # Vectorized comparison: build a boolean relocation mask and use NumPy
+        # for the byte-level match instead of a Python-level per-byte loop.
+        reloc_mask = np.zeros(min_len, dtype=bool)
+        if valid_relocs and not width_by_offset:
+            r_arr = np.asarray(valid_relocs, dtype=np.intp)
+            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+            if r_arr.size:
+                for delta in range(4):
+                    pos = r_arr + delta
+                    reloc_mask[pos[pos < min_len]] = True
+        else:
+            for r in valid_relocs:
+                if 0 <= r < min_len:
+                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
 
-    obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
-    target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
-    match_mask = reloc_mask | (obj_arr == target_arr)
-    match_count = int(np.count_nonzero(match_mask))
+        obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
+        target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+        match_mask = reloc_mask | (obj_arr == target_arr)
+        match_count = int(np.count_nonzero(match_mask))
+
     has_mismatch = match_count < min_len
-
     masked_match = (
         not has_mismatch
         and len(obj_bytes) == len(target_bytes)
