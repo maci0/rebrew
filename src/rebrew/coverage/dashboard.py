@@ -58,7 +58,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -322,13 +322,11 @@ _TARGET_ROUTES = frozenset(
 #: Same-origin paths the shell links for the mark and the share card.
 _FAVICON_PATH = "/favicon.svg"
 _SOCIAL_PATH = "/og.svg"
+#: Constant shell and assets: they read no coverage, so they answer while
+#: the coverage inputs are unreadable and the shell can show its boot failure.
+_STATIC_ROUTES = frozenset({"/", "/app.js", "/views.js", _FAVICON_PATH, _SOCIAL_PATH})
 #: Paths ``Dashboard.handle`` serves; only these may short-circuit to 304.
-_ROUTES = (
-    frozenset(
-        {"/", "/app.js", "/views.js", _FAVICON_PATH, _SOCIAL_PATH, "/api/bootstrap", "/api/targets"}
-    )
-    | _TARGET_ROUTES
-)
+_ROUTES = _STATIC_ROUTES | {"/api/bootstrap", "/api/targets"} | _TARGET_ROUTES
 #: Routes that answer 200 but must carry no validator and no cache directive.
 #: ``/api/health`` reads the documents, so a revalidated body could report "ok"
 #: after coverage became unreadable. Absence from ``_ROUTES`` stops the 304
@@ -1997,7 +1995,11 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 # One pinned view spans ETag and query (loaded once, reused by
                 # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
-                with self.dashboard._snapshot_scope():
+                with (
+                    nullcontext()
+                    if parsed.path in _STATIC_ROUTES
+                    else self.dashboard._snapshot_scope()
+                ):
                     # A live project whose inputs went unreadable fails here, so the
                     # tag shares the route's 500 database_error mapping below.
                     etag = self.dashboard.response_etag(self.path)

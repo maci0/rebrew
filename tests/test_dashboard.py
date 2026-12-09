@@ -4353,6 +4353,15 @@ class TestHostValidation:
                 assert (path, response.status) == (path, status)
                 assert json.loads(response.read())["code"] == code
                 conn.close()
+            # The shell and its assets read no coverage: the shell's own
+            # boot-failure screen is what reports the 500s above.
+            for path in ("/", "/app.js", "/views.js", "/favicon.svg", "/og.svg"):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                conn.request("GET", path, headers={"Host": f"127.0.0.1:{server.server_port}"})
+                response = conn.getresponse()
+                response.read()
+                assert (path, response.status) == (path, 200)
+                conn.close()
         finally:
             server.shutdown()
             serve.join(timeout=5)
