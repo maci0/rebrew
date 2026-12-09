@@ -21,6 +21,9 @@ lazy from rebrew.c_syntax.parser import (
     recall_source_value,
     store_source_value,
 )
+lazy from rebrew.c_syntax.parser import (
+    find_function_name_in_node as _find_function_name_in_node,
+)
 lazy from rebrew.config import (
     ADDRESS_COMMENT_BODY_MAX_CHARS,
     DEFAULT_ADDRESS_COMMENT_REGEX,
@@ -178,18 +181,61 @@ _TOP_COMMENT_CONTAINERS: frozenset[str] = frozenset(
 )
 
 
-def _top_level_comments(tree: Any) -> list[tuple[int, int]]:
-    """Return top-level comment byte spans in source order without entering function bodies."""
+def _top_level_comments_and_fns(tree: Any) -> tuple[list[tuple[int, int]], list[Any], bool]:
+    """Return top-level comment spans, function definitions, and bare-block flag in one walk."""
     spans: list[tuple[int, int]] = []
+    fn_nodes: list[Any] = []
+    has_top_compound = False
     stack = [tree.root_node]
     while stack:
         node = stack.pop()
         kind = node.type
         if kind == "comment":
             spans.append((node.start_byte, node.end_byte))
+        elif kind == "function_definition":
+            fn_nodes.append(node)
         elif kind in _TOP_COMMENT_CONTAINERS:
             stack.extend(reversed(node.named_children))
-    return spans
+        elif kind == "compound_statement":
+            has_top_compound = True
+    return spans, fn_nodes, has_top_compound
+
+
+def _declarations_from_fn_nodes(
+    source: str,
+    src: bytes,
+    fn_nodes: list[Any],
+    target_lines: set[int],
+) -> dict[int, list[tuple[str, str, str]]]:
+    """Build function declarations directly from error-free AST nodes without re-parsing."""
+    declarations: dict[int, list[tuple[str, str, str]]] = {}
+    sites: set[tuple[str, int]] = set()
+    sigs: dict[tuple[int, str], str] = {}
+    for node in fn_nodes:
+        declarator = node.child_by_field_name("declarator")
+        if declarator is None:
+            continue
+        name = _find_function_name_in_node(declarator, src)
+        if not name:
+            continue
+        node_line = node.start_point[0] + 1
+        sites.add((name, node_line))
+        if node_line in target_lines and (node_line, name) not in sigs:
+            body = node.child_by_field_name("body")
+            if body is not None:
+                text = src[node.start_byte : body.start_byte].decode(
+                    "utf-8", errors="surrogateescape"
+                )
+                sigs[(node_line, name)] = " ".join(text.split())
+    for name, node_line in sites:
+        declarations.setdefault(node_line, []).append(
+            (name, "FUNCTION", sigs.get((node_line, name), ""))
+        )
+    if len(sites) > 1:
+        store_source_value(
+            "function_definitions_memo", source, tuple(sorted(sites, key=lambda site: site[1]))
+        )
+    return declarations
 
 
 # Reused by function/data scans and related targets; retain values, never ASTs.
@@ -334,8 +380,10 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         )
         masked = None
         declarations = None
+        fn_nodes: list[Any] | None = None
+        has_top_compound = True
         if is_default:
-            comments = _top_level_comments(tree)
+            comments, fn_nodes, has_top_compound = _top_level_comments_and_fns(tree)
             pending = _scan_anchor_comments(src, comments, pattern, is_default=True)
             if src.count(b"ADDRESS:") > len(pending):
                 # Fall back to every AST comment (including inside function bodies)
@@ -399,7 +447,12 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
     # Most anchored C files contain only function definitions; avoid the extra
     # variable-tree parse/walk unless an anchored line is not a function or has
     # a semicolon before any '{' (e.g. `int x; int f() {}` on one line).
-    declarations = _function_declarations(source)
+    if fn_nodes is not None and not tree.root_node.has_error and not has_top_compound:
+        declarations = _declarations_from_fn_nodes(
+            source, src, fn_nodes, {item[3] for item in resolved}
+        )
+    else:
+        declarations = _function_declarations(source)
     need_vars = False
     for _module, _va, _line, found_line, pos in resolved:
         if found_line not in declarations:

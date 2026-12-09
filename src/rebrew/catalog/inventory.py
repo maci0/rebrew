@@ -442,10 +442,7 @@ def repair_inventory_extents(
             row = {"va": va, "size": 0, "name": f"fcn.{va:08x}"}
             rows[va] = row
             # Preserve the relative order and contents of every pre-existing row.
-            index = next(
-                (i for i, item_va in enumerate(row_vas) if item_va > va),
-                len(document),
-            )
+            index = next((i for i, item_va in enumerate(row_vas) if item_va > va), len(document))
             document.insert(index, row)
             row_vas.insert(index, va)
         starts = sorted(rows)

@@ -134,9 +134,4 @@ class GhidraDataLabel:
         """Build from a Ghidra export dict. All fields have safe defaults."""
         va = try_parse_int(d.get("va")) or 0
         size = try_parse_int(d.get("size")) or 0
-        return cls(
-            va,
-            size,
-            _coerce_str(d.get("label")),
-            _coerce_state(d.get("state")),
-        )
+        return cls(va, size, _coerce_str(d.get("label")), _coerce_state(d.get("state")))

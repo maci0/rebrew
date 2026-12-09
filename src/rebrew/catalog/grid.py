@@ -199,9 +199,7 @@ def _build_section_index(
 
 
 def _lookup_section(
-    va: int,
-    sorted_starts: list[int],
-    section_info: list[tuple[str, int, int, int]],
+    va: int, sorted_starts: list[int], section_info: list[tuple[str, int, int, int]]
 ) -> tuple[str, int, int] | None:
     """O(log n) section lookup via bisect.
 
@@ -237,8 +235,7 @@ def _build_label_index(
 
 
 def _find_ghidra_data_label(
-    va: int,
-    _label_index: tuple[list[int], list[tuple[int, GhidraDataLabel]], list[int]] | None,
+    va: int, _label_index: tuple[list[int], list[tuple[int, GhidraDataLabel]], list[int]] | None
 ) -> tuple[int, GhidraDataLabel] | None:
     """Return ``(label_va, label)`` when *va* falls inside a known Ghidra data label region.
 
@@ -372,11 +369,7 @@ def build_coverage_data(
             value.pop("status", None)
     embedded_labels: dict[int, GhidraDataLabel] = {}
     if metadata_dir is not None and not trusted:
-        from rebrew.metadata.data import (
-            load_data_metadata,
-            module_visible_in_scope,
-            target_scope,
-        )
+        from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
 
         try:
             data_entries = load_data_metadata(metadata_dir, deepcopy=False)
@@ -919,10 +912,7 @@ def build_coverage_data(
     return {
         "sections": sections,
         "globals": globals_dict,
-        "paths": {
-            "originalDll": original_dll_path,
-            "sourceRoot": source_root,
-        },
+        "paths": {"originalDll": original_dll_path, "sourceRoot": source_root},
         "summary": {
             "totalFunctions": emitted_fn_count,
             # Only byte-identical EXACT/RELOC count as matched; the old

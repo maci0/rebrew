@@ -97,8 +97,7 @@ def data_block(report: StatusReport) -> list[Any]:
             style="bold green",
         )
         headline_text.append(
-            f"    {report.data_verified_bytes:,}B / {report.data_total_bytes:,}B",
-            style="dim",
+            f"    {report.data_verified_bytes:,}B / {report.data_total_bytes:,}B", style="dim"
         )
         block.append(headline_text)
         block.append(ratio_bar(report.data_verified_bytes, report.data_total_bytes, BAR_WIDTH))
@@ -155,11 +154,7 @@ def data_block(report: StatusReport) -> list[Any]:
             if show_symbol_pct
             else ()
         )
-        table.add_row(
-            f"[{color}]{label}[/{color}]",
-            f"[{color}]{count}[/{color}]",
-            *ratio,
-        )
+        table.add_row(f"[{color}]{label}[/{color}]", f"[{color}]{count}[/{color}]", *ratio)
     sections = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
     sections.add_column("Section", no_wrap=True)
     for label in ("Verified", "Drift", "Unchecked", "Total"):
@@ -212,10 +207,7 @@ def file_rows(report: StatusReport) -> list[Any]:
         return []
     text = Text()
     text.append(f"Linked file  {report.file_similarity_pct}% same offset", style="bold")
-    text.append(
-        f"    {report.file_matched_bytes:,}B / {report.file_total_bytes:,}B",
-        style="dim",
-    )
+    text.append(f"    {report.file_matched_bytes:,}B / {report.file_total_bytes:,}B", style="dim")
     if report.file_built:
         text.append(f"    {report.file_built}", style="dim")
     rows: list[Any] = [
@@ -249,10 +241,7 @@ def file_rows(report: StatusReport) -> list[Any]:
         text_on_disk = report.file_sections.get(".text", {}).get("total_bytes", 0)
         if text_on_disk and report.total_text_bytes and text_on_disk != report.total_text_bytes:
             rows.append(
-                Text(
-                    f".text on disk is {text_on_disk:,}B, including file alignment.",
-                    style="dim",
-                )
+                Text(f".text on disk is {text_on_disk:,}B, including file alignment.", style="dim")
             )
             rows.append(
                 Text(
@@ -495,15 +484,8 @@ def render_terminal(report: StatusReport) -> None:
         panel_rows.append(Text(""))
         panel_rows.extend(rendered_data_block)
     panel_content = Group(
-        *panel_rows,
-        Text(""),
-        *[Text.from_markup(line) for line in summary_lines],
+        *panel_rows, Text(""), *[Text.from_markup(line) for line in summary_lines]
     )
 
-    panel = Panel(
-        panel_content,
-        title=panel_title(report),
-        border_style="blue",
-        expand=False,
-    )
+    panel = Panel(panel_content, title=panel_title(report), border_style="blue", expand=False)
     console.print(panel)

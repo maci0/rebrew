@@ -24,12 +24,7 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import (
-    is_racy_stat,
-    parse_int_literal,
-    preset_module_key,
-    sha256_file,
-)
+lazy from rebrew.utils import is_racy_stat, parse_int_literal, preset_module_key, sha256_file
 
 # ---------------------------------------------------------------------------
 # Ghidra function loader
@@ -273,9 +268,7 @@ def _bound_derived_caches_locked() -> None:
         del _function_by_va_cache[next(iter(_function_by_va_cache))]
 
 
-def _freeze_inventory(
-    loaded: list[dict[str, Any]],
-) -> tuple[Mapping[str, Any], ...]:
+def _freeze_inventory(loaded: list[dict[str, Any]]) -> tuple[Mapping[str, Any], ...]:
     """Freeze *loaded* inventory rows so a shared cached row can take no write.
 
     The inventory is handed to every caller as the cache's own objects
@@ -360,9 +353,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
             ]
         except (OSError, ValueError, KeyError) as exc:
             logging.getLogger(__name__).warning(
-                "Failed to load function inventory %s (%s); treating as empty",
-                path,
-                exc,
+                "Failed to load function inventory %s (%s); treating as empty", path, exc
             )
             # Not memoized: a transient read error under an unchanged
             # mtime/size would otherwise pin () until the file is rewritten.
@@ -682,10 +673,7 @@ def scan_reversed_dir(
             if (
                 not target_module_name
                 or preset_module_key(entry.module or "") in ("", target_module_name)
-            ) and (
-                entry.module,
-                entry.va,
-            ) not in seen:
+            ) and (entry.module, entry.va) not in seen:
                 entries.append(
                     bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
                 )

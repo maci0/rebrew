@@ -460,9 +460,7 @@ def check_W016_section(
     """Warn when a DATA/GLOBAL entry lacks SECTION metadata and record autofix hits (W016)."""
     if kind in DATA_KINDS and "SECTION" not in found_keys:
         result.warning(
-            result.binding_line,
-            "W016",
-            f"{kind} metadata missing SECTION: (.data, .rdata, .bss)",
+            result.binding_line, "W016", f"{kind} metadata missing SECTION: (.data, .rdata, .bss)"
         )
         if (
             module
@@ -481,9 +479,7 @@ def check_W016_section(
 
 
 def _read_store_doc(
-    path: Path,
-    description: str,
-    raw_docs: dict[Path, tuple[Any, Exception | None]] | None,
+    path: Path, description: str, raw_docs: dict[Path, tuple[Any, Exception | None]] | None
 ) -> tuple[Any, Exception | None]:
     """Read a metadata store once and optionally share across batch checks."""
     if raw_docs is not None and path in raw_docs:
@@ -504,9 +500,7 @@ def _read_store_doc(
 
 
 def check_W031_metadata_store(
-    cfg: ProjectConfig,
-    *,
-    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+    cfg: ProjectConfig, *, raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None
 ) -> list[LintResult]:
     """W031: the metadata TOMLs carry something a reader will not honour.
 
@@ -570,12 +564,7 @@ def check_W031_metadata_store(
 
     results: list[LintResult] = []
 
-    def check_store(
-        path: Path,
-        fields: frozenset[str],
-        *,
-        data_store: bool,
-    ) -> None:
+    def check_store(path: Path, fields: frozenset[str], *, data_store: bool) -> None:
         doc, exc = _read_store_doc(path, "metadata lint", raw_docs)
         if exc is not None:
             # Returning here would report a clean run over a store this check
@@ -742,9 +731,7 @@ def check_W031_metadata_store(
 
 
 def check_W034_identity_paths(
-    cfg: ProjectConfig,
-    *,
-    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+    cfg: ProjectConfig, *, raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None
 ) -> list[LintResult]:
     """W034: invalid stored file identities or a store that cannot be checked."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
@@ -789,9 +776,7 @@ def check_W034_identity_paths(
 
 
 def check_W035_unknown_modules(
-    cfg: ProjectConfig,
-    *,
-    preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    cfg: ProjectConfig, *, preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None
 ) -> list[LintResult]:
     """W035: a store row whose module belongs to no target in this project.
 
@@ -893,9 +878,7 @@ def type_spelling(text: str) -> str:
 
 
 def tiled_extent(
-    end: int,
-    tiles: list[tuple[int, str]],
-    measure: Callable[..., tuple[str, int, int] | None],
+    end: int, tiles: list[tuple[int, str]], measure: Callable[..., tuple[str, int, int] | None]
 ) -> tuple[int, tuple[int, int, str] | None]:
     """End of a tiled allocation's contiguous definitions, and the first hole.
 
@@ -978,11 +961,7 @@ def check_W037_data_definition(
             return
     from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import (
-        data_file_index,
-        data_rows_for_path,
-        module_visible_to_target,
-    )
+    from rebrew.metadata.data import data_file_index, data_rows_for_path, module_visible_to_target
 
     if raw_rows is not None:
         seen: set[tuple[str, int]] = set()
@@ -1030,11 +1009,7 @@ def check_W037_data_definition(
             defined.add(name)
         return False
 
-    find_variable_roles(
-        text,
-        function_filter=lambda _line: False,
-        variable_filter=_record_defined,
-    )
+    find_variable_roles(text, function_filter=lambda _line: False, variable_filter=_record_defined)
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:
@@ -1171,9 +1146,7 @@ def check_W038_data_row_overlap(
 
 
 def check_W033_agent_scaffold(
-    cfg: ProjectConfig,
-    *,
-    skill_files_fn: Callable[[str], dict[str, bytes]] | None = None,
+    cfg: ProjectConfig, *, skill_files_fn: Callable[[str], dict[str, bytes]] | None = None
 ) -> list[LintResult]:
     """W033: the rendered agent workflow instructions have drifted.
 

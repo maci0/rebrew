@@ -1016,13 +1016,14 @@ def _indexed_function_rows(
         return list(rows) if rows else []
     project_rel = _relative_posix(filepath, project_root)
     non_library = [row for row in index.get(rel, ()) if row[2].get("kind") != "LIBRARY"]
+    proj_rows = index.get(project_rel)
+    if not proj_rows:
+        return non_library
     seen = {(row[0], row[1]) for row in non_library}
-    library = [
-        row
-        for row in index.get(project_rel, ())
-        if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen
-    ]
-    return non_library + library
+    for row in proj_rows:
+        if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen:
+            non_library.append(row)
+    return non_library
 
 
 def file_backed_by_metadata(

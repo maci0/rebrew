@@ -95,11 +95,7 @@ def _entry_for(
 
 
 def is_jump_table(
-    data: bytes,
-    section_va: int,
-    section_size: int,
-    arch: str = "x86_32",
-    endian: str = "",
+    data: bytes, section_va: int, section_size: int, arch: str = "x86_32", endian: str = ""
 ) -> bool:
     """Check if *data* looks like a jump/switch table (array of .text pointers).
 
@@ -150,9 +146,7 @@ def is_jump_table(
 
 
 def build_function_registry(
-    funcs: Sequence[Mapping[str, Any]],
-    cfg: ProjectConfig | None,
-    bin_path: Path | None = None,
+    funcs: Sequence[Mapping[str, Any]], cfg: ProjectConfig | None, bin_path: Path | None = None
 ) -> dict[int, RegistryEntry]:
     """Build the function registry from the inventory rows *funcs* and the exports.
 

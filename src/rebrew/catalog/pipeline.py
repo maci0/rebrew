@@ -137,9 +137,6 @@ def build_catalog_data(
         "registry": registry,
         "text_size": text_size,
         "binary_missing": binary_missing,
-        "counts": {
-            "inventory": inventory_count,
-            "thunks": thunk_count,
-        },
+        "counts": {"inventory": inventory_count, "thunks": thunk_count},
         "data": data,
     }

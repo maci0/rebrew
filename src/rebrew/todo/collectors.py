@@ -86,9 +86,7 @@ def _default_angr_available() -> bool:
 
 
 def collect_setup_steps(
-    cfg: ProjectConfig,
-    ghidra_funcs: list[FunctionEntry],
-    existing: dict[int, dict[str, str]],
+    cfg: ProjectConfig, ghidra_funcs: list[FunctionEntry], existing: dict[int, dict[str, str]]
 ) -> list[TodoItem]:
     """Detect missing project setup steps for fresh/incomplete projects.
 
@@ -536,11 +534,7 @@ def load_target_binary(cfg: ProjectConfig) -> Any | None:
         return None
 
 
-def inferred_module(
-    name: str,
-    *,
-    infer_module_fn: Callable[[str, str], str] | None = None,
-) -> str:
+def inferred_module(name: str, *, infer_module_fn: Callable[[str, str], str] | None = None) -> str:
     """Library module for a bare function name, or "" when unclassified.
 
     ``FunctionEntry`` carries no module (only va/size/name/tool_name), so every
@@ -815,11 +809,7 @@ def collect_data_drift(
     collects start-data loads it once for both lanes.
     """
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import (
-        load_data_metadata,
-        module_visible_in_scope,
-        target_scope,
-    )
+    from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
 
     items: list[TodoItem] = []
     copied = copied_ranges_fn(cfg) if copied_ranges_fn is not None else []
@@ -909,8 +899,7 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
 
 
 def collect_start_data(
-    cfg: ProjectConfig,
-    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    cfg: ProjectConfig, data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
 ) -> list[TodoItem]:
     """Collect data symbols never verified (STATUS UNCHECKED or absent).
 
@@ -1245,19 +1234,11 @@ def collect_all(
         )
     )
     items.extend(
-        collect_library_candidates(
-            ghidra_funcs,
-            existing,
-            cfg,
-            infer_module_fn=infer_module_fn,
-        )
+        collect_library_candidates(ghidra_funcs, existing, cfg, infer_module_fn=infer_module_fn)
     )
     items.extend(
         collect_postlink_rewritten(
-            cfg,
-            existing,
-            size_by_va,
-            find_built_image_fn=find_built_image_fn,
+            cfg, existing, size_by_va, find_built_image_fn=find_built_image_fn
         )
     )
     # Both data lanes read the same store; one read-only load serves them.

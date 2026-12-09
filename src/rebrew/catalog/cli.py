@@ -77,14 +77,7 @@ def run_catalog(
     reversed_dir = cfg.reversed_dir
     target = cfg.target_name
 
-    if not any(
-        [
-            summary,
-            export_ghidra_labels,
-            fix_sizes,
-            json_output,
-        ]
-    ):
+    if not any([summary, export_ghidra_labels, fix_sizes, json_output]):
         summary = True
 
     bundle = build_catalog_data(cfg, with_data=bool(export_ghidra_labels))
@@ -159,9 +152,7 @@ def run_catalog(
             # every label with [].
             if labels_path.exists():
                 log.warning(
-                    "no .text section data for %s; keeping the existing %s",
-                    bin_path,
-                    labels_path,
+                    "no .text section data for %s; keeping the existing %s", bin_path, labels_path
                 )
                 text_sec = None
             else:
@@ -309,7 +300,7 @@ def main(
             "\n"
             "To also export data labels (switch tables, etc.), search for non-function\n"
             f"labels in Ghidra and save to {untrusted_ident(str(cfg.reversed_dir / 'ghidra_data_labels.json'))}:\n"
-            '  [{"va": "0x10002E9C", "size": 20, "label": "switchdataD_10002e9c"}]',
+            '  [{"va": "0x10002E9C", "size": 20, "label": "switchdataD_10002e9c"}]'
         )
         return
 

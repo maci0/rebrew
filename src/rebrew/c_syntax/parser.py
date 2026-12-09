@@ -352,11 +352,12 @@ def _function_trees(source: str) -> Iterator[tuple[Any, bytes, list[tuple[int, i
     # them, so the MSVC masking and structural reparses run once per text.
     cached = recall_source_value("function_trees_memo", source)
     if cached is None:
-        tree, parser_bytes = parse_c_source(mask_msvc_syntax(source))
+        masked = mask_msvc_syntax(source)
+        tree, parser_bytes = parse_c_source(masked)
+        raw = parser_bytes if masked is source else source.encode("utf-8", errors="surrogateescape")
         masked_kr = _mask_old_style_bytes(tree, parser_bytes)
         if masked_kr is not None:
             tree, parser_bytes = parse_c_source(masked_kr)
-        raw = source.encode("utf-8", errors="surrogateescape")
         cached = tuple(_structure_trees(tree, raw, parser_bytes))
         store_source_value("function_trees_memo", source, cached)
     return iter(cached)
@@ -3511,7 +3512,6 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
         by_line = recall_source_value("function_signatures_by_line_memo", source)
         if by_line is not None and line in by_line:
             return dict(by_line[line])
-    raw = source.encode("utf-8", errors="surrogateescape")
     found: dict[str, str] = {}
     # First signature per (line, name), built in this one walk so a later
     # ``line=`` lookup reuses it instead of re-walking the tree per anchor.
@@ -3532,7 +3532,7 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
                 if name and body is not None:
                     slot = by_line_all.setdefault(node_line, {})
                     if name not in slot:
-                        text = raw[node.start_byte : body.start_byte].decode(
+                        text = parsed[node.start_byte : body.start_byte].decode(
                             "utf-8", errors="surrogateescape"
                         )
                         signature = " ".join(text.split())

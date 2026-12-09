@@ -31,11 +31,7 @@ from rebrew.cli import (
     option_default,
 )
 lazy from rebrew.config import ProjectConfig, load_config
-lazy from rebrew.lint.cflags import (
-    RedundantFunctionCflags,
-    RedundantPreset,
-    drop_redundant_presets,
-)
+lazy from rebrew.lint.cflags import RedundantFunctionCflags, RedundantPreset, drop_redundant_presets
 lazy from rebrew.lint.cflags import check_redundant_cflags as check_redundant_cflags
 lazy from rebrew.lint.metadata_rules import LintResult as LintResult
 lazy from rebrew.lint.metadata_rules import MissingSection as MissingSection
@@ -482,11 +478,7 @@ def main(
             cfile: Path,
         ) -> tuple[Path, LintResult, dict[str, Any], list[MissingSection]]:
             local_hits: list[MissingSection] = []
-            res, bucket = lint_file_deferred(
-                cfile,
-                **batch_lint_kwargs,
-                section_hits=local_hits,
-            )
+            res, bucket = lint_file_deferred(cfile, **batch_lint_kwargs, section_hits=local_hits)
             seen = getattr(worker_tls, "count", 0) + 1
             worker_tls.count = seen
             if seen & 255 == 0:

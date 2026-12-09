@@ -152,9 +152,7 @@ def function_containing_va(
     return None
 
 
-def build_function_index(
-    cfg: ProjectConfig,
-) -> tuple[set[int], list[tuple[int, int, str]]] | None:
+def build_function_index(cfg: ProjectConfig) -> tuple[set[int], list[tuple[int, int, str]]] | None:
     """Build ``(starts, spans)`` from the target's function list, or None.
 
     ``starts`` is the set of function-start VAs; ``spans`` is the sorted
@@ -529,8 +527,7 @@ def check_E023_naked_asm(
             if name in documented:
                 raw_source[start:end] = raw_source[start:end].translate(_BLANK_KEEP_LF)
         code_lines = strip_all(
-            raw_source.decode("utf-8", errors="surrogateescape").split("\n"),
-            strip_line=strip_line,
+            raw_source.decode("utf-8", errors="surrogateescape").split("\n"), strip_line=strip_line
         )
 
     # Find the naked declaration in CODE.  The naive
@@ -695,8 +692,7 @@ def check_W020_asm_dump(
     selected_ids = {id(row) for row in selected_rows}
     definition_starts = [definition[0] for definition in definitions]
     sorted_fn_headers = sorted(
-        ((int(keys.get("_LINE", "0")), keys) for keys in function_headers),
-        key=lambda item: item[0],
+        ((int(keys.get("_LINE", "0")), keys) for keys in function_headers), key=lambda item: item[0]
     )
     fn_header_lines = [line_no for line_no, _ in sorted_fn_headers]
     seen: set[int] = set()
@@ -938,9 +934,7 @@ def _strip_all_with_text(
 
 
 def strip_all(
-    lines: list[str],
-    *,
-    strip_line: Callable[[str, bool], tuple[str, bool]] | None = None,
+    lines: list[str], *, strip_line: Callable[[str, bool], tuple[str, bool]] | None = None
 ) -> list[str]:
     """Return the comment/string-stripped *code view* of every line.
 
@@ -1003,11 +997,7 @@ def check_W022_zero_init_bss(
 
 
 def check_W023_default_func_names(
-    result: LintResult,
-    lines: list[str],
-    pedantic: bool,
-    *,
-    source: str | None = None,
+    result: LintResult, lines: list[str], pedantic: bool, *, source: str | None = None
 ) -> None:
     """Warn about functions with default names (W023) when --pedantic is used."""
     if not pedantic:
@@ -1025,10 +1015,7 @@ def check_W023_default_func_names(
 
 
 def check_style_rules(
-    result: LintResult,
-    cfg: ProjectConfig | None,
-    *,
-    source: str | None = None,
+    result: LintResult, cfg: ProjectConfig | None, *, source: str | None = None
 ) -> None:
     """Check code style rules from project config (W024-W027)."""
     if cfg is None:
@@ -1140,10 +1127,7 @@ def source_headers(lines: list[str]) -> list[tuple[dict[str, str], dict[str, boo
 _DEFERRED_TLS = threading.local()
 
 
-def lint_file_deferred(
-    filepath: Path,
-    **kwargs: Any,
-) -> tuple[LintResult, dict[str, Any]]:
+def lint_file_deferred(filepath: Path, **kwargs: Any) -> tuple[LintResult, dict[str, Any]]:
     """Run :func:`lint_file` with cross-file E013/W021 checks deferred for parallel batches."""
     bucket: dict[str, Any] = {"e013": [], "w021": None}
     _DEFERRED_TLS.bucket = bucket
@@ -1503,10 +1487,7 @@ def lint_file(
         # A pure-C file carries no metadata bindings: its blockers and statuses are
         # the store rows that name it, for this target only.
         for _row_module, _row_va, _row in function_rows_for_file(
-            filepath,
-            directory,
-            _metadata_entries,
-            project_root=getattr(cfg, "root", None),
+            filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
         ):
             if _row_module:
                 _file_modules.add(str(_row_module))
@@ -1695,12 +1676,7 @@ def lint_file(
             relative_path=relative,
         )
         check_E023_naked_asm(
-            result,
-            lines,
-            code_lines,
-            _file_statuses,
-            _documented_assembly,
-            strip_line=strip_line,
+            result, lines, code_lines, _file_statuses, _documented_assembly, strip_line=strip_line
         )
     if "__asm" in code_text or "_emit" in code_text:
         check_W020_asm_dump(
@@ -1708,10 +1684,7 @@ def lint_file(
             code_lines,
             text,
             function_rows_for_file(
-                filepath,
-                directory,
-                _metadata_entries,
-                project_root=getattr(cfg, "root", None),
+                filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
             ),
             all_headers,
             _own_module,
@@ -1729,13 +1702,7 @@ def lint_file(
         if seen_globals is not None and any(binding.kind in DATA_KINDS for binding in bindings):
             _extern_vars = find_extern_variables(text, include_definitions=True)
         check_W021_duplicate_globals(
-            result,
-            lines,
-            filepath,
-            seen_globals,
-            bindings,
-            text,
-            extern_variables=_extern_vars,
+            result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars
         )
     check_W022_zero_init_bss(
         result, code_lines, _data_section_names, source=text, code_text=code_text
@@ -1757,9 +1724,7 @@ def lint_file(
             relative_path=relative,
         )
     check_body_rules(
-        result,
-        lines,
-        metadata_backed or (all_headers[0][1]["has_new"] if all_headers else False),
+        result, lines, metadata_backed or (all_headers[0][1]["has_new"] if all_headers else False)
     )
     check_W023_default_func_names(result, lines, pedantic, source=text)
     check_W030_va_order(result, all_headers, lines)

@@ -35,12 +35,7 @@ lazy from rebrew.cli import (
     select_output_fields,
 )
 lazy from rebrew.config import ProjectConfig as ProjectConfig
-lazy from rebrew.naming import (
-    external_vas,
-    inside_annotated_vas,
-    load_data,
-    scope_to_target,
-)
+lazy from rebrew.naming import external_vas, inside_annotated_vas, load_data, scope_to_target
 lazy from rebrew.todo.collectors import collect_all as _collect_all_impl
 lazy from rebrew.todo.models import (
     CAT_COMPILE_ERROR,
@@ -138,11 +133,7 @@ def collect_all(
 
 
 def render_matched_headline(
-    matched: int,
-    total: int,
-    *,
-    accounted_bytes: int = 0,
-    text_bytes: int = 0,
+    matched: int, total: int, *, accounted_bytes: int = 0, text_bytes: int = 0
 ) -> None:
     """Print the same progress line ``rebrew status`` prints."""
     from rebrew.status import CODE_ACCOUNT_CAPTION, code_account_headline
@@ -216,10 +207,7 @@ def main(
         help="Comma-separated JSON item fields (envelope fields are always included)",
     ),
     category: str | None = typer.Option(
-        None,
-        "--category",
-        "-c",
-        help=f"Filter by category ({', '.join(CATEGORY_COLORS)})",
+        None, "--category", "-c", help=f"Filter by category ({', '.join(CATEGORY_COLORS)})"
     ),
     stats: bool = typer.Option(False, "--stats", "-s", help="Show coverage stats header"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -407,10 +395,7 @@ def main(
         # One bar. With a known .text it is the code account; otherwise the
         # function ratio, labeled as functions. Per-row Match % is neither.
         render_matched_headline(
-            exact + reloc,
-            denominator,
-            accounted_bytes=accounted_bytes,
-            text_bytes=text_bytes,
+            exact + reloc, denominator, accounted_bytes=accounted_bytes, text_bytes=text_bytes
         )
 
     if stats or not display_items:
@@ -433,12 +418,7 @@ def main(
         return
 
     render_todo_panel(
-        display_items,
-        all_items,
-        status_counts,
-        pct_label,
-        offset,
-        out_console=console,
+        display_items, all_items, status_counts, pct_label, offset, out_console=console
     )
 
 

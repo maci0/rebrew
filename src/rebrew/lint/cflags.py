@@ -94,9 +94,7 @@ def check_redundant_cflags(
         if project_key and cflags_key(str(preset_cflags)) == project_key:
             preset_redundant.append(
                 RedundantPreset(
-                    module=str(mod),
-                    cflags=str(preset_cflags),
-                    inherited=project_cflags,
+                    module=str(mod), cflags=str(preset_cflags), inherited=project_cflags
                 )
             )
 
@@ -117,10 +115,7 @@ def check_redundant_cflags(
 
 
 def drop_redundant_presets(
-    cfg: ProjectConfig,
-    hits: list[RedundantPreset],
-    *,
-    dry_run: bool,
+    cfg: ProjectConfig, hits: list[RedundantPreset], *, dry_run: bool
 ) -> int:
     """Remove W029-redundant ``cflags_presets`` keys from ``rebrew-project.toml``.
 

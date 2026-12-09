@@ -19,15 +19,8 @@ lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import (
-    clip_span as clip_span,
-)
-lazy from rebrew.utils import (
-    floor_pct,
-    last_change_ns,
-    merged_span_bytes,
-    try_parse_int,
-)
+lazy from rebrew.utils import clip_span as clip_span
+lazy from rebrew.utils import floor_pct, last_change_ns, merged_span_bytes, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
 log = logging.getLogger(__name__)
@@ -90,10 +83,7 @@ def ordered_data_sections(sections: dict[str, dict[str, int]]) -> list[str]:
 
 def code_account_parts(pct: float, accounted: int, total: int) -> tuple[str, str]:
     """Label and byte line for the code account of a known virtual ``.text``."""
-    return (
-        f"Code account  {pct}% of virtual .text",
-        f"    {accounted:,}B / {total:,}B",
-    )
+    return (f"Code account  {pct}% of virtual .text", f"    {accounted:,}B / {total:,}B")
 
 
 def code_account_headline(pct: float, accounted: int, total: int) -> str:
@@ -316,10 +306,7 @@ class StatusReport:
             "target": self.target,
             "binary": self.binary,
             "arch": self.arch,
-            "functions": {
-                "total": self.total_functions,
-                "covered": self.covered_functions,
-            },
+            "functions": {"total": self.total_functions, "covered": self.covered_functions},
             "status": self.status_counts,
             "similarity": self.similarity,
             "modules": self.module_status,
@@ -449,9 +436,7 @@ def compare_file_bytes(reference: bytes, built: bytes) -> tuple[int, int]:
 
 
 def linker_produced_match(
-    reference: bytes,
-    built: bytes,
-    splice: tuple[int, int] | None = None,
+    reference: bytes, built: bytes, splice: tuple[int, int] | None = None
 ) -> tuple[int, int]:
     """Match count and span, with a reference-byte splice left out of both.
 
@@ -738,11 +723,7 @@ def _count_gap(
 
 
 def native_tail_span(
-    span_start: int,
-    span_size: int,
-    inventory_size: int,
-    next_start: int | None,
-    text_hi: int,
+    span_start: int, span_size: int, inventory_size: int, next_start: int | None, text_hi: int
 ) -> tuple[int, int] | None:
     """Bytes between a matched body and the row's native extent end.
 
@@ -807,10 +788,7 @@ def _span_intervals(
 
 
 def classify_text_gaps(
-    text: bytes,
-    text_va: int,
-    spans: list[tuple[int, int]],
-    fill_bytes: bytes = _PADDING_BYTES,
+    text: bytes, text_va: int, spans: list[tuple[int, int]], fill_bytes: bytes = _PADDING_BYTES
 ) -> tuple[int, int]:
     """``(padding, unattributed)``: bytes of *text* in none of *spans*.
 
@@ -835,10 +813,7 @@ def classify_text_gaps(
 
 
 def classify_unattributed_ranges(
-    text: bytes,
-    text_va: int,
-    spans: list[tuple[int, int]],
-    fill_bytes: bytes = _PADDING_BYTES,
+    text: bytes, text_va: int, spans: list[tuple[int, int]], fill_bytes: bytes = _PADDING_BYTES
 ) -> tuple[int, list[tuple[int, int]]]:
     """``(padding, unattributed_ranges)`` for bytes of *text* in no span.
 
@@ -960,9 +935,7 @@ def _matching_embedded_bytes(
 
 
 def _split_tail_fill(
-    cfg: ProjectConfig,
-    ranges: list[tuple[int, int]],
-    info: BinaryInfo | None = None,
+    cfg: ProjectConfig, ranges: list[tuple[int, int]], info: BinaryInfo | None = None
 ) -> tuple[int, list[tuple[int, int]]]:
     """Split native tails into ``(fill_bytes, measured_ranges)``.
 
@@ -1254,9 +1227,7 @@ def span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
     return any(lo <= va and end <= hi for lo, hi in copied)
 
 
-def copied_span_index(
-    copied: list[tuple[int, int]],
-) -> Callable[[int, int], bool]:
+def copied_span_index(copied: list[tuple[int, int]]) -> Callable[[int, int], bool]:
     """Return an O(log n) ``span_is_copied`` probe over *copied*, sorted once.
 
     The closure captures the sorted ranges and their starts; each probe
@@ -1314,11 +1285,7 @@ def collect_status(
     from rebrew.naming import load_data
     from rebrew.source.discovery import scan_files
 
-    report = StatusReport(
-        target=cfg.target_name,
-        binary=str(cfg.target_binary),
-        arch=cfg.arch,
-    )
+    report = StatusReport(target=cfg.target_name, binary=str(cfg.target_binary), arch=cfg.arch)
 
     # Reuse the reversed-tree walk for source counts and source and library bindings.
     if tree is None:
@@ -1544,11 +1511,7 @@ def collect_status(
             index = bisect.bisect_right(inventory_starts, va)
             next_start = inventory_starts[index] if index < len(inventory_starts) else None
             tail = native_tail_span(
-                span_va,
-                size,
-                inventory_size,
-                next_start,
-                text_section.va + text_section.size,
+                span_va, size, inventory_size, next_start, text_section.va + text_section.size
             )
             if tail is not None:
                 native_tails.append(tail)
