@@ -20,7 +20,9 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
-    clip_span,
+    clip_span as clip_span,
+)
+lazy from rebrew.utils import (
     floor_pct,
     last_change_ns,
     merged_span_bytes,
@@ -1415,7 +1417,8 @@ def collect_status(
     # Pseudo-functions (switch arms inside an annotated function) are not
     # starts: cutting at one gave the arm the rest of its matched parent.
     starts = sorted((size_by_va.keys() | existing.keys()) - pseudo_vas)
-    inventory_starts = sorted(size_by_va)
+    next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
+    inventory_starts = sorted(size_by_va) if text_section is not None else []
 
     text_lo = text_section.va if text_section is not None else 0
     text_hi = (text_section.va + text_section.size) if text_section is not None else 0
@@ -1441,7 +1444,10 @@ def collect_status(
         size = max(inventory, annotated) if va in library_vas else (annotated or inventory)
         # A negative SIZE is truthy, so it would win the selection above and
         # then move matched_bytes the wrong way.
-        size = clip_span(starts, va, max(size, 0))
+        size = max(0, size)
+        nxt = next_start_map.get(va)
+        if nxt is not None and va + size > nxt:
+            size = nxt - va
         if text_section is not None:
             lo = max(va, text_lo)
             hi = min(va + size, text_hi)
@@ -1636,8 +1642,13 @@ def collect_status(
     )
     embedded: list[tuple[int, int]] = []
     scope = target_scope(cfg)
+    visible_modules: dict[str, bool] = {}
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        if not module_visible_in_scope(module, scope):
+        vis = visible_modules.get(module)
+        if vis is None:
+            vis = module_visible_in_scope(module, scope)
+            visible_modules[module] = vis
+        if not vis:
             continue
         if (
             trusted is None

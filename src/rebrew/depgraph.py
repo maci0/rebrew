@@ -304,15 +304,26 @@ def build_graph(
     # Single pass: collect all reversed functions and cache file text.
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
-    from rebrew.c_syntax.parser import find_variable_roles
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
     from rebrew.metadata.bindings import (
         iter_source_bindings,
         library_bindings_for_file,
         library_inventory_bindings,
         min_valid_va_for,
     )
-    from rebrew.source.discovery import iter_library_headers
-    from rebrew.utils import rel_display_path
+    from rebrew.source.discovery import iter_library_headers, scan_files
+    from rebrew.todo.models import (
+        begin_extern_cache,
+        extern_cache_dir,
+        extern_cache_remember,
+        extern_path_key,
+        extern_source_stamp,
+        flush_extern_cache,
+    )
+    from rebrew.utils import is_racy_stat, posix_child, rel_display_path, resolved_path
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.
@@ -324,13 +335,21 @@ def build_graph(
 
         function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
-    from rebrew.source.discovery import scan_files
-    from rebrew.utils import posix_child, resolved_path
-
     if scanned is None:
         scanned = scan_files(reversed_dir)
     reversed_root_str = str(resolved_path(reversed_dir))
     sources = iter_sources(reversed_dir, cfg, scanned=scanned)
+
+    extern_cache = begin_extern_cache(extern_cache_dir(cfg)) if cfg is not None else None
+    files_snapshot: dict[str, dict[str, Any]] = {}
+    if extern_cache is not None:
+        with extern_cache["lock"]:
+            files_snapshot = dict(extern_cache["files"])
+    snapshot_get = files_snapshot.get
+
+    # Collect bound source files and fast-path files with cached empty externs.
+    file_records: list[tuple[Path, str, list[Any], list[str] | None, list[int] | None]] = []
+    parse_indices: list[int] = []
     for cfile, annos in iter_source_bindings(
         sources,
         target=target,
@@ -346,13 +365,55 @@ def build_graph(
         rel_name = posix_child(str(cfile), reversed_root_str) or rel_display_path(
             cfile, reversed_dir
         )
+        cached_externs: list[str] | None = None
+        stamp: list[int] | None = None
+        if extern_cache is not None:
+            stamp = extern_source_stamp(cfile)
+            if stamp is None:
+                # Preserve unreadable-source warning behavior on missing/unreadable files.
+                try:
+                    read_source_text(cfile)
+                except OSError as exc:
+                    log.warning("skipping unreadable source %s: %s", cfile, exc)
+                continue
+            hit = snapshot_get(extern_path_key(cfile))
+            if hit is not None and hit["stamp"] == stamp and not is_racy_stat(stamp[0]):
+                cached_externs = [n for n in hit["names"] if n not in _NOISE_CALLEES]
+        idx = len(file_records)
+        file_records.append((cfile, rel_name, fn_annos, cached_externs, stamp))
+        if cached_externs is None or cached_externs:
+            parse_indices.append(idx)
+
+    def _parse_one(
+        rec_idx: int,
+    ) -> tuple[
+        int,
+        bool,
+        list[str],
+        dict[str, int],
+        dict[int, set[str]],
+        set[str],
+    ]:
+        cfile, _rel_name, _fn_annos, cached_externs, stamp = file_records[rec_idx]
         try:
             text = read_source_text(cfile)[0]
         except OSError as exc:
             log.warning("skipping unreadable source %s: %s", cfile, exc)
-            continue
-
-        externs = _extract_callees(cfile, text)
+            return rec_idx, False, [], {}, {}, set()
+        if cached_externs is None:
+            if (
+                "extern" not in text
+                or "(" not in text
+                or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
+            ):
+                raw_names: list[str] = []
+            else:
+                raw_names = find_extern_function_names(text)
+            if extern_cache is not None and stamp is not None:
+                extern_cache_remember(extern_cache, cfile, stamp, raw_names)
+            externs = [n for n in raw_names if n not in _NOISE_CALLEES]
+        else:
+            externs = cached_externs
         lines_by_name: dict[str, int] = {}
         function_uses: dict[int, set[str]] = {}
         global_uses: set[str] = set()
@@ -363,6 +424,37 @@ def build_graph(
                 global_uses=global_uses,
                 function_lines=lines_by_name,
             )
+        return rec_idx, True, externs, lines_by_name, function_uses, global_uses
+
+    parsed_by_idx: dict[
+        int, tuple[bool, list[str], dict[str, int], dict[int, set[str]], set[str]]
+    ] = {}
+    workers = min(os.cpu_count() or 1, 8)
+    if len(parse_indices) >= 8 and workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for rec_idx, ok, externs, lines_by_name, function_uses, global_uses in pool.map(
+                _parse_one, parse_indices
+            ):
+                parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
+    else:
+        for rec_idx in parse_indices:
+            _, ok, externs, lines_by_name, function_uses, global_uses = _parse_one(rec_idx)
+            parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
+
+    if extern_cache is not None:
+        flush_extern_cache(extern_cache)
+
+    for rec_idx, (cfile, rel_name, fn_annos, _cached_externs, _stamp) in enumerate(file_records):
+        parsed = parsed_by_idx.get(rec_idx)
+        if parsed is not None:
+            ok, externs, lines_by_name, function_uses, global_uses = parsed
+            if not ok:
+                continue
+        else:
+            externs = []
+            lines_by_name = {}
+            function_uses = {}
+            global_uses = set()
 
         for entry in fn_annos:
             key = _func_key(entry, cfile.stem)
@@ -398,27 +490,34 @@ def build_graph(
     # target filter (the source binding reader scopes rows to the active
     # target's module), and headers carry no bodies, so only nodes are added.
     min_va = min_valid_va_for(cfg)
-    for header in iter_library_headers(reversed_dir, cfg, scanned=scanned):
-        header_rel = rel_display_path(header, reversed_dir)
-        for entry in library_bindings_for_file(
-            header,
-            metadata_dir=metadata_dir,
-            function_entries=function_entries,
-            inventory_only=True,
-            project_root=project_root,
-        ):
-            if entry.va < min_va:
-                continue
-            key = _func_key(entry, header.stem)
-            label = _func_label(entry, header.stem)
-            nodes[key] = {
-                "status": entry.status,
-                "va": entry.va,
-                "size": entry.size,
-                "file": header_rel,
-                "symbol": label,
-            }
-            _register_spellings(name_lookup, label, key)
+    lib_headers = list(iter_library_headers(reversed_dir, cfg, scanned=scanned))
+    if lib_headers:
+        lib_metadata = (
+            {k: v for k, v in function_entries.items() if v.get("kind") == "LIBRARY"}
+            if function_entries is not None
+            else None
+        )
+        for header in lib_headers:
+            header_rel = rel_display_path(header, reversed_dir)
+            for entry in library_bindings_for_file(
+                header,
+                metadata_dir=metadata_dir,
+                function_entries=lib_metadata,
+                inventory_only=True,
+                project_root=project_root,
+            ):
+                if entry.va < min_va:
+                    continue
+                key = _func_key(entry, header.stem)
+                label = _func_label(entry, header.stem)
+                nodes[key] = {
+                    "status": entry.status,
+                    "va": entry.va,
+                    "size": entry.size,
+                    "file": header_rel,
+                    "symbol": label,
+                }
+                _register_spellings(name_lookup, label, key)
 
     if metadata_dir is not None:
         for entry in library_inventory_bindings(

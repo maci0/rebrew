@@ -189,47 +189,36 @@ def collect_active_functions(
         # can carry alignment padding or run into a missed neighbour.
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
-        size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
+        raw_size = info.get("size")
+        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+            size = int(raw_size) or size_by_va.get(va) or 0
+        else:
+            size = try_parse_int(raw_size) or size_by_va.get(va) or 0
         name = info.get("symbol") or name_by_va.get(va) or f"FUN_{va:08x}"
         filename = info.get("filename", "")
 
         if matched:
-            if naked:
-                items.append(
-                    TodoItem(
-                        category=CAT_NAKED,
-                        roi_score=0.0,
-                        va=va,
-                        name=name,
-                        size=size,
-                        filename=filename,
-                        description=(
-                            "Byte-exact via generated naked asm — implement the "
-                            "real C body and drop the REBREW_ALLOW_NAKED fence"
-                        ),
-                        command=f"rebrew test 0x{va:08x}",
-                        status=status,
-                    )
+            items.append(
+                TodoItem(
+                    category=CAT_NAKED if naked else CAT_EXACT_ONLY,
+                    roi_score=0.0,
+                    va=va,
+                    name=name,
+                    size=size,
+                    filename=filename,
+                    description=(
+                        "Byte-exact via generated naked asm — implement the "
+                        "real C body and drop the REBREW_ALLOW_NAKED fence"
+                        if naked
+                        else "RELOC — identical only with relocations masked; "
+                        "the toolchain output itself still differs"
+                    ),
+                    command=f"rebrew test 0x{va:08x}"
+                    if naked
+                    else f"rebrew test 0x{va:08x} --linked",
+                    status=status,
                 )
-            else:
-                # Matched only with linker-filled addresses masked, so not an
-                # identical build even at 100% byte-matched: stays actionable.
-                items.append(
-                    TodoItem(
-                        category=CAT_EXACT_ONLY,
-                        roi_score=0.0,
-                        va=va,
-                        name=name,
-                        size=size,
-                        filename=filename,
-                        description=(
-                            "RELOC — identical only with relocations masked; "
-                            "the toolchain output itself still differs"
-                        ),
-                        command=f"rebrew test 0x{va:08x} --linked",
-                        status=status,
-                    )
-                )
+            )
             continue
 
         # Documented non-targets (IAT import thunks, Delphi application code):
@@ -605,7 +594,9 @@ def collect_new_functions(
     sorted_covered = sorted(covered_vas)
 
     # Use annotated extents, as status does, to exclude interior starts.
-    pseudo_vas = inside_annotated_vas(ghidra_funcs, existing) | set(skip_vas)
+    skip_set = set(skip_vas)
+    unskipped = [f for f in ghidra_funcs if f.va not in existing and f.va not in skip_set]
+    pseudo_vas = (inside_annotated_vas(unskipped, existing) if unskipped else set()) | skip_set
 
     # Reuse the library match index to identify code supplied by archives.
     lib_index = None
@@ -974,9 +965,14 @@ def collect_start_data(
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     scope = target_scope(cfg)
     arch = getattr(cfg, "arch", "x86_32")
+    visible_modules: dict[str, bool] = {}
     for (module, va), fields in data_entries.items():
         # Scope the shared store to modules visible to the selected target.
-        if not module_visible_in_scope(module, scope):
+        vis = visible_modules.get(module)
+        if vis is None:
+            vis = module_visible_in_scope(module, scope)
+            visible_modules[module] = vis
+        if not vis:
             continue
         # Same unchecked bucket as ``rebrew status``, including a hand-edited
         # spelling the writer would have rejected.
@@ -1148,15 +1144,22 @@ def collect_missing_bindings(
         if metadata is not None
         else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     )
+    mod_match: dict[str, bool] = {}
     for (module, va), row in entries.items():
-        stored = str(row.get("file") or "")
+        if va in existing:
+            continue
+        matched_mod = mod_match.get(module)
+        if matched_mod is None:
+            matched_mod = preset_module_key(module) == target_module_name
+            mod_match[module] = matched_mod
         if (
-            va in existing
-            or preset_module_key(module) != target_module_name
+            not matched_mod
             or row.get("kind") not in {"FUNCTION", "STUB"}
             or row.get("status") == "SKIP"
-            or not stored.lower().endswith((".c", ".cpp", ".cc", ".cxx"))
         ):
+            continue
+        stored = str(row.get("file") or "")
+        if not stored.lower().endswith((".c", ".cpp", ".cc", ".cxx")):
             continue
         path = cfg.root / stored.replace("\\", "/")
         # A valid definition outside the normal source walk is not missing.

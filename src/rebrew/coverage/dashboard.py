@@ -702,6 +702,29 @@ def _project_snapshots(root: Path) -> Mapping[str, CoverageSnapshot]:
         raise CoverageTomlError(str(exc)) from exc
 
 
+def _table_envelope(
+    target: str,
+    key: str,
+    cols: tuple[str, ...],
+    rows: list[list[Any]],
+    *,
+    total: int,
+    limit: int,
+    offset: int,
+    paged: bool = True,
+) -> dict[str, Any]:
+    return {
+        "target": target,
+        "count": len(rows),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "paged": paged,
+        "cols": list(cols),
+        key: rows,
+    }
+
+
 class Dashboard:
     """Read a live project by default, or explicit portable documents.
 
@@ -882,15 +905,11 @@ class Dashboard:
                 filtered.append(fn)
             rows = filtered
         page = rows[offset : offset + limit]
-        return {
-            "target": target,
-            "count": len(page),
-            "total": len(rows),
-            "limit": limit,
-            "offset": offset,
-            "paged": True,
-            "cols": list(_FUNCTION_COLS),
-            "functions": [
+        return _table_envelope(
+            target,
+            "functions",
+            _FUNCTION_COLS,
+            [
                 [
                     f"0x{fn.va:08x}",
                     fn.name,
@@ -902,7 +921,10 @@ class Dashboard:
                 ]
                 for fn in page
             ],
-        }
+            total=len(rows),
+            limit=limit,
+            offset=offset,
+        )
 
     def sections(self, target: str) -> dict[str, Any]:
         """Unpaged section rows for *target* (bucket counts under ``cols``)."""
@@ -917,16 +939,16 @@ class Dashboard:
                 # ``_SECTION_COLS`` names match the reader's count keys: one lookup
                 # per column; a missing one is a KeyError, not a silent zero.
                 rows.append([name, section.size, *(counts[column] for column in _SECTION_COLS[2:])])
-        return {
-            "target": target,
-            "count": len(rows),
-            "total": len(rows),
-            "limit": len(rows),
-            "offset": 0,
-            "paged": False,
-            "cols": list(_SECTION_COLS),
-            "sections": rows,
-        }
+        return _table_envelope(
+            target,
+            "sections",
+            _SECTION_COLS,
+            rows,
+            total=len(rows),
+            limit=len(rows),
+            offset=0,
+            paged=False,
+        )
 
     def globals(
         self,
@@ -953,18 +975,15 @@ class Dashboard:
                 filtered.append(item)
             rows = filtered
         page = rows[offset : offset + limit]
-        return {
-            "target": target,
-            "count": len(page),
-            "total": len(rows),
-            "limit": limit,
-            "offset": offset,
-            "paged": True,
-            "cols": list(_GLOBAL_COLS),
-            "globals": [
-                [f"0x{item.va:08x}", item.name, item.decl, item.size, item.module] for item in page
-            ],
-        }
+        return _table_envelope(
+            target,
+            "globals",
+            _GLOBAL_COLS,
+            [[f"0x{item.va:08x}", item.name, item.decl, item.size, item.module] for item in page],
+            total=len(rows),
+            limit=limit,
+            offset=offset,
+        )
 
     def history(
         self, target: str, *, q: str | None = None, limit: int = _DEFAULT_LIMIT, offset: int = 0
@@ -994,15 +1013,11 @@ class Dashboard:
         # Map the newest-first page to its window in the oldest-first snapshot.
         start, stop, _ = slice(offset, offset + limit).indices(len(rows))
         page = rows[len(rows) - stop : len(rows) - start]
-        return {
-            "target": target,
-            "count": len(page),
-            "total": len(rows),
-            "limit": limit,
-            "offset": offset,
-            "paged": True,
-            "cols": list(_HISTORY_COLS),
-            "history": [
+        return _table_envelope(
+            target,
+            "history",
+            _HISTORY_COLS,
+            [
                 [
                     f"0x{_history_va(row):08x}",
                     # A VA with no current function row (removed) keeps name ''.
@@ -1015,7 +1030,10 @@ class Dashboard:
                 ]
                 for row in reversed(page)
             ],
-        }
+            total=len(rows),
+            limit=limit,
+            offset=offset,
+        )
 
     def target_known(self, target: str) -> bool:
         """True when *target* has a readable coverage document."""
@@ -1796,6 +1814,20 @@ class _Handler(BaseHTTPRequestHandler):
         # getattr: requestline is set by parse_request, and a handler built
         # without a socket (tests) has none to correlate on.
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
+
+        def _send_error(code: int, kind: str, message: str) -> None:
+            status, content_type, body = self.dashboard._error(code, kind, message)
+            body_bytes = body.encode("utf-8")
+            self._response_size = len(body_bytes)
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.send_header("Vary", "Accept-Encoding")
+            self._write_security_headers(cache_control="no-store")
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(body_bytes)
+
         if not _host_allowed(self.headers.get("Host", ""), self.allowed_hosts):
             # A rejected Host (DNS rebinding, copied URL, scan) is not a typo:
             # WARNING with the request id and refused Host, beyond the INFO 403
@@ -1806,19 +1838,9 @@ class _Handler(BaseHTTPRequestHandler):
                 escape_log_text(self.headers.get("Host", "")) or "-",
                 _trace_id(),
             )
-            status, content_type, body = self.dashboard._error(
+            _send_error(
                 403, "host_not_allowed", "request Host not allowed (wrong or missing Host header)"
             )
-            body_bytes = body.encode("utf-8")
-            self._response_size = len(body_bytes)
-            self.send_response(403)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body_bytes)))
-            self.send_header("Vary", "Accept-Encoding")
-            self._write_security_headers(cache_control="no-store")
-            self.end_headers()
-            if method != "HEAD":
-                self.wfile.write(body_bytes)
             return
 
         # A client refusing identity, zstd, br and gzip gets 406 in the error
@@ -1830,21 +1852,11 @@ class _Handler(BaseHTTPRequestHandler):
             and _identity_refused(self.headers.get("Accept-Encoding", ""))
             and _negotiate_encoding(self.headers.get("Accept-Encoding", "")) is None
         ):
-            status, content_type, body = self.dashboard._error(
+            _send_error(
                 406,
                 "not_acceptable",
                 "no acceptable encoding (identity refused; zstd, br and gzip not accepted)",
             )
-            body_bytes = body.encode("utf-8")
-            self._response_size = len(body_bytes)
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body_bytes)))
-            self.send_header("Vary", "Accept-Encoding")
-            self._write_security_headers(cache_control="no-store")
-            self.end_headers()
-            if method != "HEAD":
-                self.wfile.write(body_bytes)
             return
 
         # Read the ETag (asset hash or coverage version) BEFORE the query, so a

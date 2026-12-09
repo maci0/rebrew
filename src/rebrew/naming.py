@@ -33,10 +33,12 @@ lazy from rebrew.source.discovery import iter_library_headers, iter_sources, sou
 lazy from rebrew.utils import (
     RESERVED_WINDOWS_STEMS,
     ascii_fold_preserve_case,
-    clip_span,
     fold_ident,
     preset_module_key,
     rel_display_path,
+)
+lazy from rebrew.utils import (
+    clip_span as clip_span,
 )
 
 # ---------------------------------------------------------------------------
@@ -349,6 +351,15 @@ def load_data(
         else ""
     )
     src_prefix_len = len(src_prefix)
+    mod_keys: dict[str, str] = {"": ""}
+
+    def _mod_key(raw: str) -> str:
+        hit = mod_keys.get(raw)
+        if hit is None:
+            hit = preset_module_key(raw)
+            mod_keys[raw] = hit
+        return hit
+
     for cfile, entries in bound_iter:
         if not entries:
             continue
@@ -362,29 +373,35 @@ def load_data(
                 continue
             existing[entry.va] = _existing_row(rel_name, entry)
             covered_vas[entry.va] = rel_name
-            if not target_key or preset_module_key(entry.module or "") == target_key:
+            if not target_key or _mod_key(entry.module or "") == target_key:
                 source_vas.add(entry.va)
 
     # Scan library_*.h for identified CRT/zlib functions. A shared tree holds
     # every target's headers, so count a row only when its module is this
     # target's or one of its external_libs; another target's LIBRARY binding
     # at the same VA must not replace this target's function.
-    target_module_name = module_name
-    own_modules = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
-    if target_module_name:
-        own_modules.add(preset_module_key(target_module_name))
-    for hfile in iter_library_headers(src_dir, cfg, scanned=tree):
-        lib_entries = library_bindings_for_file(
-            hfile, metadata_dir=metadata_root, function_entries=metadata, inventory_only=True
-        )
-        for entry in lib_entries:
-            if entry.va < floor:
-                continue
-            if target_module_name and preset_module_key(entry.module or "") not in own_modules:
-                continue
-            existing[entry.va] = _existing_row(hfile.name, entry)
-            covered_vas[entry.va] = hfile.name
-            source_vas.discard(entry.va)
+    lib_headers = list(iter_library_headers(src_dir, cfg, scanned=tree))
+    if lib_headers:
+        own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
+        if module_name:
+            own_modules.add(_mod_key(module_name))
+        # Pre-filter to LIBRARY rows so each header's file index skips non-library entries.
+        lib_metadata = {k: v for k, v in metadata.items() if v.get("kind") == "LIBRARY"}
+        for hfile in lib_headers:
+            lib_entries = library_bindings_for_file(
+                hfile,
+                metadata_dir=metadata_root,
+                function_entries=lib_metadata,
+                inventory_only=True,
+            )
+            for entry in lib_entries:
+                if entry.va < floor:
+                    continue
+                if module_name and _mod_key(entry.module or "") not in own_modules:
+                    continue
+                existing[entry.va] = _existing_row(hfile.name, entry)
+                covered_vas[entry.va] = hfile.name
+                source_vas.discard(entry.va)
 
     # Managed source bindings can name a .c outside reversed_dir or override a
     # migrated library header. Skip VAs already bound from in-tree sources.
@@ -452,18 +469,14 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     annotation.  Summing such sizes counted the neighbour's bytes twice, and
     an unmatched neighbour as matched.
     """
-    import sys
-
     starts = sorted({f.va for f in funcs}.union(annotated))
-    if len(funcs) >= 4096 and ("numpy" in sys.modules or len(funcs) >= 100_000):
-        from rebrew.utils import clip_spans_batch
-
-        clipped = clip_spans_batch(starts, [f.va for f in funcs], [max(f.size, 0) for f in funcs])
-        for f, new_size in zip(funcs, clipped, strict=True):
-            f.size = new_size
-    else:
-        for f in funcs:
-            f.size = clip_span(starts, f.va, max(f.size, 0))
+    next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
+    for f in funcs:
+        size = max(0, f.size)
+        nxt = next_start.get(f.va)
+        if nxt is not None and f.va + size > nxt:
+            size = nxt - f.va
+        f.size = size
 
 
 def inside_annotated_vas(
@@ -475,6 +488,30 @@ def inside_annotated_vas(
     pseudo-functions; they are not functions, so neither progress nor
     pending work.  `rebrew status` and `rebrew todo` share this rule.
     """
+    probes = [f.va for f in funcs if f.va not in existing]
+    if not probes or not existing:
+        return set()
+    if len(probes) <= 64:
+        sorted_probes = sorted(probes)
+        lo_p = sorted_probes[0]
+        hi_p = sorted_probes[-1]
+        n_probes = len(sorted_probes)
+        hits: set[int] = set()
+        for va, info in existing.items():
+            if va > hi_p:
+                continue
+            raw_size = info.get("size")
+            s = raw_size.strip() if type(raw_size) is str else str(raw_size or "").strip()
+            if not s.isdecimal():
+                continue
+            end = va + int(s)
+            if end <= lo_p or end <= va:
+                continue
+            idx = bisect.bisect_left(sorted_probes, va)
+            while idx < n_probes and sorted_probes[idx] < end:
+                hits.add(sorted_probes[idx])
+                idx += 1
+        return hits
     from rebrew.metadata.bindings import span_contains_factory
 
     spans = [
@@ -484,40 +521,6 @@ def inside_annotated_vas(
     ]
     if not spans:
         return set()
-    probes = [f.va for f in funcs if f.va not in existing]
-    if not probes:
-        return set()
-    import sys
-
-    if (
-        len(spans) >= 4096
-        and len(probes) >= 1024
-        and ("numpy" in sys.modules or len(spans) >= 100_000)
-    ):
-        try:
-            import itertools
-
-            import numpy as np
-
-            arr = np.fromiter(
-                itertools.chain.from_iterable(spans), dtype=np.int64, count=2 * len(spans)
-            ).reshape(-1, 2)
-            starts = arr[:, 0]
-            ends = arr[:, 1]
-            valid = ends > starts
-            if not np.any(valid):
-                return set()
-            starts = starts[valid]
-            ends = ends[valid]
-            order = np.argsort(starts, kind="quicksort")
-            starts = starts[order]
-            max_ends = np.maximum.accumulate(ends[order])
-            probe_arr = np.asarray(probes, dtype=np.int64)
-            idx = np.searchsorted(starts, probe_arr, side="right") - 1
-            hit = (idx >= 0) & (probe_arr < max_ends[np.maximum(idx, 0)])
-            return {int(v) for v in probe_arr[hit].tolist()}
-        except ImportError, OverflowError, ValueError:
-            pass
     inside = span_contains_factory(spans)
     return {va for va in probes if inside(va)}
 
@@ -541,15 +544,19 @@ def scope_to_target(
     if not target_module_name:
         return existing
     libs = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
-    return {
-        va: info
-        for va, info in existing.items()
-        if preset_module_key(info.get("module") or "") in ("", target_module_name)
-        or (
-            (info.get("kind") or "").upper() == "LIBRARY"
-            and preset_module_key(info.get("module") or "") in libs
-        )
-    }
+    mod_keys: dict[str, str] = {"": ""}
+
+    def _keep(info: dict[str, str]) -> bool:
+        raw = info.get("module") or ""
+        mkey = mod_keys.get(raw)
+        if mkey is None:
+            mkey = preset_module_key(raw)
+            mod_keys[raw] = mkey
+        if mkey in ("", target_module_name):
+            return True
+        return (info.get("kind") or "").upper() == "LIBRARY" and mkey in libs
+
+    return {va: info for va, info in existing.items() if _keep(info)}
 
 
 def external_vas(
@@ -566,12 +573,20 @@ def external_vas(
     as ``REBREW_EXTERNAL_LIBS``).
     """
     modules = {preset_module_key(m) for m in (external_libs or ())}
+    mod_keys: dict[str, str] = {"": ""}
     out: set[int] = set()
     for va, info in existing.items():
-        if (info.get("kind") or "").upper() == "LIBRARY" or preset_module_key(
-            info.get("module") or ""
-        ) in modules:
+        if (info.get("kind") or "").upper() == "LIBRARY":
             out.add(va)
+            continue
+        if modules:
+            raw = info.get("module") or ""
+            mkey = mod_keys.get(raw)
+            if mkey is None:
+                mkey = preset_module_key(raw)
+                mod_keys[raw] = mkey
+            if mkey in modules:
+                out.add(va)
     return out
 
 
@@ -630,18 +645,25 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
 
     # Scan library_*.h files for identified CRT/zlib functions (plus the
     # project's shared root when cfg says this directory is the target tree).
-    for hfile in iter_library_headers(src_path, cfg, scanned=tree):
-        lib_entries = library_bindings_for_file(
-            hfile,
-            metadata_dir=metadata_dir,
-            function_entries=function_entries,
-            inventory_only=True,
-            project_root=project_root,
+    lib_headers = list(iter_library_headers(src_path, cfg, scanned=tree))
+    if lib_headers:
+        lib_metadata = (
+            {k: v for k, v in function_entries.items() if v.get("kind") == "LIBRARY"}
+            if function_entries is not None
+            else None
         )
-        for entry in lib_entries:
-            if entry.va < floor:
-                continue
-            existing[entry.va] = hfile.name
+        for hfile in lib_headers:
+            lib_entries = library_bindings_for_file(
+                hfile,
+                metadata_dir=metadata_dir,
+                function_entries=lib_metadata,
+                inventory_only=True,
+                project_root=project_root,
+            )
+            for entry in lib_entries:
+                if entry.va < floor:
+                    continue
+                existing[entry.va] = hfile.name
 
     # Managed rows may name a .c outside reversed_dir (vendored zlib). Status
     # counts those covered; skeleton must too, or a batch stub overwrites the

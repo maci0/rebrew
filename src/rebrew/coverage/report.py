@@ -839,7 +839,20 @@ def _collect_functions(
             include_evidence=False,
         )
     )
+    rev_str = str(reversed_path)
+    rev_prefix = (
+        (rev_str if rev_str.endswith("/") else rev_str + "/") if rev_str.startswith("/") else ""
+    )
+    rev_prefix_len = len(rev_prefix)
     for src, annos in bound_iter:
+        if not annos:
+            continue
+        src_str = str(src)
+        rel_file = (
+            src_str[rev_prefix_len:]
+            if rev_prefix and src_str.startswith(rev_prefix) and "\\" not in src_str
+            else rel_display_path(src, reversed_path)
+        )
         for ann in annos:
             if ann.is_data:
                 continue
@@ -857,41 +870,49 @@ def _collect_functions(
                     "size": size,
                     "cflags": ann.cflags,
                     "module": ann.module,
-                    "file": rel_display_path(src, reversed_path),
+                    "file": rel_file,
                     "blocker": str(md.get("blocker", "")),
                 }
             )
     # library_*.h entries (rebrew library identify / crt-match --fix-source)
     # count in the cards (collect_status via naming.load_data); iter_sources
     # does not glob them, so add their rows via library_bindings_for_file.
-    for header in iter_library_headers(reversed_path, cfg, scanned=tree):
-        for ann in library_bindings_for_file(
-            header,
-            metadata_dir=metadata_dir,
-            function_entries=entries or None,
-            inventory_only=True,
-            project_root=getattr(cfg, "root", None),
-        ):
-            if ann.va < min_va:
-                continue
-            if trusted is not None and ann.va not in sizes:
-                continue
-            status, size = _trusted_row(trusted, cfg, header, ann, sizes)
-            functions.append(
-                {
-                    "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
-                    "va": ann.va,
-                    "status": status,
-                    "size": size,
-                    "cflags": ann.cflags,
-                    "module": ann.module,
-                    "file": rel_display_path(header, reversed_path),
-                    # rebrew-functions.toml is authoritative; the binding holds a loaded copy.
-                    "blocker": str(
-                        entries.get((ann.module, ann.va), {}).get("blocker") or ann.blocker or ""
-                    ),
-                }
-            )
+    lib_headers = list(iter_library_headers(reversed_path, cfg, scanned=tree))
+    if lib_headers:
+        lib_entries = (
+            {k: v for k, v in entries.items() if v.get("kind") == "LIBRARY"} if entries else None
+        )
+        for header in lib_headers:
+            header_rel = rel_display_path(header, reversed_path)
+            for ann in library_bindings_for_file(
+                header,
+                metadata_dir=metadata_dir,
+                function_entries=lib_entries,
+                inventory_only=True,
+                project_root=getattr(cfg, "root", None),
+            ):
+                if ann.va < min_va:
+                    continue
+                if trusted is not None and ann.va not in sizes:
+                    continue
+                status, size = _trusted_row(trusted, cfg, header, ann, sizes)
+                functions.append(
+                    {
+                        "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
+                        "va": ann.va,
+                        "status": status,
+                        "size": size,
+                        "cflags": ann.cflags,
+                        "module": ann.module,
+                        "file": header_rel,
+                        # rebrew-functions.toml is authoritative; the binding holds a loaded copy.
+                        "blocker": str(
+                            entries.get((ann.module, ann.va), {}).get("blocker")
+                            or ann.blocker
+                            or ""
+                        ),
+                    }
+                )
     functions.sort(key=lambda fn: (fn["va"], fn["name"]))
     return functions
 
@@ -1116,21 +1137,16 @@ def _note_page(
 def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     """Render strings.html (+ ``strings-pN.html`` when the table exceeds one page)."""
     target = _target_name(cfg)
+
+    def _strings_note(msg: str) -> list[tuple[str, str]]:
+        return [("strings.html", _note_page("Strings", target, "strings.html", "Strings", msg))]
+
     binary = _target_binary(cfg)
     if binary is None:
-        return [
-            (
-                "strings.html",
-                _note_page(
-                    "Strings",
-                    target,
-                    "strings.html",
-                    "Strings",
-                    "Target binary not found. Check the binary path in "
-                    "rebrew-project.toml, then regenerate this report.",
-                ),
-            )
-        ]
+        return _strings_note(
+            "Target binary not found. Check the binary path in "
+            "rebrew-project.toml, then regenerate this report."
+        )
     try:
         info = load_binary(binary)
         strings = iter_strings(info, min_len=4)
@@ -1138,19 +1154,10 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
         logging.getLogger(__name__).warning(
             "failed to parse target binary %s for strings page: %s", binary, exc
         )
-        return [
-            (
-                "strings.html",
-                _note_page(
-                    "Strings",
-                    target,
-                    "strings.html",
-                    "Strings",
-                    "Failed to parse the target binary. Confirm the file is a "
-                    "supported PE/ELF/NE binary, then regenerate this report.",
-                ),
-            )
-        ]
+        return _strings_note(
+            "Failed to parse the target binary. Confirm the file is a "
+            "supported PE/ELF/NE binary, then regenerate this report."
+        )
     if not strings:
         data_sections = [n for n in (".rdata", ".data", ".rodata") if n in info.sections]
         if not data_sections:
@@ -1508,19 +1515,15 @@ def _render_graph(
     degrades to a note in the page.
     """
     target = _target_name(cfg)
+
+    def _graph_note(msg: str) -> tuple[str, str | None, str | None]:
+        return (_note_page("Call graph", target, "graph.html", "Call graph", msg), None, None)
+
     reversed_dir = getattr(cfg, "reversed_dir", None)
     if reversed_dir is None:
-        return (
-            _note_page(
-                "Call graph",
-                target,
-                "graph.html",
-                "Call graph",
-                "No reversed source directory configured. "
-                "Set reversed_dir in rebrew-project.toml, then regenerate this report.",
-            ),
-            None,
-            None,
+        return _graph_note(
+            "No reversed source directory configured. "
+            "Set reversed_dir in rebrew-project.toml, then regenerate this report."
         )
     try:
         bg_kwargs: dict[str, Any] = {}
@@ -1559,17 +1562,7 @@ def _render_graph(
                 node["status"] = verdict.status if verdict else "UNKNOWN"
                 node["size"] = sizes.get(va, 0) if va is not None else 0
         if not nodes:
-            return (
-                _note_page(
-                    "Call graph",
-                    target,
-                    "graph.html",
-                    "Call graph",
-                    _no_functions_note(Path(reversed_dir)),
-                ),
-                None,
-                None,
-            )
+            return _graph_note(_no_functions_note(Path(reversed_dir)))
         # Stub-only projects (e.g. an intake'd NE target) have no source
         # edges; use the binary call graph when the target binary exists.
         if not edges:
@@ -1600,18 +1593,10 @@ def _render_graph(
             f"[yellow]report:[/yellow] call graph generation failed ({exc.__class__.__name__}: "
             f"{exc}) - writing a placeholder graph.html"
         )
-        return (
-            _note_page(
-                "Call graph",
-                target,
-                "graph.html",
-                "Call graph",
-                "Call graph generation failed. The other pages of this report are complete. "
-                "Check the reversed sources and bindings named in the generation "
-                "output, then regenerate this report.",
-            ),
-            None,
-            None,
+        return _graph_note(
+            "Call graph generation failed. The other pages of this report are complete. "
+            "Check the reversed sources and bindings named in the generation "
+            "output, then regenerate this report."
         )
 
     spilled = len(mermaid.encode("utf-8")) > _MERMAID_INLINE_MAX
@@ -1696,11 +1681,10 @@ def _collect_bound_sources(
     """
     from concurrent.futures import ThreadPoolExecutor
 
-    workers = min(_available_cpus(), 8)
-    if len(sources) < 256 or workers <= 1:
+    def _bind(chunk: list[Path]) -> list[tuple[Path, list[Any]]]:
         return list(
             iter_source_bindings(
-                sources,
+                chunk,
                 target=target,
                 metadata_dir=metadata_dir,
                 project_root=project_root,
@@ -1711,31 +1695,21 @@ def _collect_bound_sources(
             )
         )
 
+    workers = min(_available_cpus(), 8)
+    if len(sources) < 256 or workers <= 1:
+        return _bind(sources)
+
     import contextvars
 
     from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
 
-    n_chunks = min(workers * 4, len(sources))
-    chunk_size = (len(sources) + n_chunks - 1) // n_chunks
-    chunks = [sources[i : i + chunk_size] for i in range(0, len(sources), chunk_size)]
+    chunks = [sources[i::workers] for i in range(workers)]
 
     def _run_chunk(chunk: list[Path]) -> tuple[list[tuple[Path, list[Any]]], set[tuple[str, int]]]:
         with binding_conflicts() as chunk_conflicts:
-            rows = list(
-                iter_source_bindings(
-                    chunk,
-                    target=target,
-                    metadata_dir=metadata_dir,
-                    project_root=project_root,
-                    inventory_only=True,
-                    skip_contradicted=True,
-                    function_entries=function_entries,
-                    include_evidence=False,
-                )
-            )
-        return rows, chunk_conflicts
+            return _bind(chunk), chunk_conflicts
 
-    combined: list[tuple[Path, list[Any]]] = []
+    by_path: dict[Path, list[Any]] = {}
     all_conflicts: set[tuple[str, int]] = set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [
@@ -1743,11 +1717,11 @@ def _collect_bound_sources(
         ]
         for fut in futures:
             rows, chunk_conflicts = fut.result()
-            combined.extend(rows)
+            by_path.update(rows)
             all_conflicts.update(chunk_conflicts)
     if all_conflicts:
         note_skipped_records(all_conflicts)
-    return combined
+    return [(src_path, by_path[src_path]) for src_path in sources if src_path in by_path]
 
 
 def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> dict[str, Any]:
