@@ -2477,7 +2477,12 @@ class TestUrlBinaries:
             "locations": [[[0, 0]]]
         }
 
-    def test_analyse_reads_a_url(self, tmp_path: Path, https_origin: str) -> None:
+    def test_analyse_reads_a_url(
+        self, tmp_path: Path, https_origin: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from test_analysis_capture_inventory import _first_intake_copied
+
+        _first_intake_copied(monkeypatch)
         config = self._config(tmp_path)
         request = {**_analyse_request(), "url": https_origin + "/mini.exe?X-Signature=s3cret"}
         del request["file_key"]
@@ -3149,9 +3154,12 @@ class TestStoredFileOps:
         assert refusal["detail"] == "the file is not an ar archive"
 
     def test_build_with_only_a_withdrawn_profile_suggests_its_era_and_analyses(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """VC 2008 SP1 (C1 build 30729) has only the withdrawn ``msvc-9.0-sp1``."""
+        from test_analysis_capture_inventory import _first_intake_copied
+
+        _first_intake_copied(monkeypatch)
         key = 0x1234ABCD
         words = [0x536E6144 ^ key, key, key, key]  # "DanS" and three pads, XORed
         for prodid, build, count in ((0x0001, 0, 1), (0x00AA, 30729, 3)):
@@ -4149,7 +4157,10 @@ class TestReconstructionOps:
         assert status == 200, reply
         assert (counts["compiles"], counts["peak"]) == (2, 1)
 
-    def test_skeleton(self, world: tuple[WorkerConfig, Path]) -> None:
+    def test_skeleton(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _in_process(monkeypatch, "rebrew.skeleton")
         config, project = world
         request = {"project_dir": str(project), "va": 0x401010, "name": "second"}
         source = _call(config, "rebrew.skeleton", request)["source"]
@@ -4157,7 +4168,10 @@ class TestReconstructionOps:
         request["va"] = 0x10
         assert _refusal(config, "rebrew.skeleton", json.dumps(request).encode())["status"] == 400
 
-    def test_skeleton_reads_only_a_bounded_decoration(self, tmp_path: Path) -> None:
+    def test_skeleton_reads_only_a_bounded_decoration(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _in_process(monkeypatch, "rebrew.skeleton")
         config, request, inventory = _tail_call_project(tmp_path)
         unread = "int __cdecl fwd(void)"
         signatures = {
@@ -8852,6 +8866,52 @@ class TestCallerOpTable:
         connection.close()
         return answer
 
+    @staticmethod
+    @contextlib.contextmanager
+    def _serving(
+        concurrency: int = 1,
+        *,
+        ops: set[str],
+        answer: Callable[[WorkerConfig, str, bytes], tuple[int, bytes]] | None = None,
+    ) -> Generator[int]:
+        from rebrew.ops import OpsServer
+
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, concurrency, ops=ops, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            try:
+                yield server.server_address[1]
+            finally:
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+
+    @staticmethod
+    def _post_idempotent(
+        port: int,
+        key: str,
+        *,
+        op: str = "engine.echo",
+        body: bytes = b"{}",
+        extra: dict[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": key,
+            **(extra or {}),
+        }
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+        try:
+            connection.request("POST", f"/{op}", body=body, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
+
     def test_the_server_routes_meters_and_refuses_by_the_callers_table(self) -> None:
         from rebrew.ops import OpsServer, WorkerConfig
 
@@ -8999,96 +9059,34 @@ class TestCallerOpTable:
         compiles). Without a dedup key each retry re-runs the op. With one,
         the second execution returns the first reply and the op runs once.
         """
-        from rebrew.ops import OpsServer, WorkerConfig
-
         calls = 0
 
-        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+        def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
             nonlocal calls
             calls += 1
             return 200, json.dumps({"calls": calls}).encode()
 
-        def post(port: int, key: str, body: bytes = b"{}") -> tuple[int, bytes]:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-            try:
-                connection.request(
-                    "POST",
-                    "/engine.echo",
-                    body=body,
-                    headers={
-                        "Authorization": f"Bearer {TOKEN}",
-                        "Content-Type": "application/json",
-                        "Idempotency-Key": key,
-                    },
-                )
-                response = connection.getresponse()
-                return response.status, response.read()
-            finally:
-                connection.close()
-
-        with OpsServer(
-            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
-        ) as server:
-            serving = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            serving.start()
-            port = server.server_address[1]
-            try:
-                assert post(port, "call-1") == (200, b'{"calls": 1}')
-                assert post(port, "call-1") == (200, b'{"calls": 1}')
-                assert post(port, "call-2") == (200, b'{"calls": 2}')
-                # Same key, different body: a caller bug, not a replay.
-                status, reply = post(port, "call-1", b'{"changed": true}')
-                assert status == 409
-                assert json.loads(reply)["error"] == "idempotency-key-reused"
-            finally:
-                server.shutdown()
-                serving.join(WAIT_SECONDS)
+        with self._serving(2, ops={"engine.echo"}, answer=answer) as port:
+            assert self._post_idempotent(port, "call-1") == (200, b'{"calls": 1}')
+            assert self._post_idempotent(port, "call-1") == (200, b'{"calls": 1}')
+            assert self._post_idempotent(port, "call-2") == (200, b'{"calls": 2}')
+            # Same key, different body: a caller bug, not a replay.
+            status, reply = self._post_idempotent(port, "call-1", body=b'{"changed": true}')
+            assert status == 409
+            assert json.loads(reply)["error"] == "idempotency-key-reused"
         assert calls == 2
 
     def test_an_idempotency_key_binds_the_op_name(self) -> None:
         """The same key and body sent to another op is a reused key, not a replay."""
-        from rebrew.ops import OpsServer, WorkerConfig
-
-        def post(port: int, op: str) -> tuple[int, Any]:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-            try:
-                connection.request(
-                    "POST",
-                    f"/{op}",
-                    body=b"{}",
-                    headers={
-                        "Authorization": f"Bearer {TOKEN}",
-                        "Content-Type": "application/json",
-                        "Idempotency-Key": "call-1",
-                    },
-                )
-                response = connection.getresponse()
-                return response.status, json.loads(response.read())
-            finally:
-                connection.close()
-
-        with OpsServer(
-            ("127.0.0.1", 0),
-            WorkerConfig(),
-            TOKEN,
+        with self._serving(
             2,
             ops={"engine.echo", "engine.other"},
             answer=lambda _config, name, _body: (200, json.dumps({"op": name}).encode()),
-        ) as server:
-            serving = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            serving.start()
-            port = server.server_address[1]
-            try:
-                assert post(port, "engine.echo") == (200, {"op": "engine.echo"})
-                status, reply = post(port, "engine.other")
-                assert (status, reply["error"]) == (409, "idempotency-key-reused")
-            finally:
-                server.shutdown()
-                serving.join(WAIT_SECONDS)
+        ) as port:
+            status, raw = self._post_idempotent(port, "call-1", op="engine.echo")
+            assert (status, json.loads(raw)) == (200, {"op": "engine.echo"})
+            status, raw = self._post_idempotent(port, "call-1", op="engine.other")
+            assert (status, json.loads(raw)["error"]) == (409, "idempotency-key-reused")
 
     def test_a_retry_after_the_caller_left_runs_the_op(self) -> None:
         """A key whose first call ended 499 caller-gone is not replayed: the retry runs.
@@ -9260,172 +9258,80 @@ class TestCallerOpTable:
 
     def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
         """Two same-key requests at once run the op once; the duplicate replays."""
-        from rebrew.ops import OpsServer, WorkerConfig
-
         calls = 0
         entered = threading.Event()
         release = threading.Event()
 
-        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+        def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
             nonlocal calls
             calls += 1
             entered.set()
             assert release.wait(WAIT_SECONDS)
             return 200, b'{"done": true}'
 
-        def post(port: int) -> tuple[int, bytes]:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-            try:
-                connection.request(
-                    "POST",
-                    "/engine.echo",
-                    body=b"{}",
-                    headers={
-                        "Authorization": f"Bearer {TOKEN}",
-                        "Content-Type": "application/json",
-                        "Idempotency-Key": "call-1",
-                    },
-                )
-                response = connection.getresponse()
-                return response.status, response.read()
-            finally:
-                connection.close()
-
-        with OpsServer(
-            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
-        ) as server:
-            serving = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            serving.start()
-            port = server.server_address[1]
+        with self._serving(2, ops={"engine.echo"}, answer=answer) as port:
             replies: list[tuple[int, bytes]] = []
-            first = threading.Thread(target=lambda: replies.append(post(port)))
+            first = threading.Thread(
+                target=lambda: replies.append(self._post_idempotent(port, "call-1"))
+            )
             first.start()
             try:
                 assert entered.wait(WAIT_SECONDS)
-                second = threading.Thread(target=lambda: replies.append(post(port)))
+                second = threading.Thread(
+                    target=lambda: replies.append(self._post_idempotent(port, "call-1"))
+                )
                 second.start()
                 # Let the duplicate reach the gate and wait on the entry.
-                second.join(0.2)
+                second.join(0.05)
                 assert second.is_alive()
             finally:
                 release.set()
                 first.join(WAIT_SECONDS)
-                server.shutdown()
-                serving.join(WAIT_SECONDS)
+                second.join(WAIT_SECONDS)
         assert sorted(replies) == [(200, b'{"done": true}'), (200, b'{"done": true}')]
         assert calls == 1
 
-    def test_concurrent_duplicate_over_its_budget_gets_in_progress_refusal(self) -> None:
-        """A duplicate whose timeout budget expires first draws 409, not a run."""
-        from rebrew.ops import OpsServer, WorkerConfig
-
+    def _assert_concurrent_duplicate_409(self, extra_headers: dict[str, str] | None = None) -> None:
         calls = 0
         entered = threading.Event()
         release = threading.Event()
 
-        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+        def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
             nonlocal calls
             calls += 1
             entered.set()
             assert release.wait(WAIT_SECONDS)
             return 200, b'{"done": true}'
 
-        def post(port: int, headers: dict[str, str]) -> tuple[int, bytes]:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-            try:
-                connection.request("POST", "/engine.echo", body=b"{}", headers=headers)
-                response = connection.getresponse()
-                return response.status, response.read()
-            finally:
-                connection.close()
-
-        base_headers = {
-            "Authorization": f"Bearer {TOKEN}",
-            "Content-Type": "application/json",
-            "Idempotency-Key": "call-1",
-        }
-        with OpsServer(
-            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
-        ) as server:
-            serving = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            serving.start()
-            port = server.server_address[1]
+        with self._serving(2, ops={"engine.echo"}, answer=answer) as port:
             replies: list[tuple[int, bytes]] = []
-            first = threading.Thread(target=lambda: replies.append(post(port, base_headers)))
+            first = threading.Thread(
+                target=lambda: replies.append(self._post_idempotent(port, "call-1"))
+            )
             first.start()
             try:
                 assert entered.wait(WAIT_SECONDS)
-                status, reply = post(port, {**base_headers, "X-Rebrew-Timeout": "0.05"})
+                status, reply = self._post_idempotent(port, "call-1", extra=extra_headers)
                 assert status == 409
                 assert json.loads(reply)["error"] == "idempotency-key-in-progress"
             finally:
                 release.set()
                 first.join(WAIT_SECONDS)
-                server.shutdown()
-                serving.join(WAIT_SECONDS)
         assert replies == [(200, b'{"done": true}')]
         assert calls == 1
+
+    def test_concurrent_duplicate_over_its_budget_gets_in_progress_refusal(self) -> None:
+        """A duplicate whose timeout budget expires first draws 409, not a run."""
+        self._assert_concurrent_duplicate_409({"X-Rebrew-Timeout": "0.05"})
 
     def test_concurrent_duplicate_without_a_budget_is_bounded_by_socket_timeout(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """No timeout header: the follower still draws 409, not an endless wait."""
-        from rebrew.ops import OpsServer, WorkerConfig
         from rebrew.ops import http as ops_http
 
         monkeypatch.setattr(ops_http, "SOCKET_TIMEOUT_SECONDS", 0.05)
-        calls = 0
-        entered = threading.Event()
-        release = threading.Event()
-
-        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
-            nonlocal calls
-            calls += 1
-            entered.set()
-            assert release.wait(WAIT_SECONDS)
-            return 200, b'{"done": true}'
-
-        def post(port: int, headers: dict[str, str]) -> tuple[int, bytes]:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-            try:
-                connection.request("POST", "/engine.echo", body=b"{}", headers=headers)
-                response = connection.getresponse()
-                return response.status, response.read()
-            finally:
-                connection.close()
-
-        base_headers = {
-            "Authorization": f"Bearer {TOKEN}",
-            "Content-Type": "application/json",
-            "Idempotency-Key": "call-1",
-        }
-        with OpsServer(
-            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
-        ) as server:
-            serving = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            serving.start()
-            port = server.server_address[1]
-            replies: list[tuple[int, bytes]] = []
-            first = threading.Thread(target=lambda: replies.append(post(port, base_headers)))
-            first.start()
-            try:
-                assert entered.wait(WAIT_SECONDS)
-                status, reply = post(port, base_headers)
-                assert status == 409
-                assert json.loads(reply)["error"] == "idempotency-key-in-progress"
-            finally:
-                release.set()
-                first.join(WAIT_SECONDS)
-                server.shutdown()
-                serving.join(WAIT_SECONDS)
-        assert replies == [(200, b'{"done": true}')]
-        assert calls == 1
+        self._assert_concurrent_duplicate_409()
 
     def test_a_claim_abandoned_when_the_watcher_cannot_start(
         self, monkeypatch: pytest.MonkeyPatch
