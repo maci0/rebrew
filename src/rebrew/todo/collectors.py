@@ -1119,7 +1119,7 @@ def collect_missing_bindings(
     target_module_name = preset_module_key(target_module(cfg) or "")
     items: list[TodoItem] = []
     # Derived symbols for one existing file stay fixed for this collect.
-    symbols_by_path: dict[Path, set[str]] = {}
+    symbols_by_path: dict[str, set[str]] = {}
     entries = (
         metadata
         if metadata is not None
@@ -1146,11 +1146,12 @@ def collect_missing_bindings(
         # A valid definition outside the normal source walk is not missing.
         is_file = path.is_file()
         if is_file:
-            symbols = symbols_by_path.get(path)
+            path_key = str(path)
+            symbols = symbols_by_path.get(path_key)
             if symbols is None:
                 definitions = function_signatures(read_source_text(path)[0])
                 symbols = {derive_c_symbol(name, proto) for name, proto in definitions.items()}
-                symbols_by_path[path] = symbols
+                symbols_by_path[path_key] = symbols
             symbol = str(row.get("symbol") or "")
             if symbol in symbols:
                 continue

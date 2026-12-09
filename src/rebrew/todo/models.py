@@ -405,9 +405,6 @@ def extern_entry(raw: object) -> dict[str, Any] | None:
     return raw if len(raw) == 2 else {"stamp": stamp, "names": names}
 
 
-_STDLIB_JSON_LOADS = json.loads
-
-
 def begin_extern_cache(directory: Path) -> dict[str, Any]:
     """Load or return the process-local extern-names cache record for *directory*."""
     key = extern_path_key(directory)
@@ -418,7 +415,11 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
     files: dict[str, dict[str, Any]] = {}
     cache_path = directory / ".rebrew" / "extern-names.json"
     try:
-        if json.loads is _STDLIB_JSON_LOADS:
+        loads = json.loads
+        if (
+            getattr(loads, "__module__", "") == "json"
+            and getattr(loads, "__qualname__", "") == "loads"
+        ):
             import msgspec
 
             raw_bytes = cache_path.read_bytes()
@@ -426,7 +427,7 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
                 raw_bytes = raw_bytes[3:]
             payload = msgspec.json.decode(raw_bytes)
         else:
-            payload = json.loads(read_json_text(cache_path))
+            payload = loads(read_json_text(cache_path))
     except (OSError, ValueError, TypeError) as exc:
         if cache_path.exists():
             logging.getLogger(__name__).warning(
