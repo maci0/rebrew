@@ -628,7 +628,7 @@ def profile_defaults() -> dict[str, dict[str, str]]:
                 "base_cflags": "" if posix else "/nologo /c",
                 "format": "elf" if posix and spec.image is None else "pe",
                 "arch": "x86_16" if spec.bits == 16 else "x86_32",
-                "lang": "C99" if posix else "C89",
+                "lang": "C99" if posix and not name.startswith("borland-") else "C89",
             }
         _profile_defaults_cache = (TOOLCHAINS, merged)
         return {name: dict(entry) for name, entry in merged.items()}
@@ -686,6 +686,12 @@ MSVC_COMPILER_PRODUCT_OFFSET = 6
 GCC_CONSTRAINTS = """- **C99/C11**: standard modern C
 - **Symbol decoration**: no leading underscore on Linux
 - **ELF format**: use `objdump` / `readelf` for inspection"""
+
+BORLAND_CONSTRAINTS = """- **C89-compatible C**: declare variables at block top; do not assume modern C syntax
+- **Object format**: Borland OMF objects; honor the configured MZ, NE or PE target image format
+- **ABI**: derive integer/pointer widths, symbol decoration and calling conventions from the configured target and compiled/native evidence
+- **Options**: use the Borland flag dialect, not MSVC switches or GCC-only options
+- **Execution**: use the pinned Borland toolchain image; no host wine/wibo fallback"""
 
 DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C — there is no C source to write
 - **Whole-program build**: `rebrew build delphi PROGRAM.DPR` runs DCC inside the Docker image; no host DOSBox fallback

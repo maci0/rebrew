@@ -41,6 +41,7 @@ lazy from rebrew.config import (
     validate_target_name,
 )
 lazy from rebrew.init_profiles import (
+    BORLAND_CONSTRAINTS,
     DEFAULT_REBREW_TOML,
     DELPHI16_CONSTRAINTS,
     FAMILY_COUNTERPART,
@@ -1166,6 +1167,8 @@ def _render_agents_md(
     msvc = _MSVC_PROFILE_RE.match(compiler_profile)
     if compiler_profile == "delphi-1.0":
         constraints = DELPHI16_CONSTRAINTS
+    elif compiler_profile.startswith("borland-"):
+        constraints = BORLAND_CONSTRAINTS
     elif msvc is not None:
         product = int(msvc[2]) - (MSVC_COMPILER_PRODUCT_OFFSET if msvc[1] else 0)
         if product >= MSVC8_FIRST:

@@ -719,6 +719,48 @@ class TestStockLib:
         monkeypatch.setattr(lm, "container_runtime", lambda: "docker")
         monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
 
+    @pytest.mark.parametrize("directories", [("Lib",), ("LIB",), ("lib",), ("LIB", "lib")])
+    def test_stock_directory_case_is_resolved_without_guessing_ambiguous_siblings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directories: tuple[str, ...]
+    ) -> None:
+        import subprocess
+
+        import rebrew.library.match as lm
+        from rebrew.compiler.toolchain import ToolchainError
+
+        self._runtime(monkeypatch)
+        root = tmp_path / "bcc50"
+        for spelling in directories:
+            library_dir = root / spelling
+            library_dir.mkdir(parents=True)
+            (library_dir / "CW32.LIB").write_bytes(b"!<arch>\n")
+        monkeypatch.setattr(
+            lm, "stock_lib_dir", lambda profile, name: ("test/image", str(root / "Lib"))
+        )
+        dest = tmp_path / ".scratch" / "cw32.LIB"
+
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "-c" not in argv:
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
+            start = argv.index("-c")
+            # Run the actual lookup/copy shell against the temporary image tree.
+            script = argv[start + 1].replace('"/out/$3"', '"$3"')
+            return subprocess.run(
+                ["sh", "-c", script, "sh", argv[-3], argv[-2], str(dest.parent / argv[-1])],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        monkeypatch.setattr(lm, "run_process_group", fake_run)
+        if len(directories) > 1:
+            with pytest.raises(ToolchainError, match="several library directories"):
+                lm.ensure_stock_lib(dest, profile="borland-5.0", name="cw32.lib")
+            assert not dest.exists()
+        else:
+            assert lm.ensure_stock_lib(dest, profile="borland-5.0", name="cw32.lib")
+            assert dest.read_bytes() == b"!<arch>\n"
+
     def test_cache_path_is_scoped_to_the_profile(self, tmp_path: Path) -> None:
         """Two profiles must not share one extracted archive.
 
