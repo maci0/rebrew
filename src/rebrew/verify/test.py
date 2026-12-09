@@ -19,6 +19,8 @@ Usage:
     rebrew test --all --dir src/game_dll/ # batch mode, restrict to subdir
 """
 
+from __future__ import annotations
+
 import threading
 lazy import contextlib
 lazy import copy

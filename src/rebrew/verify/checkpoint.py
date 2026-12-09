@@ -31,9 +31,6 @@ type Key = tuple[str, int]
 type Rows = dict[Key, dict[str, Any]]
 
 
-_git = git_text
-
-
 def _child_failure_detail(stderr: str) -> str:
     """The child's own failure message, without its stderr noise.
 
@@ -59,7 +56,7 @@ def _child_failure_detail(stderr: str) -> str:
 def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
     main = directory.relative_to(root) / METADATA_FILENAME
     dropins = main.with_suffix(".d")
-    listing = _git(root, "ls-tree", "-rz", revision, "--", main.as_posix(), dropins.as_posix())
+    listing = git_text(root, "ls-tree", "-rz", revision, "--", main.as_posix(), dropins.as_posix())
     rows: Rows = {}
     for entry in listing.split("\0"):
         if not entry:
@@ -73,7 +70,7 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
             raise ValueError(f"{path}: expected a regular metadata file at {revision}")
         # git_text decodes utf-8 (not utf-8-sig), so a committed BOM survives
         # as U+FEFF and tomllib rejects it; the file readers strip it.
-        blob_text = _git(root, "cat-file", "blob", sha).lstrip("\ufeff")
+        blob_text = git_text(root, "cat-file", "blob", sha).lstrip("\ufeff")
         try:
             raw_doc = rtoml.loads(blob_text)
         except rtoml.TomlParsingError:
@@ -191,8 +188,10 @@ def check_checkpoint(
 ) -> dict[str, Any]:
     """Check stored verdicts against a Git revision and current measurements."""
     root = cfg.root.resolve()
-    revision = _git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
-    git_root = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
+    revision = git_text(
+        root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
+    ).strip()
+    git_root = Path(git_text(root, "rev-parse", "--show-toplevel").strip()).resolve()
     reviewed = _exceptions(exceptions)
     old = _base_rows(git_root, Path(cfg.metadata_dir).resolve(), revision)
     current = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)

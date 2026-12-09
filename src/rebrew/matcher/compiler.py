@@ -5,6 +5,8 @@ profiles use the shared compile backend. Image-less toolchains use the host
 subprocess path. ``generate_flag_combinations`` enumerates flags for a sweep.
 """
 
+from __future__ import annotations
+
 import functools
 import logging
 import re

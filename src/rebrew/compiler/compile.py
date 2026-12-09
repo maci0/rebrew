@@ -49,6 +49,8 @@ All functions read from ``cfg`` (a ``ProjectConfig`` instance):
 - ``msvc_env_from_config(cfg)`` - environment dict with ``LIB`` / ``INCLUDE`` etc.
 """
 
+from __future__ import annotations
+
 import atexit
 import contextlib
 import re

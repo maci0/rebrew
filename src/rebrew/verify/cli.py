@@ -18,6 +18,8 @@ function fails the gate. Requested ``--text``, ``--data`` and
 ``--whole-binary`` checks also fail the gate when they detect differences.
 """
 
+from __future__ import annotations
+
 import functools
 import logging
 import threading

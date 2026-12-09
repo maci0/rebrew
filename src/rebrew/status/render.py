@@ -1,5 +1,7 @@
 """render.py – Rich terminal dashboard rendering for rebrew status."""
 
+from __future__ import annotations
+
 lazy from pathlib import Path
 lazy from typing import Any
 

@@ -4,6 +4,8 @@ Aggregates coverage data from annotations, function structure, data metadata,
 and the verify cache into a :class:`StatusReport`.  No compilation is performed.
 """
 
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass, field
 from typing import Any

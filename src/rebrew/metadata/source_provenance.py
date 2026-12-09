@@ -1,5 +1,7 @@
 """Target-scoped original-assembly evidence for source definitions without VAs."""
 
+from __future__ import annotations
+
 import threading
 lazy import contextlib
 lazy import hashlib

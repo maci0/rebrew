@@ -1,5 +1,7 @@
 """Action collectors for ``rebrew todo``."""
 
+from __future__ import annotations
+
 import logging
 from typing import TYPE_CHECKING, Any
 lazy import importlib.util
@@ -81,9 +83,6 @@ def _default_angr_available() -> bool:
         return importlib.util.find_spec("angr") is not None
     except ImportError, ValueError:
         return False
-
-
-_default_find_built_image = find_built_image
 
 
 def collect_setup_steps(
@@ -1041,7 +1040,7 @@ def postlink_rewritten_checker(
     """
     from rebrew.formats.binary_loader import load_binary, va_to_file_offset
 
-    find_image = find_built_image_fn or _default_find_built_image
+    find_image = find_built_image_fn or find_built_image
     cache: dict[str, Any] = {}
     missing = object()
 
