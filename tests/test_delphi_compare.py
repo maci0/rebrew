@@ -17,36 +17,63 @@ if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
 
 HAS_RELOCATIONS = 0x0100
+SELECTOR = 2
 FAR_POINTER = 3
+IMPORT_ORDINAL = 1
+CHAIN_END = b"\xff\xff"
 #: push bp; mov bp,sp; call far 0000:0000 (fixup at offset 4); pop bp; retf
 BODY = b"\x55\x8b\xec\x9a\x00\x00\x00\x00\x5d\xcb"
 FIXUP_AT = 4
 FUNCTION_VA = 0x0002
+#: (source, flags, offset in BODY, target1, target2, bytes stored at the offset)
+Fixup = tuple[int, int, int, int, int, bytes]
+#: DCC's spelling of ``call far 1:0002``: one far-pointer fixup over a chain link.
+DCC_CALL: Fixup = (FAR_POINTER, 0, FIXUP_AT, 1, 0x0002, CHAIN_END + b"\x00\x00")
+#: The packager's spelling of the same call: the offset stored, a selector fixup after it.
+PACKED_CALL: Fixup = (SELECTOR, 0, FIXUP_AT + 2, 1, 0, CHAIN_END)
 
 
-def _segment(code: bytes, link: bytes = b"\xff\xff\x00\x00") -> tuple[bytes, int, bytes]:
-    """Segment 1 with two pad bytes, *code* at offset 2, and one far-pointer fixup chain."""
+def _ne(
+    code: bytes = BODY, fixups: tuple[Fixup, ...] = (DCC_CALL,), modules: list[str] | None = None
+) -> bytes:
+    """A one-segment NE with two pad bytes, *code* at offset 2, and *fixups* in *code*."""
     content = bytearray(b"\x00\x00" + code)
-    location = 2 + FIXUP_AT
-    content[location : location + 4] = link
-    record = struct.pack("<BBHHH", FAR_POINTER, 0, location, 1, 0)
-    return bytes(content), HAS_RELOCATIONS, struct.pack("<H", 1) + record
-
-
-def _ne(code: bytes = BODY, link: bytes = b"\xff\xff\x00\x00") -> bytes:
-    return make_ne(segments=[_segment(code, link)])
+    records = b""
+    for source, flags, at, target1, target2, stored in fixups:
+        location = 2 + at
+        content[location : location + len(stored)] = stored
+        records += struct.pack("<BBHHH", source, flags, location, target1, target2)
+    table = struct.pack("<H", len(fixups)) + records
+    return make_ne(segments=[(bytes(content), HAS_RELOCATIONS, table)], modules=modules)
 
 
 class TestCompareNeFunction:
     def test_identical_span_is_exact(self) -> None:
         result = compare_ne_function(_ne(), _ne(), FUNCTION_VA, len(BODY))
         assert result.status == "EXACT"
+        assert result.message == "EXACT MATCH"
 
-    def test_difference_inside_fixup_only_is_reloc(self) -> None:
-        # The packager stores the offset in the file where DCC leaves a chain link.
-        result = compare_ne_function(_ne(), _ne(link=b"\xc1\x12\x00\x00"), FUNCTION_VA, len(BODY))
+    def test_differently_spelled_fixup_to_the_same_target_is_exact(self) -> None:
+        packed = BODY[:FIXUP_AT] + b"\x02\x00" + BODY[FIXUP_AT + 2 :]
+        result = compare_ne_function(_ne(), _ne(packed, (PACKED_CALL,)), FUNCTION_VA, len(BODY))
+        assert result.status == "EXACT"
+        assert "1 fixups resolve to the same targets" in result.message
+
+    def test_fixup_to_another_target_is_reloc(self) -> None:
+        elsewhere = (FAR_POINTER, 0, FIXUP_AT, 1, 0x0004, CHAIN_END + b"\x00\x00")
+        result = compare_ne_function(_ne(fixups=(elsewhere,)), _ne(), FUNCTION_VA, len(BODY))
         assert result.status == "RELOC"
         assert result.reloc_offsets == [FIXUP_AT]
+
+    def test_import_resolves_by_name_whatever_the_module_order(self) -> None:
+        def call(module: int) -> Fixup:
+            return (FAR_POINTER, IMPORT_ORDINAL, FIXUP_AT, module, 7, CHAIN_END + b"\x00\x00")
+
+        built = _ne(fixups=(call(2),), modules=["KERNEL", "USER"])
+        target = _ne(fixups=(call(1),), modules=["USER", "KERNEL"])
+        other = _ne(fixups=(call(1),), modules=["KERNEL", "USER"])
+        assert compare_ne_function(built, target, FUNCTION_VA, len(BODY)).status == "EXACT"
+        assert compare_ne_function(other, target, FUNCTION_VA, len(BODY)).status == "RELOC"
 
     def test_difference_outside_fixups_is_a_mismatch(self) -> None:
         built = _ne(BODY.replace(b"\x5d\xcb", b"\x5d\xc3"))
@@ -106,7 +133,9 @@ class TestCompileAndCompare:
     def test_builds_the_program_and_compares_the_function_span(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        cfg, unit = _project(tmp_path, _ne(link=b"\xc1\x12\x00\x00"))
+        cfg, unit = _project(
+            tmp_path, _ne(BODY[:FIXUP_AT] + b"\x02\x00" + BODY[FIXUP_AT + 2 :], (PACKED_CALL,))
+        )
         calls = _fake_dcc(monkeypatch, _ne())
         result = compile_and_compare(
             cast("ProjectConfig", cfg),
@@ -117,7 +146,7 @@ class TestCompileAndCompare:
             section_va=FUNCTION_VA,
             use_cache=False,
         )
-        assert result.status == "RELOC"
+        assert result.status == "EXACT"
         assert calls == [["-B", "-$S-", "GAME.DPR"]]
 
     def test_two_programs_beside_the_unit_is_a_compile_error(

@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 lazy import struct
+lazy import zlib
 lazy from collections.abc import Iterator
 
 from rebrew.formats.ne_loader import (
@@ -270,8 +271,61 @@ class _Builder:
         self.applied += 1
 
 
-def build_ne_slice(data: bytes, segment_index: int) -> NeSlice:
-    """The bytes of NE segment *segment_index* (1-based) with its relocations applied."""
+class _Loader(_Builder):
+    """Applies fixups as the Windows loader would, so the loaded code of two files compares.
+
+    A selector becomes the target's segment number and an offset the resolved offset, far calls
+    included. An import becomes the CRC-32 of its module and name (or ordinal), so the same
+    import loads the same in every file whatever its module-table order. OS fixups stay as in
+    the file.
+    """
+
+    def apply(self, location: int, fixup: NeFixup) -> None:
+        width = fixup.width
+        if location + width > len(self.image):
+            self._skip("past the segment", location, 0, clear=False)
+            return
+        kind = fixup.flags & TARGET_MASK
+        if kind == TARGET_OS_FIXUP:
+            self._skip("OS fixups left as in the file", location, width, clear=False)
+            return
+        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else u16(self.raw, location)
+        if kind == TARGET_INTERNAL:
+            target = self._internal(fixup, addend)
+            if target is None:
+                self._skip("entry ordinals missing from the entry table", location, width)
+                return
+            selector, offset = target
+        else:
+            token = zlib.crc32(self._import_name(fixup).encode("utf-8"))
+            selector = token >> 16
+            offset = (token + (addend if fixup.additive else 0)) & 0xFFFF
+        if fixup.source == SOURCE_FAR_POINTER:
+            self._put(location, offset, 2)
+            self._put(location + 2, selector, 2)
+        elif fixup.source == SOURCE_SELECTOR:
+            self._put(location, selector, 2)
+        elif fixup.source == SOURCE_OFFSET:
+            self._put(location, offset, 2)
+        elif fixup.source == SOURCE_LOW_BYTE:
+            self._put(location, offset & 0xFF, 1)
+        else:
+            self._skip(f"source type {fixup.source} unsupported", location, width)
+            return
+        self.applied += 1
+
+
+@dataclass(frozen=True)
+class NeLoadedSegment:
+    """One segment's file bytes, its bytes as loaded (see :class:`_Loader`), and its fixups."""
+
+    raw: bytes
+    image: bytes
+    fixups: dict[int, NeFixup]
+
+
+def _apply_fixups[B: _Builder](data: bytes, segment_index: int, builder_type: type[B]) -> B:
+    """Validate NE segment *segment_index* (1-based) and apply its fixups with *builder_type*."""
     ne_offset, header = read_ne_header(data)
     segments = parse_segments(data, ne_offset, header)
     if not 1 <= segment_index <= len(segments):
@@ -289,9 +343,22 @@ def build_ne_slice(data: bytes, segment_index: int) -> NeSlice:
         ),
         default=len(data),
     )
-    builder = _Builder(data, header, ne_offset, segment, fixup_limit)
+    builder = builder_type(data, header, ne_offset, segment, fixup_limit)
     for location in sorted(builder.fixups):
         builder.apply(location, builder.fixups[location])
+    return builder
+
+
+def load_ne_segment(data: bytes, segment_index: int) -> NeLoadedSegment:
+    """NE segment *segment_index* (1-based) as the loader leaves it, for comparing two files."""
+    loader = _apply_fixups(data, segment_index, _Loader)
+    return NeLoadedSegment(loader.raw, bytes(loader.image), loader.fixups)
+
+
+def build_ne_slice(data: bytes, segment_index: int) -> NeSlice:
+    """The bytes of NE segment *segment_index* (1-based) with its relocations applied."""
+    builder = _apply_fixups(data, segment_index, _Builder)
+    segment = builder.segment
     image = bytes(builder.image)
     stub_names = {offset: name for name, offset in builder.stub_offsets.items()}
     if stub_names:

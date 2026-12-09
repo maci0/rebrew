@@ -491,10 +491,13 @@ DCC emits a linked `.exe`, not a per-function object. `rebrew verify` and
 `rebrew test` therefore build the program a function's unit belongs to (the one
 `.dpr` beside it) with the configured flags, once per verify batch, and compare
 the function's bytes in the target with the same NE segment and offset of that
-build. Identical bytes are EXACT. Bytes equal outside the locations either NE
-fixes up are RELOC: the loader overwrites those bytes, and a packaged target can
-spell a fixup differently from DCC (a far pointer becomes a stored offset plus a
-selector fixup). Fixup targets are not compared. A function whose position moved
+build as loaded: each fixup is applied the way the Windows loader would, with
+selectors as segment numbers and imports as their module and name, so a packaged
+target that spells a fixup differently from DCC (a far pointer becomes a stored
+offset plus a selector fixup) still compares. Identical loaded bytes are EXACT.
+Bytes equal outside the fixed-up locations are RELOC: a fixup resolves to a
+different target, or cannot be resolved (OS fixups stay as in the file, and an
+entry ordinal missing from the entry table). A function whose position moved
 in the build is a mismatch, not a search. Every staged program input (the `.dpr`
 and its `.pas`, `.inc`, `.dfm`, `.res` and `.dcu` siblings) is part of each
 function's verification fingerprint, since any unit can move another's bytes.
