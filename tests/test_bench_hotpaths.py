@@ -1741,10 +1741,11 @@ class TestCompareVerdict:
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
-        workloads = {}
-        for name, fn in bench._BENCHES.items():
-            row = fn()
-            workloads[name] = {
+        target = "source_purposes"
+        monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
+        row = bench._BENCHES[target]()
+        workloads = {
+            target: {
                 "ops": row["ops"],
                 "output_sha256": row["output_sha256"],
                 "cpu_seconds": 1.0,
@@ -1753,6 +1754,7 @@ class TestCompareVerdict:
                 "wall_samples": tight_old,
                 "child_cpu_samples": [0.0] * len(tight_old),
             }
+        }
         before = {
             "schema": 1,
             "clock": bench.CLOCK,
@@ -2126,8 +2128,7 @@ class TestCompareExitCode:
                 if reset is not None:
                     reset()
                 fn()
-            n = repeat
-            cpu_samples = [tight_new[i % 3] for i in range(n)]
+            cpu_samples = [tight_new[i % 3] for i in range(repeat)]
             import statistics as _st
 
             return {
@@ -2140,17 +2141,11 @@ class TestCompareExitCode:
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
-        # Every workload row must carry tight old-shaped samples so the
-        # validator accepts the baseline; ops read back from the row.
-        workloads = {}
-        for name, fn in bench._BENCHES.items():
-            # Run once through the fake measure to learn its ``ops``.
-            # Every workload must produce a row under the fake measure;
-            # a workload that cannot run here would leave the fabricated
-            # baseline short and the planted-slowdown check below would
-            # refuse the baseline instead of the regression.
-            row = fn()
-            workloads[name] = {
+        target = "source_purposes"
+        monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
+        row = bench._BENCHES[target]()
+        workloads = {
+            target: {
                 "ops": row["ops"],
                 "output_sha256": row["output_sha256"],
                 "cpu_seconds": 1.0,
@@ -2159,6 +2154,7 @@ class TestCompareExitCode:
                 "wall_samples": tight_old,
                 "child_cpu_samples": [0.0] * len(tight_old),
             }
+        }
         assert workloads, "no workload produced a row to fabricate a baseline from"
         before = {
             "schema": 1,

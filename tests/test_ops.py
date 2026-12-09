@@ -7564,32 +7564,26 @@ class TestHttpTransport:
         finally:
             conn.close()
 
-    def test_serve_requires_a_token(self) -> None:
-        done = subprocess.run(
-            _rebrew("ops", "serve", "--port", "0"),
-            env={k: v for k, v in os.environ.items() if k != "REBREW_OPS_TOKEN"},
-            capture_output=True,
-            text=True,
-            timeout=WAIT_SECONDS,
-            check=False,
-        )
-        assert done.returncode == 2
-        assert "REBREW_OPS_TOKEN is not set" in done.stderr
+    def test_serve_requires_a_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from typer.testing import CliRunner
 
-    def test_serve_requires_a_workspace(self) -> None:
-        done = subprocess.run(
-            _rebrew("ops", "serve", "--port", "0"),
-            env={
-                **{k: v for k, v in os.environ.items() if k != "REBREW_OPS_WORKSPACE"},
-                "REBREW_OPS_TOKEN": TOKEN,
-            },
-            capture_output=True,
-            text=True,
-            timeout=WAIT_SECONDS,
-            check=False,
-        )
-        assert done.returncode == 2
-        assert "serve needs --workspace" in done.stderr
+        from rebrew.ops import app as ops_app
+
+        monkeypatch.delenv("REBREW_OPS_TOKEN", raising=False)
+        result = CliRunner().invoke(ops_app, ["serve", "--port", "0"])
+        assert result.exit_code == 2
+        assert "REBREW_OPS_TOKEN is not set" in result.output
+
+    def test_serve_requires_a_workspace(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.ops import app as ops_app
+
+        monkeypatch.delenv("REBREW_OPS_WORKSPACE", raising=False)
+        monkeypatch.setenv("REBREW_OPS_TOKEN", TOKEN)
+        result = CliRunner().invoke(ops_app, ["serve", "--port", "0"])
+        assert result.exit_code == 2
+        assert "serve needs --workspace" in result.output
 
     def test_project_outside_the_workspace_is_refused(
         self, slot_free_server: tuple[int, Path]
