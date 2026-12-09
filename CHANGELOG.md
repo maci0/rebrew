@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.123.0] - 2026-12-09
+
+- **Fixed:** eliminated quadratic/ReDoS backtracking in 10+ regex patterns across `data/layout.py`, `matcher/mutations/basic.py`, `c_syntax/parser.py`, `source/units.py`, `theme.py`, `binary/jump_table.py`, `binsync/state.py`, `formats/pdb.py`, `ghidra/commands.py`, and `tools/generate_sbom.py`.
+- **Changed:** sped up startup and hot paths with 81+ eager-to-PEP-810 `lazy` imports (`rebrew.config` 2.6x faster, `rebrew.ops` 1.37x faster), `slots=True` on hot dataclasses, `bisect` donor lookup in `cross_import/evidence.py`, `resolved_path` memoization, single-pass `_WINE_NOISE_RE`, and faster CI tools (`check_shell_syntax.py` 4.1x, `validate_skill_commands.py` 1.79x, `coverage_shards.py` `_resolve_classname` memoization).
+- **Changed:** removed >1,250 net lines of dead code, redundant local imports, and boilerplate across `ops/`, `config/`, `doctor/`, `catalog/`, `metadata/`, `source/`, `data/`, `buildsys/`, `coverage/`, `c_syntax/`, `lint/`, `matcher/`, `matching/`, `formats/`, `binary/`, `binsync/`, and `recommend.py`.
+- **Changed:** sped up CI workflows and tests with Bun binary caching, consolidated `apt-get` calls (7 -> 4) in `ci.yml`, `session_cache.build_once` for `_tail_call_project` in `test_ops.py`, a fast `Z_FULL_FLUSH` 1 GiB zlib fixture, and faster `test_ci_pins.py` and `test_coverage_shards.py`.
+
 ## [6.122.0] - 2026-12-09
 
 - **Changed:** Markdown docs, code comments, and docstrings are condensed without changing meaning.
