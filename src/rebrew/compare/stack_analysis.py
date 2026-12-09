@@ -32,6 +32,47 @@ lazy import capstone  # module-level: analyze_frame is a hot path (near-diag cal
 
 lazy from rebrew.binary.analysis import capstone_handle
 
+_BP_NAMES: frozenset[str] = frozenset(("bp", "ebp", "rbp"))
+_FP_MOV_OPS: frozenset[str] = frozenset(("ebp, esp", "bp, sp", "rbp, rsp"))
+_SP_PREFIXES: tuple[str, ...] = ("esp, ", "sp, ", "rsp, ")
+_PUSH_ALL_OPS: frozenset[str] = frozenset(("pushad", "pusha", "pushal", "pushaw"))
+_POP_ALL_OPS: frozenset[str] = frozenset(("popad", "popa", "popal", "popaw"))
+_PUSH_16_OPS: frozenset[str] = frozenset(("pusha", "pushaw"))
+_POP_16_OPS: frozenset[str] = frozenset(("popa", "popaw"))
+
+
+def _parse_bp_slot_fast(op_str: str) -> tuple[bool, int | None]:
+    """Parse a single ``[ebp/bp/rbp +/- imm]`` displacement from *op_str*.
+
+    Returns ``(handled, disp)``: when *handled* is True, *disp* is the signed
+    non-zero displacement (or ``None`` if disp is 0); when *handled* is False,
+    the caller should fall back to Capstone detail decoding.
+    """
+    lb = op_str.find("[")
+    if lb < 0 or op_str.find("[", lb + 1) >= 0:
+        return False, None
+    rb = op_str.find("]", lb + 1)
+    if rb < 0:
+        return False, None
+    inner = op_str[lb + 1 : rb]
+    if inner in _BP_NAMES:
+        return True, None
+    if inner.startswith(("ebp + ", "ebp - ", "rbp + ", "rbp - ")):
+        sign = 1 if inner[4] == "+" else -1
+        tail = inner[6:]
+    elif inner.startswith(("bp + ", "bp - ")):
+        sign = 1 if inner[3] == "+" else -1
+        tail = inner[5:]
+    else:
+        return False, None
+    if " " in tail or "+" in tail or "-" in tail or "*" in tail:
+        return False, None
+    try:
+        disp = sign * int(tail, 0)
+    except ValueError:
+        return False, None
+    return True, disp if disp != 0 else None
+
 
 def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     """Derive the x86 stack frame of *code* from disassembly.
@@ -50,102 +91,149 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
 
     Returns an empty frame when disassembly fails.
     """
-    from capstone.x86 import (
-        X86_OP_IMM,
-        X86_OP_MEM,
-        X86_OP_REG,
-        X86_REG_BP,
-        X86_REG_EBP,
-        X86_REG_ESP,
-        X86_REG_RBP,
-        X86_REG_RSP,
-        X86_REG_SP,
-    )
-
-    sp_regs = {X86_REG_SP, X86_REG_ESP, X86_REG_RSP}
-    bp_regs = {X86_REG_BP, X86_REG_EBP, X86_REG_RBP}
     word = {capstone.CS_MODE_64: 8, capstone.CS_MODE_32: 4}.get(cs_mode, 2)
     # Per-thread handle: near-diag runs analyze_frame from GA/match worker
     # threads, and a shared ``Cs`` races on its libcapstone handle.
-    md = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True)
+    md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
+    md_det: Any = None
+    sp_regs: frozenset[int] | None = None
+    bp_regs: frozenset[int] | None = None
+    x86_op_imm = 0
+    x86_op_mem = 0
+    x86_op_reg = 0
+
+    def _detail_insn(addr: int, size: int) -> Any:
+        nonlocal md_det, sp_regs, bp_regs, x86_op_imm, x86_op_mem, x86_op_reg
+        if md_det is None:
+            from capstone.x86 import (
+                X86_OP_IMM,
+                X86_OP_MEM,
+                X86_OP_REG,
+                X86_REG_BP,
+                X86_REG_EBP,
+                X86_REG_ESP,
+                X86_REG_RBP,
+                X86_REG_RSP,
+                X86_REG_SP,
+            )
+
+            md_det = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True)
+            sp_regs = frozenset((X86_REG_SP, X86_REG_ESP, X86_REG_RSP))
+            bp_regs = frozenset((X86_REG_BP, X86_REG_EBP, X86_REG_RBP))
+            x86_op_imm = X86_OP_IMM
+            x86_op_mem = X86_OP_MEM
+            x86_op_reg = X86_OP_REG
+        off = addr - va
+        return next(md_det.disasm(code[off : off + size], addr, count=1), None)
 
     esp = 0
     min_esp = 0
     frame_pointer = False
     ret_popping = 0
     slots: set[int] = set()
+    prev_push_bp = False
 
     try:
-        insns = list(md.disasm(code, va))
+        lite_iter = md_lite.disasm_lite(code, va)
+        for addr, size, mnem, op_str in lite_iter:
+            if not frame_pointer and prev_push_bp and mnem == "mov" and op_str in _FP_MOV_OPS:
+                frame_pointer = True
+            prev_push_bp = mnem == "push" and op_str in _BP_NAMES
+
+            detail_insn: Any = None
+            if mnem in ("push", "pop"):
+                off = addr - va
+                # Fast path when no 0x66 operand-size override prefix is present
+                # in the instruction bytes (overwhelming majority of push/pop).
+                if 0x66 not in code[off : off + min(size, 4)]:
+                    stack_word = word
+                else:
+                    detail_insn = _detail_insn(addr, size)
+                    stack_word = word
+                    if detail_insn is not None:
+                        if 0x66 in detail_insn.prefix:
+                            stack_word = 4 if word == 2 else 2
+                        if word == 8 and detail_insn.rex & 8:
+                            stack_word = 8
+                esp += -stack_word if mnem == "push" else stack_word
+            elif mnem in _PUSH_ALL_OPS:
+                esp -= 16 if mnem in _PUSH_16_OPS else 32
+            elif mnem in _POP_ALL_OPS:
+                esp += 16 if mnem in _POP_16_OPS else 32
+            elif mnem in ("sub", "add") and op_str.startswith(_SP_PREFIXES):
+                rhs = op_str.split(", ", 1)[1]
+                try:
+                    imm = int(rhs, 0)
+                    esp += -imm if mnem == "sub" else imm
+                except ValueError:
+                    detail_insn = _detail_insn(addr, size)
+                    if detail_insn is not None and sp_regs is not None:
+                        ops = detail_insn.operands
+                        if (
+                            len(ops) >= 2
+                            and ops[0].type == x86_op_reg
+                            and ops[0].reg in sp_regs
+                            and ops[1].type == x86_op_imm
+                        ):
+                            esp += -int(ops[1].imm) if mnem == "sub" else int(ops[1].imm)
+            elif mnem == "lea" and op_str.startswith(_SP_PREFIXES):
+                detail_insn = _detail_insn(addr, size)
+                if detail_insn is not None and sp_regs is not None:
+                    ops = detail_insn.operands
+                    if (
+                        len(ops) >= 2
+                        and ops[0].type == x86_op_reg
+                        and ops[0].reg in sp_regs
+                        and ops[1].type == x86_op_mem
+                        and ops[1].mem.base in sp_regs
+                    ):
+                        esp += int(ops[1].mem.disp)
+            elif mnem == "enter":
+                detail_insn = _detail_insn(addr, size)
+                if detail_insn is not None:
+                    ops = detail_insn.operands
+                    if len(ops) >= 2:
+                        stack_word = word
+                        if 0x66 in detail_insn.prefix:
+                            stack_word = 4 if word == 2 else 2
+                        if word == 8 and detail_insn.rex & 8:
+                            stack_word = 8
+                        ent_size = int(ops[0].imm)
+                        nesting = int(ops[1].imm) & 31
+                        esp -= stack_word * (nesting + 1) + ent_size
+                        frame_pointer = True
+            elif mnem == "ret" and op_str:
+                try:
+                    ret_popping = int(op_str, 0)
+                except ValueError:
+                    detail_insn = _detail_insn(addr, size)
+                    if detail_insn is not None:
+                        ops = detail_insn.operands
+                        if ops and ops[0].type == x86_op_imm:
+                            ret_popping = int(ops[0].imm)
+
+            if "bp" in op_str and "[" in op_str:
+                handled, disp = _parse_bp_slot_fast(op_str)
+                if handled:
+                    if disp is not None:
+                        slots.add(disp)
+                else:
+                    if detail_insn is None:
+                        detail_insn = _detail_insn(addr, size)
+                    if detail_insn is not None and bp_regs is not None:
+                        for op in detail_insn.operands:
+                            if (
+                                op.type == x86_op_mem
+                                and op.mem.base in bp_regs
+                                and op.mem.disp != 0
+                            ):
+                                slots.add(int(op.mem.disp))
+
+            min_esp = min(min_esp, esp)
     except Exception:  # degenerate input yields an empty frame
         logging.getLogger(__name__).debug(
             "disassembly failed for %d bytes at 0x%x; frame is empty", len(code), va, exc_info=True
         )
-        insns = []
-
-    for idx, insn in enumerate(insns):
-        mnem = insn.mnemonic
-        ops = insn.operands
-        stack_word = word
-        if 0x66 in insn.prefix:
-            stack_word = 4 if word == 2 else 2
-        if word == 8 and insn.rex & 8:
-            stack_word = 8
-
-        if mnem in ("push", "pop"):
-            esp += -stack_word if mnem == "push" else stack_word
-        elif mnem in ("pushad", "pusha", "pushal", "pushaw"):
-            esp -= 16 if mnem in ("pusha", "pushaw") else 32
-        elif mnem in ("popad", "popa", "popal", "popaw"):
-            esp += 16 if mnem in ("popa", "popaw") else 32
-        elif (
-            mnem in ("sub", "add")
-            and len(ops) >= 2
-            and ops[0].type == X86_OP_REG
-            and ops[0].reg in sp_regs
-        ):
-            if ops[1].type == X86_OP_IMM:
-                esp += -int(ops[1].imm) if mnem == "sub" else int(ops[1].imm)
-        elif (
-            mnem == "lea"
-            and len(ops) >= 2
-            and ops[0].type == X86_OP_REG
-            and ops[0].reg in sp_regs
-            and ops[1].type == X86_OP_MEM
-            and ops[1].mem.base in sp_regs
-        ):
-            esp += int(ops[1].mem.disp)
-        elif mnem == "enter" and len(ops) >= 2:
-            size = int(ops[0].imm)
-            nesting = int(ops[1].imm) & 31
-            esp -= stack_word * (nesting + 1) + size
-            frame_pointer = True
-        elif mnem == "ret" and ops and ops[0].type == X86_OP_IMM:
-            ret_popping = int(ops[0].imm)
-
-        # Frame pointer establishment: push ebp immediately followed by
-        # mov ebp, esp (16-bit: push bp / mov bp, sp).
-        if (
-            not frame_pointer
-            and mnem == "push"
-            and ops
-            and ops[0].type == X86_OP_REG
-            and ops[0].reg in bp_regs
-            and idx + 1 < len(insns)
-            and insns[idx + 1].mnemonic == "mov"
-            and len(insns[idx + 1].operands) >= 2
-            and insns[idx + 1].operands[0].type == X86_OP_REG
-            and insns[idx + 1].operands[0].reg in bp_regs
-            and insns[idx + 1].operands[1].type == X86_OP_REG
-            and insns[idx + 1].operands[1].reg in sp_regs
-        ):
-            frame_pointer = True
-
-        for op in ops:
-            if op.type == X86_OP_MEM and op.mem.base in bp_regs and op.mem.disp != 0:
-                slots.add(int(op.mem.disp))
-
-        min_esp = min(min_esp, esp)
 
     return {
         "frame_size": -min_esp,
