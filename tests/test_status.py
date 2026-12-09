@@ -1711,10 +1711,12 @@ class TestRenderTerminal:
                 file_total_bytes=10,
                 file_matched_bytes=5,
                 file_sections={"[i]S[/i]": {"matched_bytes": 5, "total_bytes": 10}},
+                data_unchecked=1,
+                data_sections={"[i]D[/i]": {"verified": 0, "drift": 0, "unchecked": 1}},
             )
         )
         out = buf.getvalue()
-        for literal in ("[i]T[/i]", "[i]B.dll", "[i]Z[/i]", "[i]S[/i]"):
+        for literal in ("[i]T[/i]", "[i]B.dll", "[i]Z[/i]", "[i]S[/i]", "[i]D[/i]"):
             assert literal in out
 
     def test_headline_is_byte_matched(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -163,7 +163,7 @@ def data_block(report: StatusReport) -> list[Any]:
         counts = report.data_sections[name]
         section_total = counts["verified"] + counts["drift"] + counts["unchecked"]
         sections.add_row(
-            name,
+            escape(name),
             str(counts["verified"]),
             str(counts["drift"]),
             str(counts["unchecked"]),
