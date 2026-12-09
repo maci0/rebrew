@@ -230,40 +230,66 @@ class TestFindSimilar:
 
         ``find_similar`` computes cosines through ``score_matrix`` (floored
         to six decimals), rescales via ``_unscale_cosine``, then re-weights
-        with ``_weighted_score``, a reassociation the scalar
-        ``similarity_score`` lane never takes. ``similarity_scores`` has
-        this oracle test; this path did not: a dropped size term or a
-        misindexed lane would move a gated score without failing. Tolerance
-        is the same 3e-6 bound (two six-decimal floors), far below any
-        weight/term drift.
+        with ``_weighted_score`` and the inventory sizes, a reassociation the
+        scalar ``similarity_score`` lane never takes. Each result is checked
+        against ``similarity_score`` on the same pair of signatures, so a
+        dropped size term or a misindexed lane moves a score past the bound.
+        Tolerance is 3e-6 (two six-decimal floors), far below any weight or
+        term drift.
         """
         import random
 
-        from rebrew.binary.similarity import score_matrix
-        from rebrew.compare.similar import _unscale_cosine, _weighted_score, similarity_score
-
+        # push, pop, call, je, mov, add, ret, nop, xor, jmp: varied histograms and counts.
+        vocab = [
+            b"\x50",
+            b"\x58",
+            b"\xe8\x00\x00\x00\x00",
+            b"\x74\x00",
+            b"\x89\xc3",
+            b"\x01\xd8",
+            b"\xc3",
+            b"\x90",
+            b"\x31\xc0",
+            b"\xeb\x00",
+        ]
         rng = random.Random(20261208)
-        vocab = [f"op{i}" for i in range(24)]
-
-        def _rand_sig() -> dict[str, Any]:
-            return {
-                "histogram": {m: rng.randint(0, 20) for m in rng.sample(vocab, rng.randint(0, 12))},
-                "calls": rng.randint(0, 8),
-                "branches": rng.randint(0, 8),
-                "size": rng.choice([0, 10, 100, 1000]),
+        cfg = type(
+            "Cfg",
+            (),
+            {
+                "capstone_arch": "CS_ARCH_X86",
+                "capstone_mode": "CS_MODE_32",
+                "target_binary": Path("target.dll"),
+            },
+        )()
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
+        for _ in range(20):
+            code = {
+                0x1000 + 0x100 * i: b"".join(rng.choices(vocab, k=rng.randint(1, 30)))
+                for i in range(26)
             }
-
-        for _ in range(80):
-            query = _rand_sig()
-            candidates = [_rand_sig() for _ in range(25)]
-            scaled = score_matrix(
-                [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
-                [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in candidates],
-            )[0]
-            for sig, value in zip(candidates, scaled, strict=True):
-                got = _weighted_score(query, sig, _unscale_cosine(float(value)))
-                want = similarity_score(query, sig)
-                assert abs(got - want) <= 3e-6, (want, got)
+            registry = {
+                va: {"canonical_size": len(body), "list_name": f"f{va:x}"}
+                for va, body in code.items()
+            }
+            monkeypatch.setattr(
+                "rebrew.catalog.build_function_registry",
+                lambda funcs, cfg, bin_path, registry=registry: registry,
+            )
+            monkeypatch.setattr(
+                "rebrew.formats.binary_loader.extract_bytes_at_va",
+                lambda binary, va, size, *, trim_padding, code=code: code[va][:size],
+            )
+            results = similar_mod.find_similar(cfg, 0x1000, top=len(code))
+            assert len(results) == len(code) - 1
+            query = similar_mod.disasm_signature(code[0x1000], 0x1000, "CS_ARCH_X86", "CS_MODE_32")
+            for row in results:
+                va = int(row["va"], 16)
+                assert (row["name"], row["size"]) == (f"f{va:x}", len(code[va]))
+                cand = similar_mod.disasm_signature(code[va], va, "CS_ARCH_X86", "CS_MODE_32")
+                want = similar_mod.similarity_score(query, cand)
+                assert abs(row["score"] - want) <= 3e-6, (row, want)
 
 
 class TestFindSimilarEdgeCases:
