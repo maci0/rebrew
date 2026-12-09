@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
+lazy from typing import Any
 
 lazy from rebrew.angr_analysis import AngrAnalysisError, AngrImage
 

@@ -68,7 +68,7 @@ class RegistryError(RebrewError, RuntimeError):
         self.origin = origin
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Registration:
     """One declared component: ``name = module:attr`` in group *group*."""
 

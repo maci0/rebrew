@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-import sys
 import threading
 from dataclasses import dataclass, field
 from typing import Any, cast
+lazy import sys
 
 logger = logging.getLogger(__name__)
 

@@ -50,11 +50,11 @@ Usage:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-from typing import Any
+lazy from pathlib import Path
+lazy from typing import Any
 
-from rebrew.formats.binary_loader import REAL_MODE_ADDRESS_MASK, load_binary
-from rebrew.toolchain_detect.codegen import (
+lazy from rebrew.formats.binary_loader import REAL_MODE_ADDRESS_MASK, load_binary
+lazy from rebrew.toolchain_detect.codegen import (
     O1_WRAPPERS,
     O2_WRAPPERS,
     OPT_MIN_SITES,
@@ -76,7 +76,7 @@ from rebrew.toolchain_detect.codegen import (
     scan_strings,
     x87_codegen_family,
 )
-from rebrew.toolchain_detect.diec import (
+lazy from rebrew.toolchain_detect.diec import (
     DIE_UNAVAILABLE,
     VENDORED_DIEC,
     detect_with_die,
@@ -86,7 +86,7 @@ from rebrew.toolchain_detect.diec import (
     linker_era_hint,
     run_diec,
 )
-from rebrew.toolchain_detect.tables import (
+lazy from rebrew.toolchain_detect.tables import (
     BACKEND_DISPLAY,
     BINARY_DETECTOR_ENTRY_POINT_GROUP,
     BORLAND_SECTIONS,
@@ -125,7 +125,7 @@ from rebrew.toolchain_detect.tables import (
     refresh_detection_tables,
     withdrawn_profiles,
 )
-from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
+lazy from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
 
 logger = logging.getLogger(__name__)
 

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 lazy import shutil
 lazy from collections.abc import Callable
 lazy from dataclasses import replace
 lazy from pathlib import Path
+lazy from typing import Any
 
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.source.discovery import contained_path, source_roots

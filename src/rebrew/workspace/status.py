@@ -9,12 +9,12 @@ portal statuses are not interchangeable with :data:`KNOWN_STATUSES`.
 from __future__ import annotations
 
 import functools
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import MappingProxyType
-from typing import Any
+lazy from collections import Counter
 lazy from collections.abc import Mapping, Sequence
+lazy from types import MappingProxyType
+lazy from typing import Any
 
 
 @dataclass(frozen=True, slots=True)

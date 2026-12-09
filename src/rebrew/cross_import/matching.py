@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
 lazy import hashlib
 lazy import heapq
 lazy import logging
 lazy from collections.abc import Callable, Iterable, Iterator
+lazy from typing import Any
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_function_opener
 lazy from rebrew.catalog import RegistryEntry

@@ -7,9 +7,10 @@ through MCP. BinSync owns field exchange.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 lazy import contextlib
 lazy import unicodedata
+lazy from typing import Any
 
 if TYPE_CHECKING:
     from rebrew.catalog import RegistryEntry

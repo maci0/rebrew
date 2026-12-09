@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 lazy import json
 lazy import os
 lazy import shutil
 lazy import subprocess
+lazy from pathlib import Path
 
-from rebrew.utils import SOURCE_CHECKOUT, argv_operand, run_process_group, truncate_text
+from rebrew.utils import SOURCE_CHECKOUT, run_process_group
+lazy from rebrew.utils import argv_operand, truncate_text
 
-from .tables import MSVC_VERSION_HINTS, ToolchainInfo, resolve_pkg_hook
+lazy from .tables import MSVC_VERSION_HINTS, ToolchainInfo, resolve_pkg_hook
 
 logger = logging.getLogger(__name__)
 

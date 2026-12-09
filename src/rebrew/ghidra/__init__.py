@@ -14,8 +14,9 @@ to the defining submodule on every access rather than caching into
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+lazy from importlib import import_module
+lazy from typing import Any
 
 if TYPE_CHECKING:
     # Mirror _LAZY_EXPORTS so type checkers see real signatures, not __getattr__'s ``Any``;

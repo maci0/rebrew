@@ -38,10 +38,10 @@ the defaults do not add empty keys to a serialized error.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping
-from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, override
+lazy import math
+lazy from collections.abc import Mapping
+lazy from pathlib import PurePath
 
 # Same names ``__getattr__`` loads at runtime.  Present here so a type
 # checker sees ``from rebrew.errors import ConfigError`` as that class.

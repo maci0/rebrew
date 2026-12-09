@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-@dataclass
+@dataclass(slots=True)
 class JsonRpcError:
     """JSON-RPC error payload."""
 
@@ -35,7 +35,7 @@ class JsonRpcError:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class JsonRpcResponse:
     """JSON-RPC response payload."""
 
@@ -66,7 +66,7 @@ class JsonRpcResponse:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class McpToolContent:
     """Content item within a tool result."""
 
@@ -81,7 +81,7 @@ class McpToolContent:
         return cls(type=str(d.get("type") or ""), text=str(d.get("text") or ""))
 
 
-@dataclass
+@dataclass(slots=True)
 class McpToolResult:
     """Result from invoking an MCP tool."""
 

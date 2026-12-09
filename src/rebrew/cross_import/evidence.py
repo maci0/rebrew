@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 lazy import csv
 lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter, defaultdict
 lazy from pathlib import Path
+lazy from typing import Any
 
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (

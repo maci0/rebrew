@@ -9,7 +9,7 @@ bridge across calls. Data-label pulls use ReVa MCP.
 from __future__ import annotations
 
 import logging
-import math
+lazy import math
 lazy import os
 lazy import shutil
 lazy import subprocess

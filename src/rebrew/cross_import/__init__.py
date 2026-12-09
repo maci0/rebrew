@@ -27,29 +27,33 @@ are left untouched and reported.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 lazy from pathlib import Path
+lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
+    console,
     error_exit,
     json_print,
     parse_va,
     require_config,
     require_non_negative,
 )
-from rebrew.cross_import import importer as _importer
-from rebrew.cross_import import matching as _matching
-from rebrew.cross_import.importer import (
+lazy from rebrew.compare.similar import disasm_signature, similarity_score, similarity_scores
+lazy from rebrew.config import ProjectConfig
+lazy from rebrew.cross_import import importer as _importer
+lazy from rebrew.cross_import import matching as _matching
+lazy from rebrew.cross_import.importer import (
     promote_to_shared,
     retarget_moved_identity,
     rewrite_address,
     source_flags,
     symbol_for_va,
 )
-from rebrew.cross_import.matching import (
+lazy from rebrew.cross_import.matching import (
     annotations_by_va,
     disasm_sizes,
     import_size,
@@ -64,9 +68,6 @@ from rebrew.cross_import.matching import (
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
-lazy from rebrew.cli import console
-lazy from rebrew.compare.similar import disasm_signature, similarity_score, similarity_scores
-lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import TerminalTable, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 

@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import logging
 import re
-import sys
 import threading
-from pathlib import Path
-from typing import Any, cast
 lazy import bisect
+lazy import sys
 lazy from collections.abc import Iterator
+lazy from pathlib import Path
+lazy from typing import Any, cast
 
-from rebrew.formats.binary_loader import REAL_MODE_ADDRESS_MASK
 from rebrew.utils import run_process_group
+lazy from rebrew.formats.binary_loader import REAL_MODE_ADDRESS_MASK
 
-from .tables import (
+lazy from .tables import (
     MSVC_LINKER_VERSIONS,
     MSVC_VERSION_HINTS,
     MSVCP_IMPORT_VERSIONS,

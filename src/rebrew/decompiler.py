@@ -23,6 +23,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass
+from functools import cache
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
@@ -38,9 +39,9 @@ lazy from pathlib import Path
 
 lazy from rich.text import Text
 
-from rebrew.c_syntax.parser import CALLING_CONVENTION
 from rebrew.errors import RebrewError
 lazy from rebrew import ghidra
+lazy from rebrew.c_syntax.parser import CALLING_CONVENTION
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import (
@@ -832,17 +833,23 @@ _KUNA_LABEL_RE = re.compile(r"\b((?:s|dat|sub)_[0-9a-f]{6,})\b")
 #: Storage-class line up to the semicolon.  Labels inside it are already
 #: declared. Collect every name before the semicolon in one scan.
 _KUNA_STORAGE_RE = re.compile(r"\b(?:extern|static|typedef)\b[^;\n]*")
+
+
 #: A definition or prototype whose declarator is an address label.
 # A parenthesized pointer (``(*dat_…)``, ``(__cdecl *dat_…)``,
 # ``(* const dat_…)``) already declares the label. The name is not
 # a fresh ``extern int``.
-_KUNA_DECL_LINE_RE = re.compile(
-    r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
-    r"(?:[A-Za-z_]\w*[ \t]+)+"
-    r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
-    r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
-    re.MULTILINE,
-)
+@cache
+def _kuna_decl_line_re() -> re.Pattern[str]:
+    return re.compile(
+        r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
+        r"(?:[A-Za-z_]\w*[ \t]+)+"
+        r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
+        r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
+        re.MULTILINE,
+    )
+
+
 _KUNA_DECL_FOR = {
     "s": "extern char {name}[];",
     "dat": "extern int {name};",
@@ -895,7 +902,7 @@ def _kuna_declarations(source: str) -> list[str]:
             if at != -1 and at < cut:
                 cut = at
         declared.update(_KUNA_LABEL_RE.findall(head[:cut]))
-    declared.update(match.group(1) for match in _KUNA_DECL_LINE_RE.finditer(source))
+    declared.update(match.group(1) for match in _kuna_decl_line_re().finditer(source))
     out: list[str] = []
     for name in names:
         if name in declared:

@@ -7,10 +7,10 @@ and data fetching via ReVa HTTP endpoints.
 from __future__ import annotations
 
 import logging
-import math
 import re
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 lazy import contextlib
+lazy import math
 lazy import time
 lazy from collections.abc import Mapping
 
