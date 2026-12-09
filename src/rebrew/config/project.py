@@ -448,24 +448,20 @@ class ProjectConfig:
 
     def __post_init__(self) -> None:
         """Coerce string path arguments to :class:`pathlib.Path` instances."""
-        if self.root is not None and not isinstance(self.root, Path):
-            self.root = Path(self.root)
-        if self.target_binary is not None and not isinstance(self.target_binary, Path):
-            self.target_binary = Path(self.target_binary)
-        if self.reversed_dir is not None and not isinstance(self.reversed_dir, Path):
-            self.reversed_dir = Path(self.reversed_dir)
-        if self.shared_dir is not None and not isinstance(self.shared_dir, Path):
-            self.shared_dir = Path(self.shared_dir)
-        if self.bin_dir is not None and not isinstance(self.bin_dir, Path):
-            self.bin_dir = Path(self.bin_dir)
-        if self.output_dir is not None and not isinstance(self.output_dir, Path):
-            self.output_dir = Path(self.output_dir)
-        if self.raw_link is not None and not isinstance(self.raw_link, Path):
-            self.raw_link = Path(self.raw_link)
-        if self.compiler_includes is not None and not isinstance(self.compiler_includes, Path):
-            self.compiler_includes = Path(self.compiler_includes)
-        if self.compiler_libs is not None and not isinstance(self.compiler_libs, Path):
-            self.compiler_libs = Path(self.compiler_libs)
+        for attr in (
+            "root",
+            "target_binary",
+            "reversed_dir",
+            "shared_dir",
+            "bin_dir",
+            "output_dir",
+            "raw_link",
+            "compiler_includes",
+            "compiler_libs",
+        ):
+            val = getattr(self, attr)
+            if val is not None and not isinstance(val, Path):
+                setattr(self, attr, Path(val))
 
     def as_dict(self, redact_secrets: bool = True) -> dict[str, Any]:
         """Return configuration as a dictionary, optionally redacting sensitive keys."""
@@ -560,23 +556,16 @@ class ProjectConfig:
 
     def validate(self) -> None:
         """Validate configuration settings, raising :class:`ConfigError` on invalid values."""
-        if self.arch and self.arch not in ARCH_PRESETS:
-            raise ConfigError(
-                f"unknown arch {self.arch!r} (known: {', '.join(sorted(ARCH_PRESETS))})"
-            )
-        if self.binary_format and self.binary_format not in KNOWN_FORMATS:
-            raise ConfigError(
-                f"unknown format {self.binary_format!r} (known: {', '.join(sorted(KNOWN_FORMATS))})"
-            )
-        if self.ghidra_backend and self.ghidra_backend not in ("reva", "cli"):
-            raise ConfigError(f"unknown ghidra_backend {self.ghidra_backend!r} (known: reva, cli)")
+        if self.arch:
+            _check_known(self.arch, ARCH_PRESETS, "arch")
+        if self.binary_format:
+            _check_known(self.binary_format, KNOWN_FORMATS, "format")
+        if self.ghidra_backend:
+            _check_known(self.ghidra_backend, ("reva", "cli"), "ghidra_backend", sort=False)
         if self.compiler_profile:
             from rebrew.compiler.toolchain import TOOLCHAINS
 
-            if self.compiler_profile not in TOOLCHAINS:
-                raise ConfigError(
-                    f"unknown profile {self.compiler_profile!r} (known: {', '.join(sorted(TOOLCHAINS))})"
-                )
+            _check_known(self.compiler_profile, TOOLCHAINS, "profile")
         if self.cache_backend:
             known_backends = available_cache_backends()
             if self.cache_backend not in known_backends:
@@ -586,35 +575,28 @@ class ProjectConfig:
                 )
         if self.execution_backend and self.execution_backend not in COMPILER_EXECUTION_BACKENDS:
             raise ConfigError(f"{EXECUTION_BACKEND_ERROR} (got {self.execution_backend!r})")
-        if self.default_jobs is not None and not 1 <= self.default_jobs <= MAX_PROJECT_JOBS:
-            raise ConfigError(f"project.jobs ({self.default_jobs}) must be 1..{MAX_PROJECT_JOBS}")
-        if (
-            self.compile_timeout is not None
-            and not 1 <= self.compile_timeout <= MAX_COMPILE_TIMEOUT
+        for value, lo, hi, label, suffix in (
+            (self.default_jobs, 1, MAX_PROJECT_JOBS, "project.jobs", ""),
+            (self.compile_timeout, 1, MAX_COMPILE_TIMEOUT, "compiler.timeout", ""),
+            (self.cache_size_limit_mib, 0, MAX_CACHE_SIZE_LIMIT_MIB, "cache.size_limit_mib", ""),
+            (
+                self.content_window,
+                1,
+                MAX_CONTENT_WINDOW,
+                f"targets.{self.target_name}.content_window",
+                ", the largest NE segment",
+            ),
+            (
+                self.recompile_concurrency,
+                1,
+                MAX_RECOMPILE_CONCURRENCY,
+                "compiler.recompile_concurrency",
+                "",
+            ),
+            (self.recompile_retries, 0, MAX_RECOMPILE_RETRIES, "compiler.recompile_retries", ""),
         ):
-            raise ConfigError(
-                f"compiler.timeout ({self.compile_timeout}) must be 1..{MAX_COMPILE_TIMEOUT}"
-            )
-        if not 0 <= self.cache_size_limit_mib <= MAX_CACHE_SIZE_LIMIT_MIB:
-            raise ConfigError(
-                f"cache.size_limit_mib ({self.cache_size_limit_mib}) must be "
-                f"0..{MAX_CACHE_SIZE_LIMIT_MIB}"
-            )
-        if not 1 <= self.content_window <= MAX_CONTENT_WINDOW:
-            raise ConfigError(
-                f"targets.{self.target_name}.content_window ({self.content_window}) must be "
-                f"1..{MAX_CONTENT_WINDOW}, the largest NE segment"
-            )
-        if not 1 <= self.recompile_concurrency <= MAX_RECOMPILE_CONCURRENCY:
-            raise ConfigError(
-                f"compiler.recompile_concurrency ({self.recompile_concurrency}) must be "
-                f"1..{MAX_RECOMPILE_CONCURRENCY}"
-            )
-        if not 0 <= self.recompile_retries <= MAX_RECOMPILE_RETRIES:
-            raise ConfigError(
-                f"compiler.recompile_retries ({self.recompile_retries}) must be "
-                f"0..{MAX_RECOMPILE_RETRIES}"
-            )
+            if value is not None and not lo <= value <= hi:
+                raise ConfigError(f"{label} ({value}) must be {lo}..{hi}{suffix}")
         if self.lint_max_line_length is not None and self.lint_max_line_length < 0:
             raise ConfigError(f"lint_max_line_length ({self.lint_max_line_length}) must be >= 0")
         if (
@@ -636,6 +618,20 @@ class ProjectConfig:
             raise ConfigError(
                 insecure_endpoint_message(from_project=self.llm_endpoint_from_project)
             )
+
+
+def _check_known(
+    value: Any,
+    allowed: Any,
+    field: str,
+    *,
+    prefix: str = "",
+    sort: bool = True,
+) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        choices = ", ".join(sorted(allowed) if sort else allowed)
+        raise ConfigError(f"{prefix}unknown {field} {value!r} (known: {choices})")
+    return value
 
 
 _PE_HEADER_READ = 64 * 1024
@@ -1065,19 +1061,9 @@ def load_config(
 
     # --- Validate value types for known fields ---
     # A typo'd format or arch fails; pe / x86_32 fallbacks would misread the binary.
-    fmt_val = tgt.get("format", "pe")
-    if not isinstance(fmt_val, str) or fmt_val not in KNOWN_FORMATS:
-        raise ConfigError(
-            f"rebrew-project.toml [targets.{target}]: unknown format {fmt_val!r} "
-            f"(known: {', '.join(sorted(KNOWN_FORMATS))})"
-        )
-
-    arch_name = tgt.get("arch", "x86_32")
-    if not isinstance(arch_name, str) or arch_name not in ARCH_PRESETS:
-        raise ConfigError(
-            f"rebrew-project.toml [targets.{target}]: unknown arch {arch_name!r} "
-            f"(known: {', '.join(sorted(ARCH_PRESETS))})"
-        )
+    target_prefix = f"rebrew-project.toml [targets.{target}]: "
+    fmt_val = _check_known(tgt.get("format", "pe"), KNOWN_FORMATS, "format", prefix=target_prefix)
+    arch_name = _check_known(tgt.get("arch", "x86_32"), ARCH_PRESETS, "arch", prefix=target_prefix)
 
     # A typo'd profile fails too (an msvc-6.0 fallback would let `rebrew test`
     # demote earned STATUS). Valid = registered toolchain (plugins register via
@@ -1085,12 +1071,12 @@ def load_config(
     # loading it, so a bad profile stays repairable.
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    profile_val = compiler.get("profile", "msvc-6.0")
-    if not isinstance(profile_val, str) or profile_val not in TOOLCHAINS:
-        raise ConfigError(
-            f"rebrew-project.toml [compiler]: unknown profile {profile_val!r} "
-            f"(known: {', '.join(sorted(TOOLCHAINS))})"
-        )
+    profile_val = _check_known(
+        compiler.get("profile", "msvc-6.0"),
+        TOOLCHAINS,
+        "profile",
+        prefix="rebrew-project.toml [compiler]: ",
+    )
 
     # An unknown arch fails later in validate() (ConfigError naming known
     # arches); arch_pointer_size/arch_padding_bytes fall back until then.
@@ -1121,59 +1107,49 @@ def load_config(
         root, project_raw.get("output_dir"), "output", "[project].output_dir"
     )
 
-    # Explicitly empty includes/libs means "no extra dir" (MinGW, MSVC repacks
-    # without Lib); a missing key uses the default path.
-    def _explicit_empty(key: str) -> bool:
-        raw = compiler.get(key)
-        if raw is not None and not isinstance(raw, str):
-            raise ConfigError(f"rebrew-project.toml compiler.{key} must be a path string")
-        return raw is not None and not raw.strip()
-
     from rebrew.compiler.toolchain import resolve_msvc_toolchain
 
     msvc_layout = resolve_msvc_toolchain(root, profile_val)
-    if _explicit_empty("includes"):
-        compiler_includes = Path("")
-    else:
-        default_inc = "toolchain/msvc/6.0-win32/source/VC98/Include"
-        if msvc_layout is not None and msvc_layout[1]:
-            default_inc = msvc_layout[1]
-        compiler_includes = required_path(
-            root,
-            compiler.get("includes"),
-            default_inc,
-            "compiler.includes",
+
+    # Explicitly empty includes/libs means "no extra dir" (MinGW, MSVC repacks
+    # without Lib); a missing key uses the default path.
+    def _compiler_dir_path(key: str, default_rel: str, layout_idx: int) -> Path:
+        raw = compiler.get(key)
+        if raw is not None and not isinstance(raw, str):
+            raise ConfigError(f"rebrew-project.toml compiler.{key} must be a path string")
+        if raw is not None and not raw.strip():
+            return Path("")
+        default_dir = (
+            msvc_layout[layout_idx]
+            if msvc_layout is not None and msvc_layout[layout_idx]
+            else default_rel
         )
+        resolved = required_path(root, raw, default_dir, f"compiler.{key}")
         # No project tools/ (no --link-tools-from): fall back to the install's
-        # vendored tree. Project-relative defaults only; explicit absolute
-        # paths are kept.
-        if not compiler_includes.exists():
-            alt = install_tool_alt(compiler_includes, root)
+        # vendored tree. Project-relative defaults only; explicit absolute paths stay.
+        if not resolved.exists():
+            alt = install_tool_alt(resolved, root)
             if alt is not None:
-                compiler_includes = alt
-    if _explicit_empty("libs"):
-        compiler_libs = Path("")
-    else:
-        default_lib = "toolchain/msvc/6.0-win32/source/VC98/Lib"
-        if msvc_layout is not None and msvc_layout[2]:
-            default_lib = msvc_layout[2]
-        compiler_libs = required_path(root, compiler.get("libs"), default_lib, "compiler.libs")
-        if not compiler_libs.exists():
-            alt = install_tool_alt(compiler_libs, root)
-            if alt is not None:
-                compiler_libs = alt
+                return alt
+        return resolved
+
+    compiler_includes = _compiler_dir_path(
+        "includes", "toolchain/msvc/6.0-win32/source/VC98/Include", 1
+    )
+    compiler_libs = _compiler_dir_path("libs", "toolchain/msvc/6.0-win32/source/VC98/Lib", 2)
 
     source_ext = parse_source_ext(tgt.get("source_ext", ".c"))
 
     defines = parse_defines(tgt.get("defines"), f"targets.{target}.defines")
 
     # A typo'd ghidra_backend fails instead of silently using the other transport.
-    ghidra_backend_val = tgt.get("ghidra_backend", "reva")
-    if not isinstance(ghidra_backend_val, str) or ghidra_backend_val not in ("reva", "cli"):
-        raise ConfigError(
-            f"rebrew-project.toml [targets.{target}]: unknown ghidra_backend "
-            f"{ghidra_backend_val!r} (known: reva, cli)"
-        )
+    ghidra_backend_val = _check_known(
+        tgt.get("ghidra_backend", "reva"),
+        ("reva", "cli"),
+        "ghidra_backend",
+        prefix=target_prefix,
+        sort=False,
+    )
 
     # Remote recompile URL: env wins when present (even if empty); otherwise TOML
     if "REBREW_RECOMPILE_URL" in os.environ:

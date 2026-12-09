@@ -40,7 +40,9 @@ lazy from rebrew.utils import (
 # new revision replaces the slot. Callers get fresh FunctionEntry objects.
 # Retained source characters are bounded (decoded inventories can be several
 # times the text); one oversized entry stays until the next store.
-_structure_json_cache: dict[str, tuple[str, int, list[Any]]] = {}
+_structure_json_cache: dict[
+    str, tuple[str, int, tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]]]
+] = {}
 _STRUCTURE_JSON_CACHE_MAX_CHARS = 32 * 1024 * 1024
 _structure_json_chars = 0
 _structure_json_cache_lock = threading.Lock()
@@ -65,18 +67,10 @@ def _read_json_bytes(path: Path) -> bytes | memoryview:
     return memoryview(raw)[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
 
 
-def _structure_json(path: Path) -> list[Any]:
-    """Decoded ``function_structure.json`` payload for *path*, once per revision.
-
-    Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
-
-    The returned list and its dicts are the cached objects, shared
-    process-wide: the dicts are frozen read-only, and the list itself must
-    not be mutated in place either (a caller that needs to wants a copy).
-    :func:`read_function_structure` only reads them (into fresh
-    :class:`~rebrew.catalog.models.FunctionEntry` objects a caller may
-    edit freely); a caller that needs an editable entry copies it first.
-    """
+def _parse_structure_rows(
+    path: Path,
+) -> tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]]:
+    """Decode and validate ``function_structure.json`` once per revision."""
     global _structure_json_chars
     key = str(path)
     fp = _inventory_fingerprint(key)
@@ -85,23 +79,44 @@ def _structure_json(path: Path) -> list[Any]:
     if cached is not None and cached[0] == fp:
         return cached[2]
     payload = _read_json_bytes(path)
-    data = msgspec.json.decode(payload)
+    try:
+        data = msgspec.json.decode(payload)
+    except msgspec.DecodeError as e:
+        raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
     if not isinstance(data, list):
         raise ValueError(
             f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
         )
-    # Freeze every dict row before publishing: cached rows go to every
-    # reader, so an in-place write would poison (and race) other readers.
-    # The only in-tree reader (:func:`read_function_structure`) copies rows
-    # into fresh ``FunctionEntry`` objects; the list stays plain because
-    # nested rows are unsupported.
-    data = [MappingProxyType(row) if isinstance(row, dict) else row for row in data]
+    dropped: Counter[str] = Counter()
+    rows: list[tuple[int, int, str, str]] = []
+    from_dict = FunctionEntry.from_dict
+    for d in data:
+        # Entries stamped `_generated_by: "rebrew coverage catalog"` are the
+        # catalog's own export; reading them as Ghidra evidence would inflate
+        # detection stats.
+        if type(d) is not dict or d.get("_generated_by") == "rebrew coverage catalog":
+            continue
+        entry = from_dict(d)
+        name = entry.name
+        if name:
+            problem = function_name_problem(name)
+            if problem is not None:
+                dropped[problem] += 1
+                name = ""
+        tool_name = entry.tool_name
+        if tool_name:
+            problem = function_name_problem(tool_name)
+            if problem is not None:
+                dropped[problem] += 1
+                tool_name = ""
+        rows.append((entry.va, entry.size, name, tool_name))
+    parsed = (tuple(rows), tuple(dropped.items()))
     cost = len(payload)
     with _structure_json_cache_lock:
         stale = _structure_json_cache.pop(key, None)
         if stale is not None:
             _structure_json_chars -= stale[1]
-        _structure_json_cache[key] = (fp, cost, data)
+        _structure_json_cache[key] = (fp, cost, parsed)
         _structure_json_chars += cost
         while (
             _structure_json_chars > _STRUCTURE_JSON_CACHE_MAX_CHARS
@@ -109,7 +124,7 @@ def _structure_json(path: Path) -> list[Any]:
         ):
             oldest = next(iter(_structure_json_cache))
             _structure_json_chars -= _structure_json_cache.pop(oldest)[1]
-    return data
+    return parsed
 
 
 def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[str]]:
@@ -120,31 +135,12 @@ def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[st
     counter holds how many were, by reason.  No file gives ``([], Counter())``.
     Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
     """
-    dropped: Counter[str] = Counter()
     if not path.exists():
-        return [], dropped
-
-    try:
-        data = _structure_json(path)
-        # Entries stamped `_generated_by: "rebrew coverage catalog"` are the
-        # catalog's own export; reading them as Ghidra evidence would inflate
-        # detection stats.
-        entries = [
-            FunctionEntry.from_dict(d)
-            for d in data
-            if isinstance(d, Mapping) and d.get("_generated_by") != "rebrew coverage catalog"
-        ]
-    except msgspec.DecodeError as e:
-        raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
-    for entry in entries:
-        for problem, field in (
-            (function_name_problem(entry.name), "name"),
-            (function_name_problem(entry.tool_name), "tool_name"),
-        ):
-            if problem is not None:
-                dropped[problem] += 1
-                setattr(entry, field, "")
-    return entries, dropped
+        return [], Counter()
+    rows, dropped_items = _parse_structure_rows(path)
+    return [
+        FunctionEntry(va, size, name, tool_name) for va, size, name, tool_name in rows
+    ], Counter(dict(dropped_items))
 
 
 def load_function_structure(path: Path) -> list[FunctionEntry]:
@@ -324,6 +320,12 @@ def _inventory_fingerprint(path: str) -> str:
     return fingerprint
 
 
+def _inventory_key(cfg: ProjectConfig) -> tuple[str, str]:
+    reversed_dir = getattr(cfg, "reversed_dir", "")
+    path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
+    return path, _inventory_fingerprint(path)
+
+
 def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
     """Discovery inventory as ``({va, size, name}, ...)``, once per path.
 
@@ -344,9 +346,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
     """
     import logging
 
-    reversed_dir = getattr(cfg, "reversed_dir", "")
-    path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
-    fp = _inventory_fingerprint(path)
+    path, fp = _inventory_key(cfg)
     with _function_list_cache_lock:
         cached = _function_list_cache.get(path)
         if cached is not None and cached[0] == fp:
@@ -368,6 +368,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
             # mtime/size would otherwise pin () until the file is rewritten.
             return ()
     funcs = _freeze_inventory(loaded)
+    vas_list = [va for f in funcs if isinstance((va := f.get("va")), int)]
     with _function_list_cache_lock:
         if (
             len(_function_list_cache) >= _FUNCTION_LIST_CACHE_MAX
@@ -379,14 +380,8 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
             _sorted_vas_cache.pop(oldest, None)
             _function_by_va_cache.pop(oldest, None)
         _function_list_cache[path] = (fp, funcs)
-        _function_vas_cache[path] = (
-            fp,
-            frozenset(va for f in funcs if isinstance((va := f.get("va")), int)),
-        )
-        _sorted_vas_cache[path] = (
-            fp,
-            tuple(sorted(va for f in funcs if isinstance((va := f.get("va")), int))),
-        )
+        _function_vas_cache[path] = (fp, frozenset(vas_list))
+        _sorted_vas_cache[path] = (fp, tuple(sorted(vas_list)))
         _bound_derived_caches_locked()
     return funcs
 
@@ -413,9 +408,7 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
     Shares invalidation with :func:`cached_function_list`.  Prefer this over
     rebuilding a set comprehension from the list on hot membership checks.
     """
-    reversed_dir = getattr(cfg, "reversed_dir", "")
-    path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
-    fp = _inventory_fingerprint(path)
+    path, fp = _inventory_key(cfg)
     with _function_list_cache_lock:
         cached = _function_vas_cache.get(path)
         if cached is not None and cached[0] == fp:
@@ -451,9 +444,7 @@ def cached_function_by_va(cfg: ProjectConfig) -> Mapping[int, Mapping[str, Any]]
     never mutated after publication (a revision publishes a fresh dict),
     so the view is stable; a caller that needs its own map copies it.
     """
-    reversed_dir = getattr(cfg, "reversed_dir", "")
-    path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
-    fp = _inventory_fingerprint(path)
+    path, fp = _inventory_key(cfg)
     with _function_list_cache_lock:
         cached = _function_by_va_cache.get(path)
         if cached is not None and cached[0] == fp:
@@ -483,9 +474,7 @@ def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
     "which function starts after this VA" read this instead of re-sorting
     the inventory on every lookup.
     """
-    reversed_dir = getattr(cfg, "reversed_dir", "")
-    path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
-    fp = _inventory_fingerprint(path)
+    path, fp = _inventory_key(cfg)
     with _function_list_cache_lock:
         cached = _sorted_vas_cache.get(path)
         if cached is not None and cached[0] == fp:
