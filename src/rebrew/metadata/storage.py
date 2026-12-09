@@ -134,13 +134,15 @@ def refresh_metadata_backends() -> dict[str, BackendFactory]:
     return dict(merged)
 
 
-def available_metadata_backends() -> tuple[str, ...]:
-    """Registered backend names."""
+def _current_backends() -> dict[str, BackendFactory]:
     with _BACKEND_LOCK:
         current = _BACKENDS
-    if current is None:
-        current = refresh_metadata_backends()
-    return tuple(sorted(current))
+    return refresh_metadata_backends() if current is None else current
+
+
+def available_metadata_backends() -> tuple[str, ...]:
+    """Registered backend names."""
+    return tuple(sorted(_current_backends()))
 
 
 def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -252,10 +254,7 @@ def _project_root(directory: Path) -> _ProjectRoute:
 
 def _backend_factory(backend: str) -> BackendFactory:
     """The registered factory for *backend*, refreshing the registry once."""
-    with _BACKEND_LOCK:
-        current = _BACKENDS
-    if current is None:
-        current = refresh_metadata_backends()
+    current = _current_backends()
     factory = current.get(backend)
     if factory is None:
         known = ", ".join(sorted(current))

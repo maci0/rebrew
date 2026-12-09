@@ -65,12 +65,10 @@ def materialize_anchors(
     data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
     changes = []
     bindings = []
-    for path in paths:
-        text, encoding = read_source_text(path)
-        syntax = address_comments_for_file(path, project_root=cfg.root)
-        preloaded_data = data_rows_for_path(metadata_dir, path, index=data_index)
+
+    def _check_bindings(src_text: str, path: Path, preloaded_data: Any, syntax: Any) -> None:
         source_bindings(
-            text,
+            src_text,
             path,
             None,
             None,
@@ -79,7 +77,14 @@ def materialize_anchors(
             function_entries=entries,
             data_entries=data_entries,
             preloaded_data_rows=preloaded_data,
+            syntax=syntax,
         )
+
+    for path in paths:
+        text, encoding = read_source_text(path)
+        syntax = address_comments_for_file(path, project_root=cfg.root)
+        preloaded_data = data_rows_for_path(metadata_dir, path, index=data_index)
+        _check_bindings(text, path, preloaded_data, syntax)
         definitions = find_c_function_definitions(text)
         rows = function_rows_for_file(path, metadata_dir, entries, project_root=cfg.root)
         active = {
@@ -114,17 +119,7 @@ def materialize_anchors(
             edits.append(SourceEdit(lines[0], 1, "address anchor"))
         # Every generated anchor is checked against canonical identities,
         # including other modules.
-        source_bindings(
-            updated,
-            path,
-            None,
-            None,
-            metadata_dir,
-            project_root=cfg.root,
-            function_entries=entries,
-            data_entries=data_entries,
-            preloaded_data_rows=preloaded_data,
-        )
+        _check_bindings(updated, path, preloaded_data, syntax)
         if updated != text:
             changes.append(FileChange(path, text, updated, encoding, edits))
     payload = {

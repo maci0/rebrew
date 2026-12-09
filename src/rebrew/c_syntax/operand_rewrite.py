@@ -60,6 +60,21 @@ def _operand_queries(language: Any) -> tuple[Any, Any, Any, Any, Any]:
     )
 
 
+def _sorted_captures(query_or_cursor: Any, root: Any, key: str, *, by_span: bool = True) -> Any:
+    cursor = (
+        query_or_cursor
+        if isinstance(query_or_cursor, QueryCursor)
+        else QueryCursor(query_or_cursor)
+    )
+    nodes = cursor.captures(root).get(key, ())
+    if len(nodes) > 1:
+        return sorted(
+            nodes,
+            key=(lambda n: (n.start_byte, -n.end_byte)) if by_span else (lambda n: n.start_byte),
+        )
+    return nodes
+
+
 def rewrite_code_operands(
     text: str,
     targets: dict[str, dict[int, str]],
@@ -73,12 +88,9 @@ def rewrite_code_operands(
 
     tree, masked = parse_c_source(mask_msvc_syntax(text))
     fn_q, decl_q, call_q, num_q, _ = _operand_queries(tree.language)
-    fn_nodes = QueryCursor(fn_q).captures(tree.root_node).get("f", ())
-    if len(fn_nodes) > 1:
-        fn_nodes = sorted(fn_nodes, key=lambda n: (n.start_byte, -n.end_byte))
     definitions = [
         (find_function_name_in_node(declarator, masked), node)
-        for node in fn_nodes
+        for node in _sorted_captures(fn_q, tree.root_node, "f")
         if (declarator := node.child_by_field_name("declarator"))
     ]
     counts = Counter(name for name, _ in definitions)
@@ -98,10 +110,7 @@ def rewrite_code_operands(
             for node in decl_cursor.captures(definition).get("d", ())
             for declarator in node.children_by_field_name("declarator")
         }
-        site_nodes = site_cursor.captures(body).get(site_key, ())
-        if len(site_nodes) > 1:
-            site_nodes = sorted(site_nodes, key=lambda n: (n.start_byte, -n.end_byte))
-        for node in site_nodes:
+        for node in _sorted_captures(site_cursor, body, site_key):
             if imports:
                 designator = node.child_by_field_name("function")
                 address = _import_slot(designator, masked)
@@ -156,21 +165,15 @@ def raw_string_sites(text: str) -> list[tuple[int, int, int]]:
 
     tree, raw = parse_c_source(mask_msvc_syntax(text))
     fn_q, _decl_q, _call_q, _num_q, cast_q = _operand_queries(tree.language)
-    fn_nodes = QueryCursor(fn_q).captures(tree.root_node).get("f", ())
-    if len(fn_nodes) > 1:
-        fn_nodes = sorted(fn_nodes, key=lambda n: (n.start_byte, -n.end_byte))
     cast_cursor = QueryCursor(cast_q)
     sites = []
-    for definition in fn_nodes:
+    for definition in _sorted_captures(fn_q, tree.root_node, "f"):
         if definition.has_error:
             continue
         body = definition.child_by_field_name("body")
         if body is None or raw.find(b"*", body.start_byte, body.end_byte) < 0:
             continue
-        casts = cast_cursor.captures(body).get("c", ())
-        if len(casts) > 1:
-            casts = sorted(casts, key=lambda n: n.start_byte)
-        for node in casts:
+        for node in _sorted_captures(cast_cursor, body, "c", by_span=False):
             kind = node.child_by_field_name("type")
             value = _number(node.child_by_field_name("value"), raw)
             if kind is None or value is None:

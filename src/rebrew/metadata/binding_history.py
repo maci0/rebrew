@@ -722,19 +722,12 @@ def change_source_binding(
             now=now,
             retired={},
         )
-        if event is None:
-            return doc, {
-                "dry_run": dry_run,
-                "input_digest": digest,
-                **_already_applied_record(module, va, reason, identity, counterpart_va, now),
-            }
-        return doc, {
-            "dry_run": dry_run,
-            "input_digest": digest,
-            "module": module,
-            "va": f"0x{va:x}",
-            **event,
-        }
+        body = (
+            _already_applied_record(module, va, reason, identity, counterpart_va, now)
+            if event is None
+            else {"module": module, "va": f"0x{va:x}", **event}
+        )
+        return doc, {"dry_run": dry_run, "input_digest": digest, **body}
 
     return _run_binding_write(directory, path, dry_run, prepare)
 
