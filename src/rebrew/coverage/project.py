@@ -410,15 +410,18 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             state = _PROJECTS.get(root.absolute())
         if state is not None and state.resolved_root is not None:
             _PROJECTS.move_to_end(state.resolved_root)
+    # Read outside state.lock: a rebuild under the lock may have cleared the
+    # view after a config change, and then this poll waits for it below.
+    view = state.view if state is not None else None
     if (
-        state is not None
+        view is not None
+        and state is not None
         and state.resolved_root is not None
         and state.config_key != (0, 0, 0, 0)
         and not refresh
         and time.monotonic() - state.checked_at < _POLL_INTERVAL
     ):
-        assert state.view is not None
-        return state.view
+        return view
     root = root.resolve()
     with _LOCK:
         state = _PROJECTS.get(root)

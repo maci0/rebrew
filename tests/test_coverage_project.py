@@ -370,6 +370,69 @@ class TestLiveProjectCoverage:
         assert not rebuilt.failures
         assert rebuilt.versions[0][2] == first.versions[0][2] + 1
 
+    def test_poll_during_a_config_rebuild_waits_for_the_new_view(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A poll inside the window while a refresh rebuilds a changed config gets a view.
+
+        The refresh clears the view under the project lock; the poll must
+        wait for the rebuilt one rather than answer the cleared state.
+        """
+        import threading
+        from pathlib import PosixPath
+        from typing import Self, override
+
+        root = tmp_path.resolve()
+        _project(root)
+        monkeypatch.setattr(coverage_project, "_POLL_INTERVAL", 3600.0)
+        load_project_coverage(root)
+        config = root / "rebrew-project.toml"
+        config.write_text(config.read_text() + "\n")
+        original = coverage_project._inputs
+        rebuilding = threading.Event()
+        release = threading.Event()
+        polled = threading.Event()
+
+        def parked_inputs(cfg: Any, scans: Any = None) -> Any:
+            if threading.current_thread().name == "refresh" and not rebuilding.is_set():
+                rebuilding.set()
+                assert release.wait(30)
+            return original(cfg, scans)
+
+        class _Signalling(PosixPath):
+            """A root spelling whose resolve() marks the poll past the fast path."""
+
+            @override
+            def resolve(self, strict: bool = False) -> Self:
+                polled.set()
+                return super().resolve(strict=strict)
+
+        outcome: dict[str, Any] = {}
+
+        def poll() -> None:
+            try:
+                outcome["view"] = load_project_coverage(_Signalling(root))
+            except BaseException as exc:  # the thread's outcome, re-checked below
+                outcome["error"] = exc
+            finally:
+                polled.set()
+
+        monkeypatch.setattr(coverage_project, "_inputs", parked_inputs)
+        refresh = threading.Thread(
+            target=load_project_coverage, args=(root,), kwargs={"refresh": True}, name="refresh"
+        )
+        refresh.start()
+        assert rebuilding.wait(30)
+        poller = threading.Thread(target=poll)
+        poller.start()
+        assert polled.wait(30)
+        release.set()
+        refresh.join(30)
+        poller.join(30)
+        assert not refresh.is_alive() and not poller.is_alive()
+        assert "error" not in outcome, outcome
+        assert set(outcome["view"].snapshots) == {"good"}
+
     def test_failed_refresh_does_not_serve_stale_view(self, tmp_path: Path) -> None:
         _project(tmp_path)
         load_project_coverage(tmp_path)
