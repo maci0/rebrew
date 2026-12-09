@@ -373,19 +373,17 @@ def _stylesheet(
     )
     css = _CSS_COMMENT_RE.sub("", css)
     squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
-    if note_only:
-        variant = _drop_prefix_rules(_reduce_css(squeezed), _NOTE_DROP_PREFIXES)
-        _require_stylesheet_covers(_reduce_css(squeezed), variant, _NOTE_DROP_PREFIXES)
-        return variant
-    if plain_table:
-        variant = _drop_prefix_rules(_reduce_css(squeezed), _PLAIN_TABLE_DROP_PREFIXES)
-        _require_stylesheet_covers(_reduce_css(squeezed), variant, _PLAIN_TABLE_DROP_PREFIXES)
-        return variant
-    if continuation:
-        variant = _drop_prefix_rules(_reduce_css(squeezed), _INDEX_CONTINUATION_DROP_PREFIXES)
-        _require_stylesheet_covers(
-            _reduce_css(squeezed), variant, _INDEX_CONTINUATION_DROP_PREFIXES
+    if note_only or plain_table or continuation:
+        reduced = _reduce_css(squeezed)
+        prefixes = (
+            _NOTE_DROP_PREFIXES
+            if note_only
+            else _PLAIN_TABLE_DROP_PREFIXES
+            if plain_table
+            else _INDEX_CONTINUATION_DROP_PREFIXES
         )
+        variant = _drop_prefix_rules(reduced, prefixes)
+        _require_stylesheet_covers(reduced, variant, prefixes)
         return variant
     if not graph_only:
         variant = _reduce_css(squeezed)
@@ -394,26 +392,9 @@ def _stylesheet(
     # graph.html: drop table/card/legend/pager rules. A media block keeps its
     # surviving inner rules and drops when none survive (reduced-motion has
     # no table rule and always survives).
-    variant = _drop_table_only_rules(squeezed)
+    variant = _drop_prefix_rules(squeezed, _TABLE_ONLY_CSS_PREFIXES)
     _require_stylesheet_covers(squeezed, variant, _TABLE_ONLY_CSS_PREFIXES)
     return variant
-
-
-def _drop_table_only_rules(css: str) -> str:
-    """Remove rules whose selector starts with a table-only prefix.
-
-    Comma lists keep surviving alternatives like :func:`_drop_prefix_rules`;
-    ``td.mono,code`` loses both halves (the graph body has no table cell or
-    ``code``).
-    """
-
-    def _keep(selector: str) -> str | None:
-        kept = [
-            part for part in selector.split(",") if not part.startswith(_TABLE_ONLY_CSS_PREFIXES)
-        ]
-        return ",".join(kept) if kept else None
-
-    return _reduce_rules(css, _keep)
 
 
 def _reduce_css(css: str) -> str:

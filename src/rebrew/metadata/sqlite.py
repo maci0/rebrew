@@ -414,7 +414,7 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     # eligibility against the new indexes and each rebuild chains onward to
     # the current v6 DDL.
     connection.execute("PRAGMA user_version = 3")
-    _upgrade_v3_schema(connection, location)
+    _upgrade_schema(connection, location, 3)
 
 
 def _rebuild_metadata_schema(
@@ -472,64 +472,6 @@ def _rebuild_metadata_schema(
         connection.execute(f"PRAGMA user_version = {to_version}")
 
 
-def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v3 database under the v4 DDL, preserving every row.
-
-    The copy ``INSERT`` itself enforces the path CHECK, so a v3 row with a
-    non-canonical key aborts the upgrade instead of being dropped or
-    trusted.  The v4 rebuild then chains onward to the current DDL in the
-    same transaction, so a v3 database lands directly on v6.
-    """
-    _rebuild_metadata_schema(
-        connection,
-        location,
-        from_version=3,
-        from_ddl=_V3_DDL,
-        to_ddl=_V4_DDL,
-        backup_table="metadata_documents_v3",
-    )
-    _upgrade_v4_schema(connection, location)
-
-
-def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v4 database under the v5 DDL, preserving every row.
-
-    The copy ``INSERT`` itself enforces the strengthened path CHECK, so a
-    v4 row with a trailing ``/.``/``/..`` segment aborts the upgrade
-    instead of being dropped or trusted.  The v5 rebuild then chains
-    onward to the current DDL in the same transaction, so a v4 database
-    lands directly on v6.
-    """
-    _rebuild_metadata_schema(
-        connection,
-        location,
-        from_version=4,
-        from_ddl=_V4_DDL,
-        to_ddl=_V5_DDL,
-        backup_table="metadata_documents_v4",
-    )
-    _upgrade_v5_schema(connection, location)
-
-
-def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v5 database under the v6 DDL, preserving every row.
-
-    The copy ``INSERT`` itself enforces the type guards, so a v5 row whose
-    ``path``/``content`` is a BLOB or whose ``revision`` is TEXT/REAL
-    aborts the upgrade instead of being dropped or trusted.
-    """
-    _rebuild_metadata_schema(
-        connection,
-        location,
-        from_version=5,
-        from_ddl=_V5_DDL,
-        to_ddl=_V6_DDL,
-        backup_table="metadata_documents_v5",
-        stamp_version_first=True,
-    )
-    _upgrade_v6_schema(connection, location)
-
-
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
     if not _table_ddl_matches(connection, _V6_DDL):
@@ -568,6 +510,13 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     _reject_extra_schema_objects(connection, location, 7)
 
 
+_REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
+    (3, _V3_DDL, _V4_DDL, False),
+    (4, _V4_DDL, _V5_DDL, False),
+    (5, _V5_DDL, _V6_DDL, True),
+)
+
+
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
     """Upgrade a schema-v1..v7 database to the current schema; other versions are left as found."""
     if version == 1:
@@ -576,12 +525,19 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _migrate_legacy_schema(connection, location)
     elif version == 2:
         _upgrade_v2_schema(connection, location)
-    elif version == 3:
-        _upgrade_v3_schema(connection, location)
-    elif version == 4:
-        _upgrade_v4_schema(connection, location)
-    elif version == 5:
-        _upgrade_v5_schema(connection, location)
+    elif version in (3, 4, 5):
+        for from_v, from_ddl, to_ddl, stamp_first in _REBUILD_CHAIN:
+            if from_v >= version:
+                _rebuild_metadata_schema(
+                    connection,
+                    location,
+                    from_version=from_v,
+                    from_ddl=from_ddl,
+                    to_ddl=to_ddl,
+                    backup_table=f"metadata_documents_v{from_v}",
+                    stamp_version_first=stamp_first,
+                )
+        _upgrade_v6_schema(connection, location)
     elif version == 6:
         _upgrade_v6_schema(connection, location)
     elif version == 7:
@@ -3096,8 +3052,6 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     project has no TOML stores. Raise ``ValueError`` when *backup_dir* is
     inside *root*: an in-tree bundle shares the tree's failure domain.
     """
-    from rebrew.utils import atomic_write_bytes, file_bytes_equal
-
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
     trees = toml_store_trees(root)
@@ -3141,18 +3095,27 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         with _StagedBackup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, staged):
             written: list[tuple[str, bytes]] = []
             for source in sources:
-                dest = bundle / source.relative_to(root)
-                payload = source.read_bytes()
                 mode = _BINSYNC_MODE if _is_in_binsync_state(root, source) else _extra_mode(source)
-                atomic_write_bytes(dest, payload, mode=mode)
-                if not file_bytes_equal(dest, payload):
-                    raise MetadataStorageError(f"{dest}: backup verification failed")
-                written.append((str(source.relative_to(root)), payload))
+                _stage_backup_file(root, bundle, source, mode, written)
             _write_backup_manifest(bundle, written)
     published = staged.published
     assert published is not None
     _record_backup_receipt(root, backend="toml", files=len(written))
     return published
+
+
+def _stage_backup_file(
+    root: Path, bundle: Path, source: Path, mode: int, written: list[tuple[str, bytes]]
+) -> None:
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
+
+    rel = source.relative_to(root)
+    dest = bundle / rel
+    payload = source.read_bytes()
+    atomic_write_bytes(dest, payload, mode=mode)
+    if not file_bytes_equal(dest, payload):
+        raise MetadataStorageError(f"{dest}: backup verification failed")
+    written.append((str(rel), payload))
 
 
 def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
@@ -3426,8 +3389,6 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     bundle shares the tree's failure domain.  Internal snapshot callers
     staging inside the tree use :func:`snapshot_metadata_database`.
     """
-    from rebrew.utils import atomic_write_bytes, file_bytes_equal
-
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
     with _StagedBackup(backup_dir, nested=True) as (bundle, staged):
@@ -3443,12 +3404,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                 )
         _warn_uncarried_backup_references(root)
         for rel in target_binary_relpaths(root, required=True):
-            payload = (root / rel).read_bytes()
-            copied = bundle / rel
-            atomic_write_bytes(copied, payload, mode=0o444)
-            if not file_bytes_equal(copied, payload):
-                raise MetadataStorageError(f"{copied}: backup verification failed")
-            written.append((str(rel), payload))
+            _stage_backup_file(root, bundle, root / rel, 0o444, written)
         config = _project_config(root)
         extras = ([config] if config is not None else []) + extra_durable_sources(root)
         # As in the TOML backup: refuse to publish a bundle whose durable
@@ -3457,21 +3413,11 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             if extra != config:
                 _validate_extra(extra)
         for extra in extras:
-            payload = extra.read_bytes()
-            copied_extra = bundle / extra.relative_to(root)
             mode = extra.stat().st_mode & 0o777 if extra == config else _extra_mode(extra)
-            atomic_write_bytes(copied_extra, payload, mode=mode)
-            if not file_bytes_equal(copied_extra, payload):
-                raise MetadataStorageError(f"{copied_extra}: backup verification failed")
-            written.append((str(extra.relative_to(root)), payload))
+            _stage_backup_file(root, bundle, extra, mode, written)
         for rel in binsync_state_relpaths(root, required=True):
             for source in sorted(p for p in (root / rel).rglob("*") if p.is_file()):
-                payload = source.read_bytes()
-                copied_file = bundle / source.relative_to(root)
-                atomic_write_bytes(copied_file, payload, mode=_BINSYNC_MODE)
-                if not file_bytes_equal(copied_file, payload):
-                    raise MetadataStorageError(f"{copied_file}: backup verification failed")
-                written.append((str(source.relative_to(root)), payload))
+                _stage_backup_file(root, bundle, source, _BINSYNC_MODE, written)
         _write_backup_manifest(bundle, written)
     published = staged.published
     assert published is not None

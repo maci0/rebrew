@@ -480,53 +480,44 @@ class PgsqlStore:
             with contextlib.suppress(AttributeError, TypeError):
                 cache.pop(id(connection), None)
 
-    def _row(self) -> tuple[str, int] | None:
+    def _fetch_doc_row(
+        self, query: str, *, rev_idx: int = 0, schema_idx: int = 1
+    ) -> tuple[Any, ...] | None:
         with self._connection() as connection:
             if not self._present(connection):
                 return None
-            row = connection.execute(
-                "SELECT content, revision, schema_version FROM public.rebrew_metadata_documents "
-                "WHERE project = %s AND path = %s",
-                (self.project, self.key),
-            ).fetchone()
+            row = connection.execute(query, (self.project, self.key)).fetchone()
             if row is None:
                 return None
-            if row[2] != 1 or int(row[1]) < 1:
+            if row[schema_idx] != 1 or int(row[rev_idx]) < 1:
                 raise MetadataStorageError("unsupported PostgreSQL metadata schema")
-            return str(row[0]), int(row[1])
+            return row
+
+    def _row(self) -> tuple[str, int] | None:
+        row = self._fetch_doc_row(
+            "SELECT content, revision, schema_version FROM public.rebrew_metadata_documents "
+            "WHERE project = %s AND path = %s",
+            rev_idx=1,
+            schema_idx=2,
+        )
+        return (str(row[0]), int(row[1])) if row is not None else None
 
     def _revision(self) -> tuple[int, str] | None:
         """Read the revision and the server-side content digest, without the body."""
-        with self._connection() as connection:
-            if not self._present(connection):
-                return None
-            row = connection.execute(
-                "SELECT revision, schema_version, "
-                "encode(sha256(convert_to(content, 'UTF8')), 'hex') "
-                "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
-                (self.project, self.key),
-            ).fetchone()
-            if row is None:
-                return None
-            if row[1] != 1 or int(row[0]) < 1:
-                raise MetadataStorageError("unsupported PostgreSQL metadata schema")
-            return int(row[0]), str(row[2])
+        row = self._fetch_doc_row(
+            "SELECT revision, schema_version, "
+            "encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+            "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s"
+        )
+        return (int(row[0]), str(row[2])) if row is not None else None
 
     def _revision_meta(self) -> int | None:
         """Read revision and validate schema_version without detoasting or hashing content."""
-        with self._connection() as connection:
-            if not self._present(connection):
-                return None
-            row = connection.execute(
-                "SELECT revision, schema_version "
-                "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
-                (self.project, self.key),
-            ).fetchone()
-            if row is None:
-                return None
-            if row[1] != 1 or int(row[0]) < 1:
-                raise MetadataStorageError("unsupported PostgreSQL metadata schema")
-            return int(row[0])
+        row = self._fetch_doc_row(
+            "SELECT revision, schema_version FROM public.rebrew_metadata_documents "
+            "WHERE project = %s AND path = %s"
+        )
+        return int(row[0]) if row is not None else None
 
     def read(
         self,

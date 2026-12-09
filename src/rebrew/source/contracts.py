@@ -874,19 +874,23 @@ def _definition_prototype(prototype: str, original: str) -> str:
             raise ValueError("ambiguous parameter declarator")
         ident = identifiers[0]
         edits.append((ident.start_byte, ident.end_byte, name.encode("ascii")))
-    raw = canonical.data
-    if edits:
-        parts_sig: list[bytes] = []
-        pos = 0
-        for start, end, replacement in sorted(edits):
-            if start < pos:
-                continue
-            parts_sig.append(raw[pos:start])
-            parts_sig.append(replacement)
-            pos = end
-        parts_sig.append(raw[pos:])
-        raw = b"".join(parts_sig)
+    raw = _apply_byte_edits(canonical.data, edits)
     return raw.decode("utf-8", errors="surrogateescape").rstrip(";")
+
+
+def _apply_byte_edits(raw: bytes, edits: list[tuple[int, int, bytes]]) -> bytes:
+    if not edits:
+        return raw
+    parts: list[bytes] = []
+    pos = 0
+    for start, end, replacement in sorted(edits):
+        if start < pos:
+            continue
+        parts.append(raw[pos:start])
+        parts.append(replacement)
+        pos = end
+    parts.append(raw[pos:])
+    return b"".join(parts)
 
 
 def reconcile_contract(
@@ -1138,19 +1142,7 @@ def _reconcile_contract(
     changes = []
     for path in sorted(set(edits) | set(affected)):
         text, encoding = texts[path]
-        raw = text.encode("utf-8", errors="surrogateescape")
-        path_edits = edits.get(path, [])
-        if path_edits:
-            parts_rc: list[bytes] = []
-            pos = 0
-            for start, end, replacement_bytes in sorted(path_edits):
-                if start < pos:
-                    continue
-                parts_rc.append(raw[pos:start])
-                parts_rc.append(replacement_bytes)
-                pos = end
-            parts_rc.append(raw[pos:])
-            raw = b"".join(parts_rc)
+        raw = _apply_byte_edits(text.encode("utf-8", errors="surrogateescape"), edits.get(path, []))
         updated = raw.decode("utf-8", errors="surrogateescape")
         if path != header:
             include = Path(os.path.relpath(header, path.parent)).as_posix()

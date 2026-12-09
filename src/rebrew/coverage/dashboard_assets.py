@@ -471,9 +471,6 @@ _style_end = INDEX_HTML.index("</style>")
 # (``0x</span> Rebrew``, the noscript note, control help), so rendering is
 # unchanged. The template keeps its line breaks for the reader.
 _BODY_WS_RE = re.compile(r">\s*\n\s*<")
-_first_body_ws = _BODY_WS_RE.search(INDEX_HTML, _style_end)
-assert _first_body_ws is not None  # the template breaks lines after the style
-_body_start = _first_body_ws.start() + 1
 # Squeeze the head before _style_start too. The style is whitespace-significant
 # (descendant combinators), so it gets squeeze_css's joined copy instead.
 INDEX_HTML = (
@@ -487,7 +484,7 @@ INDEX_HTML = (
     )
     + _BODY_WS_RE.sub("><", INDEX_HTML[_style_end:])
 )
-del _style_start, _style_end, _body_start, _first_body_ws
+del _style_start, _style_end
 INDEX_HTML_BYTES = INDEX_HTML.encode("utf-8")
 INDEX_ETAG = '"' + hashlib.sha256(INDEX_HTML_BYTES).hexdigest()[:16] + '"'
 CACHE_REVALIDATE = "private, no-cache"

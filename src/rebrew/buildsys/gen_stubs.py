@@ -697,6 +697,35 @@ _FILE_SCOPE_CONTAINERS = frozenset(
 )
 
 
+def _record_declaration(
+    node: typing.Any,
+    raw: bytes,
+    at_file_scope: bool,
+    externs: dict[str, dict[str, typing.Any]],
+    deferred: dict[str, dict[str, typing.Any]],
+    node_text: typing.Any,
+) -> None:
+    storages = {
+        node_text(c, raw) for c in node.named_children if c.type == "storage_class_specifier"
+    }
+    has_extern = "extern" in storages
+    has_skip = bool(storages & {"static", "register"})
+    decl_text = node_text(node, raw).rstrip("; ").strip()
+    if has_extern:
+        info = parse_extern_decl(decl_text)
+        if info and info["name"] not in externs:
+            externs[info["name"]] = info
+    elif (
+        at_file_scope
+        and not has_skip
+        and not any(c.type == "init_declarator" for c in node.children_by_field_name("declarator"))
+    ):
+        # Skip initialized definitions (``init_declarator``).
+        info = parse_extern_decl(decl_text)
+        if info and info["name"] not in externs and info["name"] not in deferred:
+            deferred[info["name"]] = info
+
+
 def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
     """``symbol_name -> info`` from the file-scope declarations in *src_dir*'s sources.
 
@@ -721,30 +750,7 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
             node, at_file_scope = stack.pop()
             kind = node.type
             if kind == "declaration" and not node.has_error:
-                storages = {
-                    node_text(c, raw)
-                    for c in node.named_children
-                    if c.type == "storage_class_specifier"
-                }
-                has_extern = "extern" in storages
-                has_skip = bool(storages & {"static", "register"})
-                decl_text = node_text(node, raw).rstrip("; ").strip()
-                if has_extern:
-                    info = parse_extern_decl(decl_text)
-                    if info and info["name"] not in externs:
-                        externs[info["name"]] = info
-                elif (
-                    at_file_scope
-                    and not has_skip
-                    and not any(
-                        c.type == "init_declarator"
-                        for c in node.children_by_field_name("declarator")
-                    )
-                ):
-                    # Skip initialized definitions (``init_declarator``).
-                    info = parse_extern_decl(decl_text)
-                    if info and info["name"] not in externs and info["name"] not in deferred:
-                        deferred[info["name"]] = info
+                _record_declaration(node, raw, at_file_scope, externs, deferred, node_text)
                 continue
             if kind == "type_definition":
                 continue
@@ -1021,29 +1027,7 @@ def collect_source_facts(
                     if is_safe_c_ident(target_val):
                         file_cond_defs.append((source_name, target_val))
             elif check_decls and kind == "declaration" and not node.has_error:
-                storages = {
-                    node_text(c, raw)
-                    for c in node.named_children
-                    if c.type == "storage_class_specifier"
-                }
-                has_extern = "extern" in storages
-                has_skip = bool(storages & {"static", "register"})
-                decl_text = node_text(node, raw).rstrip("; ").strip()
-                if has_extern:
-                    info = parse_extern_decl(decl_text)
-                    if info and info["name"] not in externs:
-                        externs[info["name"]] = info
-                elif (
-                    at_file_scope
-                    and not has_skip
-                    and not any(
-                        c.type == "init_declarator"
-                        for c in node.children_by_field_name("declarator")
-                    )
-                ):
-                    info = parse_extern_decl(decl_text)
-                    if info and info["name"] not in externs and info["name"] not in deferred:
-                        deferred[info["name"]] = info
+                _record_declaration(node, raw, at_file_scope, externs, deferred, node_text)
                 # Still descend into declaration initializers for calls / writes.
                 check_decls = False
             elif kind == "type_definition":
