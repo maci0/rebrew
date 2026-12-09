@@ -13,6 +13,7 @@
 - **Fixed:** `rebrew build cmake-flags` binds a LIBRARY row to a compiled source only by its project-relative spelling when the store is not at the project root, as every other binding reader does. Since 6.126.0 a metadata-relative LIBRARY row put its `cflags` and `/REBREW_TOOLCHAIN:` pin into the generated include, so the build compiled that file with a compiler the tools do not measure, and two such rows with different pins refused the file. (D-engines16-005)
 - **Fixed:** `rebrew build cmake-flags` skips, with the binding read's warning, a source outside `rebrew-functions.toml` whose `ADDRESS:` anchor is malformed, and reads such sources with the target's address-comment syntax. Since 6.126.0 one malformed anchor raised `ValueError` out of the command and no source got its flags. (D-engines16-1503)
 - **Fixed:** a `function_structure.json` row whose `va` is a `0x` string with digit-group underscores or non-ASCII digits (`"0x1_000"`) is refused again, as every other address reader refuses it. Since 6.125.0 the hex fast path in `FunctionEntry.from_dict` accepted it and bound the row to that address. (D-engines16-301)
+- **Fixed:** `rebrew binary analyze` with a project signature that python-flirt parses but cannot compile (an empty pattern) in `flirt_sigs/` leaves the `flirt` section null and names it in `unread`, as its other best-effort sections do. It compiled the signatures with the raw python-flirt call, whose Rust panic is not an `Exception`, so the whole command died with a traceback. (D-engines16-302)
 
 ## [6.134.0] - 2026-12-09
 

@@ -362,12 +362,11 @@ def _collect_flirt(
     if not getattr(cfg, "root", None):
         return None
 
-    import flirt
-
     from rebrew.formats.binary_loader import load_binary
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         code_regions,
+        compile_signatures,
         load_signatures_for,
         match_text,
         signature_roots,
@@ -381,7 +380,7 @@ def _collect_flirt(
     arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
     unstated: list[tuple[Path, str]] = []
     sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
-    matchers = [(flirt.__dict__["compile"](sigs), "")] if sigs else []
+    matchers = [(compile_signatures(sigs), "")] if sigs else []
     if include_unknown_architecture:
         matchers += unstated_matchers(unstated)
     if not matchers:

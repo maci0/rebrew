@@ -233,6 +233,22 @@ class TestBuildDossier:
         # No flirt_sigs in this project → FLIRT section skipped (null).
         assert d["flirt"] is None
 
+    def test_signatures_that_do_not_compile_leave_flirt_unread(self, tmp_path: Path) -> None:
+        """python-flirt panics on an empty pattern; the section fails, not the dossier."""
+        import struct
+
+        name = b"probe"
+        header = b"IDASGN" + struct.pack("<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 1, 0)
+        header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+        (tmp_path / "flirt_sigs").mkdir()
+        # A zero body parses as one signature with an empty pattern.
+        (tmp_path / "flirt_sigs" / "probe.sig").write_bytes(header + name + bytes(64))
+        cfg = SimpleNamespace(root=tmp_path, target_binary=FIXTURES / "mini_pe.exe")
+        d = build_dossier(cfg, FIXTURES / "mini_pe.exe")
+        assert "flirt" in [entry["section"] for entry in d["unread"]]
+        assert d["flirt"] is None
+        assert d["meta"]["format"] == "pe"
+
     def test_elf_dossier(self) -> None:
         d = build_dossier(_cfg(), FIXTURES / "mini.elf")
         assert d["meta"]["format"] == "elf"
