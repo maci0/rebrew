@@ -244,13 +244,21 @@ class TestStringImports:
             "FreeLibrary",
             "CloseHandle",
             "RegCloseKey",
+            "GetDC",
+            "GetWindowDC",
+            "ReleaseDC",
+            "CreateCompatibleDC",
+            "CreateDCW",
+            "DeleteDC",
+            "GlobalUnlock",
         ],
     )
     def test_calls_with_an_external_effect_refuse(  # type: ignore[misc]
         self, state: Any, name: str
     ) -> None:
-        """A file, registry, message-queue, last-error, DLL or handle-close effect is not
-        compared, so two calls with different effects must not prove equal."""
+        """A file, registry, message-queue, last-error, DLL, handle-close, device-context or
+        global-memory-lock effect is not compared, so two calls with different effects must not
+        prove equal."""
         with pytest.raises(angr.errors.SimProcedureError, match="effect outside process memory"):
             _run(state, name)
 

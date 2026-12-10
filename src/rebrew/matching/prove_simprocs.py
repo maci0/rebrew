@@ -399,23 +399,9 @@ def _build_win32_simprocs() -> dict[str, type]:
         procs[name] = type(name, (RefuseMemoryRelease,), {})
 
     # --- Window / GDI ---
-    for name in ("GetDC", "CreateCompatibleDC", "GetWindowDC"):
-        procs[name] = ReturnSymbolicHandle
-    for name in (
-        "ReleaseDC",
-        "DeleteDC",
-        "IsWindow",
-        "IsWindowVisible",
-        "IsWindowEnabled",
-    ):
+    for name in ("IsWindow", "IsWindowVisible", "IsWindowEnabled"):
         procs[name] = ReturnSymbolicBool
-    for name in (
-        "GetDlgItem",
-        "GetDlgCtrlID",
-        "ChildWindowFromPoint",
-        "CreateDCW",
-        "GlobalUnlock",
-    ):
+    for name in ("GetDlgItem", "GetDlgCtrlID", "ChildWindowFromPoint"):
         procs[name] = ReturnSymbolicDword
 
     # --- String ---
@@ -589,6 +575,15 @@ def _build_win32_simprocs() -> dict[str, type]:
         # Closing a kernel object's or registry key's handle.
         "CloseHandle",
         "RegCloseKey",
+        # Creating, getting, releasing or deleting a device context, and unlocking a
+        # global memory object: objects outside process memory.
+        "GetDC",
+        "GetWindowDC",
+        "ReleaseDC",
+        "CreateCompatibleDC",
+        "CreateDCW",
+        "DeleteDC",
+        "GlobalUnlock",
     ):
         procs[name] = type(name, (RefuseExternalEffect,), {})
 

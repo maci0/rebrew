@@ -1129,8 +1129,9 @@ import (`Beep is an import prove has no model for`), whether it goes through
 the IAT slot or the import's jump thunk: what the import writes or changes is
 unknown. Imports that write through a pointer argument, run window code, or
 have an effect outside process memory the prover cannot compare (a file, the
-registry, a message queue, the last-error value, a DLL load, a closed handle:
-`SendMessageA`, `DeleteFileA`, `RegSetValueExA`, `LoadLibraryA`, `CloseHandle`)
+registry, a message queue, the last-error value, a DLL load, a closed handle, a
+device context, a global memory lock: `SendMessageA`, `DeleteFileA`,
+`RegSetValueExA`, `LoadLibraryA`, `CloseHandle`, `GetDC`, `GlobalUnlock`)
 are refused the same way, as are the frees (`HeapFree`, `VirtualFree`,
 `LocalFree`, `GlobalFree`, `free`): the prover does not track which blocks are
 live.
