@@ -14,6 +14,7 @@
 - **Changed:** the package source fingerprint behind the verify compare-logic hash (`_package_source_fingerprint`) always walks the package with `os.scandir`; a replaced `Path.stat` (as a test's monkeypatch does) no longer selects an older `rglob` walk. (D-engines17-502)
 - **Fixed:** `rebrew binsync push` and `rebrew binsync export --git` exit 2 (the `--json` error object on stderr) when the state directory's `git add` or `git commit` fails or times out, naming the commit and git's stderr; they printed a warning and exited 0. `export_state(git_commit=True)` raises the new `rebrew.errors.StateCommitError` in that case. Nothing to commit, no `.git`, and no `git` still exit 0 with a note. (D-engines17-901)
 - **Breaking:** `binsync.cli.one_line` is gone: the command module no longer imports it. Import `one_line` from `rebrew.binsync.git`, which defines it. (D-engines17-901)
+- **Changed:** a new test pins that `build_name_to_va` still maps a data row only the data store binds to a source and a `__stdcall` function's decorated symbol after 6.143.0 batched its binding read. No behavior change: the batch read loads the same data store the per-file read was handed, and `with_prototypes` sets only a binding's `prototype`, which the map does not read. (D-engines17-902)
 
 ## [6.143.0] - 2026-12-09
 

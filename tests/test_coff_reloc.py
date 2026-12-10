@@ -363,6 +363,60 @@ def test_function_catalog_scan_is_marker_scoped(
     assert m["shared_fn"] == 0x1000
 
 
+def test_name_map_takes_store_only_data_rows_and_decorated_symbols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The batched binding read keeps what the per-file read put in the map.
+
+    6.142.0 passed the data store, this file's data rows and
+    ``with_prototypes=False`` to each read; the batch read loads the same store
+    itself and leaves prototypes on. A data row no anchor names and a
+    ``__stdcall`` symbol must still map, on both the plain and the fact path.
+    """
+    from types import SimpleNamespace
+
+    import rebrew.compare.coff_reloc as cr
+    import rebrew.data.scan as data_mod
+
+    src = tmp_path / "src"
+    src.mkdir()
+    step = src / "step.c"
+    write_source(
+        step,
+        "/* ADDRESS: GAME 0x1000 */\nint __stdcall Step(int a)\n{\n    return a;\n}\n",
+        encoding="utf-8",
+        metadata_fields={
+            "GAME.0x1000": {"kind": "FUNCTION"},
+            "GAME.0x3000": {"kind": "DATA", "name": "g_table"},
+        },
+        metadata_dir=tmp_path,
+    )
+    monkeypatch.setattr(cr, "iter_sources", lambda _dir, _cfg: [step])
+    monkeypatch.setattr(
+        data_mod,
+        "scan_globals",
+        lambda _dir, _cfg, *, record_roles, fact_cache, facts_out, declarations=True: (
+            SimpleNamespace(data_annotations=[], globals={})
+        ),
+    )
+    cfg: Any = SimpleNamespace(
+        reversed_dir=src,
+        metadata_dir=tmp_path,
+        dll_exports={},
+        module="GAME",
+        target_name="game",
+    )
+
+    m = cr.build_name_to_va(cfg)
+
+    assert m["Step"] == 0x1000
+    assert m["_Step@4"] == 0x1000
+    assert m["g_table"] == 0x3000
+    facts: dict[str, list[dict[str, Any]]] = {}
+    assert cr.build_name_to_va(cfg, annotation_facts_out=facts) == m
+    assert facts
+
+
 class TestStrictOperandProof:
     def test_binding_evidence_distinguishes_unknown_masks_and_full_native_checks(self) -> None:
         from rebrew.compare.coff_reloc import CoffRelocRecord, relocation_binding_evidence
