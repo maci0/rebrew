@@ -439,12 +439,13 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
     with state.lock:
         state.resolved_root = root
         stamp = time.monotonic()
+        # A rebuild that cleared the view and then raised leaves view None: rebuild.
         if (
-            state.config_key != (0, 0, 0, 0)
+            state.view is not None
+            and state.config_key != (0, 0, 0, 0)
             and not refresh
             and stamp - state.checked_at < _POLL_INTERVAL
         ):
-            assert state.view is not None
             return state.view
         try:
             key = stat_identity(root / "rebrew-project.toml")

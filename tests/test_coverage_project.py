@@ -433,6 +433,29 @@ class TestLiveProjectCoverage:
         assert "error" not in outcome, outcome
         assert set(outcome["view"].snapshots) == {"good"}
 
+    def test_poll_after_a_rebuild_raised_past_the_cleared_view_rebuilds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A refresh that cleared the view for a changed config and then raised an
+        error outside the read errors leaves no view; the next poll inside the
+        window rebuilds instead of failing on the missing view."""
+        _project(tmp_path)
+        monkeypatch.setattr(coverage_project, "_POLL_INTERVAL", 3600.0)
+        load_project_coverage(tmp_path)
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text(config.read_text() + "\n")
+
+        def broken_target_view(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("target view failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(coverage_project, "_target_view", broken_target_view)
+            with pytest.raises(RuntimeError, match="target view failed"):
+                load_project_coverage(tmp_path, refresh=True)
+        view = load_project_coverage(tmp_path)
+        assert set(view.snapshots) == {"good"}
+        assert not view.failures
+
     def test_failed_refresh_does_not_serve_stale_view(self, tmp_path: Path) -> None:
         _project(tmp_path)
         load_project_coverage(tmp_path)
