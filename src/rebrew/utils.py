@@ -3182,8 +3182,10 @@ def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Generator[Non
 def file_lock(lock_path: Path, *, shared: bool = False) -> Generator[None]:
     """Hold an advisory ``flock`` on *lock_path* (created if absent).
 
-    Cross-process only: ``flock`` does not exclude other threads that open
-    their own fd in the same process, so callers pair it with a thread lock.
+    Each call opens its own file, so on POSIX ``flock`` also excludes other
+    threads of this process. On Windows ``msvcrt.locking`` raises once its
+    retry window expires (:func:`file_handle_lock`), so callers pair it with a
+    thread lock to make this process's threads wait instead of fail.
     """
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a", encoding="utf-8") as lock_fh, file_handle_lock(lock_fh, shared=shared):
