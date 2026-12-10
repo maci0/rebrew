@@ -80,6 +80,15 @@
       "error": {
         "type": "string"
       },
+      "file": {
+        "maxLength": 1024,
+        "pattern": "^[^/\\\\:\\x00-\\x1f]*[^/\\\\:.\\x00-\\x1f][^/\\\\:\\x00-\\x1f]*(/[^/\\\\:\\x00-\\x1f]*[^/\\\\:.\\x00-\\x1f][^/\\\\:\\x00-\\x1f]*)*$",
+        "type": "string"
+      },
+      "line": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "remote_compile": {
         "additionalProperties": false,
         "description": "Every refusal of an op that can compile carries these totals, with four zeros if it made no remote compile calls. Other ops omit this member.",
@@ -8523,6 +8532,11 @@
         "not-acceptable": {
           "status": [
             406
+          ]
+        },
+        "source-refused": {
+          "status": [
+            422
           ]
         },
         "toolchain-rejected": {

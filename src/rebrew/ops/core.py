@@ -221,7 +221,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "53701758c62676d87aef11a892a09a223c7974d6244ffacebc0860bd95ca6260"
+DISPATCH_SCHEMA_SHA256 = "9c7521b286c243b4a366980418da9eb5aac09eff9020bf4f658261cab9488091"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -319,6 +319,15 @@ ENGINE_STATE_DIRS = frozenset({".rebrew"})
 
 #: Detail characters kept from a rebrew refusal.
 DETAIL_MAX_CHARS = 400
+
+#: One segment of a refusal's ``file``: not empty, not dots only, no backslash, colon
+#: (drive letter) or control character.
+_SOURCE_FILE_SEGMENT = r"[^/\\:\x00-\x1f]*[^/\\:.\x00-\x1f][^/\\:\x00-\x1f]*"
+#: A refusal's ``file``: a project-relative path, so no leading ``/`` and no ``..``. RE2
+#: syntax, without lookahead, so the backend's validator compiles the published copy.
+SOURCE_FILE_PATTERN = f"^{_SOURCE_FILE_SEGMENT}(/{_SOURCE_FILE_SEGMENT})*$"
+#: Characters a refusal's ``file`` may hold; a longer path is left out.
+SOURCE_FILE_MAX_CHARS = 1024
 
 #: Listing formats ``disassemble`` accepts.
 DISASM_FORMATS = frozenset({"nasm", "asm", "hex"})
@@ -467,6 +476,10 @@ class OpsError(RebrewError):
     #: A compiling op's refusal carries ``count``, ``billed_undelivered``,
     #: ``unsettled`` and ``wait_ms``.
     remote_compile: dict[str, int] | None = None
+    #: The project-relative source a ``source-refused`` refusal names, and its 1-based line
+    #: (only with a file).
+    file: str | None = None
+    line: int | None = None
 
     STRUCTURED_FIELDS = (
         *RebrewError.STRUCTURED_FIELDS,
@@ -474,6 +487,8 @@ class OpsError(RebrewError):
         "status",
         "retry_after",
         "remote_compile",
+        "file",
+        "line",
     )
 
     def __init__(
@@ -483,10 +498,23 @@ class OpsError(RebrewError):
         code: str = ENGINE_ERROR,
         status: int = 500,
         retry_after: float | None = None,
+        file: str | None = None,
+        line: int | None = None,
     ) -> None:
         super().__init__(detail)
         self.code = code
         self.status = status
+        # Checked here, as retry_after is, so the body never names a path the schema refuses;
+        # a path that redaction or bidi stripping would change is left out, not rewritten.
+        if file is not None and (
+            redact_log_personal_data(strip_bidi_format(file)) == file
+            and len(file) <= SOURCE_FILE_MAX_CHARS
+            and not has_lone_surrogate(file)
+            and re.fullmatch(SOURCE_FILE_PATTERN, file)
+        ):
+            self.file = file
+        if self.file is not None and line is not None and line >= 1:
+            self.line = line
         # Becomes a Retry-After header via ``str()``. Ceil float waits here so
         # no producer needs a guard; a non-finite or negative wait (hostile or
         # broken child reply) would raise or emit an invalid header.
@@ -859,6 +887,7 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.security_scan": frozenset({INVALID_PROJECT_CONFIG}),
     "rebrew.xrefs": frozenset({INVALID_PROJECT_CONFIG}),
     "rebrew.imports": frozenset({IMPORT_TABLE_UNREADABLE}),
+    "rebrew.import-project": frozenset({SOURCE_REFUSED}),
 }
 
 
@@ -1178,8 +1207,12 @@ def error_body(
     remote_compile: dict[str, int] | None = None,
     *,
     op: str | None = None,
+    file: str | None = None,
+    line: int | None = None,
 ) -> bytes:
     """Build a refusal, with explicit zero totals for a compiling op refused without any calls.
+
+    *file* and *line* come from an :class:`OpsError`, which validated them.
 
     *detail* may name a disk path carrying non-UTF-8 bytes as
     ``surrogateescape`` code points (U+DC80-U+DCFF), which
@@ -1207,6 +1240,8 @@ def error_body(
             "detail": redact_log_personal_data(strip_bidi_format(detail)),
             "status": status,
             **({} if remote_compile is None else {"remote_compile": remote_compile}),
+            **({} if file is None else {"file": file}),
+            **({} if line is None else {"line": line}),
         }
     )
 

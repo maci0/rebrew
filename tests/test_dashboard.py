@@ -7007,7 +7007,7 @@ def test_targets_and_failures_come_from_one_project_view(
     before = ProjectCoverageView(
         snapshots={"game": object()},  # only the keys are read
         failures={},
-        refused=frozenset(),
+        refused={},
         versions=(),
     )
     after = replace(before, snapshots={}, failures={"game": "unreadable"})

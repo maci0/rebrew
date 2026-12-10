@@ -70,8 +70,9 @@ class ProjectCoverageView:
 
     snapshots: Mapping[str, CoverageSnapshot]
     failures: Mapping[str, str]
-    #: targets whose failure is a source the person can correct (:class:`SourceRefusal`)
-    refused: frozenset[str]
+    #: targets whose failure is a source the person can correct (:class:`SourceRefusal`), with
+    #: that source's ``(path, line)``
+    refused: Mapping[str, tuple[str, int | None]]
     versions: tuple[tuple[str, str, int], ...]
 
 
@@ -88,7 +89,7 @@ class _Project:
     configs: dict[str, ProjectConfig]
     targets: dict[str, _Target] = field(default_factory=dict)
     failures: dict[str, str] = field(default_factory=dict)
-    refused: set[str] = field(default_factory=set)
+    refused: dict[str, tuple[str, int | None]] = field(default_factory=dict)
     view: ProjectCoverageView | None = None
     checked_at: float = 0.0
     lock: Any = field(default_factory=threading.RLock)
@@ -457,14 +458,14 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 state.configs = configs
                 state.targets.clear()
                 state.failures = failures
-                state.refused = set()
+                state.refused = {}
                 state.view = None
         except _READ_ERRORS as exc:
             state.config_key = (0, 0, 0, 0)
             raise ProjectCoverageError(f"{root}: cannot read project coverage: {exc}") from exc
         changed = state.view is None
         failures = dict(state.failures)
-        refused = set(state.refused)
+        refused = dict(state.refused)
         scans: dict[Path, tuple[Path, ...]] = {}
         with _meta_inputs_scope():
             for target in sorted(state.configs.keys() | state.failures.keys()):
@@ -474,7 +475,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     fingerprint = _inputs(cfg, scans) if cfg is not None else None
                     if old is not None and old.fingerprint == fingerprint:
                         failures.pop(target, None)
-                        refused.discard(target)
+                        refused.pop(target, None)
                         continue
                     if cfg is None:
                         cfg = load_config(root, target=target)
@@ -482,7 +483,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     current = _target_view(cfg, old, scans=scans)
                     state.targets[target] = current
                     failures.pop(target, None)
-                    refused.discard(target)
+                    refused.pop(target, None)
                     changed = True
                 except _READ_ERRORS as exc:
                     is_new_failure = target in state.targets or failures.get(target) != str(exc)
@@ -491,9 +492,9 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     state.targets.pop(target, None)
                     failures[target] = str(exc)
                     if isinstance(exc, SourceRefusal):
-                        refused.add(target)
+                        refused[target] = (exc.path, exc.line)
                     else:
-                        refused.discard(target)
+                        refused.pop(target, None)
                     # Log on transition only: the log carries the detail the
                     # wire payload withholds on a non-loopback bind, but not
                     # at poll rate.
@@ -515,7 +516,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                         log.warning("coverage_project: target %s failed: %s", target, reason)
                     state.targets.pop(target, None)
                     failures[target] = reason
-                    refused.discard(target)
+                    refused.pop(target, None)
                     changed = True
         if failures != state.failures:
             changed = True
@@ -545,7 +546,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             state.view = ProjectCoverageView(
                 MappingProxyType({target: item.snapshot for target, item in state.targets.items()}),
                 MappingProxyType(dict(failures)),
-                frozenset(refused),
+                MappingProxyType(dict(refused)),
                 versions,
             )
         state.checked_at = time.monotonic()

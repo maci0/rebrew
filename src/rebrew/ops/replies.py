@@ -44,6 +44,7 @@ lazy import msgspec
 lazy from rebrew.compiler.recompile_client import RecompileErrorKind as RecompileErrorKind
 lazy from rebrew.coverage.site_data import SiteDataKind as SiteDataKind
 lazy from rebrew.limits import SPLAT_MAX_INT
+lazy from rebrew.ops.core import SOURCE_FILE_MAX_CHARS, SOURCE_FILE_PATTERN
 
 log = logging.getLogger(__name__)
 
@@ -216,6 +217,10 @@ class RefusalReply(TypedDict):
     error: str
     detail: str
     status: int
+    file: NotRequired[
+        Annotated[str, {"maxLength": SOURCE_FILE_MAX_CHARS, "pattern": SOURCE_FILE_PATTERN}]
+    ]
+    line: NotRequired[Annotated[int, {"minimum": 1}]]
     remote_compile: NotRequired[
         Annotated[
             RemoteCompile,

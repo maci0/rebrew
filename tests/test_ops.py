@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import select
 import shutil
@@ -156,6 +157,8 @@ _KEYWORDS = {
     "items",
     "minItems",
     "maxItems",
+    "maxLength",
+    "pattern",
     "minimum",
     "maximum",
     "contentEncoding",
@@ -186,6 +189,10 @@ def _validate(schema: Any, value: Any, where: str = "$") -> None:
         assert value in schema["enum"], f"{where}: {value!r} is not one of {schema['enum']}"
     if "minimum" in schema:
         assert value >= schema["minimum"], f"{where}: {value!r} is below the minimum"
+    if "maxLength" in schema:
+        assert len(value) <= schema["maxLength"], f"{where}: {value!r} is over the maxLength"
+    if "pattern" in schema:
+        assert re.search(schema["pattern"], value), f"{where}: {value!r} does not match"
     if "maximum" in schema:
         assert value <= schema["maximum"], f"{where}: {value!r} is above the maximum"
     if "oneOf" in schema:
@@ -2316,10 +2323,56 @@ class TestProjectOps:
         refusal = _refusal(
             config, "rebrew.import-project", json.dumps({"project_dir": str(project)}).encode()
         )
-        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert (refusal["status"], refusal["error"]) == (422, "source-refused"), refusal
         relative = source.relative_to(project).as_posix()
         assert f"{relative}:1: NOTE is not a source field" in refusal["detail"]
         assert str(project) not in refusal["detail"]
+        assert (refusal["file"], refusal["line"]) == (relative, 1)
+
+    @pytest.mark.parametrize(
+        ("sources", "named"),
+        [
+            ((("src/a.c", 3), ("src/b.c", 4)), False),
+            ((("src/a.c", 3), ("src/a.c", 3)), True),
+        ],
+        ids=["two-sources", "one-source-of-two-targets"],
+    )
+    def test_only_a_single_refused_source_is_named_by_file_and_line(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        sources: tuple[tuple[str, int], ...],
+        named: bool,
+    ) -> None:
+        from rebrew.coverage.project import ProjectCoverageView
+
+        config, project = world
+        targets = ("a", "b")
+        view = ProjectCoverageView(
+            snapshots={},
+            failures={
+                target: f"{path}:{line}: NOTE is not a source field"
+                for target, (path, line) in zip(targets, sources, strict=True)
+            },
+            refused={
+                target: (str(project / path), line)
+                for target, (path, line) in zip(targets, sources, strict=True)
+            },
+            versions=(),
+        )
+        monkeypatch.setattr(
+            "rebrew.coverage.project.load_project_coverage", lambda *args, **kwargs: view
+        )
+        refusal = _refusal(
+            config, "rebrew.import-project", json.dumps({"project_dir": str(project)}).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (422, "source-refused"), refusal
+        for path, line in sources:
+            assert f"{path}:{line}: NOTE" in refusal["detail"], refusal
+        if named:
+            assert (refusal["file"], refusal["line"]) == ("src/a.c", 3)
+        else:
+            assert "file" not in refusal and "line" not in refusal, refusal
 
     def test_import_project_live(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
@@ -8281,6 +8334,65 @@ class TestSurrogatePaths:
         assert shown == "rebrew-project.toml: bad", shown
         relative = "src/foo.c:12: bad token"
         assert json.loads(error_body("invalid_request", relative, 400))["detail"] == relative
+
+    @pytest.mark.parametrize(
+        "file",
+        [
+            "/src/f.c",
+            "\\src\\f.c",
+            "../f.c",
+            "src/../../f.c",
+            "src/..",
+            "./f.c",
+            "src//f.c",
+            "C:/src/f.c",
+            "c:f.c",
+            "",
+            "src/f\n.c",
+            "src/caf\udce9.c",
+            "a" * 1025,
+            "src/\u202ef.c",
+        ],
+        ids=[
+            "absolute",
+            "backslash",
+            "parent",
+            "inner-parent",
+            "trailing-parent",
+            "dot",
+            "empty-segment",
+            "drive",
+            "drive-relative",
+            "empty",
+            "control",
+            "surrogate",
+            "too-long",
+            "bidi",
+        ],
+    )
+    def test_a_refusal_names_no_file_but_a_bounded_relative_path(self, file: str) -> None:
+        """``file`` reaches the body only as a project-relative path the schema accepts, and
+        ``line`` only beside it."""
+        from rebrew.ops.core import SOURCE_REFUSED, OpsError, error_body
+
+        refused = OpsError("bad", code=SOURCE_REFUSED, status=422, file=file, line=3)
+        body = json.loads(
+            error_body(refused.code, str(refused), 422, file=refused.file, line=refused.line)
+        )
+        assert "file" not in body and "line" not in body, body
+
+    def test_a_refusal_names_a_relative_file_and_its_line(self) -> None:
+        from rebrew.ops.core import SOURCE_FILE_MAX_CHARS, SOURCE_REFUSED, OpsError, error_body
+
+        for file in ("src/mini/f.c", ".hidden/f.c", "a" * SOURCE_FILE_MAX_CHARS):
+            refused = OpsError("bad", code=SOURCE_REFUSED, status=422, file=file, line=3)
+            body = json.loads(
+                error_body(refused.code, str(refused), 422, file=refused.file, line=refused.line)
+            )
+            _validate(_CONTRACT["error_response"], body)
+            assert (body["file"], body["line"]) == (file, 3)
+            assert (refused.to_dict()["file"], refused.to_dict()["line"]) == (file, 3)
+        assert OpsError("bad", file="src/f.c", line=0).line is None
 
     def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
         """An answer carrying surrogateescape text is served, just not kept."""

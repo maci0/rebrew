@@ -6,7 +6,13 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.metadata.bindings import iter_source_bindings, read_source_bindings, source_bindings
+from rebrew.errors import RebrewError
+from rebrew.metadata.bindings import (
+    SourceRefusal,
+    iter_source_bindings,
+    read_source_bindings,
+    source_bindings,
+)
 from rebrew.metadata.data import save_data_metadata
 from rebrew.metadata.functions import record_function_identity, update_field
 from rebrew.metadata.source_provenance import load_source_files, set_source_file
@@ -138,6 +144,30 @@ class TestSourceBindings:
         _record(tmp_path, "S", 0x1000, "f.c", "f")
         with pytest.raises(ValueError, match="not a source field"):
             read_source_bindings(source, metadata_dir=tmp_path)
+
+    @pytest.mark.parametrize(
+        ("text", "line"),
+        [
+            ("/* f */\n// STATUS: EXACT\nint f(void) { return 0; }\n", 2),
+            ("// ADDRESS: S nope\nint f(void) { return 0; }\n", None),
+        ],
+        ids=["forbidden-comment", "unparsable-anchor"],
+    )
+    def test_a_refusal_carries_its_source_and_line(
+        self, tmp_path: Path, text: str, line: int | None
+    ) -> None:
+        """The path and line ride the refusal as fields, not only in its message."""
+        source = tmp_path / "f.c"
+        source.write_text(text)
+        _record(tmp_path, "S", 0x1000, "f.c", "f")
+        with pytest.raises(SourceRefusal) as refused:
+            read_source_bindings(source, metadata_dir=tmp_path)
+        assert (refused.value.path, refused.value.line) == (str(source), line)
+        payload = refused.value.to_dict()
+        assert (payload["path"], payload.get("line")) == (str(source), line)
+        rebuilt = RebrewError.from_dict(payload)
+        assert isinstance(rebuilt, SourceRefusal)
+        assert (rebuilt.path, rebuilt.line) == (str(source), line)
 
     def test_state_comes_from_metadata_even_with_multiple_function_rows(
         self, tmp_path: Path

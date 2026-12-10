@@ -7575,7 +7575,7 @@ fields or wrong JSON types are rejected. Refusals carry
 | `unsupported-binary-format` | 422 | On `pe_info`, `analyze`, `strings`, and `crypto_scan`, an unsupported format or truncated or malformed PE, ELF, Mach-O, MZ, or NE file. Examples include overlapping NE segment tables and PE optional-header magic other than PE32 or PE32+. The detail identifies the file by name. |
 | `malformed-signatures` | 422 | `rebrew.reference_flirt` rejects an uploaded `.sig` or `.pat` that python-flirt cannot read or compile into a matcher, or whose compressed body inflates past 64 MiB. |
 | `import-table-unreadable` | 422 | `rebrew.imports` cannot read the binary's import table (truncated, malformed, or not an executable), so no part of an imports reply would be true. |
-| `source-refused` | 422 | `rebrew.analyse`'s intake discovers no function in the uploaded binary (for example, code sections holding only padding). The caller can submit another binary; the same upload is refused the same. |
+| `source-refused` | 422 | `rebrew.analyse`'s intake discovers no function in the uploaded binary (for example, code sections holding only padding): the caller can submit another binary, and the same upload is refused the same. Or a project report (`rebrew.import-project`, `rebrew.analyse`) whose live coverage fails only on sources the person can correct (metadata in a comment, an unreadable, ambiguous or conflicting address anchor, a stored record bound to another file); the detail names each file and line. With exactly one such source the body adds `file` (relative to the project root) and `line` (1-based, absent when the refusal names none, as for an anchor that does not parse); with several, neither. |
 | `remote-compile-headers` | 422 | Remote compilation cannot use the required headers. See the operation details below. |
 | `toolchain-rejected` | 422 | The compiler ran and rejected the source. The detail starts with `COMPILE_ERROR: ` and includes each line of compiler diagnostics. There is no verdict. |
 | `invalid-project-config` | 400 | Invalid project settings, including a retained source operation whose function record disagrees with its source anchor. See `rebrew doctor` and `rebrew.project_targets`. |
@@ -7954,7 +7954,9 @@ Op details the contract leaves open:
 - `rebrew.library_functions`, `rebrew.identify_compiler`, `rebrew.splat_parse`
   read a stored file or the request text, never a project. `splat_parse` opens
   nothing the config names and refuses a config over 256 KiB.
-- The dispatch schema declares the refusal body in `error_response`; compiling
+- The dispatch schema declares the refusal body in `error_response` (optional
+  `file`, a project-relative path of at most 1024 characters with no `..`
+  segment or drive letter, and `line`, at least 1, on `source-refused`); compiling
   ops' refusals include `remote_compile` totals (four zeros if no remote calls
   ran). It declares the refusal codes with the statuses each is answered with
   (`errors`, from `rebrew.ops.PROBLEMS`), and per op the codes it answers (its

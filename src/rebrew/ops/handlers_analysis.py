@@ -2205,6 +2205,8 @@ def project_report(
 
     Live coverage is read unless *snapshots* names a portable export directory.
     *only*, when set, reports that one target; the other targets' coverage may fail.
+    Live coverage that fails only on sources the person can correct is refused 422
+    ``source-refused``, with ``file`` and ``line`` when exactly one source is refused.
     """
     from rebrew.binary.discover import elf_function_symbols
     from rebrew.config import load_config
@@ -2216,13 +2218,26 @@ def project_report(
     if snapshots is None:
         view = load_project_coverage(root, refresh=True)
         failures = {name for name in view.failures if only is None or name == only}
-        if failures and failures <= view.refused:
+        if failures and failures <= view.refused.keys():
             # Each failed target's source can be corrected by the person: say which file and line.
             reasons = "; ".join(view.failures[name] for name in sorted(failures))
-            raise invalid_request(
+            # One refused source is named by file and line; several leave both out.
+            sources = {view.refused[name] for name in failures}
+            file: str | None = None
+            line: int | None = None
+            if len(sources) == 1:
+                ((refused_path, line),) = sources
+                with contextlib.suppress(ValueError):  # a source outside the root names no file
+                    within = resolved_path(Path(refused_path)).relative_to(resolved_path(root))
+                    file = within.as_posix()
+            raise OpsError(
                 bounded(
                     f"a source cannot be read for coverage: {without_host_paths(reasons, [root])}"
-                )
+                ),
+                code=SOURCE_REFUSED,
+                status=422,
+                file=file,
+                line=line,
             )
         if failures:
             raise OpsError(f"coverage failed for targets: {', '.join(sorted(failures))}")

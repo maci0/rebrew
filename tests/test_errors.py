@@ -306,4 +306,5 @@ _REQUIRED_KEYWORDS: dict[str, dict[str, Any]] = {
     "CompilerNotOffered": {"error_code": "compiler_withdrawn", "name": "msvc-9.0-sp1"},
     "McpApplyAborted": {"applied": 0, "errors": 0},
     "RenameError": {"files": []},
+    "SourceRefusal": {"path": "src/f.c", "line": 1},
 }

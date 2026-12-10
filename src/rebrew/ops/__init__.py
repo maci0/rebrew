@@ -790,6 +790,8 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
 
     status, code = 500, ENGINE_ERROR
     remote_compile: dict[str, int] | None = None
+    file: str | None = None
+    line: int | None = None
     try:
         answer = _answer(config, name, body)
         if name in COMPILING_OPS:
@@ -812,7 +814,7 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
                 "%s %s refused (%d) trace_id=%s", request_id(), name, exc.status, trace_id()
             )
         status, code, detail = exc.status, exc.code, str(exc)
-        remote_compile = exc.remote_compile
+        remote_compile, file, line = exc.remote_compile, exc.file, exc.line
     except TypeError, ValueError:
         logger.exception(
             "%s %s produced a reply that is not JSON trace_id=%s", request_id(), name, trace_id()
@@ -839,7 +841,7 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
             detail = f"{name} produced a reply outside its schema"
         else:
             return 200, reply
-    return status, error_body(code, detail, status, remote_compile, op=name)
+    return status, error_body(code, detail, status, remote_compile, op=name, file=file, line=line)
 
 
 # ---------------------------------------------------------------------------

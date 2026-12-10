@@ -41,8 +41,19 @@ class SourceRefusal(RebrewError, ValueError):
 
     Examples include forbidden metadata in a comment, an unreadable, ambiguous
     or conflicting address anchor, or a stored record bound to another file.
-    The message names the file and line.
+    The message names the file and line. :attr:`path` is the source as read and
+    :attr:`line` the 1-based line, None when the refusal names none (an
+    unparsable anchor).
     """
+
+    STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "path", "line")
+    #: Read back as None by :meth:`from_dict`, which omits a None field.
+    line: int | None = None
+
+    def __init__(self, message: str, *, path: str, line: int | None) -> None:
+        super().__init__(message)
+        self.path = path
+        self.line = line
 
 
 class BindingConflictError(RebrewError, ValueError):
@@ -1345,12 +1356,14 @@ def _check_stored_rows(
     if forbidden:
         line, forbidden_key = forbidden[0]
         raise SourceRefusal(
-            f"{src}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
+            f"{src}:{line}: {forbidden_key} is not a source field; use dedicated metadata",
+            path=str(src),
+            line=line,
         )
     try:
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
-        raise SourceRefusal(f"{src}: {exc}") from exc
+        raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
     rows = {(preset_module_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
     data_names: dict[tuple[str, int], set[str]] = {}
     for ann in annos:
@@ -1386,7 +1399,9 @@ def _check_stored_rows(
         if claimed != anchor.name:
             raise SourceRefusal(
                 f"{src}:{anchor.line}: address anchor names {anchor.name!r}, "
-                f"but another address anchor names {claimed!r}"
+                f"but another address anchor names {claimed!r}",
+                path=str(src),
+                line=anchor.line,
             )
     if unrowed:
         return None
@@ -1995,12 +2010,14 @@ def source_bindings(
         if forbidden:
             line, forbidden_key = forbidden[0]
             raise SourceRefusal(
-                f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
+                f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata",
+                path=str(filepath),
+                line=line,
             )
     try:
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
-        raise SourceRefusal(f"{filepath}: {exc}") from exc
+        raise SourceRefusal(f"{filepath}: {exc}", path=str(filepath), line=None) from exc
     if preloaded_data_rows is None and data_entries is not None and metadata_dir is not None:
         from rebrew.metadata.data import data_file_index, data_rows_for_path
 
@@ -2075,7 +2092,9 @@ def source_bindings(
                 matches = _module_index_rows(functions, key[:2])
                 if len(matches) > 1:
                     raise SourceRefusal(
-                        f"{filepath}:{anchor.line}: ambiguous address anchor module"
+                        f"{filepath}:{anchor.line}: ambiguous address anchor module",
+                        path=str(filepath),
+                        line=anchor.line,
                     )
                 if matches:
                     stored_module, stored = matches[0]
@@ -2159,7 +2178,9 @@ def source_bindings(
             if claimed_name != anchor.name:
                 raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor names {anchor.name!r}, "
-                    f"but another address anchor names {claimed_name!r}"
+                    f"but another address anchor names {claimed_name!r}",
+                    path=str(filepath),
+                    line=anchor.line,
                 )
             if key in skipped:
                 continue
@@ -2182,7 +2203,7 @@ def source_bindings(
                     f"but the metadata names {existing.name!r}"
                 )
                 if is_data:
-                    raise SourceRefusal(message)
+                    raise SourceRefusal(message, path=str(filepath), line=anchor.line)
                 _record_conflict(existing.module, anchor.va)
                 if _STRICT_BINDINGS.get():
                     raise BindingConflictError(message, module=existing.module, va=anchor.va)
@@ -2245,7 +2266,9 @@ def source_bindings(
                         continue
                 raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor conflicts with the "
-                    f"stored source binding {stored['file']!r}"
+                    f"stored source binding {stored['file']!r}",
+                    path=str(filepath),
+                    line=anchor.line,
                 )
             apply_metadata_entry(ann, stored)
             ann.kind = str(stored.get("kind", "FUNCTION"))
