@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** a compile that exits 0 without writing the expected object reports `compiler exited 0 but wrote no <name>.obj (found: ...)`. Before, it reported `COMPILE_ERROR` with the compiler's banner as the error text.
 - **Fixed:** `rebrew build symbol-stubs` stubs an undecorated unresolved name (TLINK32's `WinMain`) as a `__stdcall` function. Before, it wrote `int WinMain = 0;`, which compiles to `_WinMain` and never resolves the reference.
 ## [6.139.0] - 2026-12-09
 

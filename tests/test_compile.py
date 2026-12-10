@@ -1491,6 +1491,28 @@ class TestCompileToObjBorlandc55:
         obj, err = compile_to_obj(self._cfg(tmp_path), src, [], workdir, use_cache=False)
         assert (obj, err) == (str(workdir / "WinMain.obj"), "")
 
+    def test_success_without_the_object_names_what_was_written(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Exit 0 with the object under another name was reported as the compiler banner."""
+        from rebrew.compiler.compile import compile_to_obj
+        from rebrew.compiler.toolchain import RunResult
+
+        def _misnamed_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            (workdir / "winmain.obj").write_bytes(b"OMF")
+            return RunResult(0, "Borland C++ 5.0 for Win32\nwinmain.c:\n", "", backend="host")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _misnamed_run)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_cache_key", lambda **k: "k")
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
+        src = tmp_path / "WinMain.c"
+        src.write_text("int x;\n", encoding="utf-8")
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+        obj, err = compile_to_obj(self._cfg(tmp_path), src, [], workdir, use_cache=False)
+        assert obj is None
+        assert err == "compiler exited 0 but wrote no WinMain.obj (found: winmain.obj)"
+
 
 class TestPerFunctionOverrideArgShape:
     def test_16bit_override_gets_wrapper_args(self, tmp_path: Path, monkeypatch) -> None:

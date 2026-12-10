@@ -2580,6 +2580,12 @@ def compile_to_obj(
                     name=active,
                     retryable=True,
                 )
+        if tr.returncode == 0 and not obj_file.exists():
+            # Success without the object is a naming problem, not a diagnostic to excerpt.
+            found = ", ".join(
+                sorted(p.name for p in workdir.iterdir() if p.suffix.lower() == ".obj")
+            )
+            return None, f"compiler exited 0 but wrote no {obj_name} (found: {found or 'nothing'})"
         if tr.returncode != 0 or not obj_file.exists():
             err = compiler_error_excerpt(printed, limit=4000)
             if not err:
