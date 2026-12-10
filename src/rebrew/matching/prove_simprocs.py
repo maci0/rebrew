@@ -141,21 +141,11 @@ def _build_win32_simprocs() -> dict[str, type]:
             },
         )
 
-    def _constrain_handle(solver: Any, h: Any) -> None:
-        solver.add(h != 0)
-        solver.add(h != 0xFFFFFFFF)
-
     def _constrain_bool(solver: Any, b: Any) -> None:
         solver.add(claripy.ULE(b, 1))
 
     ReturnSymbolicDword = _make_symbolic_return(
         "ReturnSymbolicDword", "api_retval", doc="Generic: return a 32-bit symbolic value."
-    )
-    ReturnSymbolicHandle = _make_symbolic_return(
-        "ReturnSymbolicHandle",
-        "handle",
-        constraint_fn=_constrain_handle,
-        doc="Return a symbolic HANDLE (non-zero, non-INVALID_HANDLE_VALUE).",
     )
     ReturnSymbolicBool = _make_symbolic_return(
         "ReturnSymbolicBool",
@@ -417,7 +407,7 @@ def _build_win32_simprocs() -> dict[str, type]:
         "realloc",
         "_realloc",
     ):
-        procs[name] = ReturnSymbolicHandle  # non-zero pointer
+        procs[name] = ReturnSymbolicDword  # a pointer, or NULL when the allocation fails
     for name in ("HeapFree", "LocalFree", "GlobalFree", "VirtualFree", "free", "_free"):
         procs[name] = type(name, (RefuseMemoryRelease,), {})
 
@@ -472,7 +462,6 @@ def _build_win32_simprocs() -> dict[str, type]:
         "TlsGetValue",
         "GetPrivateProfileIntA",
         "GetPrivateProfileIntW",
-        # The pseudo-handle (HANDLE)-1, which ReturnSymbolicHandle excludes.
         "GetCurrentProcess",
     ):
         procs[name] = ReturnSymbolicDword

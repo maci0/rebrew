@@ -271,6 +271,29 @@ class TestStringImports:
         with pytest.raises(angr.errors.SimProcedureError, match="releases memory"):
             _run(state, name)
 
+    @pytest.mark.parametrize("name", ["HeapAlloc", "VirtualAlloc", "malloc", "realloc"])
+    def test_an_allocation_may_fail(self, tmp_path: Path, name: str) -> None:  # type: ignore[misc]
+        """An allocator may return NULL, so a function that handles the failure differs from
+        one that assumes success (D-engines17-910)."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def body(slot: int, unused: int) -> str:
+            # call [slot]; test eax, eax; jz fail; mov eax, 1; ret; fail: xor eax, eax; ret
+            return "ff15" + slot.to_bytes(4, "little").hex() + "85c07406b801000000c331c0c3"
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body, names=(name, "LocalAlloc"))
+        proven, message = prove_equivalence(
+            bytes.fromhex(body(slot, 0)),
+            bytes.fromhex("b801000000c3"),
+            None,
+            "int f(void)",
+            binary_path=binary,
+        )
+        assert not proven
+        assert "EAX=0 vs 1" in message, message
+
     def test_critical_section_calls_write_the_section(self, state: Any) -> None:
         """The same calls on a section leave equal memory; another order, an extra call or
         another call differs, and Initialize overwrites what it held (D-engines17-909)."""

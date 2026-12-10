@@ -395,7 +395,7 @@ class TestWin32SimProcedures:
     def test_symbolic_returns_are_independent_across_projects(self) -> None:
         """The same Win32 call in two projects returns independent values (D-engines10-045).
 
-        Each value still carries the API's return constraint (a HANDLE is not 0).
+        Each value still carries the API's return constraint (a BOOL is 0 or 1).
         """
         import io
 
@@ -404,8 +404,8 @@ class TestWin32SimProcedures:
 
         from rebrew.matching.prove_simprocs import get_win32_simprocs
 
-        handle_cls = get_win32_simprocs()["HeapAlloc"]
-        assert handle_cls.__name__ == "ReturnSymbolicHandle"
+        bool_cls = get_win32_simprocs()["IsWindow"]
+        assert bool_cls.__name__ == "ReturnSymbolicBool"
         blob = bytes.fromhex("FF 15 00 20 00 00 C3")  # call dword ptr [0x2000]; ret
         results = []
         for _ in range(2):
@@ -414,7 +414,7 @@ class TestWin32SimProcedures:
                 main_opts={"backend": "blob", "arch": "x86", "base_addr": 0, "entry_point": 0},
                 auto_load_libs=False,
             )
-            proj.hook(0xDEAD0000, handle_cls(), length=1)
+            proj.hook(0xDEAD0000, bool_cls(), length=1)
             proj.hook(0xBAADF00D, angr.SIM_PROCEDURES["stubs"]["PathTerminator"](), length=0)
             st = proj.factory.call_state(
                 0,
@@ -432,7 +432,7 @@ class TestWin32SimProcedures:
             for c in state.solver.constraints:
                 solver.add(c)
         assert solver.satisfiable(extra_constraints=[results[0].regs.eax != results[1].regs.eax])
-        assert not solver.satisfiable(extra_constraints=[results[0].regs.eax == 0])
+        assert not solver.satisfiable(extra_constraints=[results[0].regs.eax > 1])
 
     def test_alloc_zeroed_clears_256_bytes(self) -> None:
         """SimAllocZeroed zeroes the full 256-byte allocation in one store."""
