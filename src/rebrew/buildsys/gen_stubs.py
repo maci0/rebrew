@@ -1519,6 +1519,11 @@ def generate_stubs(
             functions_list.append(name)
         elif info and not info["is_func"]:
             globals_list.append(name)
+        elif not original.startswith(("_", "@", "?")):
+            # Only stdcall names are undecorated (TLINK32: ``WinMain``); a cdecl or data
+            # stub gets a ``_`` and never resolves the reference. The arity is unknown.
+            stdcall_list.append(name)
+            decorated_arity_by_name[name] = 0
         elif any(key in called_set for key in _variants(name)):
             # Called somewhere in the sources => a function, whatever the
             # declaration scan and the name heuristic say.

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew build symbol-stubs` stubs an undecorated unresolved name (TLINK32's `WinMain`) as a `__stdcall` function. Before, it wrote `int WinMain = 0;`, which compiles to `_WinMain` and never resolves the reference.
 ## [6.139.0] - 2026-12-09
 
 - **Changed:** added zero-Typer fast runners in `app/main.py` for `rebrew data status --json` (-39.5%, 0.438s -> 0.265s) and `rebrew build cmake-sources --dry-run` (-30.3%, 1.086s -> 0.757s), inlined `naming.load_data` row construction and single-row `buildsys/cmake_flags.py` recording, and accelerated `buildsys/gen_stubs.py:collect_source_facts` to -39.9% cumulative CPU (15.82s -> 9.51s) via direct UTF-8 fast-read, declaration deduplication, and single-pass CRLF normalization in `utils.strip_comment_blocks`.

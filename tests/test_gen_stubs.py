@@ -2095,3 +2095,10 @@ def test_multilevel_const_pointer_keeps_each_qualifier_on_its_level() -> None:
     inner = parse_extern_decl("extern int *const *outer;")
     assert inner is not None
     assert "int * const * outer = 0;" in generate_stubs(["_outer"], {"outer": inner})
+
+
+def test_undecorated_symbol_is_a_stdcall_function() -> None:
+    """TLINK32 reports a stdcall name with no ``_``; a cdecl data stub can never resolve it."""
+    content = generate_stubs(["WinMain"], {})
+    assert "int __stdcall WinMain(void)" in content
+    assert "int WinMain = 0;" not in content
