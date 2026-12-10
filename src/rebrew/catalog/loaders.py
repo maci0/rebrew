@@ -229,9 +229,6 @@ def load_function_structure(path: Path) -> list[FunctionEntry]:
     return entries
 
 
-_DEFAULT_LOAD_FUNCTION_STRUCTURE = load_function_structure
-
-
 def name_problem_counts(dropped: Counter[str]) -> str:
     """``"2 names longer than 4096 characters, 1 name with ..."`` for *dropped*."""
     return ", ".join(
@@ -347,24 +344,6 @@ def _bound_derived_caches_locked() -> None:
         del _function_by_va_cache[next(iter(_function_by_va_cache))]
 
 
-def _freeze_inventory(loaded: list[dict[str, Any]]) -> tuple[Mapping[str, Any], ...]:
-    """Freeze *loaded* inventory rows so a shared cached row can take no write.
-
-    The inventory is handed to every caller as the cache's own objects
-    (copying on each hit dominated the per-function lookup). A plain
-    ``dict`` row let any caller write ``entry["name"] = ...`` in place:
-    the write landed in the cache slot itself, so every later caller — and
-    a verify worker iterating concurrently — read the poisoned row
-    mid-iteration. A row built from a fresh :class:`FunctionEntry` has no
-    nested mutable value below ``va``/``size``/``name``, so a shallow
-    read-only view closes the write without a copy. ``MappingProxyType``
-    is what this codebase publishes shared registries as already
-    (:data:`rebrew.compiler.toolchain.TOOLCHAINS`); a caller that needs
-    to edit a row copies it (``dict(entry)``) first.
-    """
-    return tuple(MappingProxyType(dict(row)) for row in loaded)
-
-
 def _inventory_fingerprint(path: str) -> str:
     """``mtime_ns:ctime_ns:size:ino`` for *path*, or ``""`` when unreadable / unset.
 
@@ -429,31 +408,22 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
         file_path = Path(path)
         if file_path.is_file():
             try:
-                proxy = MappingProxyType
-                if load_function_structure is _DEFAULT_LOAD_FUNCTION_STRUCTURE:
-                    rows, dropped_items = _parse_structure_rows(file_path)
-                    if dropped_items:
-                        dropped = Counter(dict(dropped_items))
-                        summary = ", ".join(
-                            f"{count} {reason}" for reason, count in sorted(dropped.items())
-                        )
-                        warnings.warn(
-                            f"{file_path}: dropped {sum(dropped.values())} invalid function name(s) ({summary})",
-                            UserWarning,
-                            stacklevel=2,
-                        )
-                    funcs = tuple(
-                        proxy({"va": va, "size": size, "name": name or tool_name})
-                        for va, size, name, tool_name in rows
+                rows, dropped_items = _parse_structure_rows(file_path)
+                if dropped_items:
+                    dropped = Counter(dict(dropped_items))
+                    summary = ", ".join(
+                        f"{count} {reason}" for reason, count in sorted(dropped.items())
                     )
-                    vas_list = [va for va, _size, _name, _tool_name in rows]
-                else:
-                    loaded = [
-                        {"va": e.va, "size": e.size, "name": e.name or e.tool_name}
-                        for e in load_function_structure(file_path)
-                    ]
-                    funcs = _freeze_inventory(loaded)
-                    vas_list = [va for f in funcs if isinstance((va := f.get("va")), int)]
+                    warnings.warn(
+                        f"{file_path}: dropped {sum(dropped.values())} invalid function name(s) ({summary})",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                funcs = tuple(
+                    MappingProxyType({"va": va, "size": size, "name": name or tool_name})
+                    for va, size, name, tool_name in rows
+                )
+                vas_list = [va for va, _size, _name, _tool_name in rows]
             except (OSError, ValueError, KeyError) as exc:
                 logging.getLogger(__name__).warning(
                     "Failed to load function inventory %s (%s); treating as empty", path, exc

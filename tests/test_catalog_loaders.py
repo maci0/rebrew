@@ -653,15 +653,37 @@ class TestCachedFunctionList:
             encoding="utf-8",
         )
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
-        real_load = loaders_mod.load_function_structure
+        real_parse = loaders_mod._parse_structure_rows
 
-        def _failing_load(_path: Path) -> list[Any]:
+        def _failing_parse(_path: Path) -> Any:
             raise OSError("transient")
 
-        monkeypatch.setattr(loaders_mod, "load_function_structure", _failing_load)
+        monkeypatch.setattr(loaders_mod, "_parse_structure_rows", _failing_parse)
         assert loaders_mod.cached_function_list(cfg) == ()
         assert loaders_mod._function_list_cache == {}
-        monkeypatch.setattr(loaders_mod, "load_function_structure", real_load)
+        monkeypatch.setattr(loaders_mod, "_parse_structure_rows", real_parse)
+        assert loaders_mod.cached_function_list(cfg) == ({"va": 0x1000, "size": 8, "name": "a"},)
+
+    def test_reads_through_the_row_parser_whatever_load_function_structure_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One read path: a patched ``load_function_structure`` selects no other loader."""
+        from types import SimpleNamespace
+
+        from rebrew.catalog import loaders as loaders_mod
+        from rebrew.config import FUNCTION_STRUCTURE_JSON
+
+        monkeypatch.setattr(loaders_mod, "_function_list_cache", {})
+        (tmp_path / FUNCTION_STRUCTURE_JSON).write_text(
+            json.dumps([{"va": "0x1000", "size": 8, "name": "a"}]),
+            encoding="utf-8",
+        )
+
+        def _unused_load(_path: Path) -> list[Any]:
+            raise AssertionError("cached_function_list read through load_function_structure")
+
+        monkeypatch.setattr(loaders_mod, "load_function_structure", _unused_load)
+        cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         assert loaders_mod.cached_function_list(cfg) == ({"va": 0x1000, "size": 8, "name": "a"},)
 
     def test_evicts_when_full(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
