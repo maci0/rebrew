@@ -2102,3 +2102,10 @@ def test_undecorated_symbol_is_a_stdcall_function() -> None:
     content = generate_stubs(["WinMain"], {})
     assert "int __stdcall WinMain(void)" in content
     assert "int WinMain = 0;" not in content
+
+
+def test_stub_parameters_do_not_count_toward_borland_warning_limit() -> None:
+    """bcc stops at 100 warnings (-g100); unused stub parameters alone reached it."""
+    content = generate_stubs(["_f"], {"f": parse_extern_decl("extern int f(int a, int b);")})
+    assert "#ifdef __BORLANDC__\n#pragma warn -par\n#endif" in content
+    assert content.index("#pragma warn -par") < content.index("int __cdecl f(")
