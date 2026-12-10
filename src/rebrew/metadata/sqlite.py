@@ -2023,11 +2023,17 @@ def verify_backup_manifest(bundle: Path) -> list[str]:
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: unsafe path {rel!r}")
         target = bundle / rel
-        if not target.is_file():
+        try:
+            st = target.stat()
+        except OSError as exc:
+            raise MetadataStorageError(f"{target}: backup manifest lists a missing file") from exc
+        if not stat_mod.S_ISREG(st.st_mode):
             raise MetadataStorageError(f"{target}: backup manifest lists a missing file")
-        payload = target.read_bytes()
-        if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
+        if st.st_size != size:
             raise MetadataStorageError(f"{target}: backup manifest verification failed")
+        with target.open("rb") as fh:
+            if hashlib.file_digest(fh, "sha256").hexdigest() != digest:
+                raise MetadataStorageError(f"{target}: backup manifest verification failed")
         checked.append(rel)
     if not checked:
         raise MetadataStorageError(f"{manifest}: backup manifest lists no files")
@@ -3620,22 +3626,66 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             # what the first restore displaced) with already-restored bytes.
             # Compare logical snapshots so a rerun leaves the sidecar alone
             # even if the physical file was rewritten.
-            def _snapshot(db: Path, connection: sqlite3.Connection) -> tuple[str, ...] | None:
-                # Hash rows while streaming: three full ``fetchall()``
-                # snapshots held every document in memory; digest tuples give
-                # the same equality in O(rows) small strings, not O(bytes).
+            def _snapshot(
+                db: Path, connection: sqlite3.Connection
+            ) -> tuple[tuple[str, str], ...] | None:
+                # Compare ``(path, content_sha256)`` tuples in O(rows) without
+                # reading or re-hashing multi-megabyte document text.  Fall back
+                # to hashing ``content`` for legacy schemas or rows lacking a
+                # stored 64-hex digest so pre-v8 and v8 snapshots compare equal.
                 try:
-                    return tuple(
-                        hashlib.sha256(f"{path}\0{content}".encode()).hexdigest()
-                        for path, content in connection.execute(
-                            "SELECT path, content FROM metadata_documents ORDER BY path"
+                    try:
+                        rows = connection.execute(
+                            "SELECT path, content_sha256 FROM metadata_documents ORDER BY path"
+                        ).fetchall()
+                    except sqlite3.OperationalError:
+                        return tuple(
+                            (
+                                str(path),
+                                hashlib.sha256(str(content).encode("utf-8")).hexdigest(),
+                            )
+                            for path, content in connection.execute(
+                                "SELECT path, content FROM metadata_documents ORDER BY path"
+                            )
                         )
-                    )
+                    result: list[tuple[str, str]] = []
+                    missing: list[str] = []
+                    missing_at: list[int] = []
+                    for path, sha in rows:
+                        path_str = str(path)
+                        if isinstance(sha, str) and len(sha) == 64:
+                            result.append((path_str, sha))
+                        else:
+                            missing_at.append(len(result))
+                            missing.append(path_str)
+                            result.append((path_str, ""))
+                    if missing:
+                        by_path: dict[str, object] = {}
+                        for start in range(0, len(missing), 900):
+                            chunk = missing[start : start + 900]
+                            placeholders = ",".join("?" for _ in chunk)
+                            by_path.update(
+                                {
+                                    str(p): c
+                                    for p, c in connection.execute(
+                                        "SELECT path, content FROM metadata_documents "  # noqa: S608
+                                        f"WHERE path IN ({placeholders})",
+                                        chunk,
+                                    )
+                                }
+                            )
+                        for idx, path_str in zip(missing_at, missing, strict=True):
+                            content = by_path.get(path_str, "")
+                            result[idx] = (
+                                path_str,
+                                hashlib.sha256(str(content).encode("utf-8")).hexdigest(),
+                            )
+                    return tuple(result)
                 except sqlite3.Error as exc:
                     logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)
                     return None
 
-            def _snapshot_file(db: Path) -> tuple[str, ...] | None:
+            def _snapshot_file(db: Path) -> tuple[tuple[str, str], ...] | None:
                 try:
                     conn = sqlite3.connect(_sqlite_ro_uri(db), uri=True, timeout=30)
                     try:
