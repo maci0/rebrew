@@ -361,8 +361,8 @@ class TestDefinitionFileScan:
         walks = self._count_walks(monkeypatch)
         plain = "int increment(int value) { return value + 1; }\n"
         (cfg.reversed_dir / "increment.c").write_text(plain)
-        checked: list[str] = []
-        check_scope = state._unsafe_type_names
+        checked: list[bytes] = []
+        check_scope = state._unsafe_type_names_from_nodes
         scans: list[Path] = []
         blocks = struct_parser._definition_blocks
 
@@ -370,21 +370,25 @@ class TestDefinitionFileScan:
             scans.append(path)
             return blocks(path, strict=strict)
 
-        def counted(source: str) -> set[str]:
-            checked.append(source)
-            return check_scope(source)
+        def counted(root: Any, raw: bytes, nodes: Any) -> set[str]:
+            checked.append(raw)
+            return check_scope(root, raw, nodes)
 
-        monkeypatch.setattr(state, "_unsafe_type_names", counted)
+        def reparse(_source: str) -> set[str]:
+            # The struct scan's own parse answers the scope check for point.h.
+            raise AssertionError("point.h parsed again for its unsafe type names")
+
+        monkeypatch.setattr(state, "_unsafe_type_names_from_nodes", counted)
+        monkeypatch.setattr(state, "_unsafe_type_names", reparse)
         monkeypatch.setattr(struct_parser, "_definition_blocks", counted_blocks)
         records = state.type_sync_records(cfg)  # ty: ignore[invalid-argument-type]
         aliases = state.type_aliases(cfg, local_records=records)  # ty: ignore[invalid-argument-type]
         assert aliases["uint_alias"] == "unsigned int"
         assert aliases["WORD"] == "unsigned short"
         assert walks == [(cfg.reversed_dir,)]
-        assert checked and plain not in checked
         assert scans.count(cfg.reversed_dir / "point.h") == 1
         assert scans.count(cfg.reversed_dir / "increment.c") == 1
-        assert len(checked) == 1
+        assert len(checked) == 1 and b"Point" in checked[0], checked
         assert "struct.Point" in records
         assert "enum.Color" in records
         assert "typedef.uint_alias" in records

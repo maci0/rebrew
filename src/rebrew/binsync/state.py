@@ -1785,9 +1785,6 @@ def _unsafe_type_names(source: str) -> set[str]:
     return _unsafe_type_names_from_nodes(tree.root_node, raw, nodes)
 
 
-_DEFAULT_UNSAFE_TYPE_NAMES = _unsafe_type_names
-
-
 def _unsafe_names_for(
     path: Path, unsafe_cache: dict[Path, set[str]] | None, *, source: str | None = None
 ) -> set[str]:
@@ -1827,7 +1824,6 @@ def collect_struct_definitions(
     result: dict[str, tuple[str, list[dict[str, Any]], int | None]] = {}
     duplicates: set[str] = set()
     unresolved: set[str] = set()
-    use_shared_parse = _unsafe_type_names is _DEFAULT_UNSAFE_TYPE_NAMES
     parsed_cache: dict[str, dict[str, StructDef]] = {}
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
@@ -1849,7 +1845,7 @@ def collect_struct_definitions(
             )
             if unsafe_cache is not None and path in unsafe_cache:
                 unsafe = unsafe_cache[path]
-            elif use_shared_parse:
+            else:
                 type_nodes = (
                     *captures.get("typedef", ()),
                     *captures.get("struct", ()),
@@ -1858,8 +1854,6 @@ def collect_struct_definitions(
                 unsafe = _unsafe_type_names_from_nodes(tree.root_node, raw, type_nodes)
                 if unsafe_cache is not None:
                     unsafe_cache[path] = unsafe
-            else:
-                unsafe = _unsafe_names_for(path, unsafe_cache, source=source)
             named_defs: list[tuple[str, str]] = []
             for typedef_text in definitions:
                 name = _struct_name(typedef_text)

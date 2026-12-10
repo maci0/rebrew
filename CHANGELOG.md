@@ -4,6 +4,7 @@
 - **Fixed:** a function signature scan (`rebrew.c_syntax.parser.function_signatures`) no longer leaves definitions that share a line in hash-seed order for later definition lookups; it records them in source order, as the anchor scan has since 6.135.0. (D-engines16-605)
 - **Changed:** the function inventory cache (`cached_function_list`) reads `function_structure.json` through one path; a replaced `load_function_structure` (as a test's monkeypatch does) no longer selects an older per-entry loader, so the tests exercise the shipped reader. (D-engines16-602)
 - **Changed:** the memoized compile override resolution (`resolve_compile_overrides_cached`) always resolves from the library file fingerprint its memo key already holds; a replaced `resolve_compile_overrides` no longer selects the uncached resolver in its place. (D-engines16-602)
+- **Changed:** BinSync struct collection always takes a file's unsafe type names from the parse it already holds; a replaced `_unsafe_type_names` (as a test's monkeypatch does) no longer selects a second parse per file. (D-engines16-602)
 
 ## [6.143.0] - 2026-12-09
 
