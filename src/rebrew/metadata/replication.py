@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
+lazy import os
 lazy import socket
 lazy import time
 lazy import uuid
@@ -17,7 +18,12 @@ lazy from typing import Any
 from cachetools import LRUCache
 lazy import rtoml
 
-from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError, SqliteStore
+from rebrew.metadata.sqlite import (
+    DATABASE_FILENAME,
+    MetadataStorageError,
+    MetadataUnavailableError,
+    SqliteStore,
+)
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
@@ -876,8 +882,33 @@ class RoutedStore:
             validate(doc)
         return doc
 
+    def is_toml_only(self) -> bool:
+        """True when all active reads fall straight through to TOML with no DB or journal."""
+        if (
+            type(self) is not RoutedStore
+            or "toml" not in self.read_backends
+            or any(name not in ("sqlite", "toml") for name in self.read_backends)
+            or self.factories.get("toml") is not TomlStore
+            or ("sqlite" in self.read_backends and self.factories.get("sqlite") is not SqliteStore)
+            or self.root in getattr(_ACTIVE, "sessions", {})
+        ):
+            return False
+        root_str = os.fspath(self.root)
+        if os.path.lexists(os.path.join(root_str, JOURNAL_PATH)):  # noqa: PTH118
+            return False
+        if os.path.lexists(os.path.join(root_str, STATE_PATH)):  # noqa: PTH118
+            return False
+        return not (
+            "sqlite" in self.read_backends
+            and os.path.lexists(
+                os.path.join(root_str, DATABASE_FILENAME)  # noqa: PTH118
+            )
+        )
+
     def _untracked_store(self) -> MetadataStore | None:
         """Return the active read backend directly when *self.key* has no replication state."""
+        if self.is_toml_only():
+            return TomlStore(self.path, self.root)
         session: _Session | None = getattr(_ACTIVE, "sessions", {}).get(self.root)
         if session is not None and self.key in session.changed:
             return None

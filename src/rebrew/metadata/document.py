@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 lazy import contextlib
+lazy import gc
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Sequence
@@ -300,6 +301,29 @@ def _sidecar_identity(path: Path) -> tuple[int, int, int, int] | None:
     return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
+_GC_PAUSE_DEPTH = 0
+_GC_WAS_ENABLED = False
+
+
+def _gc_pause_enter() -> None:
+    global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
+    with _METADATA_DOC_CACHE_LOCK:
+        if _GC_PAUSE_DEPTH == 0:
+            _GC_WAS_ENABLED = gc.isenabled()
+            if _GC_WAS_ENABLED:
+                gc.disable()
+        _GC_PAUSE_DEPTH += 1
+
+
+def _gc_pause_exit() -> None:
+    global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
+    with _METADATA_DOC_CACHE_LOCK:
+        _GC_PAUSE_DEPTH -= 1
+        if _GC_PAUSE_DEPTH == 0 and _GC_WAS_ENABLED:
+            _GC_WAS_ENABLED = False
+            gc.enable()
+
+
 def _read_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
@@ -344,7 +368,16 @@ def _read_doc_cache(
                 return None
             fh.seek(3 if has_bom else 0)
             raw = fh.read()
-        payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
+        # Decoded JSON contains only acyclic plain containers; pausing cyclic
+        # GC avoids repeated Gen-2 scans over 150k+ freshly allocated dicts.
+        _gc_pause_enter()
+        try:
+            payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
+            if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
+                return None
+            return {(module, va): fields for module, va, fields in payload.rows}
+        finally:
+            _gc_pause_exit()
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, msgspec.DecodeError) as exc:
@@ -352,9 +385,6 @@ def _read_doc_cache(
         # re-parse and retry. Report it once per failure, like the verify cache.
         logger.warning("ignoring unreadable metadata doc cache %s: %s", cache_path, exc)
         return None
-    if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
-        return None
-    return {(module, va): fields for module, va, fields in payload.rows}
 
 
 def _record_written_sidecar(cache_path: Path, token: list[Any]) -> None:

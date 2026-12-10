@@ -2497,7 +2497,15 @@ def library_override_fingerprint(
         return (str(found), metadata_store(found).fingerprint()) if found else None
     directory = start_dir if isinstance(start_dir, Path) else Path(start_dir)
     store = metadata_store(directory / LIBRARY_METADATA_FILE)
-    if store.name != "toml":
+    is_toml_only = getattr(store, "is_toml_only", None)
+    toml_routed = (
+        store.name != "toml"
+        and is_toml_only is not None
+        and is_toml_only()
+        and root is not None
+        and resolved_path(Path(root)) == store.root
+    )
+    if store.name != "toml" and not toml_routed:
         return _database_library_fingerprint(start_dir, root, store)
     key = (os.fspath(start_dir), "" if root is None else os.fspath(root))
     with _LIBRARY_CACHE_LOCK:
@@ -2507,13 +2515,33 @@ def library_override_fingerprint(
             if key in _LIBRARY_FP_MEMO:
                 _LIBRARY_FP_MEMO.move_to_end(key)
         return cached[2]
-    found = nearest_library_metadata_path(start_dir, root)
+    if toml_routed:
+        store_for = getattr(store, "store")  # noqa: B009
+        cur = resolved_path(directory)
+        root_p = store.root
+        walk = cur
+        found: Path | None = None
+        while True:
+            candidate = walk / LIBRARY_METADATA_FILE
+            if store_for("toml", candidate.relative_to(root_p).as_posix()).exists():
+                found = candidate
+                break
+            if walk in (root_p, walk.parent):
+                break
+            walk = walk.parent
+    else:
+        found = nearest_library_metadata_path(start_dir, root)
     result: tuple[str, MetadataDocFingerprint] | None
     if found is None:
         result = None
     else:
         try:
-            result = (str(found), metadata_store(found).fingerprint())
+            fp_store: MetadataStore = (
+                store_for("toml", found.relative_to(store.root).as_posix())
+                if toml_routed
+                else metadata_store(found)
+            )
+            result = (str(found), fp_store.fingerprint())
         except OSError as exc:
             logger.warning("cannot stat library override %s, key is stale: %s", found, exc)
             return None

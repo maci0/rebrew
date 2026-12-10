@@ -5,6 +5,7 @@ import logging
 lazy import hashlib
 lazy import os
 lazy import tomllib
+lazy import zlib
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from typing import Any, cast
@@ -164,14 +165,54 @@ def metadata_digest(path: Path) -> str | None:
     return _hash_collection(path, hashlib.sha256)
 
 
+def _crc64_collection(path: Path) -> str | None:
+    """Fast 64-bit dual-stream CRC32 + length token for a metadata collection."""
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    crc32 = zlib.crc32
+    c0 = 0
+    c1 = 0
+    total = 0
+    idx = 0
+    if paths == (path,):
+        with path.open("rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                if idx & 1:
+                    c1 = crc32(chunk, c1)
+                else:
+                    c0 = crc32(chunk, c0)
+                total += len(chunk)
+                idx += 1
+        return f"crc64:{c0:08x}{c1:08x}:{total:x}"
+    header = b"rebrew metadata collection\0"
+    c0 = crc32(header, c0)
+    total += len(header)
+    for member in paths:
+        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
+        size = member.stat().st_size
+        framing = f"{len(name)}:".encode() + name + f"{size}:".encode()
+        c0 = crc32(framing, c0)
+        total += len(framing)
+        with member.open("rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                if idx & 1:
+                    c1 = crc32(chunk, c1)
+                else:
+                    c0 = crc32(chunk, c0)
+                total += len(chunk)
+                idx += 1
+    return f"crc64:{c0:08x}{c1:08x}:{total:x}"
+
+
 def metadata_cache_digest(path: Path) -> str | None:
-    """Fast internal content token for cache/sidecar validation (blake2b-128).
+    """Fast internal content token for cache/sidecar validation (dual-stream CRC32 + length).
 
     Public :func:`metadata_digest` stays SHA-256; cache layers only need a
-    collision-resistant token to detect same-stat rewrites of an aged store.
-    ``hashlib.file_digest`` hashes directly in C without pinning the file.
+    fast change token paired with the stat fingerprint to detect same-stat
+    rewrites of an aged store.
     """
-    return _hash_collection(path, lambda: hashlib.blake2b(digest_size=16))
+    return _crc64_collection(path)
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any, *, clone: bool = True) -> None:
