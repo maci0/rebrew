@@ -12,6 +12,7 @@ lazy import bisect
 lazy import contextlib
 lazy import hashlib
 lazy import logging
+lazy import os
 lazy import threading
 lazy import unicodedata
 lazy from collections import Counter
@@ -64,7 +65,8 @@ lazy from rebrew.lint.source_rules import strip_c_comments_strings as strip_c_co
 lazy from rebrew.metadata.bindings import SourceBinding as SourceBinding
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
+lazy from rebrew.source.discovery import fold_suffix, iter_source_strs, source_exts
+lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import TerminalTable, atomic_write_text, resolved_path, untrusted_ident
 
 log = logging.getLogger(__name__)
@@ -382,6 +384,7 @@ def main(
     reversed_dir = cfg.reversed_dir if cfg else None
 
     exts = source_exts(cfg)
+    c_file_strs: list[str]
     if files:
         # `source_ext` may hold several comma-separated extensions; comparing
         # the raw string against `f.suffix` matched nothing, so `rebrew lint
@@ -392,9 +395,9 @@ def main(
         # an NFD filename from a decomposing volume), so `rebrew lint FOO.C`
         # with `source_ext = ".C"` must find the same file as a bare run.
         lowered = {fold_suffix(ext) for ext in exts}
-        c_files = [f for f in files if fold_suffix(f.suffix) in lowered]
+        c_file_strs = [str(f) for f in files if fold_suffix(f.suffix) in lowered]
     elif reversed_dir:
-        c_files = iter_sources(reversed_dir, cfg)
+        c_file_strs = iter_source_strs(reversed_dir, cfg)
     elif no_config:
         # No project and no file list: the only thing left to guess is "every
         # C file under the cwd", which lints vendored trees (.venv, build/)
@@ -635,16 +638,17 @@ def main(
     from rebrew.config import address_comments_for_file
 
     project_root = getattr(cfg, "root", None)
-    seen_raw_parents: set[Path] = set()
-    for cfile in c_files:
-        raw_parent = cfile.parent
+    seen_raw_parents: set[str] = set()
+    sep = os.sep
+    for cfile_str in c_file_strs:
+        raw_parent = cfile_str.rpartition(sep)[0]
         if raw_parent in seen_raw_parents:
             continue
         seen_raw_parents.add(raw_parent)
-        parent_dir = resolved_path(raw_parent)
+        parent_dir = resolved_path(Path(raw_parent) if raw_parent else Path())
         if parent_dir not in address_syntax_cache:
             address_syntax_cache[parent_dir] = address_comments_for_file(
-                cfile, project_root=project_root
+                Path(cfile_str), project_root=project_root
             )
 
     file_cache_path: Path | None = None
@@ -657,7 +661,7 @@ def main(
         and metadata_directory is not None
         and resolved_metadata_dir is not None
         and not fix
-        and len(c_files) >= _FILE_LINT_CACHE_MIN_FILES
+        and len(c_file_strs) >= _FILE_LINT_CACHE_MIN_FILES
     ):
         file_cache_env = _file_lint_env_hash(
             cfg,
@@ -673,9 +677,20 @@ def main(
             )
             cached_files, cached_batch = _load_file_lint_cache(file_cache_path, file_cache_env)
 
+    # When cached W029 confirms zero redundant cflags and --summary is off,
+    # clean cached files need no LintResult/Counter/Path object at all.
+    _cached_w029_pre = cached_batch.get("w029") if cached_batch is not None else None
+    _skip_clean_result_alloc = (
+        not summary
+        and isinstance(_cached_w029_pre, list)
+        and len(_cached_w029_pre) == 2
+        and not _cached_w029_pre[0]
+        and not _cached_w029_pre[1]
+    )
+
     w031_pool: Any = None
     w031_future: Any = None
-    if cfg is not None and len(c_files) >= 64 and not cached_files:
+    if cfg is not None and len(c_file_strs) >= 64 and not cached_files:
         from concurrent.futures import ThreadPoolExecutor
 
         # Overlap Rust TOML deserialization (releases GIL) in W031 with the
@@ -688,13 +703,19 @@ def main(
             store_lint_cache=store_lint_cache,
         )
     misses = 0
+    os_stat = os.stat
     try:
-        for cfile in c_files:
+        for cfile_str in c_file_strs:
             total += 1
-            cfile_key = str(cfile) if cached_files is not None else ""
-            st = _stat_tuple(cfile) if cached_files is not None else None
+            st: list[int] | None = None
+            if cached_files is not None:
+                try:
+                    _st = os_stat(cfile_str)
+                    st = [_st.st_size, _st.st_mtime_ns, _st.st_ctime_ns, _st.st_ino]
+                except OSError:
+                    st = None
             if cached_files is not None and st is not None:
-                entry = cached_files.get(cfile_key)
+                entry = cached_files.get(cfile_str)
                 if isinstance(entry, list) and len(entry) == 10 and entry[0] == st:
                     vas = entry[6]
                     globs = entry[7]
@@ -715,7 +736,7 @@ def main(
                                 collision = True
                                 break
                     if not collision:
-                        fname = cfile.name
+                        fname = cfile_str.rpartition(sep)[2]
                         for item in vas:
                             key = (item[0], item[1])
                             seen_vas[key] = fname
@@ -724,8 +745,11 @@ def main(
                             seen_vas[(item[0], item[1])] = fname
                         for item in globs:
                             seen_globals[item[0]] = (fname, item[1], item[2])
+                        if _skip_clean_result_alloc and not entry[1] and not entry[2]:
+                            passed += 1
+                            continue
                         res = LintResult(
-                            filepath=cfile,
+                            filepath=Path(cfile_str),
                             errors=[(ln, code, msg) for ln, code, msg in entry[1]],
                             warnings=[(ln, code, msg) for ln, code, msg in entry[2]],
                             lines=[],
@@ -738,6 +762,8 @@ def main(
                         )
                         _record_result(res)
                         continue
+            cfile = Path(cfile_str)
+            cfile_key = cfile_str
             prev_vas_len = len(seen_vas)
             prev_globs_len = len(seen_globals)
             prev_hits_len = len(section_hits)

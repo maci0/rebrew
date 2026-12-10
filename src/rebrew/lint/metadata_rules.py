@@ -237,6 +237,7 @@ def check_E013_duplicate_va(
     lines: list[str] | None = None,
     binding_line: int = 0,
     seen_va_defines: dict[Any, bool] | None = None,
+    filepath_display: str | None = None,
 ) -> None:
     """Flag duplicate VA claims within a module (E013)."""
     if va_int is None or seen_vas is None:
@@ -255,7 +256,9 @@ def check_E013_duplicate_va(
         if kind in DATA_KINDS and not (defines and (seen_va_defines or {}).get(key, False)):
             if seen_va_defines is not None:
                 seen_va_defines[key] = seen_va_defines.get(key, False) or defines
-            seen_vas[key] = f"{rel_display_path(filepath)}"
+            seen_vas[key] = (
+                filepath_display if filepath_display is not None else rel_display_path(filepath)
+            )
             return
         result.error(
             result.binding_line, "E013", f"Duplicate VA {va_str} — also in {seen_vas[key]}"
@@ -263,7 +266,9 @@ def check_E013_duplicate_va(
     else:
         if seen_va_defines is not None:
             seen_va_defines[key] = defines
-        seen_vas[key] = rel_display_path(filepath)
+        seen_vas[key] = (
+            filepath_display if filepath_display is not None else rel_display_path(filepath)
+        )
 
 
 def check_W018_cflags(

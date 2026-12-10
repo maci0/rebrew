@@ -1114,23 +1114,37 @@ def _brace_in_noncode(source: str, limit: int) -> bool:
         if source.find("{", bc + 2, be) >= 0 or source.find("}", bc + 2, be) >= 0:
             return True
         bc = source.find("/*", be + 2, limit)
+    has_lc = source.find("//", 0, limit) >= 0
+    has_hash = source.find("#", 0, limit) >= 0
+    has_dq = source.find('"', 0, limit) >= 0
+    has_sq = source.find("'", 0, limit) >= 0
+    has_bs = source.find("\\", 0, limit) >= 0
+    if not (has_lc or has_hash or has_dq or has_sq or has_bs):
+        return False
+    has_q = has_dq or has_sq
     for ch in ("{", "}"):
         pos = source.find(ch, 0, limit)
         while pos >= 0:
             ls = source.rfind("\n", 0, pos) + 1
-            if ls >= 2 and (
-                source[ls - 2] == "\\" or (ls >= 3 and source[ls - 3 : ls - 1] == "\\\r")
+            if (
+                has_bs
+                and ls >= 2
+                and (source[ls - 2] == "\\" or (ls >= 3 and source[ls - 3 : ls - 1] == "\\\r"))
             ):
                 return True
             if (
-                source.find("//", ls, pos) >= 0
-                or source.find("#", ls, pos) >= 0
+                (has_lc and source.find("//", ls, pos) >= 0)
+                or (has_hash and source.find("#", ls, pos) >= 0)
                 or (
-                    (source.find('"', ls, pos) >= 0 or source.find("'", ls, pos) >= 0)
+                    has_q
                     and (
-                        source.find("\\", ls, pos) >= 0
-                        or (source.count('"', ls, pos) & 1) != 0
-                        or (source.count("'", ls, pos) & 1) != 0
+                        (has_dq and source.find('"', ls, pos) >= 0)
+                        or (has_sq and source.find("'", ls, pos) >= 0)
+                    )
+                    and (
+                        (has_bs and source.find("\\", ls, pos) >= 0)
+                        or (has_dq and (source.count('"', ls, pos) & 1) != 0)
+                        or (has_sq and (source.count("'", ls, pos) & 1) != 0)
                     )
                 )
             ):
@@ -1822,6 +1836,7 @@ def lint_file(
     _min_va = min_valid_va_for(cfg) if cfg else MIN_VALID_VA
     _lib_mods = (getattr(cfg, "library_modules", None) if cfg is not None else None) or ()
     _has_cfg_cflags = bool(getattr(cfg, "cflags", "") if cfg is not None else "")
+    _e013_display: str | None = None
     for found_keys, flags in all_headers:
         result.binding_line = int(found_keys.get("_LINE", "1"))
 
@@ -1884,19 +1899,42 @@ def lint_file(
             deferred["e013"].append(
                 (va_int, va_str, mod, kind, result.binding_line, result.context_prefix)
             )
-        else:
-            check_E013_duplicate_va(
-                result,
-                va_int,
-                va_str,
-                filepath,
-                seen_vas,
-                module=mod,
-                kind=kind,
-                lines=lines,
-                binding_line=result.binding_line,
-                seen_va_defines=seen_va_defines,
-            )
+        elif va_int is not None:
+            if _e013_display is None:
+                _e013_display = rel_display_path(filepath)
+            if kind not in DATA_KINDS and mod:
+                _e013_key = (mod, va_int)
+                if _e013_key not in seen_vas:
+                    seen_va_defines[_e013_key] = True
+                    seen_vas[_e013_key] = _e013_display
+                else:
+                    check_E013_duplicate_va(
+                        result,
+                        va_int,
+                        va_str,
+                        filepath,
+                        seen_vas,
+                        module=mod,
+                        kind=kind,
+                        lines=lines,
+                        binding_line=result.binding_line,
+                        seen_va_defines=seen_va_defines,
+                        filepath_display=_e013_display,
+                    )
+            else:
+                check_E013_duplicate_va(
+                    result,
+                    va_int,
+                    va_str,
+                    filepath,
+                    seen_vas,
+                    module=mod,
+                    kind=kind,
+                    lines=lines,
+                    binding_line=result.binding_line,
+                    seen_va_defines=seen_va_defines,
+                    filepath_display=_e013_display,
+                )
 
         raw_status = found_keys.get("STATUS", "")
         status = (
