@@ -1170,19 +1170,179 @@ def _fast_data_status_json(target: str | None) -> bool:
     return True
 
 
+_CMAKE_CACHE_MIN_SOURCES = 64
+_CMAKE_CACHE_VERSION = 1
+
+
+def _cmake_stat_tuple(path_str: str) -> list[int] | None:
+    """Return ``[ino, mtime_ns, ctime_ns, size]`` for *path_str*, or ``None``."""
+    from pathlib import Path
+
+    try:
+        st = Path(path_str).stat()
+    except OSError:
+        return None
+    return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+
+
+def _cmake_store_token(store_path: Any, metadata_store_fn: Any, cache_digest_fn: Any) -> Any:
+    """Return ``[fingerprint, cache_digest]`` for a TOML-only metadata store, else ``None``."""
+    store = metadata_store_fn(store_path)
+    is_toml = getattr(store, "is_toml_only", None)
+    if not (store.name == "toml" or (callable(is_toml) and is_toml())):
+        return None
+    fp = store.fingerprint()
+    if fp is None:
+        return None
+    digest = cache_digest_fn(store_path)
+    return [[list(item) if isinstance(item, tuple) else item for item in fp], digest]
+
+
+def _cmake_libs_fingerprint(source_strs: list[str], root_str: str) -> list[list[Any]]:
+    """Return sorted ``[path, stat]`` pairs for all ``rebrew-libraries.toml`` along source parents."""
+    sep = os.sep
+    checked: set[str] = set()
+    found: list[list[Any]] = []
+    root_norm = root_str.rstrip(sep) or sep
+    for src_str in source_strs:
+        cur = src_str.rpartition(sep)[0]
+        while cur and cur not in checked:
+            checked.add(cur)
+            cand = (
+                f"{cur}{sep}rebrew-libraries.toml" if cur != sep else f"{sep}rebrew-libraries.toml"
+            )
+            st = _cmake_stat_tuple(cand)
+            if st is not None:
+                found.append([cand, st])
+            if cur == root_norm:
+                break
+            parent = cur.rpartition(sep)[0]
+            if parent == cur:
+                break
+            cur = parent
+    if root_norm not in checked:
+        cand = f"{root_norm}{sep}rebrew-libraries.toml"
+        st = _cmake_stat_tuple(cand)
+        if st is not None:
+            found.append([cand, st])
+    found.sort()
+    return found
+
+
+def _cmake_cache_slug(name: str) -> str:
+    """Filesystem-safe slug for a CMake dry-run cache filename."""
+    return "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in name) or "default"
+
+
+def _cmake_cache_hit(cache_path: Any, key: dict[str, Any]) -> str | None:
+    """Return cached CMake text if *cache_path* matches *key* and all extra file stats."""
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    try:
+        import msgspec
+
+        doc = msgspec.json.decode(raw)
+    except Exception:
+        return None
+    if not isinstance(doc, dict) or doc.get("key") != key:
+        return None
+    extra_stats = doc.get("extra_stats")
+    if not isinstance(extra_stats, list):
+        return None
+    for entry in extra_stats:
+        if (
+            not isinstance(entry, list)
+            or len(entry) != 2
+            or type(entry[0]) is not str
+            or _cmake_stat_tuple(entry[0]) != entry[1]
+        ):
+            return None
+    text = doc.get("text")
+    return text if type(text) is str else None
+
+
+def _cmake_cache_write(
+    cache_path: Any, key: dict[str, Any], extra_paths: list[str], text: str
+) -> None:
+    """Best-effort atomic write of a CMake dry-run cache entry."""
+    extra_stats: list[list[Any]] = []
+    for p in extra_paths:
+        st = _cmake_stat_tuple(p)
+        if st is None:
+            return
+        extra_stats.append([p, st])
+    try:
+        import msgspec
+
+        payload = msgspec.json.encode({"key": key, "extra_stats": extra_stats, "text": text})
+        atomic_write_bytes = _load_cmd_main("rebrew.utils", "atomic_write_bytes")
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(cache_path, payload)
+    except Exception:
+        return
+
+
 def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     """Run ``rebrew build cmake-sources --dry-run`` without importing ``typer`` or ``rebrew.cli``."""
+    import hashlib
+
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
         target_module_name = cfg_mod.target_module(cfg) or cfg.target_name
+    except Exception:
+        return False
+    iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
+    metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
+    try:
+        source_strs = iter_source_strs(cfg.reversed_dir, cfg)
+    except Exception:
+        return False
+
+    cache_path: Any = None
+    cache_key: dict[str, Any] | None = None
+    if len(source_strs) >= _CMAKE_CACHE_MIN_SOURCES:
+        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
+        proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
+        func_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
+        )
+        data_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
+        )
+        if proj_stat is not None and func_tok is not None and data_tok is not None:
+            src_hash = hashlib.blake2b(
+                "\n".join(source_strs).encode("utf-8", errors="surrogateescape"), digest_size=16
+            ).hexdigest()
+            cache_key = {
+                "v": _CMAKE_CACHE_VERSION,
+                "target": cfg.target_name,
+                "module": target_module_name,
+                "var": var,
+                "proj": proj_stat,
+                "func": func_tok,
+                "data": data_tok,
+                "srcs": src_hash,
+            }
+            slug = _cmake_cache_slug(f"{cfg.target_name}_{var}")
+            cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"cmake-sources.{slug}.json"
+            cached_text = _cmake_cache_hit(cache_path, cache_key)
+            if cached_text is not None:
+                print(cached_text)
+                return True
+
+    unbound: list[str] = []
+    try:
         sel_mod = _import_mod("rebrew.source.selection")
-        own_strs, _foreign = sel_mod.collect_target_source_strs(cfg, target_module_name)
+        own_strs, _foreign = sel_mod.collect_target_source_strs(
+            cfg, target_module_name, source_strs=source_strs, unbound_out=unbound
+        )
     except Exception:
         return False
     posix_child = _load_cmd_main("rebrew.utils", "posix_child")
     config_path = _load_cmd_main("rebrew.config.schema", "config_path")
-    metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
 
     root_str = os.fspath(cfg.root)
     root_prefix = (
@@ -1256,19 +1416,69 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
                 archive = f"${{CMAKE_CURRENT_SOURCE_DIR}}/{archive}"
             lines.append(f'  "{archive}"\n')
         lines.append(")\n")
-    print("".join(lines))
+    text = "".join(lines)
+    if cache_path is not None and cache_key is not None:
+        _cmake_cache_write(cache_path, cache_key, unbound, text)
+    print(text)
     return True
 
 
 def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> bool:
     """Run ``rebrew build cmake-flags --dry-run`` without importing ``typer`` or ``rebrew.cli``."""
+    import hashlib
+
     cf_mod = _import_mod("rebrew.buildsys.cmake_flags_collect")
     if cmake_target is not None and cf_mod.CMAKE_TARGET_RE.fullmatch(cmake_target) is None:
         return False
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
-        files_str, problems, notes = cf_mod.collect_str(cfg, cfg.module)
+    except Exception:
+        return False
+    iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
+    try:
+        source_strs = iter_source_strs(cfg.reversed_dir, cfg)
+    except Exception:
+        return False
+
+    cache_path: Any = None
+    cache_key: dict[str, Any] | None = None
+    if len(source_strs) >= _CMAKE_CACHE_MIN_SOURCES:
+        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
+        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
+        proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
+        func_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
+        )
+        if proj_stat is not None and func_tok is not None:
+            src_hash = hashlib.blake2b(
+                "\n".join(source_strs).encode("utf-8", errors="surrogateescape"), digest_size=16
+            ).hexdigest()
+            cache_key = {
+                "v": _CMAKE_CACHE_VERSION,
+                "target": cfg.target_name,
+                "module": cfg.module,
+                "cmake_target": cmake_target,
+                "cflags": cfg.cflags,
+                "profile": cfg.compiler_profile,
+                "defines": list(cfg.defines),
+                "proj": proj_stat,
+                "func": func_tok,
+                "lib_fp": _cmake_libs_fingerprint(source_strs, os.fspath(cfg.root)),
+                "srcs": src_hash,
+            }
+            slug = _cmake_cache_slug(f"{cfg.target_name}_{cmake_target or ''}")
+            cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"cmake-flags.{slug}.json"
+            cached_text = _cmake_cache_hit(cache_path, cache_key)
+            if cached_text is not None:
+                print(cached_text)
+                return True
+
+    unindexed: list[str] = []
+    try:
+        files_str, problems, notes = cf_mod.collect_str(
+            cfg, cfg.module, source_strs=source_strs, unindexed_out=unindexed
+        )
     except Exception:
         return False
     if problems or notes:
@@ -1292,7 +1502,10 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
                 if child is not None
                 else os.path.relpath(path_str, root_str).replace(os.sep, "/")
             ] = flags
-    print(cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target))
+    text = cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
+    if cache_path is not None and cache_key is not None:
+        _cmake_cache_write(cache_path, cache_key, unindexed, text)
+    print(text)
     return True
 
 

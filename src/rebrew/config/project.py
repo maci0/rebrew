@@ -54,16 +54,6 @@ from rebrew.config.constants import (
     config_warn,
     profile_flags_style,
 )
-from rebrew.config.env import (
-    insecure_endpoint_message,
-    is_key_safe_endpoint,
-    llm_budget_value,
-    llm_max_requests,
-    llm_max_tokens,
-    llm_timeout,
-    validate_http_url,
-    validate_llm_model,
-)
 from rebrew.config.schema import (
     as_bool,
     as_str,
@@ -90,6 +80,16 @@ from rebrew.config.schema import (
     validate_target_name,
 )
 lazy from rebrew.compiler.cache import DEFAULT_CACHE_SIZE_LIMIT_MIB, available_cache_backends
+lazy from rebrew.config.env import (
+    insecure_endpoint_message,
+    is_key_safe_endpoint,
+    llm_budget_value,
+    llm_max_requests,
+    llm_max_tokens,
+    llm_timeout,
+    validate_http_url,
+    validate_llm_model,
+)
 lazy from rebrew.errors import (
     ConfigError,
     ConfigKeyError,
@@ -1506,13 +1506,16 @@ def load_config(
     # Parsed (the LLM budget `rebrew cfg effective` reports); bad values raise
     # ConfigError at startup, not at the first billed request. A present env
     # knob wins over the [llm] field, as for [compiler] recompile_url.
-    cfg.llm_max_requests = llm_max_requests(
-        llm_budget_value(llm_raw, "max_requests", "REBREW_LLM_MAX_REQUESTS")
-    )
-    cfg.llm_max_tokens = llm_max_tokens(
-        llm_budget_value(llm_raw, "max_tokens", "REBREW_LLM_MAX_TOKENS")
-    )
-    cfg.llm_timeout = llm_timeout(llm_budget_value(llm_raw, "timeout", "REBREW_LLM_TIMEOUT"))
+    if "max_requests" in llm_raw or "REBREW_LLM_MAX_REQUESTS" in os.environ:
+        cfg.llm_max_requests = llm_max_requests(
+            llm_budget_value(llm_raw, "max_requests", "REBREW_LLM_MAX_REQUESTS")
+        )
+    if "max_tokens" in llm_raw or "REBREW_LLM_MAX_TOKENS" in os.environ:
+        cfg.llm_max_tokens = llm_max_tokens(
+            llm_budget_value(llm_raw, "max_tokens", "REBREW_LLM_MAX_TOKENS")
+        )
+    if "timeout" in llm_raw or "REBREW_LLM_TIMEOUT" in os.environ:
+        cfg.llm_timeout = llm_timeout(llm_budget_value(llm_raw, "timeout", "REBREW_LLM_TIMEOUT"))
 
     # --- [cache] section: compile-cache backend selection ---
     apply_compile_cache_config(cfg, raw)

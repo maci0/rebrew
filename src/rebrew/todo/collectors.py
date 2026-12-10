@@ -919,6 +919,14 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
     load failure degrades to "not in a tail" -- the conservative answer, since
     wrongly skipping a symbol would hide real work.
     """
+    import sys
+
+    target_binary = getattr(cfg, "target_binary", None)
+    if "rebrew.formats.binary_loader" not in sys.modules and (
+        not target_binary or not Path(target_binary).is_file()
+    ):
+        return lambda fields, _va=None, _size=None: str(fields.get("section") or "") == ".bss"
+
     from rebrew.data.layout import data_symbol_size
 
     arch = getattr(cfg, "arch", "x86_32")

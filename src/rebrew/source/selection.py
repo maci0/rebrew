@@ -31,6 +31,8 @@ def collect_target_source_strs(
     target_module_name: str,
     *,
     sources: Sequence[Path] | None = None,
+    source_strs: list[str] | None = None,
+    unbound_out: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """String-path core of :func:`collect_target_sources`, avoiding ``Path`` churn."""
     own: list[str] = []
@@ -48,6 +50,8 @@ def collect_target_source_strs(
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     if sources is not None:
         discovered_strs_list = [os.fspath(p) for p in sources]
+    elif source_strs is not None:
+        discovered_strs_list = source_strs
     else:
         discovered_strs_list = iter_source_strs(cfg.reversed_dir, cfg)
     # iter_source_strs already proved every yielded path is an existing non-symlink
@@ -220,6 +224,8 @@ def collect_target_source_strs(
         else:
             relative = ""
         if not mods and not src_dmods:
+            if unbound_out is not None:
+                unbound_out.append(src_str)
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
             # shared helper, or it drags that target's unbound callees in.

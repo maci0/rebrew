@@ -67,6 +67,8 @@ def collect_str(
     target_module_name: str,
     *,
     source_paths_str: set[str] | None = None,
+    source_strs: list[str] | None = None,
+    unindexed_out: list[str] | None = None,
 ) -> tuple[dict[str, str], list[str], list[str]]:
     """String-keyed core of :func:`collect`, avoiding per-file ``Path`` churn."""
     files: dict[str, str] = {}
@@ -292,7 +294,9 @@ def collect_str(
         # target and need CMake flags too, and the glob honours source_ext
         # (a bare "*.c" drops every .cpp source). iter_source_strs already skips
         # symlinked files, so only each unique parent directory needs resolving.
-        for src_str in iter_source_strs(cfg.reversed_dir, cfg):
+        for src_str in (
+            source_strs if source_strs is not None else iter_source_strs(cfg.reversed_dir, cfg)
+        ):
             parent_str, _, fname = src_str.rpartition(sep)
             res_parent_str = dir_cache_get(parent_str)
             if res_parent_str is None:
@@ -365,6 +369,8 @@ def collect_str(
                 )
 
         if unindexed:
+            if unindexed_out is not None:
+                unindexed_out.extend(src_str for src_str, _p, _r in unindexed)
             # A source absent from rebrew-functions.toml can carry a code binding
             # only via an explicit non-DATA ADDRESS anchor for this target; skip
             # files without one so we do not load rebrew-data.toml or parse them.
