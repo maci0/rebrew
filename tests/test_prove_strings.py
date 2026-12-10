@@ -109,18 +109,56 @@ class TestStringImports:
             "DefWindowProcW",
             "CallWindowProcA",
             "CallWindowProcW",
+            "SendMessageTimeoutA",
+            "SendMessageTimeoutW",
+            "SendNotifyMessageA",
+            "SendNotifyMessageW",
             "UpdateWindow",
             "ShowWindow",
             "DestroyWindow",
+            "EnableWindow",
+            "SetWindowTextA",
+            "SetWindowTextW",
+            "SetDlgItemTextA",
+            "SetDlgItemTextW",
+            "SetDlgItemInt",
+            "SetFocus",
+            "SetActiveWindow",
+            "MoveWindow",
+            "SetWindowPos",
+            "CreateWindowExA",
+            "CreateWindowExW",
+            "CreateDialogParamA",
+            "CreateDialogParamW",
             "DialogBoxParamA",
             "DialogBoxParamW",
+            "DialogBoxIndirectParamA",
+            "DialogBoxIndirectParamW",
+            "DefDlgProcA",
+            "DefDlgProcW",
+            "DispatchMessageA",
+            "DispatchMessageW",
+            "GetMessageA",
+            "GetMessageW",
+            "PeekMessageA",
+            "PeekMessageW",
+            "IsDialogMessageA",
+            "IsDialogMessageW",
+            "MessageBoxA",
+            "MessageBoxW",
+            "MessageBoxExA",
+            "MessageBoxExW",
+            "MessageBoxIndirectA",
+            "MessageBoxIndirectW",
+            "TrackPopupMenu",
+            "TrackPopupMenuEx",
         ],
     )
     def test_message_calls_refuse_the_buffer_they_may_fill(  # type: ignore[misc]
         self, state: Any, name: str
     ) -> None:
-        """A message can write through lParam (WM_GETTEXT) or run a window procedure;
-        UpdateWindow, ShowWindow, DestroyWindow and DialogBoxParam run one before returning."""
+        """A message can write through lParam (WM_GETTEXT) or run a window procedure; the
+        other calls send one, call a procedure, or run a modal loop before returning."""
         with pytest.raises(angr.errors.SimProcedureError, match="writes through a pointer"):
             _run(state, name)
 
