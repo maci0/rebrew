@@ -1136,6 +1136,13 @@ are refused the same way, as are the frees (`HeapFree`, `VirtualFree`,
 `LocalFree`, `GlobalFree`, `free`): the prover does not track which blocks are
 live.
 
+`InitializeCriticalSection`, `EnterCriticalSection`, `LeaveCriticalSection` and
+`DeleteCriticalSection` write the first four bytes of the section they are
+passed: the same calls in the same order on the same section leave equal
+memory, and another section, order, or an extra or missing call differs. Pass
+the section's address to `--watch-va` to compare it. The value stands for the
+section's state and is not Windows' `CRITICAL_SECTION` layout.
+
 The x86-32 prover supports cdecl, stdcall (including WINAPI/CALLBACK/APIENTRY),
 fastcall and thiscall. Pointers, arrays, callbacks and 8/16/32/64-bit integer
 parameters use their ABI slots. Qualified thiscall supplies the implicit

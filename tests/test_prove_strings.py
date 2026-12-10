@@ -271,6 +271,61 @@ class TestStringImports:
         with pytest.raises(angr.errors.SimProcedureError, match="releases memory"):
             _run(state, name)
 
+    def test_critical_section_calls_write_the_section(self, state: Any) -> None:
+        """The same calls on a section leave equal memory; another order, an extra call or
+        another call differs, and Initialize overwrites what it held (D-engines17-909)."""
+        state.memory.store(0x1000, claripy.BVS("held", 32))
+
+        def section_after(*names: str) -> Any:
+            local = state.copy()
+            for name in names:
+                _run(local, f"{name}CriticalSection", claripy.BVV(0x1000, 32))
+            return local.memory.load(0x1000, 4, endness="Iend_LE")
+
+        def can_differ(a: Any, b: Any) -> bool:
+            return bool(state.solver.satisfiable(extra_constraints=[a != b]))
+
+        assert not can_differ(section_after("Enter", "Leave"), section_after("Enter", "Leave"))
+        assert can_differ(section_after("Enter", "Leave"), section_after("Enter", "Enter"))
+        assert can_differ(section_after("Enter"), section_after())
+        assert can_differ(section_after("Leave"), section_after("Delete"))
+        assert not can_differ(section_after("Initialize"), section_after("Enter", "Initialize"))
+
+    def test_critical_sections_compare_by_section(self, tmp_path: Path) -> None:
+        """Entering the same section proves; entering another, or leaving it instead, is a
+        watched-memory difference (D-engines17-909)."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def call(slot: int, section: int) -> str:
+            # push section; call [slot] (stdcall: it pops the section); ret
+            push = "68" + section.to_bytes(4, "little").hex()
+            return push + "ff15" + slot.to_bytes(4, "little").hex() + "c3"
+
+        binary, enter, leave = make_import_call_pe(
+            tmp_path,
+            lambda a, b: call(a, 0x3000),
+            names=("EnterCriticalSection", "LeaveCriticalSection"),
+        )
+
+        def prove(compiled: str) -> tuple[bool, str]:
+            return prove_equivalence(
+                bytes.fromhex(call(enter, 0x3000)),
+                bytes.fromhex(compiled),
+                None,
+                "void f(void)",
+                binary_path=binary,
+                watched_vas=[0x3000],
+            )
+
+        proven, message = prove(call(enter, 0x3000))
+        assert proven, message
+        for compiled in (call(enter, 0x3004), call(leave, 0x3000)):
+            proven, message = prove(compiled)
+            assert not proven
+            assert "mem[0x3000]" in message, message
+
     def test_wide_length_counts_utf16_units(self, state: Any) -> None:
         state.memory.store(0x1000, "a\u0100\0".encode("utf-16le"))
         assert state.solver.eval_one(_run(state, "_wcslen", claripy.BVV(0x1000, 32))) == 2

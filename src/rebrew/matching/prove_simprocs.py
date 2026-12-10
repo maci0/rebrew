@@ -19,6 +19,16 @@ _SIMPROCS_LOCK = threading.Lock()
 
 _MEMCPY_MAX_LEN = 1024
 
+#: Each critical-section call's step, mixed into the section's first dword.
+CRITICAL_SECTION_STEPS = {
+    "InitializeCriticalSection": 1,
+    "EnterCriticalSection": 2,
+    "LeaveCriticalSection": 3,
+    "DeleteCriticalSection": 4,
+}
+#: The FNV-1 32-bit prime: odd, so the mix keeps distinct call sequences distinct.
+_CRITICAL_SECTION_MIX = 0x01000193
+
 log = logging.getLogger(__name__)
 
 
@@ -315,12 +325,25 @@ def _build_win32_simprocs() -> dict[str, type]:
                 f"{type(self).__name__} releases memory the prover does not track"
             )
 
-    class ReturnVoid(angr.SimProcedure):
-        """Void return — no value, no side effects."""
+    class SimCriticalSection(angr.SimProcedure):
+        """A critical-section call writes the section's first dword from the value it held and
+        the call's step (Initialize ignores the old value). The same calls on the same section
+        leave equal memory; another section, order, or an extra or missing call differs. The
+        value stands for the section's state; it is not Windows' CRITICAL_SECTION layout."""
+
+        step: int
+        initializes: bool
 
         @override
-        def run(self, *args: Any, **kwargs: Any) -> None:
-            return
+        def run(self, section: Any) -> None:
+            held = (
+                claripy.BVV(0, 32)
+                if self.initializes
+                else self.state.memory.load(section, 4, endness="Iend_LE")
+            )
+            self.state.memory.store(
+                section, held * _CRITICAL_SECTION_MIX + self.step, endness="Iend_LE"
+            )
 
     class SimAllocZeroed(angr.SimProcedure):
         """LocalAlloc/GlobalLock: return a freshly zeroed 256-byte block."""
@@ -418,13 +441,12 @@ def _build_win32_simprocs() -> dict[str, type]:
         procs[name] = SimWcslen
 
     # --- Synchronisation ---
-    for name in (
-        "EnterCriticalSection",
-        "LeaveCriticalSection",
-        "InitializeCriticalSection",
-        "DeleteCriticalSection",
-    ):
-        procs[name] = ReturnVoid
+    for name, step in CRITICAL_SECTION_STEPS.items():
+        procs[name] = type(
+            name,
+            (SimCriticalSection,),
+            {"step": step, "initializes": name == "InitializeCriticalSection"},
+        )
 
     # --- Misc OS ---
     for name in (

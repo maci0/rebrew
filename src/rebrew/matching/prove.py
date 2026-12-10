@@ -84,7 +84,7 @@ lazy from rebrew.matcher.parsers import (
     parse_obj_symbol_and_relocs,
     parse_obj_symbol_bytes,
 )
-lazy from rebrew.matching.prove_simprocs import get_win32_simprocs
+lazy from rebrew.matching.prove_simprocs import CRITICAL_SECTION_STEPS, get_win32_simprocs
 lazy from rebrew.matching.prove_writes import WriteObservations, global_ranges
 lazy from rebrew.metadata.bindings import (
     find_source_binding_by_symbol,
@@ -1341,6 +1341,10 @@ def prove_equivalence(
                 ret_proc_comp = win32_procs[api_name](
                     cc=cc_mod.SimCCStdcall(proj_comp.arch), null_is_empty=True
                 )
+            elif api_name in CRITICAL_SECTION_STEPS:
+                # The model reads its section argument, so it pops it as the import does.
+                ret_proc_orig = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_orig.arch))
+                ret_proc_comp = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_comp.arch))
             else:
                 ret_proc_orig = win32_procs[api_name]()
                 ret_proc_comp = win32_procs[api_name]()
