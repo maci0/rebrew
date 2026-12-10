@@ -2099,7 +2099,7 @@ def _merged_library_presets() -> dict[str, dict[str, str]]:
     return presets
 
 
-_LIBRARY_PRESETS_ALL: dict[str, dict[str, str]] = _merged_library_presets()
+_LIBRARY_PRESETS_ALL: dict[str, dict[str, str]] | None = None
 
 #: Held across re-discovery and rebind of :data:`_LIBRARY_PRESETS_ALL`:
 #: ``verify --jobs N`` workers read it via :func:`all_library_presets`,
@@ -2145,8 +2145,17 @@ def refresh_library_presets() -> dict[str, dict[str, str]]:
 
 def all_library_presets() -> dict[str, dict[str, str]]:
     """The full library-preset registry (packaged + plugin-provided)."""
+    global _LIBRARY_PRESETS_ALL
     with _LIBRARY_PRESETS_LOCK:
-        return {name: dict(fields) for name, fields in _LIBRARY_PRESETS_ALL.items()}
+        current = _LIBRARY_PRESETS_ALL
+    if current is None:
+        # Discover outside the lock to avoid deadlock if a plugin reads presets.
+        merged = _merged_library_presets()
+        with _LIBRARY_PRESETS_LOCK:
+            if _LIBRARY_PRESETS_ALL is None:
+                _LIBRARY_PRESETS_ALL = merged
+            current = _LIBRARY_PRESETS_ALL
+    return {name: dict(fields) for name, fields in current.items()}
 
 
 #: Process memo for :func:`parse_library_metadata`, by file path:

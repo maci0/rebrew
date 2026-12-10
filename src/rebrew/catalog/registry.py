@@ -171,6 +171,10 @@ def build_function_registry(
     from rebrew.utils import try_parse_int
 
     reg_get = registry.get
+    has_iat = bool(iat_vas)
+    has_thunks = bool(iat_thunks)
+    has_exports = bool(exports)
+    has_bogus = bool(r2_bogus)
     for func in funcs:
         # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
         # real function's identity, and int(True) invents VA/size 1.
@@ -180,7 +184,7 @@ def build_function_registry(
         list_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
         if va is None or list_size is None or va < 0 or list_size < 0:
             raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
-        if va in iat_vas:
+        if has_iat and va in iat_vas:
             continue
         raw_name = func["name"]
         name_str = raw_name if type(raw_name) is str else str(raw_name)
@@ -190,23 +194,24 @@ def build_function_registry(
             continue
         entry = reg_get(va)
         if entry is None:
-            entry = registry[va] = RegistryEntry(
-                detected_by=["list"],
-                size_by_tool={},
-                list_name=name_str,
-                is_thunk=va in iat_thunks,
-                is_export=va in exports,
-                canonical_size=0,
-                size_reason="none",
-            )
+            not_bogus = not has_bogus or va not in r2_bogus
+            registry[va] = {
+                "detected_by": ["list"],
+                "size_by_tool": {"list": list_size} if not_bogus else {},
+                "list_name": name_str,
+                "is_thunk": has_thunks and va in iat_thunks,
+                "is_export": has_exports and va in exports,
+                "canonical_size": list_size if not_bogus else 0,
+                "size_reason": ("list" if list_size else "none") if not_bogus else "none",
+            }
         else:
             if "list" not in entry["detected_by"]:
                 entry["detected_by"].append("list")
             entry["list_name"] = name_str
-        if va not in r2_bogus:
-            entry["size_by_tool"]["list"] = list_size
-            entry["canonical_size"] = list_size
-            entry["size_reason"] = "list" if list_size else "none"
+            if not has_bogus or va not in r2_bogus:
+                entry["size_by_tool"]["list"] = list_size
+                entry["canonical_size"] = list_size
+                entry["size_reason"] = "list" if list_size else "none"
 
     # --- Exports ---
     for va in exports:
