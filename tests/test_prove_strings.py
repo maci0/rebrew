@@ -271,10 +271,12 @@ class TestStringImports:
         with pytest.raises(angr.errors.SimProcedureError, match="releases memory"):
             _run(state, name)
 
-    @pytest.mark.parametrize("name", ["HeapAlloc", "VirtualAlloc", "malloc", "realloc"])
+    @pytest.mark.parametrize(
+        "name", ["HeapAlloc", "VirtualAlloc", "malloc", "realloc", "LocalAlloc", "GlobalLock"]
+    )
     def test_an_allocation_may_fail(self, tmp_path: Path, name: str) -> None:  # type: ignore[misc]
         """An allocator may return NULL, so a function that handles the failure differs from
-        one that assumes success (D-engines17-910)."""
+        one that assumes success (D-engines17-910, D-engines17-911)."""
         from bin_util import make_import_call_pe
 
         from rebrew.matching.prove import prove_equivalence
@@ -283,7 +285,7 @@ class TestStringImports:
             # call [slot]; test eax, eax; jz fail; mov eax, 1; ret; fail: xor eax, eax; ret
             return "ff15" + slot.to_bytes(4, "little").hex() + "85c07406b801000000c331c0c3"
 
-        binary, slot, _ = make_import_call_pe(tmp_path, body, names=(name, "LocalAlloc"))
+        binary, slot, _ = make_import_call_pe(tmp_path, body, names=(name, "lstrlenW"))
         proven, message = prove_equivalence(
             bytes.fromhex(body(slot, 0)),
             bytes.fromhex("b801000000c3"),

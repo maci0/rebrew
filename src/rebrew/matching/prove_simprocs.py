@@ -336,13 +336,16 @@ def _build_win32_simprocs() -> dict[str, type]:
             )
 
     class SimAllocZeroed(angr.SimProcedure):
-        """LocalAlloc/GlobalLock: return a freshly zeroed 256-byte block."""
+        """LocalAlloc/GlobalLock: return a freshly zeroed 256-byte block, or NULL when the
+        call fails."""
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
             ptr = cast("SimHeapBrk", self.state.heap).allocate(256)  # type: ignore[no-untyped-call]
             self.state.memory.store(ptr, claripy.BVV(0, 256 * 8))  # type: ignore[no-untyped-call]
-            return ptr
+            failed = self.state.solver.BVS("alloc_failed", 1)  # type: ignore[no-untyped-call]
+            # allocate() returns the break as an int.
+            return claripy.If(failed == 1, claripy.BVV(0, 32), claripy.BVV(ptr, 32))
 
     class SimMemcpy(angr.SimProcedure):
         """Model memcpy: copy src→dst symbolically, return dst."""

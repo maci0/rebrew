@@ -1137,6 +1137,7 @@ are refused the same way, as are the frees (`HeapFree`, `VirtualFree`,
 live. The allocators (`HeapAlloc`, `HeapReAlloc`, `GlobalAlloc`,
 `GlobalReAlloc`, `LocalReAlloc`, `VirtualAlloc`, `malloc`, `calloc`, `realloc`)
 return a pointer or NULL, so a function's allocation-failure path is compared.
+`LocalAlloc` and `GlobalLock` return a zeroed 256-byte block or NULL.
 
 `InitializeCriticalSection`, `EnterCriticalSection`, `LeaveCriticalSection` and
 `DeleteCriticalSection` write the first four bytes of the section they are

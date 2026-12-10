@@ -435,7 +435,8 @@ class TestWin32SimProcedures:
         assert not solver.satisfiable(extra_constraints=[results[0].regs.eax > 1])
 
     def test_alloc_zeroed_clears_256_bytes(self) -> None:
-        """SimAllocZeroed zeroes the full 256-byte allocation in one store."""
+        """SimAllocZeroed zeroes the full 256-byte allocation in one store; the call may also
+        fail and return NULL (D-engines17-911)."""
         import io
 
         import angr
@@ -463,7 +464,8 @@ class TestWin32SimProcedures:
         sm = proj.factory.simgr(st)
         sm.run()
         end = sm.deadended[0]
-        ptr = end.solver.eval(end.regs.eax)
+        assert end.solver.satisfiable(extra_constraints=[end.regs.eax == 0])
+        ptr = end.solver.eval(end.regs.eax, extra_constraints=[end.regs.eax != 0])
         assert end.solver.eval(end.memory.load(ptr, 256)) == 0
 
 
