@@ -671,8 +671,8 @@ def run_supervised(
     if message[0] == "reply":
         reply: Mapping[str, Any] = message[1]
         return reply
-    _kind, detail, code, status, retry_after, _skipped, _records = message
-    raise OpsError(detail, code=code, status=status, retry_after=retry_after)
+    _kind, detail, code, status, retry_after, file, line, _skipped, _records = message
+    raise OpsError(detail, code=code, status=status, retry_after=retry_after, file=file, line=line)
 
 
 def _answer_in_child(
@@ -1020,7 +1020,15 @@ def _child_main(
                     opened = telemetry.current()
                     if opened is not None and exc.status >= 500:
                         opened.fail(f"status {exc.status}")
-                    outcome = ("refusal", str(exc), exc.code, exc.status, exc.retry_after)
+                    outcome = (
+                        "refusal",
+                        str(exc),
+                        exc.code,
+                        exc.status,
+                        exc.retry_after,
+                        exc.file,
+                        exc.line,
+                    )
                 else:
                     outcome = ("reply", dict(reply))
             # Records/skip snapshot read inside the with: exiting it first

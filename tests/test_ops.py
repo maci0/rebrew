@@ -280,6 +280,9 @@ def _refusal_sites(*modules: str) -> dict[str, _Definition]:
                     "snapshot_mutations",
                 ):
                     definition.calls.add(func.attr)
+                elif isinstance(func, ast.Call) and getattr(func.func, "id", "") == "ops_binding":
+                    # ``ops_binding("name", default)(...)`` calls the function it resolves.
+                    definition.calls.update(a.id for a in func.args if isinstance(a, ast.Name))
                 name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
                 keywords = {k.arg: k.value for k in node.keywords}
                 if name == "OpsError":
@@ -550,6 +553,15 @@ def _parked_unbounded_skeleton(config: WorkerConfig, request: Any) -> Mapping[st
         barrier.recv(2)
     vars(skeleton)["MAX_DECORATED_ARG_BYTES"] = 10**40
     return answer(config, request)
+
+
+def _refused_source(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """A supervised child refusing a source the person can correct, by file and line."""
+    from rebrew.ops.core import SOURCE_REFUSED, OpsError
+
+    raise OpsError(
+        "a source cannot be read", code=SOURCE_REFUSED, status=422, file="src/f.c", line=3
+    )
 
 
 def _fork_server_view(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
@@ -4398,6 +4410,29 @@ class TestReconstructionOps:
         # child imports one per call.
         assert (first["threads"], first["unloaded"], first["imported"]) == (1, [], [])
         assert second["threads"] == 1 and second["pid"] not in (first["pid"], os.getpid())
+
+    def test_a_supervised_refusal_keeps_its_file_and_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A child's ``source-refused`` reaches the caller with ``file`` and ``line``, as
+        ``import_archive``'s capture refuses one (D-engines17-912)."""
+        from rebrew.ops import supervise
+
+        supervise.start()
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_refused_source))
+        status, body = dispatch(config, "rebrew.skeleton", json.dumps(request).encode())
+        assert (status, json.loads(body)) == (
+            422,
+            {
+                "error": "source-refused",
+                "detail": "a source cannot be read",
+                "status": 422,
+                "file": "src/f.c",
+                "line": 3,
+            },
+        )
 
     def test_a_fork_server_started_by_another_user_is_refused_loudly(self, tmp_path: Path) -> None:
         """A fresh interpreter opens a default process pool before its first supervised call."""

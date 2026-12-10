@@ -299,6 +299,18 @@ File downloads use HTTPS, verify `sha256`, and stream into
 worker deletes downloads when the call ends. Error responses redact
 presigned URLs and shorten absolute paths. The stderr log records the
 traceback using the request's `trace_id`.
+
+A 422 `source-refused` from the project capture (`import-project`,
+`analyse`, `import_archive`) names the refused source in `file` and its
+1-based `line` only when exactly one source is refused. `file` is the
+path relative to the project root, never an absolute path: a source
+outside the root is not named. `OpsError` sends `file` only when it
+matches `SOURCE_FILE_PATTERN` (no leading `/`, no empty, `.` or `..`
+segment, no backslash, colon or control character), is at most
+`SOURCE_FILE_MAX_CHARS` (1024) characters, holds no lone surrogate, and
+is unchanged by `redact_log_personal_data` and bidi stripping; `line`
+goes only beside it. A supervised child passes both to the worker,
+which validates them again.
 [Staging](../src/rebrew/ops/staging.py) · [Error responses](../src/rebrew/ops/core.py)
 
 `/metrics` includes the cumulative `rebrew_ops_latency_bucket`

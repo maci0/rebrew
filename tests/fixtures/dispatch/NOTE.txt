@@ -101,3 +101,6 @@ in the local fixture unless a backend source is named.
   line (minimum 1) to error_response, and the source-refused refusal (422)
   to import-project: live coverage that fails only on sources the person
   can correct is refused, not answered invalid-request.
+- Added the source-refused refusal (422) to import_archive: its capture
+  reports the imported project, which refuses a source the person can
+  correct as import-project does.
