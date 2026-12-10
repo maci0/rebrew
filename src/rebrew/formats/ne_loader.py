@@ -37,6 +37,7 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 logger = logging.getLogger(__name__)
 _NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
+_DEEP_PROLOG_RE = re.compile(rb"\x55\x8b\xec|\xc8")
 
 NE_MAGIC = b"NE"
 
@@ -178,24 +179,33 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     # in real segments). Bare anchor bytes are too common in data, so a
     # candidate must open with `enter` or `push bp; mov bp, sp` and reach
     # `ret`/`retf` within PROBE_DECODE_INSTRUCTIONS instructions.
+    use_lite = capstone.Cs.disasm.__qualname__ == "Cs.disasm"
     segment = data[content : content + max(length - (content - file_offset), 0)]
+    mv = memoryview(segment)
     tried = 0
-    for offset, byte in enumerate(segment):
-        if offset < pos:
-            continue
-        if byte == 0x55:
-            if segment[offset : offset + 3] != b"\x55\x8b\xec":
-                continue  # push bp alone is no prologue
-        elif byte != 0xC8:
-            continue
+    for match in _DEEP_PROLOG_RE.finditer(segment, pos):
         if tried >= PROBE_MAX_CANDIDATES:
             break
         tried += 1
-        instructions = list(md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS))
-        if len(instructions) < 8:
-            continue
-        if any(i.mnemonic in ("ret", "retf") for i in instructions):
-            return True
+        offset = match.start()
+        if use_lite:
+            decoded_deep = list(
+                md.disasm_lite(
+                    mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * 15],
+                    0,
+                    count=PROBE_DECODE_INSTRUCTIONS,
+                )
+            )
+            if len(decoded_deep) < 8:
+                continue
+            if any(mnem in ("ret", "retf") for _, _, mnem, _ in decoded_deep):
+                return True
+        else:
+            instructions = list(md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS))
+            if len(instructions) < 8:
+                continue
+            if any(i.mnemonic in ("ret", "retf") for i in instructions):
+                return True
     return False
 
 

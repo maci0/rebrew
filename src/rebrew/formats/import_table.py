@@ -541,50 +541,56 @@ def _disasm_mips_plt_stubs(
     binary_path: Path, info: Any, blob: bytes, sec_va: int, valid_slots: set[int]
 ) -> dict[int, int]:
     """Disassemble a MIPS ``.MIPS.stubs`` / ``.plt`` section for GOT slot targets."""
-    from capstone.mips import (
-        MIPS_INS_ADDIU,
-        MIPS_INS_JALR,
-        MIPS_INS_JR,
-        MIPS_INS_LUI,
-        MIPS_INS_LW,
-        MIPS_OP_IMM,
-        MIPS_OP_MEM,
-        MIPS_OP_REG,
-        MIPS_REG_GP,
-    )
-
     cs_arch, cs_mode = capstone_config_for(info)
-    cs = capstone_handle(cs_arch, cs_mode, detail=True)
+    cs_lite = capstone_handle(cs_arch, cs_mode, detail=False)
     gp_val = _elf_gp_value(binary_path, info)
     stubs: dict[int, int] = {}
-    hi_regs: dict[int, tuple[int, int]] = {}
-    for insn in cs.disasm(blob, sec_va):
-        if insn.id == MIPS_INS_LUI and len(insn.operands) == 2:
-            dst, imm_op = insn.operands
-            if dst.type == MIPS_OP_REG and imm_op.type == MIPS_OP_IMM:
-                hi_regs[dst.reg] = (insn.address, (imm_op.imm & 0xFFFF) << 16)
-        elif insn.id == MIPS_INS_LW and len(insn.operands) == 2:
-            mem_op = insn.operands[1]
-            if mem_op.type == MIPS_OP_MEM:
-                base = mem_op.mem.base
-                disp = mem_op.mem.disp
-                if base in hi_regs:
-                    lui_va, hi_val = hi_regs[base]
-                    candidate = (hi_val + disp) & 0xFFFFFFFF
+    hi_regs: dict[str, tuple[int, int]] = {}
+    for address, _size, mnemonic, op_str in cs_lite.disasm_lite(blob, sec_va):
+        if mnemonic == "lui":
+            dst, sep, imm_s = op_str.partition(",")
+            if sep:
+                try:
+                    imm = int(imm_s.strip(), 0)
+                except ValueError:
+                    continue
+                hi_regs[dst.strip()] = (address, (imm & 0xFFFF) << 16)
+        elif mnemonic == "lw":
+            _dst, sep, mem_s = op_str.partition(",")
+            if sep:
+                lp = mem_s.find("(")
+                rp = mem_s.find(")", lp + 1) if lp >= 0 else -1
+                if lp >= 0 and rp > lp:
+                    base = mem_s[lp + 1 : rp].strip()
+                    disp_s = mem_s[:lp].strip()
+                    try:
+                        disp = int(disp_s, 0) if disp_s else 0
+                    except ValueError:
+                        continue
+                    hi_entry = hi_regs.get(base)
+                    if hi_entry is not None:
+                        lui_va, hi_val = hi_entry
+                        candidate = (hi_val + disp) & 0xFFFFFFFF
+                        if candidate in valid_slots:
+                            stubs[lui_va] = candidate
+                    elif base == "$gp" and gp_val is not None:
+                        candidate = (gp_val + disp) & 0xFFFFFFFF
+                        if candidate in valid_slots:
+                            stubs[address] = candidate
+        elif mnemonic == "addiu":
+            parts = op_str.split(",")
+            if len(parts) == 3:
+                hi_entry = hi_regs.get(parts[1].strip())
+                if hi_entry is not None:
+                    try:
+                        imm = int(parts[2].strip(), 0)
+                    except ValueError:
+                        continue
+                    lui_va, hi_val = hi_entry
+                    candidate = (hi_val + imm) & 0xFFFFFFFF
                     if candidate in valid_slots:
                         stubs[lui_va] = candidate
-                elif base == MIPS_REG_GP and gp_val is not None:
-                    candidate = (gp_val + disp) & 0xFFFFFFFF
-                    if candidate in valid_slots:
-                        stubs[insn.address] = candidate
-        elif insn.id == MIPS_INS_ADDIU and len(insn.operands) == 3:
-            _dst, src, imm_op = insn.operands
-            if src.type == MIPS_OP_REG and imm_op.type == MIPS_OP_IMM and src.reg in hi_regs:
-                lui_va, hi_val = hi_regs[src.reg]
-                candidate = (hi_val + imm_op.imm) & 0xFFFFFFFF
-                if candidate in valid_slots:
-                    stubs[lui_va] = candidate
-        elif insn.id in (MIPS_INS_JR, MIPS_INS_JALR):
+        elif mnemonic in ("jr", "jalr"):
             hi_regs.clear()
     return stubs
 

@@ -403,6 +403,19 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     return None
 
 
+class _LiteInsn(NamedTuple):
+    """Lightweight instruction tuple matching the ``CsInsn`` fields used here."""
+
+    address: int
+    size: int
+    mnemonic: str
+    op_str: str
+    bytes: bytes
+
+
+_EMIT_BYTE_LINES: tuple[str, ...] = tuple(f"        _emit 0x{b:02x}" for b in range(256))
+
+
 def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
     """Return the decomp-relevant codegen pattern for the function at *va*,
     or ``None`` for plain code.  Function-level counterpart to ``_hint_for``:
@@ -416,7 +429,9 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
             return None
 
         md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
-        insns = list(md.disasm(raw, va))
+        insns = [
+            _LiteInsn(addr, sz, mnem, ops, b"") for addr, sz, mnem, ops in md.disasm_lite(raw, va)
+        ]
         if not insns:
             return None
 
@@ -597,8 +612,12 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
             capstone_arch, capstone_mode = capstone_config_for(
                 BinaryInfo(path=Path(), format="", arch=arch, endian="")
             )
-        md = capstone_handle(capstone_arch, capstone_mode)
-        return list(md.disasm(raw, va)), kind
+        md = capstone_handle(capstone_arch, capstone_mode, detail=False)
+        insns = [
+            _LiteInsn(addr, sz, mnem, ops, raw[addr - va : addr - va + sz])
+            for addr, sz, mnem, ops in md.disasm_lite(raw, va)
+        ]
+        return insns, kind
     except Exception:  # best-effort inference
         logger.debug("instruction window read failed at 0x%08x", va, exc_info=True)
         return [], None
@@ -819,12 +838,9 @@ def _hex_view(
         "string_map": string_map,
     }
     try:
-        from capstone import Cs
+        md = capstone_handle(cfg.capstone_arch, cfg.capstone_mode, detail=False)
     except ImportError:
         return _HexView(**common, capstone_missing=True, shown=[], insn_list=[], conv="unknown")
-
-    md = Cs(cfg.capstone_arch, cfg.capstone_mode)
-    md.detail = False
 
     # With --hints, disassemble a small lookbehind window so prologue
     # patterns (e.g. `push -1` SEH registration a few bytes before the
@@ -843,7 +859,10 @@ def _hex_view(
             logger.debug("lookbehind window probe failed", exc_info=True)
             pre_va = va_int - 12
     pre_data = _binary_loader.extract_raw_bytes(cfg.target_binary, pre_va, size + (va_int - pre_va))
-    insn_list = list(md.disasm(pre_data, pre_va))
+    insn_list = [
+        _LiteInsn(addr, sz, mnem, ops, pre_data[addr - pre_va : addr - pre_va + sz])
+        for addr, sz, mnem, ops in md.disasm_lite(pre_data, pre_va)
+    ]
     shown_offset = next((i for i, insn in enumerate(insn_list) if insn.address >= va_int), 0)
     shown = _hex_rows(insn_list[shown_offset:], shown_offset)
     if cfg.capstone_arch == CS_ARCH_X86 and cfg.capstone_mode == CS_MODE_32:
@@ -1552,8 +1571,8 @@ def generate_inline_c(
         endian=getattr(cfg, "endian", "") or "",
     )
     cs_arch, cs_mode = capstone_config_for(image)
-    insns = list(capstone_handle(cs_arch, cs_mode).disasm(code, va))
-    covered = sum(len(i.bytes) for i in insns)
+    insns = list(capstone_handle(cs_arch, cs_mode, detail=False).disasm_lite(code, va))
+    covered = sum(sz for _, sz, _, _ in insns)
     leftover = code[covered:] if covered < len(code) else b""
 
     lines: list[str] = []
@@ -1570,23 +1589,29 @@ def generate_inline_c(
     lines.append("{")
     if is_gcc:
         lines.append("    __asm__(")
-        for insn in insns:
-            comment = f" /* {insn.mnemonic} {insn.op_str} */".rstrip()
-            byte_list = ", ".join(f"0x{b:02x}" for b in insn.bytes)
+        for addr, sz, mnem, op_str in insns:
+            comment = f" /* {mnem} {op_str} */".rstrip()
+            raw_bytes = code[addr - va : addr - va + sz]
+            byte_list = ", ".join(f"0x{b:02x}" for b in raw_bytes)
             lines.append(f'        ".byte {byte_list}{comment}\\n"')
         if leftover:
             byte_list = ", ".join(f"0x{b:02x}" for b in leftover)
             lines.append(f'        ".byte {byte_list} /* data */\\n"')
         lines.append("    );")
     else:
+        emit_table = _EMIT_BYTE_LINES
         lines.append("    __asm {")
-        for insn in insns:
-            comment = f" /* {insn.mnemonic} {insn.op_str} */".rstrip()
-            for idx, b in enumerate(insn.bytes):
-                lines.append(f"        _emit 0x{b:02x}{comment if idx == 0 else ''}")
+        for addr, sz, mnem, op_str in insns:
+            comment = f" /* {mnem} {op_str} */".rstrip()
+            raw_bytes = code[addr - va : addr - va + sz]
+            if raw_bytes:
+                lines.append(f"{emit_table[raw_bytes[0]]}{comment}")
+                if len(raw_bytes) > 1:
+                    lines.extend(emit_table[b] for b in raw_bytes[1:])
         if leftover:
-            for idx, b in enumerate(leftover):
-                lines.append(f"        _emit 0x{b:02x}{' /* data */' if idx == 0 else ''}")
+            lines.append(f"{emit_table[leftover[0]]} /* data */")
+            if len(leftover) > 1:
+                lines.extend(emit_table[b] for b in leftover[1:])
         lines.append("    }")
     lines.append("}")
     lines.append("#else")
