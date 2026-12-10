@@ -39,7 +39,7 @@ old routes to new, and [CLI.md](../CLI.md) has current flags.
 | 011 | [Toolchain build source moves to the sibling recompile-toolchains checkout](011-external-toolchains-checkout.md) |
 | 012 | [Metadata store tiers (canonical vs derived vs cache)](012-metadata-store-tiers.md) (see [METADATA.md](../METADATA.md)) *(amended by [023](023-markers-toml-single-source.md), [030](030-address-only-source.md), [031](031-live-coverage-views.md), [033](033-consolidated-source-evidence.md), [034](034-metadata-storage-backends.md), [035](035-metadata-replication.md); [030](030-address-only-source.md) superseded [023](023-markers-toml-single-source.md))* |
 | 013 | [Byte-level library detection against linked archives](013-lib-match.md) *(amended by [028](028-cli-domains-and-explicit-operations.md); current route is `rebrew library match`)* |
-| 014 | [The CLI is a component graph](014-component-composition.md) |
+| 014 | [The CLI is a component graph](014-component-composition.md) *(superseded by [037](037-no-service-withdrawal.md))* |
 | 015 | [Compile backends: local docker images plus the recompile service](015-compile-backends.md) *(amended by [016](016-image-backed-native-profiles.md), [032](032-experimental-unshare.md))* |
 | 016 | [Image-backed native compiler profiles (gcc-14.2.0, clang-18.1.8, mingw-16.2.0, watcom-2.0-win16)](016-image-backed-native-profiles.md) *(amended by [017](017-standardized-toolchain-names.md))* |
 | 017 | [Standardized toolchain profile names](017-standardized-toolchain-names.md) *(`msvc-7.0` now builds VC 7.0 RTM like `msvc-7.0-rtm`; see [TOOLCHAIN.md](../TOOLCHAIN.md))* |
@@ -62,3 +62,4 @@ old routes to new, and [CLI.md](../CLI.md) has current flags.
 | 034 | [Managed metadata storage backends](034-metadata-storage-backends.md) *(amended by [035](035-metadata-replication.md))* |
 | 035 | [Ordered metadata reads and durable replicated writes](035-metadata-replication.md) |
 | 036 | [Supervised subprocesses for tenant parsers](036-supervised-tenant-parsers.md) *(accepted; stage (c) partial, see status line)* |
+| 037 | [No service withdrawal in the component runtime](037-no-service-withdrawal.md) |

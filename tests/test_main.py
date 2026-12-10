@@ -158,13 +158,13 @@ class TestUmbrellaCli:
         from rebrew.app.plugin import CLI_SERVICE, CONSOLE_SERVICE
 
         before = len(global_app.registered_commands)
-        ctx, _scope = compose()
+        ctx, scope = compose()
         assert ctx.resolve(CLI_SERVICE) is not None
         assert ctx.resolve(CONSOLE_SERVICE) is not None
         added = len(global_app.registered_commands) - before
         assert added > 0
-        # Withdrawing the console deactivates every mounted component.
-        ctx.unprovide(CONSOLE_SERVICE)
+        # Closing the scope reverts every mounted component.
+        scope.close()
         assert len(global_app.registered_commands) == before
 
     def test_module_holds_composed_fiber(self) -> None:

@@ -1,6 +1,6 @@
 # ADR-014: The CLI is a component graph
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-037](037-no-service-withdrawal.md)
 - **Date**: 2026-09
 
 ## Context

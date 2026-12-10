@@ -53,7 +53,7 @@ Load only the matching skill and needed references. A `SKILL.md` grants no autho
 
 ## CLI Conventions
 
-Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
+Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 037). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
 
 - **Shared helpers** from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. Optional config only: `load_config` from `rebrew.config`.
 - **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive.

@@ -209,7 +209,7 @@ Packaged and third-party tools mount through `rebrew.app.plugin`.
 `main.compose()` provides `cli` and `console`; `activate()` registers every
 `CliComponent` on a `CoeffectScope`. First access to `rebrew.app.main.app`
 composes and holds context and scope (`_COMPOSED`) until exit: no earlier
-unmount, no hot reload ([ADR 014](adr/014-component-composition.md)). If the
+unmount, no hot reload ([ADR 037](adr/037-no-service-withdrawal.md)). If the
 first argument after root options (`-o`/`--output`, `-v`, `-q`, `-V`,
 `--no-input`) names a built-in, `rebrew` mounts only that command on a fresh
 root and imports no other command modules. No command, root `--help`, a

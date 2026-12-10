@@ -6,34 +6,31 @@ rebrew's composition points.  A unit of functionality is a *component*:
 
 * it publishes services under stable keys in a :class:`Context` and reaches
   sibling services by key rather than importing an implementation;
-* it declares the services it needs (its *coeffects*) in ``needs``, and the
-  runtime reacts to their availability: :class:`CoeffectScope` re-classifies
-  every change to the service table against each component's ``needs``
-  (Definition 22), activating the component when the specification becomes
-  satisfied and deactivating it when a needed service is withdrawn — so
-  activation order falls out of the declaration instead of a hand-maintained
-  sequence; and
+* it declares the services it needs (its *coeffects*) in ``needs``:
+  :class:`CoeffectScope` classifies every new provision against each waiting
+  component's ``needs`` (Definition 22) and activates the component once all
+  of them are provided, so activation order falls out of the declaration
+  instead of a hand-maintained sequence; and
 * every change it makes is an *effect* with an inverse the context holds, run
-  in reverse on disposal (Theorem 16), so deactivation reverts exactly what the
-  component added and leaves its siblings' effects interleaved but untouched.
+  in reverse when its scope closes or the context is disposed (Theorem 16), so
+  teardown reverts exactly what each component added.
 
-``provides`` reserves a component's service keys before activation. Components
-receive a scoped Context with a committed dependency view (Definition 55 and
-Algorithm 6); it permits declared access and ownership-based withdrawal and
-expires after teardown. Python plugins are trusted: external mutations still
+``provides`` declares the keys a component publishes; its activation must
+provide exactly those. Python plugins are trusted: external mutations still
 require correct, independent inverses, as CLI registrations have. The runtime
 checks the context API rather than sandboxing arbitrary Python or proving the
 paper's commutativity premises for user-supplied callbacks.
 
 A service provision is itself such an effect: its inverse is the restriction of
-the key (Definition 20), so ``unprovide`` or disposal withdraws the binding.
+the key (Definition 20). No call withdraws a single binding, and an active
+component is never deactivated: a binding leaves the table only when the scope
+or context that recorded it reverts (ADR 037).
 
 The CLI is composed this way.  Built-in tools and third-party plugins are the
 same kind of :class:`CliComponent`; the umbrella app in :mod:`rebrew.app.main` is
 the ``"cli"`` service they mount onto.  The loader tier of the paper
 (configuration reconciliation and hot module replacement) is deliberately not
-built: a CLI process composes once and has no module to swap, and
-:class:`CoeffectScope` is the seam a long-lived host would drive instead.
+built: a CLI process composes once and has no module to swap.
 """
 
 from __future__ import annotations
@@ -41,7 +38,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol, override, runtime_checkable
-lazy import contextlib
 lazy import inspect
 lazy from functools import partial
 lazy from types import FunctionType, MethodType
@@ -180,8 +176,7 @@ class _Effect:
     """One tracked context transformation: its inverse, and the key it binds.
 
     ``key`` is set for a service provision, whose inverse is the restriction of
-    that key (Definition 20: ``set(k, v)`` has inverse ``σ ↦ σ ∖ k``), so the
-    provision can be undone on its own while the other effects are retained.
+    that key (Definition 20: ``set(k, v)`` has inverse ``σ ↦ σ ∖ k``).
     ``armed`` is the once-guard: ``revert`` fires the inverse at most once, so
     overlapping teardown paths (context dispose and scope close) cannot run it
     twice.
@@ -204,168 +199,56 @@ class Context:
     One type carries both halves of the paradigm:
 
     * the *coeffect* half is the service table components resolve by key;
-    * the *effect* half is the accumulator of inverses. Host disposal drains
-      child contexts and scopes first, then remaining inverses in reverse
-      registration order. Each activation drains its own inverses in reverse.
+    * the *effect* half is the accumulator of inverses, drained in reverse
+      registration order on :meth:`dispose`. Activations record on the same
+      accumulator, so a consumer, activated after its provider, reverts first.
 
-    A provision is an effect: ``provide`` records the restriction of its key as
-    the inverse, and ``unprovide`` runs that inverse alone.  Every change to the
-    table notifies the attached :class:`CoeffectScope`, which is what makes the
-    coeffects reactive.  ``_owners`` is an activation stack: each entry
-    collects the effects one activation installs so they can be reverted
-    as a group.
+    ``_owners`` is an activation stack: each entry collects the effects one
+    activation installs so its scope can revert them as a group. Table changes
+    reach the attached scopes only while no activation runs, so another scope
+    never sees a provider that has not finished activating.
     """
 
-    def __init__(self, parent: Context | None = None) -> None:
-        self._parent = parent
-        self._children: list[Context] = []
+    def __init__(self) -> None:
         self._services: dict[str, Any] = {}
-        self._withdrawing: set[str] = set()
-        self._pending: set[str] = set()
-        self._reservations: dict[str, _Entry] = {}
         self._effects: list[_Effect] = []
         self._owners: list[list[_Effect]] = []
-        self._activating_needs: list[tuple[str, ...]] = []
+        self._scopes: list[CoeffectScope] = []
         self._disposed = False
-        self._on_change: list[Callable[[], None]] = []
-        self._parent_effect: _Effect | None = None
 
     # -- coeffect half: the dependency table --------------------------------
 
     def provide(self, key: str, value: Any) -> None:
         """Bind *value* at *key*; the binding is an effect.
 
-        The key may not already be bound in this context or any enclosing one
-        (single-source disjointness: a fork that shadowed a parent key would
-        silently multiplex one key to two values).  The inverse is the
-        restriction of the key, recorded on the accumulator, so ``unprovide``
-        or disposal withdraws the binding.
+        The inverse is the restriction of the key, recorded on the
+        accumulator, so disposal withdraws the binding.
         """
         if self._disposed:
             raise ComponentError("context is disposed; cannot provide services")
-        for ctx in self._scope_chain():
-            reservation = ctx._reservations.get(key)
-            if reservation is not None and not (
-                reservation.view is not None
-                and any(owner is reservation.view._effects for owner in self._owners)
-            ):
-                raise ComponentError(f"service {key!r} is reserved by a component")
-        if self.has(key) or any(key in child._services for child in self._descendants()):
+        if key in self._services:
             raise ComponentError(f"service {key!r} is already provided")
         self._services[key] = value
         self._record(_Effect(dispose=self._restrict(key), key=key))
         self._changed()
 
-    def unprovide(self, key: str) -> None:
-        """Withdraw *key*, retiring its provider when component-owned.
-
-        Dependents deactivate first: every scope on the chain reverts entries
-        needing *key* while the binding is still resolvable, so no component
-        reverts against a half-withdrawn table (Theorem 70).
-        """
-        if key not in self._services:
-            raise ComponentError(f"service {key!r} is not provided")
-        self._guard_withdrawal(key)
-        reservation = self._reservations.get(key)
-        if reservation is not None and reservation.view is not None:
-            reservation.view.dispose()
-            return
-        for effect in self._effects:
-            if effect.key == key:
-                self._forget(effect)
-                effect.revert()
-                break
-
-    def _begin_withdrawal(self, key: str) -> None:
-        """Hide a binding from new activations, then drain its actual consumers."""
-        if key in self._withdrawing:
-            return
-        self._withdrawing.add(key)
-        disposers: list[Disposer] = []
-        for ctx in self._scope_chain():
-            for callback in list(ctx._on_change):
-                scope = getattr(callback, "__self__", None)
-                if isinstance(scope, CoeffectScope) and scope._ctx._binding_context(key) is self:
-                    disposers.append(partial(scope._withdraw_key, key))
-        _run_cleanup(disposers)
-
-    def _guard_withdrawal(self, key: str) -> None:
-        """Keep a binding alive through a synchronous consumer transition."""
-        if any(
-            ctx._binding_context(key) is self and key in needs
-            for ctx in self._scope_chain()
-            for needs in ctx._activating_needs
-        ):
-            raise ComponentError(
-                f"cannot withdraw service {key!r} during activation of its consumer"
-            )
-        if any(
-            isinstance(ctx, _ComponentContext)
-            and ctx._unloading
-            and not ctx.disposed
-            and key in ctx._committed
-            and ctx._host._binding_context(key) is self
-            for ctx in self._scope_chain()
-        ):
-            raise ComponentError(f"cannot withdraw service {key!r} during consumer teardown")
-
-    def _guard_disposal(self) -> None:
-        """Keep an enclosing lifetime alive until its current inverse returns."""
-        if any(
-            isinstance(ctx, _ComponentContext) and ctx._unloading and not ctx.disposed
-            for ctx in (self, *self._descendants())
-        ):
-            raise ComponentError("cannot dispose an enclosing context during component teardown")
-        for ctx in (self, *self._descendants()):
-            for key in ctx._services:
-                ctx._guard_withdrawal(key)
-
     def _restrict(self, key: str) -> Disposer:
-        """The inverse of binding *key*: drop it from this context's table."""
+        """The inverse of binding *key*: drop it from the table."""
 
         def dispose() -> None:
-            def restrict() -> None:
-                self._services.pop(key, None)
-                self._withdrawing.discard(key)
-                self._changed()
-
-            _run_cleanup((lambda: self._begin_withdrawal(key), restrict))
+            self._services.pop(key, None)
 
         return dispose
 
     def resolve(self, key: str) -> Any:
-        """Return the service under *key*, searching enclosing contexts."""
+        """Return the service under *key*."""
         if key in self._services:
             return self._services[key]
-        if self._parent is not None:
-            return self._parent.resolve(key)
         raise ComponentError(f"service {key!r} is not provided")
 
     def has(self, key: str) -> bool:
-        """Whether *key* resolves in this context or an enclosing one."""
-        if key in self._services:
-            return True
-        return self._parent is not None and self._parent.has(key)
-
-    def _binding_context(self, key: str) -> Context | None:
-        if key in self._services:
-            return self
-        return self._parent._binding_context(key) if self._parent is not None else None
-
-    def _storage(self) -> Context:
-        return self
-
-    def _available(self, key: str) -> bool:
-        owner = self._binding_context(key)
-        reservation = owner._reservations.get(key) if owner is not None else None
-        provider = reservation.view if reservation is not None else None
-        return (
-            owner is not None
-            and not owner._disposed
-            and key not in owner._withdrawing
-            and key not in owner._pending
-            and (provider is None or not (provider._unloading or provider._retired))
-        )
+        """Whether *key* is bound."""
+        return key in self._services
 
     # -- effect half: the inverse accumulator --------------------------------
 
@@ -394,110 +277,32 @@ class Context:
         if self._owners:
             self._owners[-1].append(effect)
 
-    def _forget(self, effect: _Effect) -> None:
-        """Drop *effect* from the accumulator without running it."""
-        remove_identity(self._effects, effect)
-
-    def fork(self) -> Context:
-        """A derived context that resolves services through this one.
-
-        The fork is registered as a child so table changes and withdrawals
-        on this context reach scopes attached below it (Definition 22
-        covers every context that can resolve the key, not just the
-        nearest).  Disposing the fork detaches it.
-        """
-        if self._disposed:
-            raise ComponentError("context is disposed; cannot fork")
-        child = Context(parent=self)
-        self._children.append(child)
-        effect = _Effect(dispose=child.dispose)
-        child._parent_effect = effect
-        self._record(effect)
-        return child
-
-    # shortcut: forks share the parent table. Add isolation or interception
-    # when a component needs a private service view or a proxied dependency.
-
     @property
     def disposed(self) -> bool:
         """Whether :meth:`dispose` has run on this context."""
         return self._disposed
 
     def dispose(self) -> None:
-        """Close children and scopes, then drain remaining inverses in reverse."""
+        """Drain every remaining inverse in reverse registration order."""
         if self._disposed:
             return
-        self._guard_disposal()
         self._disposed = True
-        if self._parent is not None:
-            # A disposed fork must not stay reachable from its parent.
-            remove_identity(self._parent._children, self)
-            if self._parent_effect is not None:
-                self._parent._forget(self._parent_effect)
-                self._parent_effect.armed = False
-        # Keep scopes reachable until teardown finishes: a provider must
-        # still find its consumers while its accumulator is being reverted.
-        scopes = [
-            scope
-            for callback in self._on_change
-            if isinstance(scope := getattr(callback, "__self__", None), CoeffectScope)
-        ]
 
-        def revert_effects() -> None:
-            def inverses() -> Iterator[Disposer]:
-                while self._effects:
-                    yield self._effects.pop().revert
+        def inverses() -> Iterator[Disposer]:
+            while self._effects:
+                yield self._effects.pop().revert
 
-            _run_cleanup(inverses())
-
-        try:
-            _run_cleanup(
-                [child.dispose for child in reversed(self._children)]
-                + [scope.close for scope in reversed(scopes)]
-                + [revert_effects]
-            )
-        finally:
-            self._on_change.clear()
-            self._parent = None
-
-    def _descendants(self) -> Iterator[Context]:
-        for child in self._children:
-            yield child
-            yield from child._descendants()
-
-    def _scope_chain(self) -> Iterator[Context]:
-        """Yield this context, its enclosing contexts, and every derived context.
-
-        One visited-guarded traversal: both a table change (``_changed``) and
-        a withdrawal (``unprovide``) must reach every scope whose components
-        resolve through this chain, in either direction (Definition 22).
-        """
-        visited: set[int] = set()
-        stack: list[Context | None] = [self]
-        while stack:
-            ctx = stack.pop()
-            if ctx is None or id(ctx) in visited:
-                continue
-            visited.add(id(ctx))
-            yield ctx
-            stack.append(ctx._parent)
-            stack.extend(ctx._children)
+        _run_cleanup(inverses())
 
     def _changed(self) -> None:
-        """A service table change: hand it to every attached scope.
+        """Offer a service table change to every attached scope.
 
-        Definition 22 classifies every change against every specification, so
-        every scope on the enclosing chain and below this context reclassifies
-        — not just the nearest.
+        Deferred while an activation runs: its scope offers the change once
+        the activation has committed.
         """
-        callbacks: list[Disposer] = []
-        seen: set[int] = set()
-        for ctx in self._scope_chain():
-            for callback in list(ctx._on_change):
-                if id(callback) not in seen:
-                    seen.add(id(callback))
-                    callbacks.append(callback)
-        _run_cleanup(callbacks)
+        if self._owners:
+            return
+        _run_cleanup([scope._classify for scope in list(self._scopes)])
 
 
 @runtime_checkable
@@ -505,181 +310,60 @@ class Component(Protocol):
     """Anything the loader can activate.
 
     ``needs`` is the coeffect specification: the service keys that must be
-    available before ``apply`` runs (Definition 21).  ``apply`` installs the
-    component's effects on its scoped context. ``provides`` reserves the keys
-    it owns (Definition 48); successful activation installs all of them
-    (Definition 76). The scope records effects so deactivation reverts those
-    alone. Retained contexts reject access after their activation ends.
+    provided before ``apply`` runs (Definition 21). ``provides`` declares the
+    keys ``apply`` publishes (Definition 48); activation must provide exactly
+    those (Definition 76). ``apply`` receives the scope's context, and the
+    scope records the effects it installs so closing the scope reverts them.
     """
 
     @property
     def needs(self) -> tuple[str, ...]:
-        """Service keys that must be available before ``apply`` runs."""
+        """Service keys that must be provided before ``apply`` runs."""
         ...
 
     @property
     def provides(self) -> tuple[str, ...]:
-        """Service keys this component owns."""
+        """Service keys this component publishes."""
         ...
 
     def apply(self, ctx: Context) -> None:
-        """Install this component's effects on its scoped context."""
+        """Install this component's effects on *ctx*."""
 
 
 @dataclass(slots=True)
 class _Entry:
-    """A registered component and the effects of its current activation."""
+    """A registered component whose specification is not yet satisfied."""
 
     component: Component
     needs: tuple[str, ...]
     provides: tuple[str, ...]
-    view: _ComponentContext | None = None
-    #: The effects ``apply`` installed, or ``None`` while the component is
-    #: inactive (its specification is unsatisfied).
-    effects: list[_Effect] | None = None
-
-
-class _ComponentContext(Context):
-    """An activation's declared access, committed bindings, and own effects.
-
-    This checks the public context API; Python plugins remain trusted code.
-    A disposer must undo its own changes to a resolved service, as CLI mounts
-    do by removing their exact registration rather than resetting the app.
-    """
-
-    def __init__(self, scope: CoeffectScope, entry: _Entry) -> None:
-        super().__init__(parent=scope._ctx)
-        self._scope = scope
-        self._entry = entry
-        self._host = scope._ctx._storage()
-        self._committed = {
-            key: owner._services[key]
-            for key in entry.needs
-            if (owner := scope._ctx._binding_context(key)) is not None
-        }
-        self._installing = True
-        self._unloading = False
-        self._retired = False
-        scope._ctx._children.append(self)
-
-    @override
-    def _storage(self) -> Context:
-        return self._host
-
-    @override
-    def _binding_context(self, key: str) -> Context | None:
-        return self._host._binding_context(key)
-
-    def _declaring_ancestor(self, key: str) -> _ComponentContext | None:
-        """Nearest ancestor component context declaring *key* in ``needs``."""
-        ancestor = self._parent
-        while ancestor is not None:
-            if isinstance(ancestor, _ComponentContext) and key in ancestor._entry.needs:
-                return ancestor
-            ancestor = ancestor._parent
-        return None
-
-    @override
-    def resolve(self, key: str) -> Any:
-        if self.disposed:
-            raise ComponentError("component context is disposed; cannot resolve services")
-        if key in self._committed:
-            return self._committed[key]
-        if key in self._entry.provides:
-            return self._host.resolve(key)
-        if (ancestor := self._declaring_ancestor(key)) is not None:
-            return ancestor.resolve(key)
-        raise ComponentError(f"service {key!r} is undeclared by this component")
-
-    @override
-    def has(self, key: str) -> bool:
-        if self.disposed:
-            raise ComponentError("component context is disposed; cannot read services")
-        if key in self._committed:
-            return True
-        if key in self._entry.provides:
-            return self._host.has(key)
-        if (ancestor := self._declaring_ancestor(key)) is not None:
-            return ancestor.has(key)
-        raise ComponentError(f"service {key!r} is undeclared by this component")
-
-    @override
-    def provide(self, key: str, value: Any) -> None:
-        if self.disposed or self._unloading:
-            raise ComponentError("component context is disposed; cannot provide services")
-        if key not in self._entry.provides:
-            raise ComponentError(f"service {key!r} is an undeclared provision")
-        if self._installing:
-            self._host._pending.add(key)
-        self._host._owners.append(self._effects)
-        try:
-            self._host.provide(key, value)
-        finally:
-            self._host._owners.pop()
-
-    @override
-    def unprovide(self, key: str) -> None:
-        if self.disposed:
-            raise ComponentError("component context is disposed; cannot withdraw services")
-        if not any(effect.key == key and effect.armed for effect in self._effects):
-            raise ComponentError(f"service {key!r} is not owned by this component")
-        self.dispose()
-
-    @override
-    def dispose(self) -> None:
-        if not self.disposed and not self._retired and not self._unloading:
-            if self._scope._cleanup_failure is not None:
-                raise ComponentError(
-                    f"scope cleanup failed; cannot dispose component: {self._scope._cleanup_failure}"
-                )
-            self._scope._remove_entry(self._entry)
-
-    @override
-    def _record(self, effect: _Effect) -> None:
-        if self._unloading and not self.disposed:
-            raise ComponentError("component context is unloading; cannot install effects")
-        super()._record(effect)
-
-    @override
-    def fork(self) -> Context:
-        if self._unloading and not self.disposed:
-            raise ComponentError("component context is unloading; cannot fork")
-        return super().fork()
-
-    def _finish(self) -> None:
-        self._disposed = True
-        self._host._pending.difference_update(self._entry.provides)
-        self._committed.clear()
-        self._effects.clear()
-        if self._parent is not None:
-            remove_identity(self._parent._children, self)
-            self._parent = None
 
 
 class CoeffectScope:
-    """Reactive coeffect resolution over one :class:`Context` (Definition 22).
+    """Coeffect resolution over one :class:`Context` (Definition 22).
 
-    Each component's ``needs`` is a coeffect specification.  Every change to
-    the service table is classified against every specification, so a component
-    activates when its dependencies become available (``activating``) and is
-    reverted when they are withdrawn (``deactivating``).  An activation's
-    effects are owned by its entry and run in reverse on deactivation
-    (Theorem 16), so one component reverts exactly its own residue.
+    Each component's ``needs`` is a coeffect specification. Registration and
+    every later provision are classified against the waiting
+    specifications: a component activates once its dependencies are
+    provided. An activation's effects run in reverse when the scope closes or
+    the context is disposed (Theorem 16), newest activation first, and not
+    before: the scope never deactivates a component (ADR 037).
     """
 
     def __init__(self, ctx: Context) -> None:
         if ctx.disposed:
             raise ComponentError("context is disposed; cannot attach a scope")
         self._ctx = ctx
-        self._entries: list[_Entry] = []
+        self._waiting: list[_Entry] = []
+        #: The effects of each activation, in activation order.
+        self._active: list[list[_Effect]] = []
         self._settling = False
         self._bulk = False
         self._closed = False
-        self._cleanup_failure: BaseException | None = None
-        # Disposing the context closes every registration owned by this scope.
+        # Disposing the context closes this scope.
         ctx.effect(self.close)
-        self._lifetime_effect = ctx._effects[-1]
-        ctx._on_change.append(self._classify)
+        self._lifetime = ctx._effects[-1]
+        ctx._scopes.append(self)
 
     def add(self, component: Component) -> None:
         """Register *component*; it activates as soon as its needs are met.
@@ -688,10 +372,6 @@ class CoeffectScope:
         async generators are rejected at registration, and awaitables or async
         generators returned at runtime raise :class:`ComponentError`.
         """
-        if self._cleanup_failure is not None:
-            raise ComponentError(
-                f"scope cleanup failed; cannot add component: {self._cleanup_failure}"
-            )
         if self._closed:
             return
         for field in ("needs", "provides"):
@@ -711,372 +391,123 @@ class CoeffectScope:
         entry = _Entry(
             component=component, needs=tuple(component.needs), provides=tuple(component.provides)
         )
-        storage = self._ctx._storage()
         for key in entry.provides:
-            if storage._binding_context(key) is not None or any(
-                key in ctx._reservations or key in ctx._services for ctx in storage._scope_chain()
-            ):
-                raise ComponentError(f"service {key!r} is already provided or reserved")
-        for key in entry.provides:
-            storage._reservations[key] = entry
-        self._entries.append(entry)
+            if self._ctx.has(key):
+                raise ComponentError(f"service {key!r} is already provided")
+        self._waiting.append(entry)
         # Bulk registration classifies once: _classify's loop already resolves
         # activation cascades, so per-add passes are needlessly quadratic.
-        if not self._bulk and not self._settling:
+        if not self._bulk:
             self._classify()
 
-    def remove(self, component: Component) -> None:
-        """Retire one registration by identity and revert its activation."""
-        if self._cleanup_failure is not None:
-            raise ComponentError(
-                f"scope cleanup failed; cannot remove component: {self._cleanup_failure}"
-            )
-        for entry in self._entries:
-            if entry.component is component:
-                self._remove_entry(entry)
-                return
-
-    def _remove_entry(self, entry: _Entry) -> None:
-        if self._cleanup_failure is not None:
-            raise ComponentError(
-                f"scope cleanup failed; cannot remove component: {self._cleanup_failure}"
-            )
-        self._guard_teardown((entry,))
-        if entry.view is not None:
-            entry.view._retired = True
-        remove_identity(self._entries, entry)
-        try:
-            self._deactivate(entry)
-        except BaseException as exc:
-            if self._cleanup_failure is None:
-                self._cleanup_failure = exc
-            # Cleanup failed: retain registration and provision reservations for diagnostics.
-            if not any(saved is entry for saved in self._entries):
-                self._entries.append(entry)
-            raise
-        else:
-            self._release(entry)
-
-    def unresolved(self) -> list[Component]:
-        """Registered components whose specification is still unsatisfied."""
-        return [entry.component for entry in self._entries if entry.effects is None]
-
     def close(self) -> None:
-        """Deactivate every entry, newest first."""
-        if self._closed:
-            if self._cleanup_failure is not None:
-                raise ComponentError(
-                    f"scope cleanup failed: {self._cleanup_failure}"
-                ) from self._cleanup_failure
-            return
-        if self._cleanup_failure is not None:
-            self._closed = True
-            with contextlib.suppress(ValueError):
-                self._ctx._on_change.remove(self._classify)
-            self._ctx._forget(self._lifetime_effect)
-            self._lifetime_effect.armed = False
-            raise ComponentError(
-                f"scope cleanup failed: {self._cleanup_failure}"
-            ) from self._cleanup_failure
-        self._guard_teardown(self._entries)
-        self._closed = True
-        self._settling = True
-        errors: list[BaseException] = []
-        try:
-            for entry in reversed(self._entries.copy()):
-                if self._cleanup_failure is not None:
-                    break
-                try:
-                    self._deactivate(entry)
-                    remove_identity(self._entries, entry)
-                    self._release(entry)
-                except BaseException as exc:
-                    if self._cleanup_failure is None:
-                        self._cleanup_failure = exc
-                    errors.append(exc)
-                    break
-        except BaseException as exc:
-            if self._cleanup_failure is None:
-                self._cleanup_failure = exc
-            errors.append(exc)
-        finally:
-            with contextlib.suppress(ValueError):
-                self._ctx._on_change.remove(self._classify)
-            if self._cleanup_failure is None:
-                for entry in self._entries:
-                    self._release(entry)
-                self._entries.clear()
-            self._settling = False
-            self._ctx._forget(self._lifetime_effect)
-            self._lifetime_effect.armed = False
-        if errors:
-            _raise_errors(errors)
-        elif self._cleanup_failure is not None:
-            raise ComponentError(
-                f"scope cleanup failed: {self._cleanup_failure}"
-            ) from self._cleanup_failure
+        """Revert every activation, newest first, and drop waiting registrations.
 
-    def _guard_teardown(self, entries: Iterable[_Entry]) -> None:
-        """Reject synchronous retirement that would interrupt a running inverse."""
-        for entry in entries:
-            if entry.view is not None:
-                entry.view._guard_disposal()
-            for key in entry.provides:
-                self._ctx._storage()._guard_withdrawal(key)
-
-    def _release(self, entry: _Entry) -> None:
-        if entry.view is not None and entry.view._installing:
-            # A diverted activation still owns its provisions until rollback.
-            return
-        reservations = self._ctx._storage()._reservations
-        for key in entry.provides:
-            if reservations.get(key) is entry:
-                del reservations[key]
-
-    def _satisfied(self, needs: tuple[str, ...]) -> bool:
-        ctx: Context | None = self._ctx
-        while ctx is not None:
-            if ctx.disposed or (
-                isinstance(ctx, _ComponentContext) and (ctx._unloading or ctx._retired)
-            ):
-                return False
-            ctx = ctx._parent
-        return all(self._ctx._available(key) for key in needs)
-
-    def _withdraw_key(self, key: str) -> None:
-        """Deactivate every active entry needing *key*, newest first.
-
-        Called by ``unprovide`` before the binding is withdrawn, so each
-        dependent reverts while the service is still resolvable.
+        Every inverse is attempted once and failures are raised after the rest
+        ran; a second close does nothing.
         """
-        entries_to_withdraw = [
-            entry
-            for entry in reversed(self._entries.copy())
-            if entry.effects is not None and key in entry.needs
-        ]
-        if not entries_to_withdraw:
+        if self._closed:
             return
-        if self._cleanup_failure is not None:
-            raise ComponentError(
-                f"scope cleanup failed; cannot withdraw service {key!r}: {self._cleanup_failure}"
-            )
-        settling = self._settling
-        self._settling = True
-        errors: list[BaseException] = []
-        try:
-            for entry in entries_to_withdraw:
-                if self._cleanup_failure is not None:
-                    break
-                try:
-                    self._deactivate(entry)
-                except BaseException as exc:
-                    if self._cleanup_failure is None:
-                        self._cleanup_failure = exc
-                    errors.append(exc)
-                    break
-        finally:
-            self._settling = settling
-        if errors:
-            _raise_errors(errors)
+        self._closed = True
+        remove_identity(self._ctx._scopes, self)
+        remove_identity(self._ctx._effects, self._lifetime)
+        self._waiting.clear()
+        active, self._active = self._active, []
+        _run_cleanup([partial(self._revert, owned) for owned in reversed(active)])
 
     def _classify(self) -> None:
-        """Drive activation and deactivation from the current satisfaction.
+        """Activate every waiting component whose specification is satisfied.
 
         Activating one component may provide a service another is waiting on,
-        so the pass repeats until no specification changes status.  Reentrant
-        calls (a change made while classifying) are absorbed into that loop.
-        Before a provider's inverses run, _revert drains the actual consumers
-        of its bindings across scopes. That dependency order is independent
-        of registration order (Theorem 70).
+        so the pass repeats until none activates. Reentrant calls (a change
+        made while classifying) are absorbed into that loop. A failed
+        activation is rolled back and dropped; the pass still activates its
+        siblings and raises the failures at its end.
         """
-        if self._closed or self._settling or self._cleanup_failure is not None:
-            return
-        # Table changes from an inverse settle after that teardown. Reentering
-        # another scope now could unload its provider under the current
-        # consumer, whose effects already left its entry.
-        if any(
-            isinstance(ctx, _ComponentContext) and ctx._unloading and not ctx.disposed
-            for ctx in self._ctx._scope_chain()
-        ):
+        if self._closed or self._settling:
             return
         self._settling = True
         errors: list[BaseException] = []
         try:
             changed = True
-            while changed and not self._closed and self._cleanup_failure is None:
+            while changed and not self._closed:
                 changed = False
-                for entry in self._entries:
-                    if self._closed or self._cleanup_failure is not None:
+                for entry in list(self._waiting):
+                    if self._closed:
                         break
-                    satisfied = self._satisfied(entry.needs)
-                    if satisfied and entry.effects is None:
-                        try:
-                            entry.effects = self._activate(entry)
-                        except BaseException as exc:
-                            errors.append(exc)
-                            if self._cleanup_failure is None:
-                                remove_identity(self._entries, entry)
-                                self._release(entry)
-                                changed = True
-                            else:
-                                break
+                    if not all(self._ctx.has(key) for key in entry.needs):
+                        continue
+                    remove_identity(self._waiting, entry)
+                    changed = True
+                    try:
+                        owned = self._activate(entry)
+                        if self._closed:
+                            # apply closed its own scope; nothing else reverts these.
+                            self._revert(owned)
                             break
-                        if self._cleanup_failure is not None:
-                            break
-                        try:
-                            self._ctx._changed()
-                        except BaseException as exc:
-                            errors.append(exc)
-                        changed = True
-                if self._cleanup_failure is not None:
-                    break
-                for entry in reversed(self._entries):
-                    if self._closed or self._cleanup_failure is not None:
-                        break
-                    if entry.effects is not None and not self._satisfied(entry.needs):
-                        try:
-                            self._deactivate(entry)
-                        except BaseException as exc:
-                            errors.append(exc)
-                            break
-                        changed = True
+                        self._active.append(owned)
+                        self._ctx._changed()
+                    except BaseException as exc:
+                        errors.append(exc)
         finally:
             self._settling = False
         _raise_errors(errors)
 
     def _activate(self, entry: _Entry) -> list[_Effect]:
-        view = _ComponentContext(self, entry)
-        entry.view = view
-        owned = view._effects
-        self._ctx._activating_needs.append(entry.needs)
+        """Run *entry*'s ``apply`` and return the effects it installed.
 
-        def finish() -> None:
-            try:
-                view._finish()
-            except BaseException as exc:
-                if self._cleanup_failure is None:
-                    self._cleanup_failure = exc
-                raise
-
-        def cleanup() -> None:
-            try:
-                _run_cleanup((lambda: self._revert(owned), finish, self._ctx._changed))
-            except BaseException as exc:
-                if self._cleanup_failure is None:
-                    self._cleanup_failure = exc
-                raise
-
+        A failure, including a provision other than the declared ones, reverts
+        the installed effects before it propagates.
+        """
+        owned: list[_Effect] = []
+        self._ctx._owners.append(owned)
         try:
             try:
                 _invoke_sync(
                     entry.component.apply,
-                    view,
+                    self._ctx,
                     operation="component apply",
                     target=entry.component,
                 )
-                if not (self._closed or self._ctx.disposed or view._retired):
-                    missing = set(entry.provides) - {
-                        effect.key for effect in owned if effect.armed and effect.key is not None
-                    }
-                    if missing:
-                        raise ComponentError(
-                            f"component did not provide declared services: {sorted(missing)}"
-                        )
-            except BaseException as exc:
-                # Mid-apply failure: installed effects belong to no live entry
-                # (entry.effects stays None), so nothing later reverts them.
-                view._unloading = True
-                _rollback(cleanup, exc)
-                raise
-
-            if self._closed or self._ctx.disposed or view._retired:
-                view._unloading = True
-                cleanup()
-            else:
-                view._host._pending.difference_update(entry.provides)
-        finally:
-            self._ctx._activating_needs.pop()
-            view._installing = False
-            if (
-                view._retired or self._closed or self._ctx.disposed
-            ) and self._cleanup_failure is None:
-                self._release(entry)
+            finally:
+                self._ctx._owners.pop()
+            provided = sorted(key for effect in owned if (key := effect.key) is not None)
+            if provided != sorted(entry.provides):
+                raise ComponentError(
+                    "component did not provide exactly its declared services: "
+                    f"declared {sorted(entry.provides)}, provided {provided}"
+                )
+        except BaseException as exc:
+            _rollback(partial(self._revert, owned), exc)
+            raise
         return owned
 
-    def _deactivate(self, entry: _Entry) -> None:
-        if entry.view is not None and entry.view._installing:
-            entry.view._retired = True
-            return
-        effects = entry.effects or []
-        entry.effects = None
-        if entry.view is not None:
-            entry.view._unloading = True
-
-        def finish() -> None:
-            if entry.view is not None:
-                try:
-                    entry.view._finish()
-                except BaseException as exc:
-                    if self._cleanup_failure is None:
-                        self._cleanup_failure = exc
-                    raise
-
-        try:
-            _run_cleanup([lambda: self._revert(effects)] + [finish] + [self._ctx._changed])
-        except BaseException as exc:
-            if self._cleanup_failure is None:
-                self._cleanup_failure = exc
-            raise
-
     def _revert(self, effects: list[_Effect]) -> None:
-        """Drain dependents before any of their provider's inverses run."""
-
-        def revert(effect: _Effect) -> None:
-            self._ctx._storage()._forget(effect)
-            try:
-                effect.revert()
-            except BaseException as exc:
-                if self._cleanup_failure is None:
-                    self._cleanup_failure = exc
-                raise
-
-        _run_cleanup(
-            [
-                partial(self._ctx._storage()._begin_withdrawal, effect.key)
-                for effect in effects
-                if effect.key is not None and effect.armed
-            ]
-            + [partial(revert, effect) for effect in reversed(effects)]
-        )
+        """Run one activation's inverses newest first and drop them from the context."""
+        for effect in effects:
+            remove_identity(self._ctx._effects, effect)
+        _run_cleanup([effect.revert for effect in reversed(effects)])
 
 
 def activate(components: Iterable[Component], ctx: Context) -> CoeffectScope:
-    """Activate every component whose declared services are available.
+    """Register *components* on a new scope and activate every satisfied one.
 
-    The startup composition registers each component on a
-    :class:`CoeffectScope`. Components with unavailable declared services stay
-    inactive; a later provision activates them. The returned scope remains
-    reactive, and closing it reverts every active component.
+    Components whose declared services are missing wait; a later provision
+    activates them. If a registration or an activation fails, the scope
+    closes, reverting the components it activated, and the failure propagates.
     """
     scope = CoeffectScope(ctx)
-    scope._bulk = True
     try:
-        for component in components:
-            scope.add(component)
-        scope._bulk = False
+        scope._bulk = True
+        try:
+            for component in components:
+                scope.add(component)
+        finally:
+            scope._bulk = False
         scope._classify()
     except BaseException as exc:
-        if scope._cleanup_failure is not None:
-            scope._closed = True
-            with contextlib.suppress(ValueError):
-                ctx._on_change.remove(scope._classify)
-            ctx._forget(scope._lifetime_effect)
-            scope._lifetime_effect.armed = False
-            raise
         _rollback(scope.close, exc)
         raise
-    finally:
-        scope._bulk = False
     return scope
 
 
@@ -1084,8 +515,8 @@ def _track_registration(app: typer.Typer, *, is_group: bool, registered: Any, ct
     """Record an effect that unregisters *registered* from *app*.
 
     Mounting a command or group is a reversible side effect: disposal removes
-    exactly the entry this call added, so a component can be deactivated
-    without disturbing registrations that surround it.
+    exactly the entry this call added, so reverting a component leaves the
+    registrations around it untouched.
     """
 
     def dispose() -> None:
@@ -1141,9 +572,8 @@ class CliComponent(Component):
     is_group: bool = False
     attr: str = ""
     origin: str = "builtin"
-    # Every apply() resolves CLI_SERVICE + CONSOLE_SERVICE; declaring them
-    # means withdrawing either deactivates dependents instead of leaving them
-    # mounted on a stale app.
+    # Every apply() resolves CLI_SERVICE and CONSOLE_SERVICE; declaring them
+    # keeps the component waiting until both are provided.
     needs: tuple[str, ...] = (CLI_SERVICE, CONSOLE_SERVICE)
     provides: tuple[str, ...] = ()
     epilog: str | None = None

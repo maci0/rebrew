@@ -1,6 +1,6 @@
 # AGENTS.md: app/
 
-The umbrella `rebrew` CLI composition layer (ADR 014, ADR 026): the only code that knows every command.
+The umbrella `rebrew` CLI composition layer (ADR 037, ADR 026): the only code that knows every command.
 
 Modules: see `ls` (roles in docstrings).
 
