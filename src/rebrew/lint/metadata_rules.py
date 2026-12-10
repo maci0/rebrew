@@ -1664,6 +1664,7 @@ def check_W031_source_provenance(
     *,
     preloaded_records: list[Any] | None = None,
     preloaded_error: Exception | None = None,
+    provenance_hashes_cache: dict[str, dict[str, str]] | None = None,
 ) -> list[LintResult]:
     """Surface invalid or stale source evidence rather than silently trusting it."""
     result = LintResult(Path(SOURCE_PROVENANCE_FILENAME))
@@ -1698,19 +1699,25 @@ def check_W031_source_provenance(
             continue
         try:
             if record.file not in hashes:
-                if metadata_root is None:
-                    metadata_root = resolved_path(metadata_dir)
-                path = resolved_path(metadata_dir / record.file)
-                path.relative_to(metadata_root)
-                source, _ = read_source_text(path)
-                from rebrew.c_syntax.parser import recall_source_value
+                if provenance_hashes_cache is not None and record.file in provenance_hashes_cache:
+                    hashes[record.file] = provenance_hashes_cache[record.file]
+                else:
+                    if metadata_root is None:
+                        metadata_root = resolved_path(metadata_dir)
+                    path = resolved_path(metadata_dir / record.file)
+                    path.relative_to(metadata_root)
+                    source, _ = read_source_text(path)
+                    from rebrew.c_syntax.parser import recall_source_value
 
-                cached_hashes = recall_source_value("provenance_hashes_memo", source)
-                hashes[record.file] = (
-                    cached_hashes
-                    if isinstance(cached_hashes, dict)
-                    else function_definition_hashes(source)
-                )
+                    cached_hashes = recall_source_value("provenance_hashes_memo", source)
+                    computed = (
+                        cached_hashes
+                        if isinstance(cached_hashes, dict)
+                        else function_definition_hashes(source)
+                    )
+                    hashes[record.file] = computed
+                    if provenance_hashes_cache is not None:
+                        provenance_hashes_cache[record.file] = computed
             current = hashes[record.file].get(record.symbol)
         except (OSError, ValueError, ImportError) as exc:
             result.warning(1, "W031", f"source provenance {label} cannot be checked: {exc}")

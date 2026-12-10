@@ -47,11 +47,17 @@ def defined_data_rows(cfg: Any, link_symbols: set[str], *, unique: bool = False)
     from rebrew.utils import is_safe_c_ident
 
     rows: list[DataRow] = []
+    module_visible: dict[str, bool] = {}
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         name = str(fields.get("name") or "")
+        if not name:
+            continue
+        visible = module_visible.get(module)
+        if visible is None:
+            visible = bool(module_visible_to_target(module, cfg))
+            module_visible[module] = visible
         if (
-            not name
-            or not module_visible_to_target(module, cfg)
+            not visible
             or fields.get("storage_kind") in ("span", "import")
             or (unique and (fields.get("storage_kind") == "alias" or not fields.get("size")))
         ):
@@ -236,10 +242,13 @@ def symbolize_file(
     if bad:
         raise ValueError(f"--declare wants C identifiers, got {', '.join(bad)}")
     text = source.read_text(encoding="utf-8", errors="surrogateescape")
-    defined = {name for name, _ in find_c_function_definitions(text)}
-    unknown = sorted(set(skip) - defined)
-    if unknown:
-        raise ValueError(f"--skip names no function defined in {source.name}: {', '.join(unknown)}")
+    if skip:
+        defined = {name for name, _ in find_c_function_definitions(text)}
+        unknown = sorted(set(skip) - defined)
+        if unknown:
+            raise ValueError(
+                f"--skip names no function defined in {source.name}: {', '.join(unknown)}"
+            )
 
     sites = missing_relocations(cfg, source, built, link_map)
     from rebrew.c_syntax.cast_rewrite import declare_externs, rewrite_casts
@@ -305,11 +314,12 @@ def symbolize_code(
         raise ValueError("source must have one compiler context")
     toolchain, flags = contexts.pop()
     text, encoding = read_source_text(source)
-    unknown = set(skip) - {name for name, _ in find_c_function_definitions(text)}
-    if unknown:
-        raise ValueError(
-            f"--skip names functions not defined in the file: {', '.join(sorted(unknown))}"
-        )
+    if skip:
+        unknown = set(skip) - {name for name, _ in find_c_function_definitions(text)}
+        if unknown:
+            raise ValueError(
+                f"--skip names functions not defined in the file: {', '.join(sorted(unknown))}"
+            )
     if kind == "imports":
         names = {
             entry["iat_va"]: c_name_from_symbol(entry["name"])

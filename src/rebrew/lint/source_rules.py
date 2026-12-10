@@ -730,6 +730,7 @@ def check_W020_asm_dump(
     *,
     preloaded_provenance: dict[str, list[Any]] | None = None,
     relative_path: str | None = None,
+    provenance_hashes_cache: dict[str, dict[str, str]] | None = None,
 ) -> None:
     """Warn once per undocumented assembly function, using its own target rows.
 
@@ -805,12 +806,17 @@ def check_W020_asm_dump(
                 if record.file == relative and record.module == mod_key
             ]
             if records:
-                cached_hashes = _recall_source_value("provenance_hashes_memo", source)
-                if isinstance(cached_hashes, dict):
-                    hashes = cached_hashes
+                if provenance_hashes_cache is not None and relative in provenance_hashes_cache:
+                    hashes = provenance_hashes_cache[relative]
                 else:
-                    hashes = function_definition_hashes(source)
-                    _store_source_value("provenance_hashes_memo", source, hashes)
+                    cached_hashes = _recall_source_value("provenance_hashes_memo", source)
+                    if isinstance(cached_hashes, dict):
+                        hashes = cached_hashes
+                    else:
+                        hashes = function_definition_hashes(source)
+                        _store_source_value("provenance_hashes_memo", source, hashes)
+                    if provenance_hashes_cache is not None:
+                        provenance_hashes_cache[relative] = hashes
             else:
                 hashes = {}
             documented = {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
@@ -1460,6 +1466,7 @@ def lint_file(
     pedantic: bool = False,
     section_for_va: Any = None,
     section_hits: list[MissingSection] | None = None,
+    provenance_hashes_cache: dict[str, dict[str, str]] | None = None,
     strip_line: Callable[[str, bool], tuple[str, bool]] | None = None,
     retired_leftover_fn: Callable[[Path, dict[tuple[str, int], dict[str, Any]], Path, Path], bool]
     | None = None,
@@ -1499,6 +1506,8 @@ def lint_file(
                         ``section_hits``.
         section_hits: Optional list collecting :class:`MissingSection` for
                       DATA/GLOBAL bindings whose VA resolves to a section.
+        provenance_hashes_cache: Optional per-run map of relative source path to
+                                 function definition hashes shared across W020/W031.
         strip_line: Optional line-stripping callback (used by test hooks).
         retired_leftover_fn: Optional retired-leftover callback (used by test hooks).
 
@@ -2033,6 +2042,7 @@ def lint_file(
             directory,
             preloaded_provenance=preloaded_provenance,
             relative_path=relative,
+            provenance_hashes_cache=provenance_hashes_cache,
         )
     _extern_vars: list[Any] | None = None
     has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)

@@ -69,7 +69,7 @@ lazy from rebrew.utils import TerminalTable, atomic_write_text, resolved_path, u
 
 log = logging.getLogger(__name__)
 
-_FILE_LINT_CACHE_VERSION = 2
+_FILE_LINT_CACHE_VERSION = 3
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 
@@ -90,15 +90,18 @@ def _file_lint_cache_path(metadata_dir: Path, target_name: str) -> Path:
     return metadata_dir / ".rebrew" / "metadata-doc" / f"lint-files.{slug}.json"
 
 
-def _store_fingerprint_json(path: Path) -> Any:
-    """JSON-serializable fingerprint for a metadata store, or None when absent."""
+def _store_token_json(path: Path) -> Any:
+    """JSON-serializable ``[fingerprint, cache_digest]`` for a metadata store, or None."""
     from rebrew.metadata.storage import metadata_store
 
     store = metadata_store(path)
     if not store.exists():
         return None
     fp = store.fingerprint()
-    return [list(part) if isinstance(part, tuple) else part for part in fp]
+    fp_list = [list(part) if isinstance(part, tuple) else part for part in fp]
+    cache_digest_fn = getattr(store, "cache_digest", None)
+    digest = cache_digest_fn() if cache_digest_fn is not None else store.digest()
+    return [fp_list, digest]
 
 
 def _file_lint_env_hash(
@@ -110,13 +113,13 @@ def _file_lint_env_hash(
     pedantic: bool,
     has_section_resolver: bool,
 ) -> str | None:
-    """Hash every project/metadata/config input that can affect per-file lint results."""
+    """Hash every project/metadata/config input that can affect per-file and batch lint results."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
     from rebrew.metadata.source_provenance import SOURCE_PROVENANCE_FILENAME
 
     try:
-        fn_fp = _store_fingerprint_json((metadata_dir / "rebrew-functions.toml").resolve())
-        data_fp = _store_fingerprint_json((metadata_dir / DATA_METADATA_FILENAME).resolve())
+        fn_tok = _store_token_json((metadata_dir / "rebrew-functions.toml").resolve())
+        data_tok = _store_token_json((metadata_dir / DATA_METADATA_FILENAME).resolve())
     except OSError:
         return None
     project_root = getattr(cfg, "root", None)
@@ -126,8 +129,8 @@ def _file_lint_env_hash(
     payload = {
         "v": _FILE_LINT_CACHE_VERSION,
         "meta_dir": str(resolved_metadata_dir),
-        "fn_fp": fn_fp,
-        "data_fp": data_fp,
+        "fn_tok": fn_tok,
+        "data_tok": data_tok,
         "prov_st": _stat_tuple(metadata_dir / SOURCE_PROVENANCE_FILENAME),
         "proj_st": _stat_tuple(project_toml),
         "flist_st": _stat_tuple(func_list_path),
@@ -135,6 +138,7 @@ def _file_lint_env_hash(
         "module": str(getattr(cfg, "module", "") or ""),
         "target_mods": sorted(str(m) for m in (getattr(cfg, "target_modules", None) or ())),
         "lib_mods": sorted(str(m) for m in (getattr(cfg, "library_modules", None) or ())),
+        "all_lib_mods": sorted(str(m) for m in (getattr(cfg, "all_library_modules", None) or ())),
         "pedantic": bool(pedantic),
         "brace": str(getattr(cfg, "lint_brace_style", "none") or "none"),
         "indent": str(getattr(cfg, "lint_indent_style", "none") or "none"),
@@ -153,36 +157,57 @@ def _file_lint_env_hash(
     return hashlib.blake2b(msgspec.json.encode(payload), digest_size=16).hexdigest()
 
 
-def _load_file_lint_cache(cache_path: Path, env_hash: str) -> dict[str, Any]:
-    """Load the per-file lint cache when its version and environment hash match."""
+def _load_file_lint_cache(cache_path: Path, env_hash: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load ``(files, batch)`` caches when version and environment hash match."""
     try:
         raw = cache_path.read_bytes()
     except OSError:
-        return {}
+        return {}, {}
     try:
         payload = msgspec.json.decode(raw)
     except msgspec.DecodeError, ValueError:
-        return {}
+        return {}, {}
     if (
         not isinstance(payload, dict)
         or payload.get("version") != _FILE_LINT_CACHE_VERSION
         or payload.get("env") != env_hash
     ):
-        return {}
+        return {}, {}
     files = payload.get("files")
-    return files if isinstance(files, dict) else {}
+    batch = payload.get("batch")
+    return (files if isinstance(files, dict) else {}), (batch if isinstance(batch, dict) else {})
 
 
-def _save_file_lint_cache(cache_path: Path, env_hash: str, files: dict[str, Any]) -> None:
-    """Best-effort atomic write of the per-file incremental lint cache."""
+def _save_file_lint_cache(
+    cache_path: Path, env_hash: str, files: dict[str, Any], batch: dict[str, Any]
+) -> None:
+    """Best-effort atomic write of the per-file + batch incremental lint cache."""
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         encoded = msgspec.json.encode(
-            {"version": _FILE_LINT_CACHE_VERSION, "env": env_hash, "files": files}
+            {"version": _FILE_LINT_CACHE_VERSION, "env": env_hash, "files": files, "batch": batch}
         )
         atomic_write_text(cache_path, encoded.decode("utf-8"), encoding="utf-8")
     except OSError:
         pass
+
+
+def _serialize_lint_results(items: list[LintResult]) -> list[list[Any]]:
+    return [
+        [str(r.filepath), [[ln, code, msg] for ln, code, msg in r.warnings]]
+        for r in items
+        if r.warnings
+    ]
+
+
+def _deserialize_lint_results(raw: list[Any]) -> list[LintResult]:
+    out: list[LintResult] = []
+    for item in raw:
+        res = LintResult(Path(item[0]))
+        for ln, code, msg in item[1]:
+            res.warning(ln, code, msg)
+        out.append(res)
+    return out
 
 
 def _check_W033_agent_scaffold(cfg: ProjectConfig) -> list[LintResult]:
@@ -213,6 +238,7 @@ def lint_file(
     pedantic: bool = False,
     section_for_va: Any = None,
     section_hits: list[MissingSection] | None = None,
+    provenance_hashes_cache: dict[str, dict[str, str]] | None = None,
 ) -> LintResult:
     """Lint a single C file."""
     return lint_file_core(
@@ -236,6 +262,7 @@ def lint_file(
         pedantic=pedantic,
         section_for_va=section_for_va,
         section_hits=section_hits,
+        provenance_hashes_cache=provenance_hashes_cache,
     )
 
 
@@ -397,22 +424,46 @@ def main(
     seen_globals: dict[str, tuple[str, int, bool]] = {}
 
     metadata_directory = cfg.metadata_dir if cfg is not None else None
-    # Pre-load metadata once for the whole batch (avoids per-file I/O).
+    # Lazy metadata loaders: on warm incremental cache hits, neither the 13 MB
+    # slim function store nor the data/provenance stores need to be decoded.
     _preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None
     _preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None
-    if cfg:
-        _preloaded_metadata = load_metadata(metadata_directory, deepcopy=False, slim=True)
-        _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
+    _metadata_loaded = False
+    _data_metadata_loaded = False
     provenance_records: list[Any] | None = None
     provenance_error: Exception | None = None
-    if cfg is not None:
-        from rebrew.metadata.source_provenance import load_source_provenance
+    _provenance_loaded = False
 
-        assert metadata_directory is not None
-        try:
-            provenance_records = list(load_source_provenance(metadata_directory))
-        except (OSError, ValueError) as exc:
-            provenance_error = exc
+    def _get_metadata() -> dict[tuple[str, int], dict[str, Any]] | None:
+        nonlocal _preloaded_metadata, _metadata_loaded
+        if not _metadata_loaded:
+            _metadata_loaded = True
+            if cfg is not None:
+                _preloaded_metadata = load_metadata(metadata_directory, deepcopy=False, slim=True)
+        return _preloaded_metadata
+
+    def _get_data_metadata() -> dict[tuple[str, int], dict[str, Any]] | None:
+        nonlocal _preloaded_data_metadata, _data_metadata_loaded
+        if not _data_metadata_loaded:
+            _data_metadata_loaded = True
+            if cfg is not None:
+                _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
+        return _preloaded_data_metadata
+
+    def _get_provenance() -> tuple[list[Any] | None, Exception | None]:
+        nonlocal provenance_records, provenance_error, _provenance_loaded
+        if not _provenance_loaded:
+            _provenance_loaded = True
+            if cfg is not None:
+                from rebrew.metadata.source_provenance import load_source_provenance
+
+                assert metadata_directory is not None
+                try:
+                    provenance_records = list(load_source_provenance(metadata_directory))
+                except (OSError, ValueError) as exc:
+                    provenance_error = exc
+        return provenance_records, provenance_error
+
     # Section resolver for W016 autofix (DATA/GLOBAL bindings missing SECTION):
     # one binary parse per batch, mapping VA -> section name.  The load is
     # deferred to the first VA actually queried: a run without a SECTION-less
@@ -479,6 +530,7 @@ def main(
     display_buf: list[str] = []
     raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
     store_lint_cache: dict[Path, tuple[list[str], list[str]]] = {}
+    provenance_hashes_cache: dict[str, dict[str, str]] = {}
     w031_store_results: list[LintResult] | None = None
 
     batch_lint_kwargs: dict[str, Any] | None = None
@@ -491,6 +543,9 @@ def main(
         from rebrew.c_syntax.parser import clear_parse_caches
 
         clear_parse_caches_fn = clear_parse_caches
+        meta = _get_metadata()
+        dmeta = _get_data_metadata()
+        prov_recs, _ = _get_provenance()
         historical_sources: Any = None
         source_files: frozenset[str] | None = None
         provenance_by_file: dict[str, list[Any]] | None = None
@@ -505,11 +560,9 @@ def main(
             from rebrew.utils import preset_module_key
 
             assert metadata_directory is not None
-            if _preloaded_data_metadata is not None:
-                data_index = data_file_index(
-                    metadata_directory, copy=False, data_entries=_preloaded_data_metadata
-                )
-                data_section_names = data_section_names_for(_preloaded_data_metadata)
+            if dmeta is not None:
+                data_index = data_file_index(metadata_directory, copy=False, data_entries=dmeta)
+                data_section_names = data_section_names_for(dmeta)
             own_module = getattr(cfg, "module", None)
             target_modules = getattr(cfg, "target_modules", None) or (
                 {own_module} if own_module else set()
@@ -532,7 +585,7 @@ def main(
                             if not self._loaded:
                                 self.update(
                                     historical_source_paths(
-                                        _preloaded_metadata or {}, metadata_directory, cfg.root
+                                        meta or {}, metadata_directory, cfg.root
                                     )
                                 )
                                 self._loaded = True
@@ -543,14 +596,14 @@ def main(
                 record.file for record in load_source_files(metadata_directory)
             )
             provenance_by_file = {}
-            if provenance_records:
-                for prov in provenance_records:
+            if prov_recs:
+                for prov in prov_recs:
                     provenance_by_file.setdefault(prov.file, []).append(prov)
         function_index = build_function_index(cfg) if cfg else None
         batch_lint_kwargs = {
             "cfg": cfg,
-            "preloaded_metadata": _preloaded_metadata,
-            "preloaded_data_metadata": _preloaded_data_metadata,
+            "preloaded_metadata": meta,
+            "preloaded_data_metadata": dmeta,
             "preloaded_data_index": data_index,
             "preloaded_data_section_names": data_section_names,
             "preloaded_known_folded": known_folded,
@@ -563,6 +616,7 @@ def main(
             "function_index": function_index,
             "pedantic": pedantic,
             "section_for_va": section_for_va,
+            "provenance_hashes_cache": provenance_hashes_cache,
         }
         return batch_lint_kwargs
 
@@ -596,6 +650,7 @@ def main(
     file_cache_path: Path | None = None
     file_cache_env: str | None = None
     cached_files: dict[str, Any] | None = None
+    cached_batch: dict[str, Any] | None = None
     cache_dirty = False
     if (
         cfg is not None
@@ -616,7 +671,7 @@ def main(
             file_cache_path = _file_lint_cache_path(
                 metadata_directory, str(getattr(cfg, "target_name", "") or "")
             )
-            cached_files = _load_file_lint_cache(file_cache_path, file_cache_env)
+            cached_files, cached_batch = _load_file_lint_cache(file_cache_path, file_cache_env)
 
     w031_pool: Any = None
     w031_future: Any = None
@@ -640,14 +695,20 @@ def main(
             st = _stat_tuple(cfile) if cached_files is not None else None
             if cached_files is not None and st is not None:
                 entry = cached_files.get(cfile_key)
-                if isinstance(entry, list) and len(entry) == 9 and entry[0] == st:
+                if isinstance(entry, list) and len(entry) == 10 and entry[0] == st:
                     vas = entry[6]
                     globs = entry[7]
+                    shared_nondef = entry[9]
                     collision = False
                     for item in vas:
                         if (item[0], item[1]) in seen_vas:
                             collision = True
                             break
+                    if not collision:
+                        for item in shared_nondef:
+                            if (item[0], item[1]) not in seen_vas:
+                                collision = True
+                                break
                     if not collision:
                         for item in globs:
                             if item[0] in seen_globals:
@@ -659,6 +720,8 @@ def main(
                             key = (item[0], item[1])
                             seen_vas[key] = fname
                             seen_va_defines[key] = item[2]
+                        for item in shared_nondef:
+                            seen_vas[(item[0], item[1])] = fname
                         for item in globs:
                             seen_globals[item[0]] = (fname, item[1], item[2])
                         res = LintResult(
@@ -723,19 +786,31 @@ def main(
                             _fn, gva, ginit = seen_globals[gk]
                             new_globs.append([gk, gva, bool(ginit)])
                 headers_compact: list[list[str]] = []
+                shared_nondef_out: list[list[Any]] = []
                 if cacheable and result.headers is not None:
+                    from rebrew.lint.metadata_rules import block_defines
+                    from rebrew.metadata.bindings import DATA_KINDS
+
                     for keys, _flags in result.headers:
                         m = keys.get("MODULE", "")
                         v = keys.get("VA", "")
                         if m and v:
-                            headers_compact.append([m, v, str(keys.get("_LINE", "1"))])
+                            ln_str = str(keys.get("_LINE", "1"))
+                            headers_compact.append([m, v, ln_str])
                             try:
-                                if (m, int(v, 16)) not in new_va_set:
-                                    cacheable = False
-                                    break
+                                va_key = (m, int(v, 16))
                             except ValueError:
                                 cacheable = False
                                 break
+                            if va_key not in new_va_set:
+                                kind = keys.get("KIND", "")
+                                if kind in DATA_KINDS and not block_defines(
+                                    result.lines, int(ln_str)
+                                ):
+                                    shared_nondef_out.append([va_key[0], va_key[1]])
+                                else:
+                                    cacheable = False
+                                    break
                 if cacheable:
                     cached_files[cfile_key] = [
                         st,
@@ -747,6 +822,7 @@ def main(
                         new_vas,
                         new_globs,
                         result.binding_line,
+                        shared_nondef_out,
                     ]
                     cache_dirty = True
             if misses & 255 == 0 and clear_parse_caches_fn is not None:
@@ -759,13 +835,6 @@ def main(
     finally:
         if w031_pool is not None:
             w031_pool.shutdown(wait=True)
-    if (
-        cache_dirty
-        and file_cache_path is not None
-        and file_cache_env is not None
-        and cached_files is not None
-    ):
-        _save_file_lint_cache(file_cache_path, file_cache_env, cached_files)
 
     if display_buf:
         # One Rich print for the whole batch: nothing else prints during the
@@ -781,7 +850,26 @@ def main(
     preset_redundant: list[RedundantPreset] = []
     fn_redundant: list[RedundantFunctionCflags] = []
     if cfg is not None:
-        preset_redundant, fn_redundant = check_redundant_cflags(cfg, _preloaded_metadata)
+        cached_w029 = cached_batch.get("w029") if cached_batch is not None else None
+        if isinstance(cached_w029, list) and len(cached_w029) == 2:
+            preset_redundant = [
+                RedundantPreset(module=item[0], cflags=item[1], inherited=item[2])
+                for item in cached_w029[0]
+            ]
+            fn_redundant = [
+                RedundantFunctionCflags(
+                    module=item[0], va=item[1], cflags=item[2], inherited=item[3]
+                )
+                for item in cached_w029[1]
+            ]
+        else:
+            preset_redundant, fn_redundant = check_redundant_cflags(cfg, _get_metadata())
+            if cached_batch is not None:
+                cached_batch["w029"] = [
+                    [[h.module, h.cflags, h.inherited] for h in preset_redundant],
+                    [[h.module, h.va, h.cflags, h.inherited] for h in fn_redundant],
+                ]
+                cache_dirty = True
         if preset_redundant or fn_redundant:
             # Build VA -> file index from this run, for per-function attribution.
             # LintResult.binding_line holds the LAST binding in the file, so
@@ -848,22 +936,83 @@ def main(
             w031_store_results = check_W031_metadata_store(
                 cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache
             )
+        w031_prov_results: list[LintResult] | None = None
+        if cached_batch is not None and metadata_directory is not None:
+            cached_prov = cached_batch.get("w031_prov")
+            if isinstance(cached_prov, list) and len(cached_prov) == 2:
+                prov_ok = True
+                for rel_file, expected_st in cached_prov[0]:
+                    if _stat_tuple(metadata_directory / rel_file) != expected_st:
+                        prov_ok = False
+                        break
+                if prov_ok:
+                    w031_prov_results = _deserialize_lint_results(cached_prov[1])
+        if w031_prov_results is None:
+            prov_recs, prov_err = _get_provenance()
+            w031_prov_results = check_W031_source_provenance(
+                cfg,
+                preloaded_records=prov_recs,
+                preloaded_error=prov_err,
+                provenance_hashes_cache=provenance_hashes_cache,
+            )
+            if cached_batch is not None and metadata_directory is not None and prov_err is None:
+                seen_pf: set[str] = set()
+                prov_stats: list[list[Any]] = []
+                for rec in prov_recs or ():
+                    if rec.file not in seen_pf:
+                        seen_pf.add(rec.file)
+                        prov_stats.append([rec.file, _stat_tuple(metadata_directory / rec.file)])
+                cached_batch["w031_prov"] = [
+                    prov_stats,
+                    _serialize_lint_results(w031_prov_results),
+                ]
+                cache_dirty = True
+
+        w035_results: list[LintResult]
+        cached_w035 = cached_batch.get("w035") if cached_batch is not None else None
+        if isinstance(cached_w035, list):
+            w035_results = _deserialize_lint_results(cached_w035)
+        else:
+            w035_results = check_W035_unknown_modules(cfg, preloaded_metadata=_get_metadata())
+            if cached_batch is not None:
+                cached_batch["w035"] = _serialize_lint_results(w035_results)
+                cache_dirty = True
+
+        w038_results: list[LintResult]
+        cached_w038 = cached_batch.get("w038") if cached_batch is not None else None
+        if isinstance(cached_w038, list):
+            w038_results = _deserialize_lint_results(cached_w038)
+        else:
+            w038_results = check_W038_data_row_overlap(
+                cfg, preloaded_data_metadata=_get_data_metadata()
+            )
+            if cached_batch is not None:
+                cached_batch["w038"] = _serialize_lint_results(w038_results)
+                cache_dirty = True
+
         for artifact_result in (
             *w031_store_results,
-            *check_W031_source_provenance(
-                cfg, preloaded_records=provenance_records, preloaded_error=provenance_error
-            ),
+            *w031_prov_results,
             *check_W031_type_metadata(cfg),
             *check_W036_stray_metadata_store(cfg),
             *check_W034_identity_paths(cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache),
-            *check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
-            *check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
+            *w035_results,
+            *w038_results,
             *_check_W033_agent_scaffold(cfg),
         ):
             all_results.append(artifact_result)
             warning_count += len(artifact_result.warnings)
             if not json_output and not quiet:
                 artifact_result.display(quiet=False)
+
+    if (
+        cache_dirty
+        and file_cache_path is not None
+        and file_cache_env is not None
+        and cached_files is not None
+        and cached_batch is not None
+    ):
+        _save_file_lint_cache(file_cache_path, file_cache_env, cached_files, cached_batch)
 
     if json_output:
         # --quiet keeps the counts but lists only failing files, without
