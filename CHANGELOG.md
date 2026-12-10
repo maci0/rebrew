@@ -7,6 +7,7 @@
 - **Changed:** BinSync struct collection always takes a file's unsafe type names from the parse it already holds; a replaced `_unsafe_type_names` (as a test's monkeypatch does) no longer selects a second parse per file. (D-engines16-602)
 - **Changed:** the test suite runs git with no global or system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` from `tests/conftest.py`). On a machine that signs commits through a program, `binsync push` tests failed about one run in ten when the signer stalled past the 15-second commit timeout.
 - **Changed:** the marker-scope test of `build_name_to_va` watches `iter_source_bindings`, which the 6.143.0 batch read calls, instead of `read_source_bindings`, which it no longer calls; the test failed on 6.143.0.
+- **Fixed:** `rebrew prove` fails closed on `UpdateWindow`, `ShowWindow`, `DestroyWindow` and `DialogBoxParamA/W`, which run a window or dialog procedure before they return; they were modelled as returning a symbolic value with no writes. (D-engines17-505)
 
 ## [6.143.0] - 2026-12-09
 

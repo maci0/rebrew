@@ -109,12 +109,18 @@ class TestStringImports:
             "DefWindowProcW",
             "CallWindowProcA",
             "CallWindowProcW",
+            "UpdateWindow",
+            "ShowWindow",
+            "DestroyWindow",
+            "DialogBoxParamA",
+            "DialogBoxParamW",
         ],
     )
     def test_message_calls_refuse_the_buffer_they_may_fill(  # type: ignore[misc]
         self, state: Any, name: str
     ) -> None:
-        """A message can write through lParam (WM_GETTEXT) or run a window procedure."""
+        """A message can write through lParam (WM_GETTEXT) or run a window procedure;
+        UpdateWindow, ShowWindow, DestroyWindow and DialogBoxParam run one before returning."""
         with pytest.raises(angr.errors.SimProcedureError, match="writes through a pointer"):
             _run(state, name)
 
