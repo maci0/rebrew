@@ -108,6 +108,7 @@ from rebrew.matcher.mutations.basic import (
     mut_while_to_dowhile,
     mut_while_to_for,
     mut_xor_zero_toggle,
+    preamble_is_clean,
     quick_validate,
     split_preamble_body,
 )
@@ -469,6 +470,7 @@ def mutate_code(
     when no change succeeds. Without tracking, it returns the source string.
     """
     preamble, body = split_preamble_body(source)
+    clean_preamble = bool(preamble) and preamble_is_clean(preamble)
 
     # The GA target range is in full-source bytes (preamble included, in
     # bytes), but mutations query the preamble-stripped body: convert once
@@ -513,7 +515,7 @@ def mutate_code(
                 # The separator belongs to the split: no preamble means no
                 # separator, matching body_offset above.
                 new_source = preamble + "\n" + new_body if preamble else new_body
-                if quick_validate(new_source):
+                if quick_validate(new_body if clean_preamble else new_source):
                     if track_mutation:
                         return new_source, mutation_name
                     return new_source

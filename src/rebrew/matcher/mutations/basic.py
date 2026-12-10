@@ -8,6 +8,7 @@ reshaping, and expression-level rewrites.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 lazy import logging
 lazy import random
 lazy from collections.abc import Callable
@@ -1147,10 +1148,37 @@ _TYPE_KEYWORDS_RE = (
     r"(?:BOOL|int|DWORD|HANDLE|LPVOID|void|char|short|long|float|double|"
     r"unsigned|signed|const|volatile|register|UINT|ULONG|BYTE|WORD)"
 )
-_RE_VALIDATE_DOUBLE_TYPE = re.compile(r"\b(" + _TYPE_KEYWORDS_RE + r")\s+\1\b")
+_RE_DOUBLED_TYPE = re.compile(
+    r"\b(?:"
+    r"BOOL\s++BOOL|int\s++int|DWORD\s++DWORD|HANDLE\s++HANDLE|LPVOID\s++LPVOID|"
+    r"void\s++void|char\s++char|short\s++short|float\s++float|double\s++double|"
+    r"unsigned\s++unsigned|signed\s++signed|const\s++const|volatile\s++volatile|"
+    r"register\s++register|UINT\s++UINT|ULONG\s++ULONG|BYTE\s++BYTE|WORD\s++WORD|"
+    r"long\s++long\s++long"
+    r")\b"
+)
+_RE_TRAILING_TYPE_KEYWORD = re.compile(r"\b" + _TYPE_KEYWORDS_RE + r"\s*+$")
 _RE_HAS_TMP = re.compile(rb"\btmp\b")
 _RE_HAS_RETVAL = re.compile(rb"\bretval\b")
 _RE_END_LABEL_RETURN = re.compile(rb"\nend:\n\s*return\s+\w+;\n")
+
+
+@lru_cache(maxsize=256)
+def _split_preamble_body_cached(source: str) -> tuple[str, str]:
+    lines = split_source_lines(source)
+    for idx, line in enumerate(lines):
+        if RE_FUNC_PRAGMA.match(line):
+            # Function-level pragmas (optimize/intrinsic/function/
+            # check_stack) go WITH the function: pragma mutations must
+            # toggle them, and a removed one must not linger in preamble.
+            return "\n".join(lines[:idx]), "\n".join(lines[idx:])
+        if _RE_FUNC_START.match(line) and ("{" in line or ";" not in line):
+            # ;-terminated without a brace is a prototype, not a body
+            # start (else includes/typedefs below land in the body and
+            # mutation drops them). A brace marks a definition; neither
+            # means a multi-line signature: body starts here.
+            return "\n".join(lines[:idx]), "\n".join(lines[idx:])
+    return "\n".join(lines), ""
 
 
 def split_preamble_body(source: str) -> tuple[str, str]:
@@ -1160,42 +1188,15 @@ def split_preamble_body(source: str) -> tuple[str, str]:
     also breaks on VT/FF/NEL/LS/PS legal inside a C string literal, and the
     ``"\\n"`` rejoin in mutation/crossover would corrupt that literal.
     """
-    lines = split_source_lines(source)
-    preamble: list[str] = []
-    body: list[str] = []
-    in_body = False
-
-    for line in lines:
-        if not in_body:
-            if RE_FUNC_PRAGMA.match(line):
-                # Function-level pragmas (optimize/intrinsic/function/
-                # check_stack) go WITH the function: pragma mutations must
-                # toggle them, and a removed one must not linger in preamble.
-                in_body = True
-                body.append(line)
-            elif _RE_FUNC_START.match(line) and ("{" in line or ";" not in line):
-                # ;-terminated without a brace is a prototype, not a body
-                # start (else includes/typedefs below land in the body and
-                # mutation drops them). A brace marks a definition; neither
-                # means a multi-line signature: body starts here.
-                in_body = True
-                body.append(line)
-            else:
-                preamble.append(line)
-        else:
-            body.append(line)
-
-    return "\n".join(preamble), "\n".join(body)
+    return _split_preamble_body_cached(source)
 
 
-#: ``long long long``: ``long long`` is a type, a third ``long`` is a typo.
-_RE_TRIPLE_LONG = re.compile(r"\blong\s+long\s+long\b")
 #: Comments, string/char literals, and `#include <...>` system headers blanked by `_code_only`.
 #: Closed delimiters only (`/*...*/`, `"..."`, `'...'`): an unclosed comment or literal is a
 #: tree-sitter ERROR node rather than a literal, so its brackets stay visible to `quick_validate`.
 #: A `//` comment runs on past a backslash-newline (C line splicing).
 _RE_CODE_ONLY_BLANK = re.compile(
-    r"//(?:[^\n\\]|\\(?:\r\n|[\s\S]))*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?<=#include)[ \t]*<[^>\n]*>"
+    r"//(?:[^\n\\]++|\\(?:\r\n|[\s\S]))*+|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n]++)*+\"|'(?:\\.|[^'\\\n]++)*+'|#include[ \t]*+<[^>\n]*+>"
 )
 #: Statement-bearing AST nodes that can enclose a `labeled_statement` or `compound_statement`.
 _VALIDATE_STMT_CONTAINERS = frozenset(
@@ -1225,22 +1226,41 @@ _VALIDATE_STMT_CONTAINERS = frozenset(
 )
 
 
-def _blank_spaces(m: re.Match[str]) -> str:
-    return " " * (m.end() - m.start())
-
-
 def _code_only(source: str) -> str:
-    """*source* with its comments and string/char literals blanked (length kept in place)."""
+    """*source* with its comments, string/char literals, and system includes replaced by a space."""
     if '"' not in source and "'" not in source and "/" not in source and "#include" not in source:
         return source
-    return _RE_CODE_ONLY_BLANK.sub(_blank_spaces, source)
+    return _RE_CODE_ONLY_BLANK.sub(" ", source)
 
 
 def _doubled_type_keyword(code: str) -> bool:
     """True for a type keyword written twice in a row (``int int``), except ``long long``."""
-    return bool(_RE_TRIPLE_LONG.search(code)) or any(
-        m.group(1) != "long" for m in _RE_VALIDATE_DOUBLE_TYPE.finditer(code)
-    )
+    return _RE_DOUBLED_TYPE.search(code) is not None
+
+
+@lru_cache(maxsize=256)
+def preamble_is_clean(preamble: str) -> bool:
+    """True when *preamble* is self-contained and cannot alter ``quick_validate(body)``.
+
+    When True, :func:`mutate_code` validates ``new_body`` directly instead of
+    re-scanning and re-parsing the unchanged preamble on every mutation attempt,
+    which also warms the ``parse_c_ast`` cache for the next generation's mutation.
+    """
+    if not preamble:
+        return True
+    code = _code_only(preamble)
+    if code.count("{") != code.count("}") or code.count("(") != code.count(")"):
+        return False
+    if _doubled_type_keyword(code) or _RE_TRAILING_TYPE_KEYWORD.search(code):
+        return False
+    try:
+        tree = parse_c_ast(encode_source(preamble))
+    except Exception:
+        return False
+    root = tree.root_node
+    if root.has_error:
+        return False
+    return all(child.type != "function_definition" for child in root.named_children)
 
 
 def quick_validate(source: str) -> bool:
@@ -1255,6 +1275,8 @@ def quick_validate(source: str) -> bool:
     if code.count("(") != code.count(")"):
         return False
     if not _RE_FUNC_START.search(source):
+        return False
+    if _doubled_type_keyword(code):
         return False
     try:
         if not _quick_validate_ast_checks(source):
@@ -1271,7 +1293,7 @@ def quick_validate(source: str) -> bool:
             if seen_label in seen:
                 return False
             seen.add(seen_label)
-    return not _doubled_type_keyword(code)
+    return True
 
 
 def _block_has_C89_declaration_order(block: ts.Node) -> bool:
@@ -1320,6 +1342,20 @@ def _quick_validate_ast_checks(source: str) -> bool:
         while stack:
             node = stack.pop()
             ntype = node.type
+            if ntype == "compound_statement":
+                seen_statement = False
+                for sub in node.named_children:
+                    stype = sub.type
+                    if stype == "comment":
+                        continue
+                    if stype in ("declaration", "type_definition"):
+                        if seen_statement:
+                            return False
+                    else:
+                        seen_statement = True
+                        if not prune_exprs or stype in containers:
+                            stack.append(sub)
+                continue
             if ntype == "labeled_statement":
                 label_node = node.child_by_field_name("label")
                 if label_node is not None and label_node.text is not None:
@@ -1327,8 +1363,6 @@ def _quick_validate_ast_checks(source: str) -> bool:
                     if label in labels:
                         return False
                     labels.add(label)
-            elif ntype == "compound_statement" and not _block_has_C89_declaration_order(node):
-                return False
             if prune_exprs:
                 for sub in node.named_children:
                     if sub.type in containers:

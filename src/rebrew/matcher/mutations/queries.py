@@ -7,12 +7,144 @@ for the tree-sitter queries at import.
 
 from __future__ import annotations
 
+import re
 lazy import threading
 lazy from typing import Any
 
 lazy import tree_sitter as ts
 
 from rebrew.matcher.ast_engine import C_LANGUAGE
+
+_PRED_EQ_RE = re.compile(r'\(#eq\?\s+@\w+\s+"([^"\\]+)"\)')
+_NODE_HEAD_RE = re.compile(r"\(([a-z_]+)\b")
+_NODE_REQUIRED_TOKENS: dict[str, bytes] = {
+    "for_statement": b"for",
+    "while_statement": b"while",
+    "do_statement": b"do",
+    "switch_statement": b"switch",
+    "case_statement": b":",
+    "goto_statement": b"goto",
+    "return_statement": b"return",
+    "if_statement": b"if",
+    "else_clause": b"else",
+    "conditional_expression": b"?",
+    "sizeof_expression": b"sizeof",
+    "subscript_expression": b"[",
+    "labeled_statement": b":",
+    "break_statement": b"break",
+    "continue_statement": b"continue",
+}
+
+
+def _matching_paren_is_optional(s: str, open_idx: int) -> bool:
+    """True when the ``(...)`` starting at *open_idx* is suffixed with ``?`` or ``*``."""
+    depth = 0
+    in_str = False
+    esc = False
+    n = len(s)
+    j = open_idx
+    while j < n:
+        c = s[j]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1 < n and s[j + 1] in "?*"
+        j += 1
+    return True
+
+
+def _extract_required_tokens(source: str) -> tuple[bytes, ...]:
+    """Extract literal byte tokens guaranteed to appear in any C source matching *source*."""
+    s = source.strip()
+    if not s.startswith("("):
+        return ()
+    pdepth = 0
+    bdepth = 0
+    opt_depth = -1
+    in_pred_depth = -1
+    top_patterns = 0
+    tokens: list[bytes] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == ";":
+            while i < n and s[i] != "\n":
+                i += 1
+            continue
+        if ch == '"':
+            j = i + 1
+            buf: list[str] = []
+            while j < n:
+                c = s[j]
+                if c == "\\" and j + 1 < n:
+                    buf.append(s[j + 1])
+                    j += 2
+                    continue
+                if c == '"':
+                    break
+                buf.append(c)
+                j += 1
+            tok = "".join(buf)
+            k = j + 1
+            optional = k < n and s[k] in "?*"
+            if bdepth == 0 and opt_depth < 0 and in_pred_depth < 0 and not optional and tok:
+                raw = tok.encode("ascii", errors="ignore")
+                if raw:
+                    tokens.append(raw)
+            i = j + 1
+            continue
+        if ch == "(":
+            if pdepth == 0 and bdepth == 0:
+                top_patterns += 1
+                if top_patterns > 1:
+                    return ()
+            pdepth += 1
+            if opt_depth < 0 and _matching_paren_is_optional(s, i):
+                opt_depth = pdepth
+            elif i + 1 < n and s[i + 1] == "#":
+                in_pred_depth = pdepth
+                if bdepth == 0 and opt_depth < 0:
+                    m = _PRED_EQ_RE.match(s, i)
+                    if m is not None:
+                        raw = m.group(1).encode("ascii", errors="ignore")
+                        if raw:
+                            tokens.append(raw)
+            elif bdepth == 0 and opt_depth < 0 and in_pred_depth < 0:
+                m = _NODE_HEAD_RE.match(s, i)
+                if m is not None:
+                    req = _NODE_REQUIRED_TOKENS.get(m.group(1))
+                    if req is not None:
+                        tokens.append(req)
+            i += 1
+            continue
+        if ch == ")":
+            if pdepth == in_pred_depth:
+                in_pred_depth = -1
+            if pdepth == opt_depth:
+                opt_depth = -1
+            pdepth -= 1
+            i += 1
+            continue
+        if ch == "[":
+            bdepth += 1
+        elif ch == "]":
+            bdepth -= 1
+        i += 1
+    if not tokens:
+        return ()
+    return tuple(sorted(set(tokens), key=lambda x: (-len(x), x)))
 
 
 class LazyQuery:
@@ -27,13 +159,19 @@ class LazyQuery:
     ``Query`` constructor can release the GIL).
     """
 
-    __slots__ = ("_lang", "_lock", "_query", "_source")
+    __slots__ = ("_lang", "_lock", "_query", "_required", "_source")
 
     def __init__(self, lang: ts.Language, source: str) -> None:
         self._lang = lang
         self._source = source
         self._query: ts.Query | None = None
+        self._required: tuple[bytes, ...] = _extract_required_tokens(source)
         self._lock = threading.Lock()
+
+    def may_match(self, source: bytes) -> bool:
+        """Fast byte prefilter; False guarantees this query cannot match *source*."""
+        req = self._required
+        return not req or all(tok in source for tok in req)
 
     def get(self) -> Any:
         """Return the compiled query, compiling on first use.

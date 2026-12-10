@@ -224,6 +224,8 @@ def pick_match(
     b_source: bytes, query: ts.Query | LazyQuery, rng: random.Random
 ) -> dict[str, ts.Node] | None:
     """Captures of one random match of *query* over *b_source*, or None."""
+    if isinstance(query, LazyQuery) and not query.may_match(b_source):
+        return None
     matches = query_cursor(query).matches(parse_c_ast(b_source).root_node)
     if not matches:
         return None
@@ -237,6 +239,8 @@ def assign_zero_targets(b_source: bytes, tree: ts.Tree) -> list[tuple[dict[str, 
     is a member access or subscript (``a.b``, ``a->b``, ``a[i]``), so only
     plain identifiers are returned.
     """
+    if not QUERY_ASSIGN_ZERO.may_match(b_source):
+        return []
     targets: list[tuple[dict[str, ts.Node], bytes]] = []
     for m in query_cursor(QUERY_ASSIGN_ZERO).matches(tree.root_node):
         caps = first_caps(m[1])
@@ -260,15 +264,21 @@ def toggle_zero_assignment(
 ) -> str | None:
     """Toggle ``var = 0`` against its reverse form."""
     b_source = encode_source(s)
+    can_forward = QUERY_ASSIGN_ZERO.may_match(b_source)
+    can_reverse = not isinstance(reverse_query, LazyQuery) or reverse_query.may_match(b_source)
+    if not can_forward and not can_reverse:
+        return None
     tree = parse_c_ast(b_source)
     candidates: list[tuple[dict[str, ts.Node], bytes, str]] = []
-    for caps, var in assign_zero_targets(b_source, tree):
-        candidates.append((caps, forward_fn(var), "expr"))
-    cursor = query_cursor(reverse_query)
-    for m in cursor.matches(tree.root_node):
-        caps = first_caps(m[1])
-        var = b_source[caps["var"].start_byte : caps["var"].end_byte]
-        candidates.append((caps, var + reverse_replacement, "expr"))
+    if can_forward:
+        for caps, var in assign_zero_targets(b_source, tree):
+            candidates.append((caps, forward_fn(var), "expr"))
+    if can_reverse:
+        cursor = query_cursor(reverse_query)
+        for m in cursor.matches(tree.root_node):
+            caps = first_caps(m[1])
+            var = b_source[caps["var"].start_byte : caps["var"].end_byte]
+            candidates.append((caps, var + reverse_replacement, "expr"))
     if not candidates:
         return None
     caps, replacement, target_key = rng.choice(candidates)
@@ -342,6 +352,8 @@ def apply_query_once(
     rng: random.Random,
 ) -> bytes | None:
     """Apply an AST query and replace one matched occurrence."""
+    if isinstance(query, LazyQuery) and not query.may_match(source):
+        return None
     tree = parse_c_ast(source)
     cursor = query_cursor(query)
     matches = cursor.matches(tree.root_node)
