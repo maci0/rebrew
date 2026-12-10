@@ -1122,6 +1122,32 @@ def _fast_data_status_json(target: str | None) -> bool:
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
+    except Exception:
+        return False
+    metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
+    cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
+    proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
+    data_tok = _cmake_store_token(
+        cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
+    )
+    cache_path: Any = None
+    cache_key: dict[str, Any] | None = None
+    if proj_stat is not None and data_tok is not None:
+        cache_key = {
+            "v": _CMAKE_CACHE_VERSION,
+            "target": cfg.target_name,
+            "module": cfg.module,
+            "proj": proj_stat,
+            "data": data_tok,
+        }
+        slug = _cmake_cache_slug(cfg.target_name)
+        cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"data-status.{slug}.json"
+        cached = _fast_payload_cache_hit(cache_path, cache_key)
+        if cached is not None:
+            _fast_json_print(cached)
+            return True
+
+    try:
         data_mod = _import_mod("rebrew.metadata.data")
         rows = data_mod.load_data_metadata(cfg.metadata_dir, deepcopy=False)
     except Exception:
@@ -1157,16 +1183,17 @@ def _fast_data_status_json(target: str | None) -> bool:
             meaningful += 1
     total = meaningful + generated + unnamed
     percent = floor_pct(meaningful, total)
-    _fast_json_print(
-        {
-            "target": cfg.target_name,
-            "total": total,
-            "meaningful": meaningful,
-            "generated": generated,
-            "unnamed": unnamed,
-            "meaningful_percent": percent,
-        }
-    )
+    payload = {
+        "target": cfg.target_name,
+        "total": total,
+        "meaningful": meaningful,
+        "generated": generated,
+        "unnamed": unnamed,
+        "meaningful_percent": percent,
+    }
+    if cache_path is not None and cache_key is not None and total >= _CMAKE_CACHE_MIN_SOURCES:
+        _fast_payload_cache_write(cache_path, cache_key, [], payload)
+    _fast_json_print(payload)
     return True
 
 
@@ -1509,27 +1536,151 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
     return True
 
 
+def _fast_payload_cache_hit(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] | None:
+    """Return cached JSON payload dict if *cache_path* matches *key* and all extra file stats."""
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    try:
+        import msgspec
+
+        doc = msgspec.json.decode(raw)
+    except Exception:
+        return None
+    if not isinstance(doc, dict) or doc.get("key") != key:
+        return None
+    extra_stats = doc.get("extra_stats")
+    if not isinstance(extra_stats, list):
+        return None
+    for entry in extra_stats:
+        if (
+            not isinstance(entry, list)
+            or len(entry) != 2
+            or type(entry[0]) is not str
+            or _cmake_stat_tuple(entry[0]) != entry[1]
+        ):
+            return None
+    payload = doc.get("payload")
+    return payload if isinstance(payload, dict) else None
+
+
+def _fast_payload_cache_write(
+    cache_path: Any, key: dict[str, Any], extra_paths: list[str], payload: dict[str, Any]
+) -> None:
+    """Best-effort atomic write of a fast JSON command cache entry."""
+    extra_stats: list[list[Any]] = []
+    for p in extra_paths:
+        st = _cmake_stat_tuple(p)
+        if st is None:
+            return
+        extra_stats.append([p, st])
+    try:
+        import msgspec
+
+        raw = msgspec.json.encode({"key": key, "extra_stats": extra_stats, "payload": payload})
+        atomic_write_bytes = _load_cmd_main("rebrew.utils", "atomic_write_bytes")
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(cache_path, raw)
+    except Exception:
+        return
+
+
 def _fast_status_json(target: str | None) -> bool:
     """Run ``rebrew status --json`` without importing ``typer`` or ``rebrew.cli``."""
+    import hashlib
+    from pathlib import Path
+
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
     except Exception:
         return False
+    scan_file_strs = _load_cmd_main("rebrew.source.discovery", "scan_file_strs")
+    try:
+        tree_strs = scan_file_strs(cfg.reversed_dir)
+    except Exception:
+        return False
+
+    cache_path: Any = None
+    cache_key: dict[str, Any] | None = None
+    if len(tree_strs) >= _CMAKE_CACHE_MIN_SOURCES:
+        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
+        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
+        inventory_path_for = _load_cmd_main("rebrew.config.schema", "inventory_path_for")
+        proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
+        func_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
+        )
+        data_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
+        )
+        shared_dir = getattr(cfg, "shared_dir", None)
+        shared_strs = scan_file_strs(shared_dir) if shared_dir and Path(shared_dir).is_dir() else []
+        if proj_stat is not None and func_tok is not None and data_tok is not None:
+            tree_hash = hashlib.blake2b(
+                "\n".join((*tree_strs, *shared_strs)).encode("utf-8", errors="surrogateescape"),
+                digest_size=16,
+            ).hexdigest()
+            tbin = getattr(cfg, "target_binary", None)
+            tbin_str = os.fspath(tbin) if tbin else ""
+            raw_link = getattr(cfg, "raw_link", None)
+            raw_link_str = os.fspath(raw_link) if raw_link else ""
+            build_cand = os.fspath(cfg.root / "build" / Path(tbin_str).name) if tbin_str else ""
+            cache_key = {
+                "v": _CMAKE_CACHE_VERSION,
+                "target": cfg.target_name,
+                "module": cfg.module,
+                "arch": cfg.arch,
+                "binary": tbin_str,
+                "raw_link": raw_link_str,
+                "profile": cfg.compiler_profile,
+                "cflags": cfg.cflags,
+                "backend": getattr(cfg, "execution_backend", ""),
+                "recompile_url": os.environ.get("REBREW_RECOMPILE_URL", ""),
+                "proj": proj_stat,
+                "func": func_tok,
+                "data": data_tok,
+                "inv": _cmake_stat_tuple(os.fspath(inventory_path_for(cfg.reversed_dir, cfg))),
+                "vcache": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "verify_cache.toml")),
+                "vtargets": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "targets")),
+                "tbin": _cmake_stat_tuple(tbin_str) if tbin_str else None,
+                "rlink": _cmake_stat_tuple(raw_link_str) if raw_link_str else None,
+                "bimg": _cmake_stat_tuple(build_cand) if build_cand else None,
+                "inc": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "include-closures.json")),
+                "lib_fp": _cmake_libs_fingerprint(tree_strs, os.fspath(cfg.root)),
+                "tree": tree_hash,
+            }
+            slug = _cmake_cache_slug(cfg.target_name)
+            cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"status.{slug}.json"
+            cached = _fast_payload_cache_hit(cache_path, cache_key)
+            if cached is not None:
+                _fast_json_print(cached)
+                return True
+
     collect_status = _load_cmd_main("rebrew.status.collect", "collect_status")
     sidecar = cfg.root / ".rebrew" / "include-closures.json"
     if sidecar.is_file():
         include_closure_cache = _load_cmd_main("rebrew.compiler.cache", "include_closure_cache")
         cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
         with cache_pe_layouts(), include_closure_cache(sidecar):
-            report = collect_status(cfg)
+            report = collect_status(cfg, tree=tree_strs)
     elif getattr(cfg, "target_binary", None) and cfg.target_binary.is_file():
         cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
         with cache_pe_layouts():
-            report = collect_status(cfg)
+            report = collect_status(cfg, tree=tree_strs)
     else:
-        report = collect_status(cfg)
-    _fast_json_print(report.to_dict())
+        report = collect_status(cfg, tree=tree_strs)
+    payload = report.to_dict()
+    if (
+        cache_path is not None
+        and cache_key is not None
+        and not report.load_error
+        and report.verify_info is None
+        and not report.similarity
+    ):
+        _fast_payload_cache_write(cache_path, cache_key, [], payload)
+    _fast_json_print(payload)
     return True
 
 
@@ -1543,15 +1694,69 @@ def _fast_todo_json(
     """Run ``rebrew todo --json`` without importing ``typer`` or ``rebrew.cli``."""
     if count < 0 or offset < 0 or fields is not None or category is not None:
         return False
+    import hashlib
     from pathlib import Path
 
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
         scan_file_strs = _load_cmd_main("rebrew.source.discovery", "scan_file_strs")
+        tree = scan_file_strs(cfg.reversed_dir)
+    except Exception:
+        return False
+
+    cache_path: Any = None
+    cache_key: dict[str, Any] | None = None
+    if len(tree) >= _CMAKE_CACHE_MIN_SOURCES:
+        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
+        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
+        inventory_path_for = _load_cmd_main("rebrew.config.schema", "inventory_path_for")
+        proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
+        func_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
+        )
+        data_tok = _cmake_store_token(
+            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
+        )
+        shared_dir = getattr(cfg, "shared_dir", None)
+        shared_strs = scan_file_strs(shared_dir) if shared_dir and Path(shared_dir).is_dir() else []
+        if proj_stat is not None and func_tok is not None and data_tok is not None:
+            tree_hash = hashlib.blake2b(
+                "\n".join((*tree, *shared_strs)).encode("utf-8", errors="surrogateescape"),
+                digest_size=16,
+            ).hexdigest()
+            tbin = getattr(cfg, "target_binary", None)
+            tbin_str = os.fspath(tbin) if tbin else ""
+            raw_link = getattr(cfg, "raw_link", None)
+            raw_link_str = os.fspath(raw_link) if raw_link else ""
+            cache_key = {
+                "v": _CMAKE_CACHE_VERSION,
+                "target": cfg.target_name,
+                "module": cfg.module,
+                "count": count,
+                "offset": offset,
+                "proj": proj_stat,
+                "func": func_tok,
+                "data": data_tok,
+                "inv": _cmake_stat_tuple(os.fspath(inventory_path_for(cfg.reversed_dir, cfg))),
+                "vcache": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "verify_cache.toml")),
+                "vtargets": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "targets")),
+                "tbin": _cmake_stat_tuple(tbin_str) if tbin_str else None,
+                "rlink": _cmake_stat_tuple(raw_link_str) if raw_link_str else None,
+                "scratch": _cmake_stat_tuple(os.fspath(cfg.root / ".scratch")),
+                "extern": _cmake_stat_tuple(os.fspath(cfg.root / ".rebrew" / "extern-names.json")),
+                "tree": tree_hash,
+            }
+            slug = _cmake_cache_slug(f"{cfg.target_name}_{count}_{offset}")
+            cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"todo.{slug}.json"
+            cached = _fast_payload_cache_hit(cache_path, cache_key)
+            if cached is not None:
+                _fast_json_print(cached)
+                return True
+
+    try:
         load_metadata = _load_cmd_main("rebrew.metadata.functions", "load_metadata")
         naming_mod = _import_mod("rebrew.naming")
-        tree = scan_file_strs(cfg.reversed_dir)
         function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         loaded = naming_mod.load_data(cfg, tree=tree, metadata=function_entries)
         ghidra_funcs, existing, covered_vas = loaded
@@ -1625,30 +1830,54 @@ def _fast_todo_json(
     cat_summary: dict[str, int] = {}
     for item in all_items:
         cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
-    _fast_json_print(
-        {
-            "coverage": {
-                "ghidra_funcs": total_funcs,
-                "covered": covered,
-                "exact": exact,
-                "reloc": reloc,
-                "proven": proven,
-                "matching": matching,
-                "stub": stub,
-                "documented": documented,
-                "pct_matched": pct,
-                "byte_coverage_pct": byte_coverage_pct,
-                "statuses": status_counts,
-            },
-            "total_items": len(all_items),
-            "count": len(display_items),
-            "offset": offset,
-            "limit": count,
-            "truncated": truncated,
-            "summary": cat_summary,
-            "items": todo_mod.select_item_fields(display_items, None),
+    payload = {
+        "coverage": {
+            "ghidra_funcs": total_funcs,
+            "covered": covered,
+            "exact": exact,
+            "reloc": reloc,
+            "proven": proven,
+            "matching": matching,
+            "stub": stub,
+            "documented": documented,
+            "pct_matched": pct,
+            "byte_coverage_pct": byte_coverage_pct,
+            "statuses": status_counts,
+        },
+        "total_items": len(all_items),
+        "count": len(display_items),
+        "offset": offset,
+        "limit": count,
+        "truncated": truncated,
+        "summary": cat_summary,
+        "items": todo_mod.select_item_fields(display_items, None),
+    }
+    if cache_path is not None and cache_key is not None and not verify_statuses:
+        iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
+        matched_files = {
+            info["filename"]
+            for info in existing.values()
+            if info.get("status") in {"EXACT", "RELOC", "PROVEN"} and info.get("filename")
         }
-    )
+        base_root = os.fspath(Path(cfg.reversed_dir)).rstrip("/\\")
+        base_prefix = f"{base_root}/" if (os.sep == "/" and base_root) else ""
+        base_prefix_len = len(base_prefix)
+        unmatched_paths = [
+            p
+            for p in iter_source_strs(cfg.reversed_dir, cfg, scanned=tree)
+            if not (
+                base_prefix
+                and p.startswith(base_prefix)
+                and "\\" not in p
+                and p[base_prefix_len:] in matched_files
+            )
+        ]
+        # Refresh extern-names.json stat after caller_counts may have updated it.
+        cache_key["extern"] = _cmake_stat_tuple(
+            os.fspath(cfg.root / ".rebrew" / "extern-names.json")
+        )
+        _fast_payload_cache_write(cache_path, cache_key, unmatched_paths, payload)
+    _fast_json_print(payload)
     return True
 
 

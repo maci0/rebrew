@@ -1,0 +1,134 @@
+"""Tests for self-invalidating fast-dispatch caches in ``rebrew.app.main``."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+lazy from pathlib import Path
+
+lazy import pytest
+
+
+def _make_cached_project(tmp_path: Path, *, num_sources: int = 4) -> Path:
+    """Create a minimal TOML-only project with *num_sources* C files and metadata."""
+    from rebrew.metadata.data import set_data_field
+    from rebrew.metadata.functions import save_metadata
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game"\n\n'
+        '[targets.game]\nbinary = "game.exe"\nmodule = "GAME"\n'
+        'reversed_dir = "src"\narch = "x86_32"\n',
+        encoding="utf-8",
+    )
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    entries: dict[tuple[str, int], dict[str, Any]] = {}
+    inv: list[dict[str, Any]] = []
+    for i in range(num_sources):
+        va = 0x401000 + i * 0x20
+        name = f"fn_{i}"
+        rel = f"src/{name}.c"
+        (src_dir / f"{name}.c").write_text(
+            f"int {name}(void) {{ return {i}; }}\n", encoding="utf-8"
+        )
+        entries[("GAME", va)] = {
+            "file": rel,
+            "symbol": f"_{name}",
+            "kind": "FUNCTION",
+            "size": 16,
+            "status": "EXACT" if i == 0 else "STUB",
+        }
+        inv.append({"va": va, "size": 16, "name": name})
+    save_metadata(tmp_path, entries)
+    set_data_field(tmp_path, 0x500000, "name", "g_count", "GAME")
+    set_data_field(tmp_path, 0x500000, "section", ".data", "GAME")
+    set_data_field(tmp_path, 0x500000, "size", 4, "GAME")
+    (src_dir / "function_structure.json").write_text(json.dumps(inv), encoding="utf-8")
+    return tmp_path
+
+
+class TestFastDispatchCaches:
+    """Verify cache hits and immediate invalidation across all 5 fast-dispatch caches."""
+
+    def test_status_todo_data_status_and_cmake_caches_invalidate_on_edits(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """All 5 fast-dispatch caches populate on warm runs and invalidate on any input change."""
+        import rebrew.app.main as app_main
+        from rebrew.metadata.data import set_data_field
+
+        root = _make_cached_project(tmp_path, num_sources=4)
+        monkeypatch.chdir(root)
+        monkeypatch.setattr(app_main, "_CMAKE_CACHE_MIN_SOURCES", 1)
+
+        # 1. data status --json: cold -> warm -> edit rebrew-data.toml -> invalidated
+        assert app_main._fast_data_status_json(None) is True
+        d1 = json.loads(capsys.readouterr().out)
+        assert d1["total"] == 1
+        assert (root / ".rebrew" / "metadata-doc" / "data-status.game.json").is_file()
+        assert app_main._fast_data_status_json(None) is True
+        assert json.loads(capsys.readouterr().out) == d1
+        set_data_field(root, 0x500004, "name", "g_flag", "GAME")
+        set_data_field(root, 0x500004, "section", ".data", "GAME")
+        set_data_field(root, 0x500004, "size", 4, "GAME")
+        assert app_main._fast_data_status_json(None) is True
+        d2 = json.loads(capsys.readouterr().out)
+        assert d2["total"] == 2
+
+        # 2. status --json: cold -> warm -> add new .c file -> invalidated
+        assert app_main._fast_status_json(None) is True
+        s1 = json.loads(capsys.readouterr().out)
+        assert s1["source_files"] == 4
+        assert (root / ".rebrew" / "metadata-doc" / "status.game.json").is_file()
+        assert app_main._fast_status_json(None) is True
+        assert json.loads(capsys.readouterr().out) == s1
+        (root / "src" / "extra.c").write_text(
+            "int extra_helper(void) { return 0; }\n", encoding="utf-8"
+        )
+        assert app_main._fast_status_json(None) is True
+        s2 = json.loads(capsys.readouterr().out)
+        assert s2["source_files"] == 5
+
+        # 3. todo --json: cold -> warm -> edit unmatched .c extern -> invalidated
+        assert app_main._fast_todo_json(20, 0, None, None, None) is True
+        t1 = json.loads(capsys.readouterr().out)
+        assert (root / ".rebrew" / "metadata-doc" / "todo.game_20_0.json").is_file()
+        assert app_main._fast_todo_json(20, 0, None, None, None) is True
+        assert json.loads(capsys.readouterr().out) == t1
+        (root / "src" / "fn_1.c").write_text(
+            "extern int fn_2(void);\nint fn_1(void) { return fn_2(); }\n", encoding="utf-8"
+        )
+        assert app_main._fast_todo_json(20, 0, None, None, None) is True
+        t2 = json.loads(capsys.readouterr().out)
+        assert t2["coverage"]["covered"] == t1["coverage"]["covered"]
+
+        # 4. cmake-flags --dry-run: cold -> warm -> add rebrew-libraries.toml -> invalidated
+        assert app_main._fast_cmake_flags_dry_run(None, None) is True
+        cf1 = capsys.readouterr().out
+        assert "/O2" in cf1
+        assert (root / ".rebrew" / "metadata-doc" / "cmake-flags.game_.json").is_file()
+        assert app_main._fast_cmake_flags_dry_run(None, None) is True
+        assert capsys.readouterr().out == cf1
+        (root / "src" / "rebrew-libraries.toml").write_text(
+            'cflags = "/O1 /Gd"\n', encoding="utf-8"
+        )
+        assert app_main._fast_cmake_flags_dry_run(None, None) is True
+        cf2 = capsys.readouterr().out
+        assert "/O1 /Gd" in cf2
+
+        # 5. cmake-sources --dry-run: cold -> warm -> add new .c file -> invalidated
+        assert app_main._fast_cmake_sources_dry_run("REBREW_SOURCES", None) is True
+        cs1 = capsys.readouterr().out
+        assert "src/extra.c" in cs1
+        assert (
+            root / ".rebrew" / "metadata-doc" / "cmake-sources.game_REBREW_SOURCES.json"
+        ).is_file()
+        assert app_main._fast_cmake_sources_dry_run("REBREW_SOURCES", None) is True
+        assert capsys.readouterr().out == cs1
+        (root / "src" / "extra2.c").write_text("int extra2(void) { return 0; }\n", encoding="utf-8")
+        assert app_main._fast_cmake_sources_dry_run("REBREW_SOURCES", None) is True
+        cs2 = capsys.readouterr().out
+        assert "src/extra2.c" in cs2
