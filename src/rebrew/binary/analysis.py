@@ -914,6 +914,11 @@ def data_references(
     return out
 
 
+_REACHABLE_STOP_MNEMONICS = frozenset(
+    {"ret", "retf", "retn", "iret", "iretd", "iretq", "int3", "ud2", "hlt"}
+)
+
+
 def reachable_code(
     info: BinaryInfo, va: int, size: int, *, include_indexed: bool = False
 ) -> tuple[list[Insn], list[Xref]]:
@@ -927,46 +932,76 @@ def reachable_code(
     if info.arch not in {"x86_32", "x86_64"}:
         raise ValueError("reachable code decoding requires x86_32 or x86_64")
     raw = extract_bytes(info, va, size)
-    end = va + len(raw)
+    raw_len = len(raw)
+    end = va + raw_len
     pending = [va]
     decoded: dict[int, Insn] = {}
-    covered: set[int] = set()
+    covered = bytearray(raw_len)
     refs: list[Xref] = []
-    md = capstone_for(info)
+    md_lite = capstone_for(info, detail=False)
+    md_det: Any = None
+    raw_mv = memoryview(raw)
     starts, ends = _merged_ranges(info)
     screen = _screens_operands(info, starts)
-    _, op_imm, _ = _op_constants()
     while pending:
         pc = pending.pop()
-        if pc in decoded or not va <= pc < end:
-            continue
-        if pc in covered:
-            raise ValueError(f"branch target 0x{pc:x} overlaps an instruction")
-        # One instruction is at most 15 bytes: slicing the rest of the body
-        # copied it once per decoded instruction.
-        offset = pc - va
-        insn = next(md.disasm(raw[offset : offset + _X86_MAX_INSN_BYTES], pc, count=1), None)
-        if insn is None or insn.mnemonic == "db":
-            raise ValueError(f"cannot decode reachable instruction at 0x{pc:x}")
-        occupied = set(range(pc, pc + insn.size))
-        if occupied & covered:
-            raise ValueError(f"instruction at 0x{pc:x} overlaps another instruction")
-        covered.update(occupied)
-        decoded[pc] = Insn(pc, insn.size, insn.mnemonic, insn.op_str, bytes(insn.bytes))
-        if not screen or _prints_image_address(insn.op_str, starts, ends):
-            for ref in _classify_insn(info, insn, include_indexed=include_indexed):
-                if _inside_ranges(starts, ends, ref[2]):
-                    refs.append(Xref(*ref))
-        if insn.group(capstone.CS_GRP_RET) or insn.group(capstone.CS_GRP_IRET):
-            continue
-        if insn.mnemonic in {"int3", "ud2", "hlt"}:
-            continue
-        if insn.group(capstone.CS_GRP_JUMP):
-            if len(insn.operands) == 1 and insn.operands[0].type == op_imm:
-                pending.append(int(insn.operands[0].imm))
-            if insn.mnemonic in {"jmp", "ljmp"}:
-                continue
-        pending.append(pc + insn.size)
+        chunk = 256
+        while va <= pc < end and pc not in decoded:
+            offset = pc - va
+            if covered[offset]:
+                raise ValueError(f"branch target 0x{pc:x} overlaps an instruction")
+            win_end = min(raw_len, offset + chunk)
+            advanced = pc
+            stopped = False
+            for addr, insn_size, mnem, op_str in md_lite.disasm_lite(raw_mv[offset:win_end], pc):
+                if addr in decoded:
+                    stopped = True
+                    break
+                off = addr - va
+                if mnem == "db":
+                    if win_end < raw_len and off + _X86_MAX_INSN_BYTES > win_end:
+                        break
+                    raise ValueError(f"cannot decode reachable instruction at 0x{addr:x}")
+                if any(covered[off : off + insn_size]):
+                    raise ValueError(f"instruction at 0x{addr:x} overlaps another instruction")
+                covered[off : off + insn_size] = b"\x01" * insn_size
+                raw_insn = raw[off : off + insn_size]
+                decoded[addr] = Insn(addr, insn_size, mnem, op_str, raw_insn)
+                advanced = addr + insn_size
+                if not screen or _prints_image_address(op_str, starts, ends):
+                    if md_det is None:
+                        md_det = capstone_for(info, detail=True)
+                    det = next(md_det.disasm(raw_insn, addr, count=1), None)
+                    if det is not None:
+                        for ref in _classify_insn(info, det, include_indexed=include_indexed):
+                            if _inside_ranges(starts, ends, ref[2]):
+                                refs.append(Xref(*ref))
+                base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
+                if base_mnem in _REACHABLE_STOP_MNEMONICS:
+                    stopped = True
+                    break
+                if base_mnem[0] == "j" or base_mnem.startswith("loop") or base_mnem == "ljmp":
+                    if op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
+                        try:
+                            target = int(op_str, 0)
+                        except ValueError:
+                            target = None
+                        if target is not None:
+                            pending.append(target)
+                    if mnem in {"jmp", "ljmp"}:
+                        stopped = True
+                        break
+            if stopped:
+                break
+            if advanced == pc:
+                raise ValueError(f"cannot decode reachable instruction at 0x{pc:x}")
+            pc = advanced
+            if win_end >= raw_len and pc < end and pc not in decoded:
+                if covered[pc - va]:
+                    raise ValueError(f"branch target 0x{pc:x} overlaps an instruction")
+                raise ValueError(f"cannot decode reachable instruction at 0x{pc:x}")
+            if chunk < 4096:
+                chunk *= 4
     return [decoded[pc] for pc in sorted(decoded)], sorted(refs, key=lambda r: r.from_va)
 
 

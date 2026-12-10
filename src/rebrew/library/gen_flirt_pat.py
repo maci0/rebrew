@@ -103,7 +103,9 @@ def _i386_function_starts(
 
     from rebrew.formats.binary_loader import capstone_handle
 
-    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=True)
+    md_lite = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
+    mv = memoryview(content)
+    content_len = len(content)
     reached: set[int] = set()
     called: set[int] = set()
     tables_read: set[tuple[int, int]] = set()
@@ -121,29 +123,60 @@ def _i386_function_starts(
         work = [start]
         while work:
             at = work.pop()
-            while 0 <= at < len(content) and at not in reached:
-                reached.add(at)
-                insn = next(md.disasm(content[at : at + _X86_MAX_INSN], at, 1), None)
-                if insn is None:
-                    break
-                end = at + insn.size
-                in_place = relocated.isdisjoint(range(at, end))
-                is_call = insn.group(capstone.CS_GRP_CALL)
-                if in_place and insn.op_count(capstone.x86.X86_OP_IMM):
-                    target = insn.op_find(capstone.x86.X86_OP_IMM, 1).imm
+            chunk = 256
+            while 0 <= at < content_len and at not in reached:
+                win_end = min(content_len, at + chunk)
+                advanced = at
+                stopped = False
+                for addr, insn_size, mnem, op_str in md_lite.disasm_lite(mv[at:win_end], at):
+                    if addr in reached:
+                        stopped = True
+                        break
+                    reached.add(addr)
+                    end = addr + insn_size
+                    advanced = end
+                    in_place = not relocated or relocated.isdisjoint(range(addr, end))
+                    base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
+                    is_call = base_mnem in ("call", "lcall")
                     if is_call:
-                        called.add(target)
-                    elif insn.group(capstone.CS_GRP_JUMP):
-                        work.append(target)
-                if not is_call:
-                    for field in range(at, end):
-                        if field in refs and (cases := table(*refs[field])):
-                            work.extend(cases)
-                            if refs[field][0] == section_idx:
-                                reached.add(refs[field][1])
-                if insn.mnemonic in _X86_NO_FALLTHROUGH:
+                        if in_place and op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
+                            try:
+                                target = int(op_str, 0)
+                            except ValueError:
+                                target = None
+                            if target is not None:
+                                called.add(target)
+                    else:
+                        if (
+                            in_place
+                            and op_str
+                            and (
+                                base_mnem[0] == "j"
+                                or base_mnem.startswith("loop")
+                                or base_mnem == "ljmp"
+                            )
+                            and (op_str.startswith("0x") or op_str[0].isdigit())
+                        ):
+                            try:
+                                target = int(op_str, 0)
+                            except ValueError:
+                                target = None
+                            if target is not None:
+                                work.append(target)
+                        if refs:
+                            for field in range(addr, end):
+                                if field in refs and (cases := table(*refs[field])):
+                                    work.extend(cases)
+                                    if refs[field][0] == section_idx:
+                                        reached.add(refs[field][1])
+                    if mnem in _X86_NO_FALLTHROUGH:
+                        stopped = True
+                        break
+                if stopped or advanced == at or win_end >= content_len:
                     break
-                at = end
+                at = advanced
+                if chunk < 4096:
+                    chunk *= 4
 
     starts: set[int] = set()
     for offset, external in sorted(candidates):
