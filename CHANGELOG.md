@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Changed:** the concurrent `rebrew toolchain vendor` test releases the first run only once the install lock has refused the second (or, with no lock, once the second reaches the extract), and checks both runs take the per-host file lock. It still passed 3 runs in 10 with both locks as no-ops: it released the first run when the second merely reached a lock, so the first could finish before the second checked the tree. (D-engines16-608)
+
 ## [6.143.0] - 2026-12-09
 
 - **Changed:** accelerated `buildsys/gen_stubs.py:collect_source_facts` and `utils.py:strip_comment_blocks` via `memchr` comment-free fast paths (-52.5% / 2.1x), cross-file declaration deduplication, and a racy-clean per-file incremental `.rebrew/metadata-doc/source-facts.<hash>.json` cache (**-43.0% cold / -98.8% warm, 81.1x faster** on 5,545 source files).

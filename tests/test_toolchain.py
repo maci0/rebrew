@@ -3131,8 +3131,9 @@ class TestVendorRetryAfterPartialFailure:
 
         Without the install lock the second run wipes the first's partial
         tree mid-extract and both extract into one host dir. The first run is
-        released only once the second has reached a lock (or, lockless, the
-        extract), so the single-extract check cannot pass by timing.
+        released only once the lock has refused the second (or, lockless, the
+        second has reached the extract), so the single-extract check cannot
+        pass by timing.
         """
         import hashlib
         import io
@@ -3194,24 +3195,31 @@ class TestVendorRetryAfterPartialFailure:
         real_lock = tc_mod._VENDOR_INSTALL_LOCK
         real_file_lock = tc_mod.file_lock
 
-        class SignallingLock:
+        class BlockSignallingLock:
+            """The real lock; the second run signals only once it is refused."""
+
             def __enter__(self) -> bool:
-                if extracting.is_set():
-                    second_arrived.set()
-                return real_lock.__enter__()
+                # A lock that admits the second run while the first holds it lets that
+                # run reach the extract, which signals there instead.
+                if not real_lock.acquire(blocking=False):
+                    if extracting.is_set():
+                        second_arrived.set()
+                    real_lock.acquire()
+                return True
 
             def __exit__(self, *exc: object) -> None:
-                real_lock.__exit__(*exc)
+                real_lock.release()
+
+        file_locks: list[Path] = []
 
         @contextlib.contextmanager
-        def signalling_file_lock(path: Path, **kwargs: Any) -> Generator[Any]:
-            if extracting.is_set():
-                second_arrived.set()
+        def recording_file_lock(path: Path, **kwargs: Any) -> Generator[Any]:
+            file_locks.append(path)
             with real_file_lock(path, **kwargs) as held:
                 yield held
 
-        monkeypatch.setattr(tc_mod, "_VENDOR_INSTALL_LOCK", SignallingLock())
-        monkeypatch.setattr(tc_mod, "file_lock", signalling_file_lock)
+        monkeypatch.setattr(tc_mod, "_VENDOR_INSTALL_LOCK", BlockSignallingLock())
+        monkeypatch.setattr(tc_mod, "file_lock", recording_file_lock)
         outcomes: dict[str, int] = {}
 
         def run(tag: str) -> None:
@@ -3235,6 +3243,8 @@ class TestVendorRetryAfterPartialFailure:
         # Without the lock the second run extracts too, into the same host dir.
         assert len(extracts) == 1, extracts
         assert (host / "source" / "Bin" / "CL.EXE").is_file()
+        # Both runs take the per-host file lock that serializes separate processes.
+        assert len(file_locks) == 2 and file_locks[0] == file_locks[1], file_locks
 
 
 class TestDockerAvailableCache:
