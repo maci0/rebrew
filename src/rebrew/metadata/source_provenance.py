@@ -309,7 +309,8 @@ def _read(
         cached = _READ_CACHE.get(key)
     if cached is not None:
         return cached
-    digest = store.digest()
+    cache_digest_fn = getattr(store, "cache_digest", None)
+    digest = cache_digest_fn() if cache_digest_fn is not None else store.digest()
     sidecar = _read_source_sidecar(store, fingerprint, digest)
     if sidecar is not None:
         with _READ_CACHE_LOCK:
