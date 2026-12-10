@@ -228,9 +228,6 @@ def _override_memo_key(
     )
 
 
-_DEFAULT_RESOLVE_COMPILE_OVERRIDES = resolve_compile_overrides
-
-
 def _resolve_from_lib_fp(
     cfg: ProjectConfig | None,
     toolchain: str,
@@ -278,13 +275,8 @@ def resolve_compile_overrides_cached(
     hit = _override_memo.get(key)
     if hit is not None:
         return hit
-    if resolve_compile_overrides is _DEFAULT_RESOLVE_COMPILE_OVERRIDES:
-        # key[11] is lib_fp already resolved by _override_memo_key: reusing it
-        # skips a redundant nearest_library_metadata_path walk on every miss.
-        resolved = _resolve_from_lib_fp(cfg, tc_in, cf_in, module, key[11])
-    else:
-        resolved = resolve_compile_overrides(
-            cfg, source_dir, per_function_toolchain, per_function_cflags, module
-        )
+    # key[11] is lib_fp already resolved by _override_memo_key: reusing it
+    # skips a redundant nearest_library_metadata_path walk on every miss.
+    resolved = _resolve_from_lib_fp(cfg, tc_in, cf_in, module, key[11])
     _override_memo.put(key, resolved)
     return resolved

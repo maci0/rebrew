@@ -286,6 +286,21 @@ class TestResolvedOverridesMemo:
             "/DNEW",
         )
 
+    def test_a_replaced_resolver_selects_no_other_resolution(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One path: the memo resolves from the library file whatever the module holds."""
+        import rebrew.compiler.overrides as overrides_mod
+
+        def _unused(*_args: object) -> tuple[str | None, str]:
+            raise AssertionError("resolve_compile_overrides_cached called the replaced resolver")
+
+        monkeypatch.setattr(overrides_mod, "resolve_compile_overrides", _unused)
+        cfg = _make_cfg(tmp_path)
+        (tmp_path / "rebrew-libraries.toml").write_text('cflags = "/DLIB"\n', encoding="utf-8")
+        resolved = overrides_mod.resolve_compile_overrides_cached(cfg, cfg.reversed_dir, "", "", "")
+        assert resolved == (None, "/DLIB")
+
     def test_module_preset_is_part_of_the_key(self, tmp_path: Path) -> None:
         from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
