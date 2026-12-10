@@ -1,6 +1,12 @@
 ## [Unreleased]
 
+## [6.141.0] - 2026-12-09
+
 - **Added:** scaffold a default `.gitignore` for new projects created by `init` or `intake`.
+- **Changed:** upgraded `rebrew lint --json` to v3 incremental caching (100% warm file hit rate, lazy metadata loaders, cached pure batch checks, shared `provenance_hashes_cache` between `W020`/`W031`) and fixed an exhausted-iterator re-parse bug in `c_syntax/parser.py` (`function_signatures` -66.4% / 3.0x) plus faster `c_syntax/symbolize.py`: `rebrew lint --json` now runs in **5.09s cold (-71.8% vs 18.01s)** and **0.53s warm (-97.0% / 33.7x faster)**.
+- **Changed:** added self-invalidating `.rebrew/metadata-doc/cmake-{flags,sources}.<slug>.json` caches for `build cmake-flags --dry-run` (**0.180s warm, -81.1%**) and `build cmake-sources --dry-run` (**0.175s warm, -83.9%**), string-path source discovery (`scan_file_strs`, `iter_source_strs`, `collect_target_source_strs`), ASCII `truncate_text` fast path, lazy `config.env` / absent-binary fast path, and cached `matched_files` stat skipping in `todo/models.py` (`todo --json` 0.762s, -43.4%; `status --json` 1.041s, -33.8%).
+- **Changed:** fast-pathed built-in storage routes (`toml`/`sqlite`/`pgsql`), `_lazy_sqlite_store`, moved SQLite errors to `metadata/records.py`, shared `SHARED_METADATA_FIELD_TYPES` so `rebrew data status --json` loads zero `sqlite`/`pgsql`/`functions`/`registry` (**0.214s, -51.1%**), and switched `metadata/source_provenance.py:_read()` to `store.cache_digest()` (-99.8% digest cost).
+- **Changed:** accelerated `matcher/` (`_code_only` -93.2%, `_doubled_type_keyword` -82.1%, `split_preamble_body` -82.7%, clean-preamble `mutate_code` bypass -65.2% `quick_validate`, `LazyQuery.may_match` byte prefilter across 49/84 queries) and `formats/`/`binary/asm.py` (`disasm_lite` fast paths: `ne_loader.probe_is_code` -62.6%, MIPS PLT stubs -65.0%, `generate_inline_c` -40.1%).
 - **Fixed:** omit m2c from doctor reports for x86 targets and document optional tool installation.
 
 ## [6.140.0] - 2026-12-09
