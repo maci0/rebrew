@@ -120,10 +120,7 @@ def _str_folded_suffix(path_str: str) -> str:
 
 def _sort_posix_strs(paths: list[str]) -> list[str]:
     """Sort POSIX path strings in ``Path.parts`` order."""
-    # Mapping "/" to NUL (below any filename byte; ``os.scandir`` names
-    # never contain NUL) makes string order match tuple-of-parts order
-    # ("a/b" before "a-b.c") without constructing Path.__str__ per file.
-    paths.sort(key=lambda s: s.replace("/", "\x00"))
+    paths.sort(key=_component_order)
     return paths
 
 
@@ -168,12 +165,31 @@ def _scan_file_strs(directory: Path | str) -> list[str]:
     return files
 
 
+def sort_path_strs(paths: list[str]) -> list[str]:
+    """*paths* sorted in place in ``Path`` order (``a/b`` before ``a-b.c``); returns *paths*.
+
+    Generated source lists are link order, so every caller sorts this way.
+    """
+    if os.name == "posix":
+        return _sort_posix_strs(paths)
+    paths[:] = [os.fspath(p) for p in sorted(Path(s) for s in paths)]
+    return paths
+
+
+def _component_order(path: str) -> str:
+    """POSIX sort key for *path* in ``Path.parts`` order, without building a ``Path``.
+
+    ``Path.parts`` re-parses the path on each access in CPython 3.15 (~3.7x the
+    sort step on a 10k-file tree). Mapping "/" to NUL (below any filename byte;
+    ``os.scandir`` names never contain NUL) makes string order match
+    tuple-of-parts order ("a/b" before "a-b.c").
+    """
+    return path.replace("/", "\x00")
+
+
 def scan_file_strs(directory: Path | str) -> list[str]:
     """Every non-symlink file path string under *directory*, sorted in ``Path`` order."""
-    files = _scan_file_strs(directory)
-    if os.name == "posix":
-        return _sort_posix_strs(files)
-    return [os.fspath(p) for p in sorted(Path(s) for s in files)]
+    return sort_path_strs(_scan_file_strs(directory))
 
 
 def scan_files(directory: Path | str) -> list[Path]:
@@ -337,7 +353,7 @@ def _merge_sorted_paths(first: list[Path], second: list[Path]) -> list[Path]:
             key = os.fspath(p)
             if key not in by_str:
                 by_str[key] = p
-        return [by_str[k] for k in sorted(by_str, key=lambda s: s.replace("/", "\x00"))]
+        return [by_str[k] for k in sorted(by_str, key=_component_order)]
     return sorted(set(first) | set(second))
 
 
@@ -678,7 +694,7 @@ def iter_sources_and_headers(
                 key = os.fspath(item[0])
                 if key not in by_str:
                     by_str[key] = item
-            paired = [by_str[k] for k in sorted(by_str, key=lambda s: s.replace("/", "\x00"))]
+            paired = [by_str[k] for k in sorted(by_str, key=_component_order)]
         else:
             paired = sorted(set(paired))
     sources = []
@@ -706,6 +722,7 @@ __all__ = [
     "iter_sources_and_headers",
     "scan_file_strs",
     "scan_files",
+    "sort_path_strs",
     "source_exts",
     "source_glob",
     "source_roots",

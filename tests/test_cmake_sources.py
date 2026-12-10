@@ -396,3 +396,31 @@ def test_data_rows_bind_backslash_and_nfd_spellings(
     payload = cli_payload(out)
     assert payload["files"] == []
     assert payload["excluded"] == ["src/shared/d1.c", f"src/shared/{nfc}"]
+
+
+def test_source_list_keeps_path_component_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generated list is link order: ``game/x.c`` sorts before ``game-2.c``.
+
+    Paths order by component, so a separator sorts below every byte a file
+    name can hold; a raw string sort would move ``game-2.c`` and ``game.c``
+    ahead of the directory and change the link layout.
+    """
+    sources: dict[str, str] = {}
+    for va, rel in ((0x10001000, "game.c"), (0x10002000, "game/x.c"), (0x10003000, "game-2.c")):
+        name = f"f{va:x}"
+        sources[f"src/server_dll/{rel}"] = SourceFixture(
+            f"/* ADDRESS: SERVER 0x{va:08X} */\nint {name}(void){{return 0;}}\n",
+            {f"SERVER.0x{va:08X}": {"kind": "FUNCTION"}},
+        )
+    (tmp_path / "src/server_dll/game").mkdir(parents=True)
+    _project(tmp_path, sources)
+    monkeypatch.chdir(tmp_path)
+    out = CliRunner().invoke(app, ["--json", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    assert cli_payload(out)["files"] == [
+        "src/server_dll/game/x.c",
+        "src/server_dll/game-2.c",
+        "src/server_dll/game.c",
+    ]

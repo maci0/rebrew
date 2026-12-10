@@ -14,7 +14,7 @@ lazy from rebrew.metadata.binding_history import historical_source_paths, retire
 lazy from rebrew.metadata.data import data_file_index, load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import load_source_files
-lazy from rebrew.source.discovery import iter_source_strs
+lazy from rebrew.source.discovery import iter_source_strs, sort_path_strs
 lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import preset_module_key, resolved_path
 
@@ -196,7 +196,6 @@ def collect_target_source_strs(
     source_file_strs = sorted(discovered_strs | compiled_modules.keys())
     target_key = preset_module_key(target_module_name)
     custom_syntax = bool(getattr(cfg, "address_comments", None))
-    any_remapped = False
     own_append = own.append
     foreign_append = foreign.append
     for src_str in source_file_strs:
@@ -204,8 +203,6 @@ def collect_target_source_strs(
             resolved_str = src_str
         else:
             resolved_str = os.fspath(resolved_path(Path(src_str)))
-            if resolved_str != src_str:
-                any_remapped = True
         mods = compiled_modules_get(resolved_str)
         src_dmods: set[str] | None = None
         if data_modules_by_rel:
@@ -263,10 +260,7 @@ def collect_target_source_strs(
             own_append(resolved_str)
         else:
             foreign_append(resolved_str)
-    if any_remapped:
-        own.sort()
-        foreign.sort()
-    return own, foreign
+    return sort_path_strs(own), sort_path_strs(foreign)
 
 
 def collect_target_sources(
