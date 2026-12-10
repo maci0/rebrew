@@ -564,40 +564,60 @@ def build_name_to_va(
         from rebrew.function_providers import select_source_bindings
 
         if annotations is None:
-            from rebrew.metadata.bindings import read_source_bindings
-            from rebrew.metadata.data import data_file_index, data_rows_for_path
+            from rebrew.metadata.bindings import iter_source_bindings
 
-            # Read-only per-file join below (data_rows_for_path): copy=False
-            # avoids cloning every data row for the whole-tree walk.
-            index = data_file_index(metadata_dir, copy=False, data_entries=meta)
+            sources = list(iter_sources(cfg.reversed_dir, cfg))
             annotations = []
-            for path in iter_sources(cfg.reversed_dir, cfg):
-                try:
-                    fact_key = str(path.resolve())
-                except OSError:
-                    fact_key = str(path)
-                cached_rows = (
-                    annotation_facts.get(fact_key) if annotation_facts is not None else None
-                )
-                if _usable_annotation_facts(cached_rows):
-                    rows = [_annotation_from_fact(row) for row in cached_rows]
-                    stored = cached_rows
-                else:
-                    rows = read_source_bindings(
-                        path,
-                        target_name=active_module,
-                        base_dir=cfg.reversed_dir,
-                        metadata_dir=metadata_dir,
-                        project_root=getattr(cfg, "root", None),
-                        with_prototypes=False,
-                        function_entries=functions,
-                        data_entries=meta,
-                        preloaded_data_rows=data_rows_for_path(metadata_dir, path, index=index),
+            if annotation_facts is None and annotation_facts_out is None:
+                for _path, rows in iter_source_bindings(
+                    sources,
+                    target=active_module,
+                    base_dir=cfg.reversed_dir,
+                    metadata_dir=metadata_dir,
+                    project_root=getattr(cfg, "root", None),
+                    inventory_only=True,
+                    function_entries=functions,
+                    include_evidence=False,
+                ):
+                    annotations.extend(rows)
+            else:
+                uncached_sources: list[Path] = []
+                uncached_keys: dict[Path, str] = {}
+                for path in sources:
+                    try:
+                        fact_key = str(path.resolve())
+                    except OSError:
+                        fact_key = str(path)
+                    cached_rows = (
+                        annotation_facts.get(fact_key) if annotation_facts is not None else None
                     )
-                    stored = [_annotation_fact(ann) for ann in rows]
-                if annotation_facts_out is not None:
-                    annotation_facts_out[fact_key] = stored
-                annotations.extend(rows)
+                    if _usable_annotation_facts(cached_rows):
+                        annotations.extend(_annotation_from_fact(row) for row in cached_rows)
+                        if annotation_facts_out is not None:
+                            annotation_facts_out[fact_key] = cached_rows
+                    else:
+                        uncached_sources.append(path)
+                        uncached_keys[path] = fact_key
+                if uncached_sources:
+                    loaded_by_path: dict[Path, list[Any]] = dict(
+                        iter_source_bindings(
+                            uncached_sources,
+                            target=active_module,
+                            base_dir=cfg.reversed_dir,
+                            metadata_dir=metadata_dir,
+                            project_root=getattr(cfg, "root", None),
+                            inventory_only=True,
+                            function_entries=functions,
+                            include_evidence=False,
+                        )
+                    )
+                    for path in uncached_sources:
+                        rows = loaded_by_path.get(path, [])
+                        annotations.extend(rows)
+                        if annotation_facts_out is not None:
+                            annotation_facts_out[uncached_keys[path]] = [
+                                _annotation_fact(ann) for ann in rows
+                            ]
         selected, _duplicates = select_source_bindings(cfg, annotations)
         ambiguous_names: set[str] = set()
         for ann in selected:
