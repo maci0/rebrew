@@ -1242,6 +1242,185 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     return True
 
 
+def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> bool:
+    """Run ``rebrew build cmake-flags --dry-run`` without importing ``typer`` or ``rebrew.cli``."""
+    cf_mod = _import_mod("rebrew.buildsys.cmake_flags_collect")
+    if cmake_target is not None and cf_mod.CMAKE_TARGET_RE.fullmatch(cmake_target) is None:
+        return False
+    cfg_mod = _import_mod("rebrew.config")
+    try:
+        cfg = cfg_mod.load_config(target=target)
+        files_str, problems, notes = cf_mod.collect_str(cfg, cfg.module)
+    except Exception:
+        return False
+    if problems or notes:
+        return False
+    posix_child = _load_cmd_main("rebrew.utils", "posix_child")
+    emit: dict[str, str] = {}
+    root_str = os.fspath(cfg.root)
+    root_prefix = (
+        (root_str if root_str.endswith("/") else f"{root_str}/")
+        if os.sep == "/" and root_str.startswith("/")
+        else ""
+    )
+    root_prefix_len = len(root_prefix)
+    for path_str, flags in files_str.items():
+        if root_prefix and path_str.startswith(root_prefix) and "\\" not in path_str:
+            emit[path_str[root_prefix_len:]] = flags
+        else:
+            child = posix_child(path_str, root_str)
+            emit[
+                child
+                if child is not None
+                else os.path.relpath(path_str, root_str).replace(os.sep, "/")
+            ] = flags
+    print(cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target))
+    return True
+
+
+def _fast_status_json(target: str | None) -> bool:
+    """Run ``rebrew status --json`` without importing ``typer`` or ``rebrew.cli``."""
+    cfg_mod = _import_mod("rebrew.config")
+    try:
+        cfg = cfg_mod.load_config(target=target)
+    except Exception:
+        return False
+    collect_status = _load_cmd_main("rebrew.status.collect", "collect_status")
+    sidecar = cfg.root / ".rebrew" / "include-closures.json"
+    if sidecar.is_file():
+        include_closure_cache = _load_cmd_main("rebrew.compiler.cache", "include_closure_cache")
+        cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
+        with cache_pe_layouts(), include_closure_cache(sidecar):
+            report = collect_status(cfg)
+    elif getattr(cfg, "target_binary", None) and cfg.target_binary.is_file():
+        cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
+        with cache_pe_layouts():
+            report = collect_status(cfg)
+    else:
+        report = collect_status(cfg)
+    _fast_json_print(report.to_dict())
+    return True
+
+
+def _fast_todo_json(
+    count: int,
+    offset: int,
+    fields: str | None,
+    category: str | None,
+    target: str | None,
+) -> bool:
+    """Run ``rebrew todo --json`` without importing ``typer`` or ``rebrew.cli``."""
+    if count < 0 or offset < 0 or fields is not None or category is not None:
+        return False
+    from pathlib import Path
+
+    cfg_mod = _import_mod("rebrew.config")
+    try:
+        cfg = cfg_mod.load_config(target=target)
+        scan_files = _load_cmd_main("rebrew.source.discovery", "scan_files")
+        load_metadata = _load_cmd_main("rebrew.metadata.functions", "load_metadata")
+        naming_mod = _import_mod("rebrew.naming")
+        tree = scan_files(cfg.reversed_dir)
+        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+        loaded = naming_mod.load_data(cfg, tree=tree, metadata=function_entries)
+        ghidra_funcs, existing, covered_vas = loaded
+        library_vas = naming_mod.external_vas(existing, getattr(cfg, "external_libs", None))
+        existing = naming_mod.scope_to_target(existing, cfg)
+        pseudo_vas = naming_mod.inside_annotated_vas(ghidra_funcs, existing)
+        existing = {va: info for va, info in existing.items() if va not in library_vas}
+    except Exception:
+        return False
+    todo_mod = _import_mod("rebrew.todo")
+    all_items = todo_mod.collect_all(
+        cfg,
+        ghidra_funcs,
+        existing,
+        covered_vas,
+        exclude_vas=library_vas | pseudo_vas,
+        scanned=tree,
+        metadata=function_entries,
+    )
+    status_collect = _import_mod("rebrew.status.collect")
+    verify_statuses = status_collect.load_verify_statuses(cfg)
+    effective_status = status_collect.effective_status
+    canonical_status = _load_cmd_main("rebrew.metadata.functions", "canonical_status")
+    non_target_markers = todo_mod.NON_TARGET_MARKERS
+    status_counts: dict[str, int] = {}
+    documented = 0
+    for va_int, info in existing.items():
+        if va_int in library_vas:
+            continue
+        ann_status = info.get("status", "STUB")
+        s = effective_status(ann_status, verify_statuses.get(va_int))
+        if (
+            s == "STUB"
+            and canonical_status(ann_status or "") == "STUB"
+            and any(m in info.get("blocker", "") for m in non_target_markers)
+        ):
+            documented += 1
+        status_counts[s] = status_counts.get(s, 0) + 1
+    function_vas = {va for va in existing if va not in library_vas}
+    ghidra_vas = {f.va for f in ghidra_funcs}
+    total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
+    covered = len(function_vas)
+    byte_coverage_pct: float | None = None
+    binary = Path(getattr(cfg, "target_binary", "") or "")
+    if binary.is_file():
+        try:
+            progress = status_collect.collect_status(cfg, tree=tree, data=loaded)
+        except OSError, ValueError, KeyError:
+            progress = None
+        else:
+            if progress is not None and progress.load_error:
+                progress = None
+        if progress is not None:
+            status_counts = dict(progress.status_counts)
+            total_funcs = progress.total_functions
+            covered = progress.covered_functions
+            if progress.total_text_bytes > 0:
+                byte_coverage_pct = progress.byte_coverage_pct
+    exact = status_counts.get("EXACT", 0)
+    reloc = status_counts.get("RELOC", 0)
+    proven = status_counts.get("PROVEN", 0)
+    matching = status_counts.get("NEAR_MATCHING", 0)
+    stub = status_counts.get("STUB", 0)
+    floor_pct = _load_cmd_main("rebrew.utils", "floor_pct")
+    pct = floor_pct(exact + reloc, total_funcs)
+    cat_documented = todo_mod.CAT_DOCUMENTED
+    all_items = [i for i in all_items if i.category != cat_documented]
+    page = all_items[offset:]
+    display_items = page[:count]
+    truncated = len(page) > count
+    cat_summary: dict[str, int] = {}
+    for item in all_items:
+        cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
+    _fast_json_print(
+        {
+            "coverage": {
+                "ghidra_funcs": total_funcs,
+                "covered": covered,
+                "exact": exact,
+                "reloc": reloc,
+                "proven": proven,
+                "matching": matching,
+                "stub": stub,
+                "documented": documented,
+                "pct_matched": pct,
+                "byte_coverage_pct": byte_coverage_pct,
+                "statuses": status_counts,
+            },
+            "total_items": len(all_items),
+            "count": len(display_items),
+            "offset": offset,
+            "limit": count,
+            "truncated": truncated,
+            "summary": cat_summary,
+            "items": todo_mod.select_item_fields(display_items, None),
+        }
+    )
+    return True
+
+
 def _fast_dispatch(argv: list[str]) -> bool:
     """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
 
@@ -1283,6 +1462,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
             i += 1
 
         def _run_status() -> None:
+            if json_output and not all_targets and _fast_status_json(target):
+                return
             _load_cmd_main("rebrew.status")(
                 json_output=json_output, target=target, all_targets=all_targets
             )
@@ -1350,6 +1531,12 @@ def _fast_dispatch(argv: list[str]) -> bool:
             i += 1
 
         def _run_todo() -> None:
+            if (
+                json_output
+                and not all_targets
+                and _fast_todo_json(count, offset, fields, category, target)
+            ):
+                return
             _load_cmd_main("rebrew.todo")(
                 count=count,
                 offset=offset,
@@ -1410,6 +1597,13 @@ def _fast_dispatch(argv: list[str]) -> bool:
             i += 1
 
         def _run_cmake_flags() -> None:
+            if (
+                dry_run
+                and not json_output
+                and sources_file_str is None
+                and _fast_cmake_flags_dry_run(cmake_target, target)
+            ):
+                return
             from pathlib import Path
 
             sources_file_arg: Any = Path(sources_file_str) if sources_file_str is not None else None

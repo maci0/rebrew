@@ -522,10 +522,10 @@ def caller_counts(
     """
     import os
 
-    from rebrew.c_syntax.parser import find_extern_function_names
     from rebrew.source.discovery import iter_sources
     from rebrew.utils import read_source_text
 
+    find_extern_function_names: Any = None
     counts: dict[str, int] = {}
     try:
         files = list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
@@ -565,7 +565,16 @@ def caller_counts(
                 # work list.  Say which file was dropped.
                 log.warning("skipping unreadable source %s: %s", path, exc)
                 continue
-            names = [] if "extern" not in text else find_extern_function_names(text)
+            if "extern" not in text:
+                names = []
+            else:
+                if find_extern_function_names is None:
+                    from rebrew.c_syntax.parser import (
+                        find_extern_function_names as _find_extern_function_names,
+                    )
+
+                    find_extern_function_names = _find_extern_function_names
+                names = find_extern_function_names(text)
             if stamp is not None:
                 extern_cache_remember(cache, path, stamp, names)
         if not names:

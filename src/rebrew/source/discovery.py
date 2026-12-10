@@ -382,14 +382,30 @@ def files_with_ext(
 
             exts = (ext, ext_upper)
             bad_prev = (sep, altsep, ".")
+            single_char_ext = ext_len == 2
 
             def _match_single(s: str) -> bool:
-                if s.endswith(exts) and len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
-                    return True
+                if s.endswith(exts):
+                    if len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
+                        return True
+                    return _str_folded_suffix(s) == ext
+                if single_char_ext and s.isascii():
+                    return False
                 return _str_folded_suffix(s) == ext
 
             if scanned is not None:
-                return [p for p in scanned if _match_single(os.fspath(p))]
+                os_fspath = os.fspath
+                if single_char_ext:
+                    return [
+                        p
+                        for p in scanned
+                        if (
+                            ((len(s) > 2 and s[-3] not in bad_prev) or _str_folded_suffix(s) == ext)
+                            if (s := os_fspath(p)).endswith(exts)
+                            else (not s.isascii() and _str_folded_suffix(s) == ext)
+                        )
+                    ]
+                return [p for p in scanned if _match_single(os_fspath(p))]
             matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
             if os.name == "posix":
                 return _sort_posix_paths(matched)

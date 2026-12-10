@@ -13,7 +13,7 @@ Usage:
 """
 
 from typing import TYPE_CHECKING, Any
-lazy import json
+lazy import json as json
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -21,21 +21,51 @@ if TYPE_CHECKING:
     from rebrew.catalog import FunctionEntry
     from rebrew.config import ProjectConfig
 
-import typer
-
-from rebrew.cli import AllTargetsOption, TargetOption
 lazy from rebrew.cli import (
-    all_targets_run,
-    console,
-    error_exit,
-    json_print,
-    option_default,
-    require_config,
-    require_non_negative,
-    select_output_fields,
+    AllTargetsOption as AllTargetsOption,
+)
+lazy from rebrew.cli import (
+    TargetOption as TargetOption,
+)
+lazy from rebrew.cli import (
+    all_targets_run as all_targets_run,
+)
+lazy from rebrew.cli import (
+    console as console,
+)
+lazy from rebrew.cli import (
+    error_exit as error_exit,
+)
+lazy from rebrew.cli import (
+    json_print as json_print,
+)
+lazy from rebrew.cli import (
+    option_default as option_default,
+)
+lazy from rebrew.cli import (
+    require_config as require_config,
+)
+lazy from rebrew.cli import (
+    require_non_negative as require_non_negative,
+)
+lazy from rebrew.cli import (
+    select_output_fields as select_output_fields,
 )
 lazy from rebrew.config import ProjectConfig as ProjectConfig
-lazy from rebrew.naming import external_vas, inside_annotated_vas, load_data, scope_to_target
+lazy from rebrew.naming import (
+    external_vas as external_vas,
+)
+lazy from rebrew.naming import (
+    inside_annotated_vas as inside_annotated_vas,
+)
+lazy from rebrew.naming import (
+    load_data as load_data,
+)
+lazy from rebrew.naming import (
+    scope_to_target as scope_to_target,
+)
+lazy from rebrew.todo.cli import app as app
+lazy from rebrew.todo.cli import main as main
 lazy from rebrew.todo.collectors import collect_all as _collect_all_impl
 lazy from rebrew.todo.models import (
     CAT_COMPILE_ERROR,
@@ -86,11 +116,17 @@ lazy from rebrew.todo.render import (
     CATEGORY_COLORS,
     LETTER_STATUSES,
     coverage_status_markup,
-    render_stats_header,
-    render_todo_panel,
 )
-lazy from rebrew.todo.render import render_matched_headline as _render_matched_headline_impl
-lazy from rebrew.utils import floor_pct
+lazy from rebrew.todo.render import (
+    render_matched_headline as _render_matched_headline_impl,
+)
+lazy from rebrew.todo.render import (
+    render_stats_header as render_stats_header,
+)
+lazy from rebrew.todo.render import (
+    render_todo_panel as render_todo_panel,
+)
+lazy from rebrew.utils import floor_pct as floor_pct
 
 
 def collect_all(
@@ -116,6 +152,10 @@ def collect_all(
         return importlib.util.find_spec("angr") is not None
 
     def _infer_module(name: str, mod: str) -> str:
+        if "rebrew.library.identify" not in sys.modules:
+            bare = name.lstrip("_")
+            if not bare or bare.startswith(("FUN_", "sub_", "fcn.", "LAB_", "DAT_", "UNK_")):
+                return mod
         from rebrew.library.identify import infer_module
 
         return infer_module(name, mod)
@@ -186,279 +226,6 @@ def render_matched_headline(
         out_console=console,
         code_account_caption=CODE_ACCOUNT_CAPTION,
         code_account_headline_fn=code_account_headline,
-    )
-
-
-def _requested_item_fields(fields: str | None, *, json_mode: bool) -> list[str] | None:
-    """Validate ``--fields`` before any project work and preserve request order."""
-    selected = select_output_fields(fields, TODO_FIELDS, json_mode=json_mode)
-    return list(selected) or None
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
-_EPILOG = (
-    "[bold]Examples:[/bold]\n\n"
-    "  rebrew todo  # Top 20 actions by affected extent, then estimated effort\n\n"
-    "  rebrew todo --limit 50  # Show top 50\n\n"
-    "  # Filter to quick-win near-misses (<= 20B diff)\n"
-    "  rebrew todo --category fix-delta\n\n"
-    "  # Filter to functions needing general work\n"
-    "  rebrew todo --category improve-match\n\n"
-    "  rebrew todo --json  # Machine-readable JSON output\n\n"
-    "  rebrew todo --json --fields category,va,command  # Select item fields\n\n"
-    "[bold]Categories (ranked by affected bytes, then estimated effort):[/bold]\n\n"
-    "  setup · · · · · · · · · Project setup steps (fresh projects)\n\n"
-    "  compile-error · · · · · Failed verify syntax/includes\n\n"
-    "  extract-error · · · · · Symbol not found in .obj: binding/symbol/implementation issue\n\n"
-    "  fix-delta · · · · · · · Known tiny byte diffs (<= 20B): flag sweeps, padding, GA\n\n"
-    "  improve-match · · · · · Functions in-progress without a known small delta\n\n"
-    "  start-function · · · ·  The 50 largest uncovered functions, ranked by affected extent\n\n"
-    "  missing-annotation · ·  Found in Ghidra but missing C body or SIZE metadata\n\n"
-    "  identify-library · · ·  Uncovered library-origin functions\n\n"
-    "  run-prover · · · · · ·  Small nearly-matching functions (angr equivalence)\n\n"
-    "  documented · · · · · ·  IAT thunks / non-reproducible code. Audit only, hidden from the default list\n\n"
-    "  naked-reconstruction ·  Byte-exact assembly reconstructions awaiting a matching C body\n\n"
-    "  data-drift · · · · · ·  Data symbol differs from reference bytes. Run `rebrew verify --data`\n\n"
-    "  start-data · · · · · ·  Data symbol never verified. Run `rebrew verify --data`\n\n"
-    "  exact-only · · · · · ·  RELOC matches: identical only with relocations masked, not straight out of the toolchain\n\n"
-    "  postlink-mangled · · ·  Functions whose shipped bytes a postlink fixer rewrote (needs `raw_link` configured)\n\n"
-    "[dim]Reads from function_structure.json, source files, and the selected verify cache "
-    "(.rebrew/verify_cache.toml, or its per-target file under .rebrew/targets/).[/dim]"
-)
-
-
-app = typer.Typer(
-    help="Prioritized actions by overall impact, then estimated effort.",
-    rich_markup_mode="rich",
-    epilog=_EPILOG,
-)
-
-
-@app.callback(invoke_without_command=True)
-def main(
-    count: int = typer.Option(20, "--limit", "-n", help="Number of items to show (0 = none)"),
-    offset: int = typer.Option(0, "--offset", help="Skip this many items before listing"),
-    fields: str | None = typer.Option(
-        None,
-        "--fields",
-        help="Comma-separated JSON item fields (envelope fields are always included)",
-    ),
-    category: str | None = typer.Option(
-        None, "--category", "-c", help=f"Filter by category ({', '.join(CATEGORY_COLORS)})"
-    ),
-    stats: bool = typer.Option(False, "--stats", "-s", help="Show coverage stats header"),
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
-    target: str | None = TargetOption,
-    all_targets: bool = AllTargetsOption,
-) -> None:
-    """Show prioritized actions ranked by affected extent, then estimated effort."""
-    category = option_default(category, None)
-    fields = option_default(fields, None)
-    selected_fields = _requested_item_fields(fields, json_mode=option_default(json_output, False))
-    count = require_non_negative(
-        option_default(count, 20), "--limit", json_mode=option_default(json_output, False)
-    )
-    offset = require_non_negative(
-        option_default(offset, 0), "--offset", json_mode=option_default(json_output, False)
-    )
-    if category is not None and category not in CATEGORY_COLORS:
-        error_exit(
-            f"Unknown category {category!r}; choose one of: {', '.join(CATEGORY_COLORS)}",
-            json_mode=json_output,
-        )
-    all_targets = option_default(all_targets, False)
-    if all_targets_run(
-        target=target,
-        all_targets=all_targets,
-        json_mode=json_output,
-        run_one=lambda n: main(
-            count=count,
-            offset=offset,
-            fields=fields,
-            category=category,
-            stats=stats,
-            json_output=json_output,
-            target=n,
-            all_targets=False,
-        ),
-    ):
-        return
-    cfg = require_config(target=target, json_mode=json_output)
-    from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import scan_files
-
-    tree = scan_files(cfg.reversed_dir)
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    try:
-        loaded = load_data(cfg, tree=tree, metadata=function_entries)
-        ghidra_funcs, existing, covered_vas = loaded
-        # Before scoping: external .lib rows carry library modules
-        # (D3DX8, MSVCRT, …) and leave the denominator as identified
-        # external code whatever the module — the flag is
-        # `targets.<name>.external_libs` (same rule as `rebrew status`).
-        library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
-        existing = scope_to_target(existing, cfg)
-        # Switch arms and split bodies inside an annotated function (library
-        # rows included) are not functions: the rule `rebrew status` uses.
-        pseudo_vas = inside_annotated_vas(ghidra_funcs, existing)
-        # The linker supplies these functions. Before filtering, one server
-        # library header accounted for 11 of the top 20 suggested actions.
-        existing = {va: info for va, info in existing.items() if va not in library_vas}
-    except (OSError, json.JSONDecodeError, KeyError) as exc:
-        error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
-    all_items = collect_all(
-        cfg,
-        ghidra_funcs,
-        existing,
-        covered_vas,
-        exclude_vas=library_vas | pseudo_vas,
-        scanned=tree,
-        metadata=function_entries,
-    )
-
-    # Coverage stats (always computed for JSON, optional for terminal)
-    # Overlay verify cache on annotation statuses (same logic + target guard
-    # as rebrew.status.collect. A different target's cache must not leak into this
-    # project's coverage stats).
-    from rebrew.status import collect_status, effective_status, load_verify_statuses
-
-    verify_statuses = load_verify_statuses(cfg)
-
-    from rebrew.metadata.functions import canonical_status
-
-    status_counts: dict[str, int] = {}
-    documented = 0
-    for va_int, info in existing.items():
-        # External .lib attributions count for nothing (same rule as
-        # `rebrew status`): identifications, not bodies to match.
-        if va_int in library_vas:
-            continue
-        ann_status = info.get("status", "STUB")
-        s = effective_status(ann_status, verify_statuses.get(va_int))
-        # Documented non-targets stay STUB, the bucket `rebrew status` uses.
-        # `documented` is how many of those STUB rows carry the marker, not
-        # a seventh bucket and not the NO_SOURCE remainder.
-        if (
-            s == "STUB"
-            and canonical_status(ann_status or "") == "STUB"
-            and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
-        ):
-            documented += 1
-        status_counts[s] = status_counts.get(s, 0) + 1
-    function_vas = {va for va in existing if va not in library_vas}
-    ghidra_vas = {f.va for f in ghidra_funcs}
-    total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
-    covered = len(function_vas)
-    # Follow status accounting: use the union of covered functions and
-    # inventory entries, excluding library attributions. When the binary is
-    # available, use the live status report as the source of these counts.
-    text_bytes = 0
-    accounted_bytes = 0
-    byte_coverage_pct: float | None = None
-    binary = Path(getattr(cfg, "target_binary", "") or "")
-    if binary.is_file():
-        try:
-            progress = collect_status(cfg, tree=tree, data=loaded)
-        except OSError, ValueError, KeyError:
-            progress = None
-        else:
-            if progress is not None and progress.load_error:
-                progress = None
-        if progress is not None:
-            status_counts = dict(progress.status_counts)
-            total_funcs = progress.total_functions
-            covered = progress.covered_functions
-            if progress.total_text_bytes > 0:
-                text_bytes = progress.total_text_bytes
-                accounted_bytes = progress.accounted_text_bytes
-                byte_coverage_pct = progress.byte_coverage_pct
-    exact = status_counts.get("EXACT", 0)
-    reloc = status_counts.get("RELOC", 0)
-    proven = status_counts.get("PROVEN", 0)
-    matching = status_counts.get("NEAR_MATCHING", 0)
-    stub = status_counts.get("STUB", 0)
-    denominator = total_funcs
-    # Function ratio. PROVEN bytes still differ from the target. This is
-    # `StatusReport.matched_pct`, not the code account.
-    pct = floor_pct(exact + reloc, denominator)
-    if byte_coverage_pct is not None:
-        pct_label = f"{byte_coverage_pct}% of .text"
-    else:
-        pct_label = f"{pct}% of functions"
-
-    if category:
-        all_items = [i for i in all_items if i.category == category]
-    else:
-        # Documented non-targets are audit info, not work — hide them from the
-        # default actionable list (still visible via `-c documented` and the
-        # coverage stats below).
-        all_items = [i for i in all_items if i.category != CAT_DOCUMENTED]
-
-    page = all_items[offset:]
-    display_items = page[:count]
-    truncated = len(page) > count
-
-    if json_output:
-        cat_summary: dict[str, int] = {}
-        for item in all_items:
-            cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
-        json_print(
-            {
-                "coverage": {
-                    "ghidra_funcs": total_funcs,
-                    "covered": covered,
-                    "exact": exact,
-                    "reloc": reloc,
-                    "proven": proven,
-                    "matching": matching,
-                    "stub": stub,
-                    "documented": documented,
-                    "pct_matched": pct,
-                    "byte_coverage_pct": byte_coverage_pct,
-                    "statuses": status_counts,
-                },
-                "total_items": len(all_items),
-                "count": len(display_items),
-                "offset": offset,
-                "limit": count,
-                "truncated": truncated,
-                "summary": cat_summary,
-                "items": select_item_fields(display_items, selected_fields),
-            }
-        )
-        return
-
-    if denominator > 0 or text_bytes > 0:
-        # One bar. With a known .text it is the code account; otherwise the
-        # function ratio, labeled as functions. Per-row Match % is neither.
-        render_matched_headline(
-            exact + reloc, denominator, accounted_bytes=accounted_bytes, text_bytes=text_bytes
-        )
-
-    if stats or not display_items:
-        render_stats_header(
-            status_counts,
-            covered=covered,
-            total_funcs=total_funcs,
-            exact=exact,
-            reloc=reloc,
-            proven=proven,
-            matching=matching,
-            stub=stub,
-            documented=documented,
-            denominator=denominator,
-            out_console=console,
-        )
-
-    if not display_items:
-        console.print("No action items found.")
-        return
-
-    render_todo_panel(
-        display_items, all_items, status_counts, pct_label, offset, out_console=console
     )
 
 
