@@ -459,6 +459,16 @@ def _build_win32_simprocs() -> dict[str, type]:
         "GetStockObject",
         "GetSystemMetrics",
         "GetDeviceCaps",
+        # Queries that return a value and write no process memory (D-engines17-905).
+        "timeGetTime",
+        "GetVersion",
+        "GetFileType",
+        "GetStdHandle",
+        "TlsGetValue",
+        "GetPrivateProfileIntA",
+        "GetPrivateProfileIntW",
+        # The pseudo-handle (HANDLE)-1, which ReturnSymbolicHandle excludes.
+        "GetCurrentProcess",
     ):
         procs[name] = ReturnSymbolicDword
 

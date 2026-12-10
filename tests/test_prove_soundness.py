@@ -358,13 +358,14 @@ class TestImportReturnsAreNotShared:
         from bin_util import make_import_call_pe
 
         def body(argument_offset: int) -> Any:
-            # mov eax, [esp+N]; push eax; call [unknown cdecl import]; add esp,4; ret
+            # mov eax, [esp+N]; push eax; call [import modelled as a fresh value]; add esp,4; ret
             return lambda slot_a, _slot_b: (
                 f"8b4424{argument_offset:02x}50ff15{slot_a.to_bytes(4, 'little').hex()}83c404c3"
             )
 
         binary, slot, _ = make_import_call_pe(tmp_path, body(4))
-        binary.write_bytes(binary.read_bytes().replace(b"lstrlenW", b"OtherApi"))
+        # lstrcmpA returns a fresh value per call; an import with no model refuses.
+        binary.write_bytes(binary.read_bytes().replace(b"lstrlenW", b"lstrcmpA"))
         original = bytes.fromhex(body(4)(slot, 0))
         compiled = bytes.fromhex(body(8)(slot, 0))
         proven, message = prove_mod.prove_equivalence(

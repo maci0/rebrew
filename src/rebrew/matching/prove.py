@@ -13,8 +13,8 @@ Architecture
    annotation's ``prototype`` (the raw declaration line in the C source; it is
    derived, never stored in rebrew-functions.toml)
 4. Hook IAT-indirect calls with Win32 API-aware SimProcedures (constrained
-   return values) to prevent path explosion from API calls.  Falls back to
-   ``ReturnUnconstrained`` for unknown APIs.
+   return values) to prevent path explosion from API calls.  An import with
+   no model, also called through its jump thunk, fails the proof closed.
 5. Apply user-specified argument constraints from ``prove_constraints``
    metadata (e.g. "arg3 is a pointer to a 24-byte struct")
 6. Run symbolic execution on both with ``LoopSeer`` and timeout limits
@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Never, cast, override
 lazy import contextlib
 lazy import functools
 lazy import struct
@@ -368,6 +368,15 @@ _ARG_KEY_RE = re.compile(r"arg(\d+)$")
 #: arguments (``ret imm16`` bounds N).
 _STDCALL_SYMBOL_RE = re.compile(r"^_[^@]+@(\d{1,5})$")
 _MAX_STDCALL_ARG_BYTES = 0xFFFF
+
+
+def _import_called(symbol: str, imports: frozenset[str]) -> str | None:
+    """The import a relocation's *symbol* names (``_Sleep@4`` → ``Sleep``), or None."""
+    for name in (symbol, symbol.removeprefix("_").partition("@")[0]):
+        if name in imports:
+            return name
+    return None
+
 
 _FIXED_WIDTH_INT_RE = re.compile(r"(u?)int(8|16|32|64)_t")
 _SCOPED_NAME_RE = re.compile(r"(?:[A-Za-z_]\w*::)+")
@@ -1016,6 +1025,7 @@ def prove_equivalence(
     STUB_BASE = 0xDEAD0000
     iat_stub_map_orig: dict[int, int] = {}  # IAT_addr -> stub_addr
     iat_api_names: dict[int, str] = {}  # stub_addr -> API name
+    import_stubs: dict[int, str] = {}  # stub_addr -> the import named in its refusal
     if binary_path is not None:
         try:
             for iat_va, api_name in parse_import_table(binary_path).items():
@@ -1023,6 +1033,7 @@ def prove_equivalence(
                     continue
                 stub_addr = (STUB_BASE + len(iat_stub_map_orig) * 4) & 0xFFFFFFFF
                 iat_stub_map_orig[iat_va] = stub_addr
+                import_stubs[stub_addr] = api_name or f"the unnamed import at 0x{iat_va:08x}"
                 if api_name:
                     iat_api_names[stub_addr] = api_name
         except Exception:
@@ -1127,6 +1138,7 @@ def prove_equivalence(
     stub_hooks: list[int] = list(iat_stub_map_orig.values())
     # Reloc stubs whose symbol names the stack argument words (stdcall ``@N``).
     stub_arg_words: dict[int, int] = {}
+    import_names = frozenset(iat_api_names.values())
 
     # Each COFF IMAGE_REL_I386_REL32 relocation holds a 4-byte near-call displacement. In a raw
     # blob, angr may follow it anywhere inside or outside the blob, causing path explosion.
@@ -1177,6 +1189,10 @@ def prove_equivalence(
                 # stub_addr minus (offset+4), mod 2^32
                 disp = (stub_addr - (offset + 4)) & 0xFFFFFFFF
                 patched_comp[offset : offset + 4] = struct.pack("<I", disp)
+                imported = _import_called(sym_name, import_names)
+                if imported is not None and offset >= 1 and compiled_bytes[offset - 1] == 0xE8:
+                    # A call through the import's jump thunk: the IAT slot's model or refusal.
+                    iat_api_names[stub_addr] = import_stubs[stub_addr] = imported
                 if (
                     offset >= 1
                     and compiled_bytes[offset - 1] == 0xE8
@@ -1294,6 +1310,18 @@ def prove_equivalence(
         def run(self, *args: Any, **kwargs: Any) -> Any:
             return self.state.solver.BVS("external_ret", 32)  # type: ignore[no-untyped-call]
 
+    class RefuseUnmodelledImport(angr.SimProcedure):
+        """An import nothing models: what it writes or changes is unknown, so the state
+        errors (the proof is INCONCLUSIVE) instead of dropping its effects."""
+
+        import_name = ""
+
+        @override
+        def run(self, *args: Any, **kwargs: Any) -> Never:
+            raise angr.errors.SimProcedureError(
+                f"{self.import_name} is an import prove has no model for"
+            )
+
     # Hook all stub addresses on both blobs.  Prefer specific Win32
     # SimProcedures (constrained return values) over a generic stub to reduce
     # path explosion from API calls.  An import's return is never shared
@@ -1316,6 +1344,14 @@ def prove_equivalence(
             else:
                 ret_proc_orig = win32_procs[api_name]()
                 ret_proc_comp = win32_procs[api_name]()
+        elif stub_addr in import_stubs:
+            refusal = type(
+                "RefuseUnmodelledImport",
+                (RefuseUnmodelledImport,),
+                {"import_name": import_stubs[stub_addr]},
+            )
+            ret_proc_orig = refusal()
+            ret_proc_comp = refusal()
         elif stub_addr in unshared_stubs:
             ret_proc_orig = UnsharedReturnStub()
             ret_proc_comp = UnsharedReturnStub()

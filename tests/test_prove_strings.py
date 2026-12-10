@@ -98,6 +98,62 @@ class TestStringImports:
         assert message.startswith("INCONCLUSIVE")
         assert "SendMessageA writes through a pointer argument" in message
 
+    def test_an_unmodelled_import_is_inconclusive_and_named(self, tmp_path: Path) -> None:
+        """``Beep`` has no model: its effects are unknown, so equal bodies are not PROVEN."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def body(slot: int, unused: int) -> str:
+            # Beep(0, 0), drop both arguments, return 0.
+            return "6a006a00ff15" + slot.to_bytes(4, "little").hex() + "83c40831c0c3"
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body, names=("Beep", "LocalAlloc"))
+        code = bytes.fromhex(body(slot, 0))
+        proven, message = prove_equivalence(code, code, None, "int f(void)", binary_path=binary)
+        assert not proven
+        assert message.startswith("INCONCLUSIVE")
+        assert "Beep is an import prove has no model for" in message
+
+    def test_an_unmodelled_import_called_through_its_thunk_is_inconclusive(
+        self, tmp_path: Path
+    ) -> None:
+        """A compiled ``call _Beep`` (the import's jump thunk) is refused like its IAT slot."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        binary, _slot, _ = make_import_call_pe(
+            tmp_path, lambda a, b: "31c0c3", names=("Beep", "LocalAlloc")
+        )
+        # Beep(0, 0) through a direct call out of the blob, drop both arguments, return 0.
+        code = bytes.fromhex("6a006a00e8" + (0x1000).to_bytes(4, "little").hex() + "83c40831c0c3")
+        proven, message = prove_equivalence(
+            code, code, {5: "_Beep"}, "int f(void)", binary_path=binary
+        )
+        assert not proven
+        assert message.startswith("INCONCLUSIVE")
+        assert "Beep is an import prove has no model for" in message
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "timeGetTime",
+            "GetVersion",
+            "GetFileType",
+            "GetStdHandle",
+            "TlsGetValue",
+            "GetPrivateProfileIntA",
+            "GetPrivateProfileIntW",
+            "GetCurrentProcess",
+        ],
+    )
+    def test_query_imports_return_a_value_without_writing(  # type: ignore[misc]
+        self, state: Any, name: str
+    ) -> None:
+        """Frequent imports that only return a value are modelled, not refused."""
+        assert _run(state, name).size() == 32
+
     @pytest.mark.parametrize(
         "name",
         [

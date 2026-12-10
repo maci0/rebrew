@@ -1124,6 +1124,12 @@ addresses. Supported CRT imports include `strlen`, `wcslen`, `strrchr`,
 Win32 `lstrlenA` and `lstrlenW` use stdcall. Missing terminators or unresolved
 inputs leave the modeled call inconclusive.
 
+A call to an import with no model leaves equivalence unproven and names the
+import (`Beep is an import prove has no model for`), whether it goes through
+the IAT slot or the import's jump thunk: what the import writes or changes is
+unknown. Imports that write through a pointer argument or run window code
+(`SendMessageA`, `MessageBoxA`) are refused the same way.
+
 The x86-32 prover supports cdecl, stdcall (including WINAPI/CALLBACK/APIENTRY),
 fastcall and thiscall. Pointers, arrays, callbacks and 8/16/32/64-bit integer
 parameters use their ABI slots. Qualified thiscall supplies the implicit
