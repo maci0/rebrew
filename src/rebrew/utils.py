@@ -644,6 +644,10 @@ class _LazyConsole:
             real.redetect_color_system()
 
     def __getattr__(self, name: str) -> Any:
+        # Dunders describe the proxy, not the console: forwarding `__dict__` let
+        # pytest's monkeypatch read the real console's and delete `width` on undo.
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
         return getattr(self._materialize(), name)
 
     def __setattr__(self, name: str, value: Any) -> None:
