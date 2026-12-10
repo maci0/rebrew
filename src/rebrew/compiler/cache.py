@@ -1054,7 +1054,11 @@ def _walk_include_path(
 #: Index folded names once per directory revision. Change time invalidates
 #: the index even when a membership change preserves mtime. Verify workers
 #: share this cache, bounded by the number of retained child names.
-_DIR_INDEX: dict[str, tuple[tuple[int, int, int, int], dict[str, tuple[str, ...]]]] = {}
+_CHILD_FILE = 0
+_CHILD_DIR = 1
+_CHILD_OTHER = 2
+
+_DIR_INDEX: dict[str, tuple[tuple[int, int, int, int], dict[str, tuple[tuple[str, int], ...]]]] = {}
 _DIR_INDEX_MAX_NAMES = 1_000_000
 _dir_index_names = 0
 _DIR_INDEX_LOCK = threading.Lock()
@@ -1090,7 +1094,7 @@ def _drop_dir_index(directory: str) -> None:
 #: include walk. Avoids repeating ``os.scandir`` + ``fold_name`` hundreds of
 #: times on the same directory inside one call (even when its mtime is racy)
 #: while preserving full cross-call freshness.
-_CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[str, ...]]] | None] = ContextVar(
+_CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | None] = ContextVar(
     "_CALL_DIR_CACHE", default=None
 )
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
@@ -1100,8 +1104,8 @@ _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
 
 def _folded_children(
     directory: str, st: os.stat_result | None = None
-) -> dict[str, tuple[str, ...]]:
-    """Child paths of *directory*, grouped by :func:`fold_name` of their names.
+) -> dict[str, tuple[tuple[str, int], ...]]:
+    """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
     *st* is the caller's ``os.stat(directory)`` when it already took one.
     """
@@ -1129,10 +1133,21 @@ def _folded_children(
         if call_cache is not None:
             call_cache[directory] = cached[1]
         return cached[1]
-    grouped: dict[str, list[str]] = {}
+    grouped: dict[str, list[tuple[str, int]]] = {}
     with os.scandir(directory) as children:
         for child in children:
-            grouped.setdefault(fold_name(child.name), []).append(child.path)
+            try:
+                if child.is_symlink():
+                    kind = _CHILD_OTHER
+                elif child.is_file(follow_symlinks=False):
+                    kind = _CHILD_FILE
+                elif child.is_dir(follow_symlinks=False):
+                    kind = _CHILD_DIR
+                else:
+                    kind = _CHILD_OTHER
+            except OSError:
+                kind = _CHILD_OTHER
+            grouped.setdefault(fold_name(child.name), []).append((child.path, kind))
     index = {name: tuple(paths) for name, paths in grouped.items()}
     if call_cache is not None:
         call_cache[directory] = index
@@ -1161,6 +1176,7 @@ def _walk_include_path_checked(
     # os.path.realpath(strict=True).
     candidate = os.fspath(directory)
     call_cache = _CALL_DIR_CACHE.get()
+    rp_cache = _CALL_REALPATH_CACHE.get()
     st: os.stat_result | None
     if call_cache is not None and candidate in call_cache:
         st = None
@@ -1172,11 +1188,19 @@ def _walk_include_path_checked(
         if not stat.S_ISDIR(directory_st.st_mode):
             return None
         st = directory_st
+    if rp_cache is not None:
+        real_base = rp_cache.get(candidate)
+        if real_base is None:
+            real_base = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+        all_canonical = real_base == candidate
+    else:
+        all_canonical = False
     last = len(parts) - 1
     for index, part in enumerate(parts):
         if part == "..":
             candidate = os.path.join(candidate, part)  # noqa: PTH118 -- include-walk hot path
             st = None
+            all_canonical = False
             continue
         folded = fold_name(part)
         matches = _folded_children(candidate, st).get(folded, ())
@@ -1184,7 +1208,17 @@ def _walk_include_path_checked(
             raise ValueError("ambiguous case-insensitive include component")
         if not matches:
             return None
-        child = matches[0]
+        child, kind = matches[0]
+        if kind == _CHILD_FILE:
+            if index != last:
+                return None
+            candidate = child
+            st = None
+            continue
+        if kind == _CHILD_DIR and index == last:
+            return None
+        if kind != _CHILD_DIR:
+            all_canonical = False
         try:
             st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
@@ -1195,7 +1229,9 @@ def _walk_include_path_checked(
             matches = _folded_children(candidate).get(folded, ())
             if len(matches) != 1:
                 return None
-            child = matches[0]
+            child, retry_kind = matches[0]
+            if retry_kind == _CHILD_OTHER:
+                all_canonical = False
             try:
                 st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
@@ -1204,8 +1240,9 @@ def _walk_include_path_checked(
         if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
             return None
         candidate = child
-    rp_cache = _CALL_REALPATH_CACHE.get()
-    if rp_cache is not None:
+    if all_canonical:
+        resolved = candidate
+    elif rp_cache is not None:
         resolved = rp_cache.get(candidate)
         if resolved is None:
             resolved = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
@@ -1292,6 +1329,8 @@ def clear_include_closure_memo() -> None:
     with _DIR_INDEX_LOCK:
         _DIR_INDEX.clear()
         _dir_index_names = 0
+    with _HEADER_DIGEST_LOCK:
+        _HEADER_DIGEST_MEMO.clear()
 
 
 def _include_closure_disk_version() -> bytes:
@@ -1792,6 +1831,11 @@ def _store_include_closure_locked(
         _INCLUDE_CLOSURE_BY_PREFIX.clear()
 
 
+_HEADER_DIGEST_MEMO: dict[tuple[str, int, int, int, int], str] = {}
+_HEADER_DIGEST_MAX = 8192
+_HEADER_DIGEST_LOCK = threading.Lock()
+
+
 def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str], ...]:
     """File metadata and content digest per path, or an unreadable marker.
 
@@ -1808,19 +1852,32 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
         if hit is not None:
             out.append(hit)
             continue
-        path = Path(p)
         try:
-            st = path.stat()
+            st = os.stat(p)  # noqa: PTH116 -- header-stat hot path, avoids Path per stat
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
+        mtime_ns = st.st_mtime_ns
+        size = st.st_size
+        ino = st.st_ino
+        ctime_ns = st.st_ctime_ns
+        racy = is_racy_stat(mtime_ns) or is_racy_stat(ctime_ns)
+        if not racy:
+            memo_key = (p, mtime_ns, size, ino, ctime_ns)
+            with _HEADER_DIGEST_LOCK:
+                cached_digest = _HEADER_DIGEST_MEMO.get(memo_key)
+            if cached_digest is not None:
+                entry = (mtime_ns, size, ino, ctime_ns, cached_digest)
+                seen[p] = entry
+                out.append(entry)
+                continue
         try:
-            digest = sha256_file(path)
-            after = path.stat()
+            digest = sha256_file(Path(p))
+            after = os.stat(p)  # noqa: PTH116 -- header-stat hot path
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
-        if (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns) != (
+        if (mtime_ns, size, ino, ctime_ns) != (
             after.st_mtime_ns,
             after.st_size,
             after.st_ino,
@@ -1831,7 +1888,12 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             digest = os.urandom(16).hex()
             out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
             continue
-        entry = (after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest)
+        if not racy:
+            with _HEADER_DIGEST_LOCK:
+                if len(_HEADER_DIGEST_MEMO) >= _HEADER_DIGEST_MAX:
+                    _HEADER_DIGEST_MEMO.pop(next(iter(_HEADER_DIGEST_MEMO)))
+                _HEADER_DIGEST_MEMO[(p, mtime_ns, size, ino, ctime_ns)] = digest
+        entry = (mtime_ns, size, ino, ctime_ns, digest)
         seen[p] = entry
         out.append(entry)
     return tuple(out)
