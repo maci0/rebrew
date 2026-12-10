@@ -10541,22 +10541,28 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
 
 
 @pytest.mark.parametrize(
-    ("kind", "error", "code"),
+    ("kind", "error", "code", "status"),
     [
-        ("usage", "OpsError", "invalid-request"),
-        ("conflicting_externs", "OpsError", "invalid-request"),
-        ("compiler_not_offered", "OpsError", "compiler-not-offered"),
-        ("toolchain_rejected", "OpsError", "toolchain-rejected"),
-        ("binding_conflict", "BindingConflictError", None),
-        ("decompme_context_changed", "DecompmeContextChanged", None),
+        ("usage", "OpsError", "invalid-request", 400),
+        ("conflicting_externs", "OpsError", "invalid-request", 400),
+        ("compiler_not_offered", "OpsError", "compiler-not-offered", 400),
+        ("toolchain_rejected", "OpsError", "toolchain-rejected", 422),
+        ("no_functions", "NoFunctionsFound", None, None),
+        ("binding_conflict", "BindingConflictError", None, None),
+        ("decompme_context_changed", "DecompmeContextChanged", None, None),
     ],
 )
 def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, error: str, code: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    error: str,
+    code: str | None,
+    status: int | None,
 ) -> None:
     """A spawned child's JSON error line maps by kind when a warning follows it on stderr."""
     from rebrew.metadata.bindings import BindingConflictError
-    from rebrew.ops.core import DecompmeContextChanged, OpsError
+    from rebrew.ops.core import DecompmeContextChanged, NoFunctionsFound, OpsError
     from rebrew.ops.handlers_analysis import run_rebrew_child
 
     line = json.dumps({"error": {"kind": kind, "message": "m"}})
@@ -10564,7 +10570,9 @@ def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
     child.write_text(f"#!/bin/sh\necho '{line}' >&2\necho 'WARNING: x' >&2\nexit 2\n")
     child.chmod(0o755)
     monkeypatch.setattr(sys, "executable", str(child))
-    with pytest.raises((OpsError, BindingConflictError, DecompmeContextChanged)) as refused:
+    with pytest.raises(
+        (OpsError, BindingConflictError, DecompmeContextChanged, NoFunctionsFound)
+    ) as refused:
         run_rebrew_child(
             ["test", "a.c"],
             tmp_path,
@@ -10575,7 +10583,28 @@ def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
     assert type(refused.value).__name__ == error
     if code is not None:
         assert isinstance(refused.value, OpsError)
-        assert refused.value.code == code
+        assert (refused.value.code, refused.value.status) == (code, status)
+
+
+def test_an_intake_that_finds_no_function_refuses_the_analysis_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Intake's ``no_functions`` refusal is the caller's binary: 422 ``source-refused``."""
+    from rebrew.ops.core import OpsError
+    from rebrew.ops.handlers_analysis import run_intake
+
+    binary = tmp_path / "padding.exe"
+    binary.write_bytes(b"MZ")
+    monkeypatch.setattr("rebrew.intake._enumerate_functions", lambda b: [])
+    monkeypatch.setattr(
+        "rebrew.intake._suggest_profile", lambda b: ("msvc-6.0", "msvc", "MSVC 6.0", [])
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(OpsError) as refused:
+        run_intake(binary, project, "t_padding")
+    assert (refused.value.code, refused.value.status) == ("source-refused", 422)
+    assert "no functions" in str(refused.value)
 
 
 def test_a_child_without_an_error_line_or_report_is_named_so(tmp_path: Path) -> None:

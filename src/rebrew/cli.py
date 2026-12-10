@@ -904,6 +904,11 @@ DECOMPILER_NOT_AVAILABLE_KIND = "decompiler_not_available"
 #: The previewed context differs from the context a scratch would publish.
 DECOMPME_CONTEXT_CHANGED_KIND = "decompme_context_changed"
 
+#: The ``error_exit`` kind of an intake whose discoverers find no function in the binary:
+#: the binary (or the discoverers installed) cannot be onboarded, so another binary or
+#: discoverer is needed, not a retry.
+NO_FUNCTIONS_KIND = "no_functions"
+
 #: The JSON error kind of a command that cannot run without a terminal.
 TTY_REQUIRED_KIND = "tty_required"
 
@@ -2344,6 +2349,7 @@ __all__ = [
     "MODULE_HELP",
     "NO_CACHE_HELP",
     "NO_COLOR_HELP",
+    "NO_FUNCTIONS_KIND",
     "NO_INPUT_HELP",
     "QUIET_HELP",
     "SIZE_HELP",

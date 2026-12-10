@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from rebrew.metadata_sets import MetadataSetError as MetadataSetError
     from rebrew.ops import OpsError as OpsError
     from rebrew.ops.core import DecompmeContextChanged as DecompmeContextChanged
+    from rebrew.ops.core import NoFunctionsFound as NoFunctionsFound
     from rebrew.orphans import OrphanInventoryError as OrphanInventoryError
     from rebrew.project_archive import ProjectArchiveError as ProjectArchiveError
     from rebrew.registry import RegistryError as RegistryError
@@ -324,6 +325,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "MetadataUnavailableError": ("rebrew.metadata.sqlite", "MetadataUnavailableError"),
     "NeParseError": ("rebrew.formats.ne_loader", "NeParseError"),
     "NoDecompilationError": ("rebrew.c_syntax.struct_recover", "NoDecompilationError"),
+    "NoFunctionsFound": ("rebrew.ops.core", "NoFunctionsFound"),
     "NotLzexeError": ("rebrew.formats.lzexe", "NotLzexeError"),
     "Omf16Error": ("rebrew.formats.omf16", "Omf16Error"),
     "OrphanInventoryError": ("rebrew.orphans", "OrphanInventoryError"),
@@ -434,6 +436,7 @@ __all__ = [
     "MetadataUnavailableError",
     "NeParseError",
     "NoDecompilationError",
+    "NoFunctionsFound",
     "NotLzexeError",
     "Omf16Error",
     "OpsError",

@@ -62,12 +62,14 @@ lazy from rebrew.ops.core import (
     OPERAND_MAX_INDEX,
     OPERAND_MAX_LOCATIONS,
     PROGRESS_VAR,
+    SOURCE_REFUSED,
     SPLAT_ANCHOR,
     SPLAT_MAX_CONFIG_BYTES,
     TARGET_UNSAFE,
     XREFS_MAX_KINDS,
     Cancellation,
     DecompmeContextChanged,
+    NoFunctionsFound,
     OpsError,
     WorkerConfig,
     attested_registry_digest,
@@ -927,11 +929,17 @@ def run_intake(binary: Path, project: Path, target: str) -> dict[str, Any]:
     """Run ``rebrew intake --json`` in *project*.
 
     Intake onboards the project in its working directory and has no entry
-    point that takes a root, so it runs through :func:`run_rebrew`.
+    point that takes a root, so it runs through :func:`run_rebrew`.  A binary in which
+    intake finds no function is refused 422 ``source-refused``: another binary is the fix.
     """
-    return run_rebrew(
-        ["intake", "--json", "--target", target, str(binary)], project, INTAKE_TIMEOUT_SECONDS
-    )
+    try:
+        return run_rebrew(
+            ["intake", "--json", "--target", target, str(binary)], project, INTAKE_TIMEOUT_SECONDS
+        )
+    except NoFunctionsFound as exc:
+        raise OpsError(
+            bounded(f"rebrew intake refused: {exc}"), code=SOURCE_REFUSED, status=422
+        ) from None
 
 
 #: Child refusal kinds that refuse the caller's request (400 ``invalid-request``): clispec
@@ -1160,6 +1168,7 @@ def _child_report(
             BINDING_CONFLICT_KIND,
             COMPILER_NOT_OFFERED_KIND,
             DECOMPME_CONTEXT_CHANGED_KIND,
+            NO_FUNCTIONS_KIND,
             TOOLCHAIN_REJECTED_KIND,
         )
 
@@ -1173,6 +1182,9 @@ def _child_report(
             raise OpsError(bounded(message), code=COMPILER_NOT_OFFERED, status=400)
         if kind == DECOMPME_CONTEXT_CHANGED_KIND:
             raise DecompmeContextChanged(message)
+        if kind == NO_FUNCTIONS_KIND:
+            # run_intake answers it: only rebrew.analyse runs intake.
+            raise NoFunctionsFound(without_host_paths(message, [project]))
         logger.error(
             "rebrew %s exited %d: %s",
             name,

@@ -824,7 +824,8 @@ function discovery, STUB/blocker scaffolding. FLIRT signatures need a separate
 
 Exit 2 when no discoverer yields **any** function, so a missing rizin or an
 analysis timeout never passes as an empty onboarding. The scaffold is still
-created; fix rizin or register another plugin and re-run.
+created; fix rizin or register another plugin and re-run. With `--json` the
+error kind is `no_functions`.
 
 For repeat discovery, pass the configured target name and its existing binary
 under `original/`; a different input can replace the reference copy before
@@ -7542,6 +7543,7 @@ fields or wrong JSON types are rejected. Refusals carry
 | `unsupported-binary-format` | 422 | On `pe_info`, `analyze`, `strings`, and `crypto_scan`, an unsupported format or truncated or malformed PE, ELF, Mach-O, MZ, or NE file. Examples include overlapping NE segment tables and PE optional-header magic other than PE32 or PE32+. The detail identifies the file by name. |
 | `malformed-signatures` | 422 | `rebrew.reference_flirt` rejects an uploaded `.sig` or `.pat` that python-flirt cannot read or compile into a matcher, or whose compressed body inflates past 64 MiB. |
 | `import-table-unreadable` | 422 | `rebrew.imports` cannot read the binary's import table (truncated, malformed, or not an executable), so no part of an imports reply would be true. |
+| `source-refused` | 422 | `rebrew.analyse`'s intake discovers no function in the uploaded binary (for example, code sections holding only padding). The caller can submit another binary; the same upload is refused the same. |
 | `remote-compile-headers` | 422 | Remote compilation cannot use the required headers. See the operation details below. |
 | `toolchain-rejected` | 422 | The compiler ran and rejected the source. The detail starts with `COMPILE_ERROR: ` and includes each line of compiler diagnostics. There is no verdict. |
 | `invalid-project-config` | 400 | Invalid project settings, including a retained source operation whose function record disagrees with its source anchor. See `rebrew doctor` and `rebrew.project_targets`. |

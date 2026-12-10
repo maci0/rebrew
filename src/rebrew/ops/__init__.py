@@ -267,6 +267,7 @@ lazy from rebrew.ops.core import SHA256_RE as SHA256_RE
 lazy from rebrew.ops.core import SKIPPED_RECORD_OPS as SKIPPED_RECORD_OPS
 lazy from rebrew.ops.core import SLOW_REQUEST_MS as SLOW_REQUEST_MS
 lazy from rebrew.ops.core import SOCKET_TIMEOUT_SECONDS as SOCKET_TIMEOUT_SECONDS
+lazy from rebrew.ops.core import SOURCE_REFUSED as SOURCE_REFUSED
 lazy from rebrew.ops.core import SPLAT_ANCHOR as SPLAT_ANCHOR
 lazy from rebrew.ops.core import SPLAT_MAX_CONFIG_BYTES as SPLAT_MAX_CONFIG_BYTES
 lazy from rebrew.ops.core import TARGET_UNSAFE as TARGET_UNSAFE

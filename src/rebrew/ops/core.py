@@ -221,7 +221,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "24b5a34430040c78a1c8feb99a4c5cc7cba32cec2c0c037e539b33deac111e0c"
+DISPATCH_SCHEMA_SHA256 = "53701758c62676d87aef11a892a09a223c7974d6244ffacebc0860bd95ca6260"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -452,6 +452,10 @@ CANDIDATE_NAME_TAKEN = "candidate-name-taken"
 
 class DecompmeContextChanged(RebrewError):
     """The decomp.me child refused a context that differed from the preview."""
+
+
+class NoFunctionsFound(RebrewError):
+    """The intake child's discoverers found no function in the binary."""
 
 
 class OpsError(RebrewError):
@@ -704,6 +708,9 @@ MALFORMED_SIGNATURES = "malformed-signatures"
 #: A stored binary whose import table rebrew cannot read (422): an empty list
 #: would read as a binary that imports nothing.
 IMPORT_TABLE_UNREADABLE = "import-table-unreadable"
+#: An uploaded binary in which ``rebrew.analyse``'s intake discovers no function (422): the
+#: caller can correct it (another binary), and the same upload is refused the same.
+SOURCE_REFUSED = "source-refused"
 #: The context changed between the preview and an attempted decomp.me upload.
 DECOMPME_CONTEXT_CHANGED = "decompme-context-changed"
 #: A project archive the worker will not import: an unsafe or oversized entry, no matching
@@ -768,6 +775,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     UNSUPPORTED_BINARY_FORMAT: (422,),
     MALFORMED_SIGNATURES: (422,),
     IMPORT_TABLE_UNREADABLE: (422,),
+    SOURCE_REFUSED: (422,),
     PROJECT_IMPORT_REFUSED: (422,),
     COVERAGE_INPUT_UNVERIFIED: (409,),
 }
@@ -814,7 +822,9 @@ _COVERAGE_PROBLEMS = _RETAINED_PROBLEMS | {COVERAGE_INPUT_UNVERIFIED}
 #: named answers no other.  The dispatch schema publishes each op's codes as its
 #: ``errors``; a test holds every refusal an op's code reaches to its entry.
 OP_PROBLEMS: dict[str, frozenset[str]] = {
-    "rebrew.analyse": frozenset({ANALYSIS_CAPTURE_FAILED, COMPILER_NOT_OFFERED, READSET_TOO_LARGE}),
+    "rebrew.analyse": frozenset(
+        {ANALYSIS_CAPTURE_FAILED, COMPILER_NOT_OFFERED, READSET_TOO_LARGE, SOURCE_REFUSED}
+    ),
     "rebrew.apply_candidate": _CANDIDATE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_function": _CANDIDATE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.build": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},

@@ -273,6 +273,11 @@
         422
       ]
     },
+    "source-refused": {
+      "status": [
+        422
+      ]
+    },
     "supervision-unavailable": {
       "status": [
         501
@@ -384,6 +389,11 @@
           ]
         },
         "readset-too-large": {
+          "status": [
+            422
+          ]
+        },
+        "source-refused": {
           "status": [
             422
           ]

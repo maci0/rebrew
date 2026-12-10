@@ -45,7 +45,14 @@ from rebrew.utils import (
     read_source_text,
     read_toml_text,
 )
-lazy from rebrew.cli import EXIT_OK, console, error_exit, json_print, require_config
+lazy from rebrew.cli import (
+    EXIT_OK,
+    NO_FUNCTIONS_KIND,
+    console,
+    error_exit,
+    json_print,
+    require_config,
+)
 lazy from rebrew.config import (
     ConfigError,
     inventory_path_for,
@@ -815,6 +822,7 @@ def main(
                 "no functions discovered — install rizin (or register another "
                 "rebrew.discoverers plugin) and re-run intake",
                 json_mode=json_output,
+                kind=NO_FUNCTIONS_KIND,
             )
         payload = {
             "dry_run": True,
@@ -905,7 +913,7 @@ def main(
             "rebrew.discoverers plugin) and re-run intake; the project "
             "scaffold was still created"
         )
-        error_exit(msg, json_mode=json_output)
+        error_exit(msg, json_mode=json_output, kind=NO_FUNCTIONS_KIND)
 
     cfg = require_config(target=target_name, json_mode=json_output)
     src_dir = cfg.reversed_dir

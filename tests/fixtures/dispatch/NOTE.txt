@@ -95,3 +95,5 @@ in the local fixture unless a backend source is named.
   reason): a binary whose sections cannot be read answers sections null.
 - Added the reason missing to data_list's unread: a target binary that
   does not exist answers sections null, not an empty table.
+- Added the source-refused refusal (422) to analyse: an uploaded binary in
+  which intake discovers no function is refused, not answered engine-error.

@@ -280,6 +280,9 @@ class TestIntake:
         assert "no functions" in result.output
         # scaffold may exist, but no success payload
         assert '"functions"' not in result.output
+        # The kind rebrew.analyse maps to 422 source-refused (D-engines8-013).
+        error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
+        assert error["kind"] == "no_functions"
 
     def test_rediscovery_prunes_stale_stubs(self, tmp_path: Path, monkeypatch) -> None:
         """Regression: re-running intake after the function list changes must

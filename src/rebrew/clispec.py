@@ -22,6 +22,7 @@ lazy from rebrew.cli import (
     DECOMPILER_NOT_AVAILABLE_KIND,
     DECOMPME_CONTEXT_CHANGED_KIND,
     NO_COLOR_HELP,
+    NO_FUNCTIONS_KIND,
     NO_INPUT_HELP,
     QUIET_HELP,
     TOOLCHAIN_REJECTED_KIND,
@@ -363,6 +364,12 @@ def build_schema(
                 "exit_code": 2,
                 "retryable": False,
                 "description": "The context changed since the preview. Preview it again.",
+            },
+            {
+                "kind": NO_FUNCTIONS_KIND,
+                "exit_code": 2,
+                "retryable": False,
+                "description": "Intake's discoverers found no function in the binary.",
             },
             {
                 "kind": TOOLCHAIN_REJECTED_KIND,
