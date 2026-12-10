@@ -405,7 +405,7 @@ def collect_str(
                         ),
                     )
                 except ValueError:
-                    # The binding read below refuses the file with a warning.
+                    # The binding read below raises this file's failure.
                     anchored_unindexed.append(src)
                     unindexed_info[src] = (src_str, parent_str, res_src_str)
                     continue
