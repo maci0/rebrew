@@ -41,6 +41,7 @@ lazy from rebrew.metadata.storage import (
     metadata_store,
     project_metadata_stores,
 )
+lazy from rebrew.source.discovery import scan_file_strs
 lazy from rebrew.source.discovery import scan_files as scan_files
 lazy from rebrew.utils import stat_identity
 lazy from rebrew.verify.cache import CACHE_FILENAME, cache_path_for
@@ -108,25 +109,34 @@ _META_INPUTS_TLS = threading.local()
 
 @contextlib.contextmanager
 def _meta_inputs_scope() -> Generator[None]:
-    """Memoize ``metadata_inputs``, scan string pairs, and stats within one coverage poll."""
-    prev_meta = getattr(_META_INPUTS_TLS, "cache", None)
+    """Memoize ``metadata_inputs``, scan string tuples, and stats within one coverage poll."""
+    prev_meta = getattr(_META_INPUTS_TLS, "meta_input_strs", None)
     prev_stat = getattr(_META_INPUTS_TLS, "stat_cache", None)
-    prev_pairs = getattr(_META_INPUTS_TLS, "scan_pairs", None)
+    prev_strs = getattr(_META_INPUTS_TLS, "scan_strs", None)
     prev_resolved = getattr(_META_INPUTS_TLS, "resolved_roots", None)
-    prev_lib = getattr(_META_INPUTS_TLS, "lib_inputs", None)
-    _META_INPUTS_TLS.cache = {}
+    prev_lib = getattr(_META_INPUTS_TLS, "lib_input_strs", None)
+    _META_INPUTS_TLS.meta_input_strs = {}
     _META_INPUTS_TLS.stat_cache = {}
-    _META_INPUTS_TLS.scan_pairs = {}
+    _META_INPUTS_TLS.scan_strs = {}
     _META_INPUTS_TLS.resolved_roots = {}
-    _META_INPUTS_TLS.lib_inputs = {}
+    _META_INPUTS_TLS.lib_input_strs = {}
     try:
         yield
     finally:
-        _META_INPUTS_TLS.cache = prev_meta
+        _META_INPUTS_TLS.meta_input_strs = prev_meta
         _META_INPUTS_TLS.stat_cache = prev_stat
-        _META_INPUTS_TLS.scan_pairs = prev_pairs
+        _META_INPUTS_TLS.scan_strs = prev_strs
         _META_INPUTS_TLS.resolved_roots = prev_resolved
-        _META_INPUTS_TLS.lib_inputs = prev_lib
+        _META_INPUTS_TLS.lib_input_strs = prev_lib
+
+
+def _stat_identity_str(path_str: str) -> tuple[int, int, int, int]:
+    """``(mtime_ns, ctime_ns, size, ino)`` for *path_str*, all 0 when unreadable."""
+    try:
+        st = os.stat(path_str)  # noqa: PTH116
+    except OSError:
+        return (0, 0, 0, 0)
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
 
 
 def coverage_inputs(
@@ -138,13 +148,20 @@ def coverage_inputs(
     Covers config, target binary, reversed/shared sources, metadata stores,
     library tables and the link map, to detect input changes between reads.
     """
-    scan_pairs_cache: dict[Path, list[tuple[str, Path]]] | None = getattr(
-        _META_INPUTS_TLS, "scan_pairs", None
+    scan_strs_cache: dict[Path, tuple[str, ...]] | None = getattr(
+        _META_INPUTS_TLS, "scan_strs", None
     )
+    if scan_strs_cache is None and getattr(_META_INPUTS_TLS, "stat_cache", None) is not None:
+        scan_strs_cache = {}
+        _META_INPUTS_TLS.scan_strs = scan_strs_cache
     resolved_cache: dict[Path, Path] | None = getattr(_META_INPUTS_TLS, "resolved_roots", None)
-    lib_inputs_cache: dict[Path, tuple[Path, ...]] | None = getattr(
-        _META_INPUTS_TLS, "lib_inputs", None
+    lib_inputs_cache: dict[Path, tuple[str, ...]] | None = getattr(
+        _META_INPUTS_TLS, "lib_input_strs", None
     )
+    if lib_inputs_cache is None and getattr(_META_INPUTS_TLS, "stat_cache", None) is not None:
+        lib_inputs_cache = {}
+        _META_INPUTS_TLS.lib_input_strs = lib_inputs_cache
+    use_str_scan = getattr(scan_files, "__module__", "") == "rebrew.source.discovery"
 
     def _resolve(root: Path) -> Path:
         if resolved_cache is not None:
@@ -156,29 +173,47 @@ def coverage_inputs(
             return res
         return root.resolve()
 
-    def _scan_pairs(root: Path) -> list[tuple[str, Path]]:
+    def _scan_strs(root: Path) -> tuple[str, ...] | list[str]:
         resolved = _resolve(root)
         if scans is None:
-            return [(os.fspath(p), p) for p in scan_files(resolved)]
-        if scan_pairs_cache is not None and resolved in scans:
-            cached_pairs = scan_pairs_cache.get(resolved)
-            if cached_pairs is not None:
-                return cached_pairs
-        if resolved not in scans:
-            scans[resolved] = tuple(scan_files(resolved))
-        pairs = [(os.fspath(p), p) for p in scans[resolved]]
-        if scan_pairs_cache is not None:
-            scan_pairs_cache[resolved] = pairs
-        return pairs
+            if use_str_scan:
+                return scan_file_strs(resolved)
+            return [os.fspath(p) for p in scan_files(resolved)]
+        if resolved in scans:
+            if scan_strs_cache is not None:
+                cached = scan_strs_cache.get(resolved)
+                if cached is not None:
+                    return cached
+            strs = tuple(os.fspath(p) for p in scans[resolved])
+            if scan_strs_cache is not None:
+                scan_strs_cache[resolved] = strs
+            return strs
+        if scan_strs_cache is not None:
+            cached = scan_strs_cache.get(resolved)
+            if cached is not None:
+                return cached
+        if use_str_scan:
+            strs = tuple(scan_file_strs(resolved))
+            if scan_strs_cache is not None:
+                scan_strs_cache[resolved] = strs
+            return strs
+        scanned_paths = tuple(scan_files(resolved))
+        scans[resolved] = scanned_paths
+        strs = tuple(os.fspath(p) for p in scanned_paths)
+        if scan_strs_cache is not None:
+            scan_strs_cache[resolved] = strs
+        return strs
 
-    paths_by_str: dict[str, Path] = {}
+    paths_set: set[str] = set()
+    add_path = paths_set.add
+    update_paths = paths_set.update
 
     def _add(p: Path) -> None:
-        paths_by_str[os.fspath(p)] = p
+        add_path(os.fspath(p))
 
     def _add_all(items: Iterable[Path]) -> None:
         for p in items:
-            paths_by_str[os.fspath(p)] = p
+            add_path(os.fspath(p))
 
     _add_all(
         (
@@ -194,13 +229,18 @@ def coverage_inputs(
         )
     )
     meta_dir = cfg.metadata_dir
-    meta_cache: dict[Path, tuple[Path, ...]] | None = getattr(_META_INPUTS_TLS, "cache", None)
+    meta_cache: dict[Path, tuple[str, ...]] | None = getattr(
+        _META_INPUTS_TLS, "meta_input_strs", None
+    )
+    if meta_cache is None and getattr(_META_INPUTS_TLS, "stat_cache", None) is not None:
+        meta_cache = {}
+        _META_INPUTS_TLS.meta_input_strs = meta_cache
     if meta_cache is not None:
         cached_meta = meta_cache.get(meta_dir)
         if cached_meta is None:
-            cached_meta = tuple(metadata_inputs(meta_dir))
+            cached_meta = tuple(os.fspath(p) for p in metadata_inputs(meta_dir))
             meta_cache[meta_dir] = cached_meta
-        _add_all(cached_meta)
+        update_paths(cached_meta)
     else:
         _add_all(metadata_inputs(meta_dir))
     _add_all(ownership_inputs(cfg))
@@ -209,22 +249,22 @@ def coverage_inputs(
         roots.add(cfg.shared_dir)
     for external in (cfg.compiler_includes, cfg.compiler_libs):
         if external != Path() and external.is_dir() and _resolve(external) != cfg.root:
-            paths_by_str.update(_scan_pairs(external))
+            update_paths(_scan_strs(external))
     for root in roots:
         # An absent shared_dir (default src/shared) is not an input: the readset
         # contract (rebrew_coverage_paths) is built from this set and retained
         # envelopes never name it. Its files enter the fingerprint once they exist.
         if root != cfg.shared_dir or root.is_dir():
-            paths_by_str.update(_scan_pairs(root))
+            update_paths(_scan_strs(root))
         for parent in (root, *root.parents):
             library = parent / "rebrew-libraries.toml"
             _add(library)
             if lib_inputs_cache is not None:
                 cached_lib = lib_inputs_cache.get(library)
                 if cached_lib is None:
-                    cached_lib = tuple(metadata_store(library).inputs())
+                    cached_lib = tuple(os.fspath(p) for p in metadata_store(library).inputs())
                     lib_inputs_cache[library] = cached_lib
-                _add_all(cached_lib)
+                update_paths(cached_lib)
             else:
                 _add_all(metadata_store(library).inputs())
     if cfg.raw_link is not None:
@@ -237,37 +277,39 @@ def coverage_inputs(
         remote = {
             store.path: store for store in project_metadata_stores(cfg.metadata_dir, recursive=True)
         }
-        for path in paths_by_str.values():
-            if path.name == "rebrew-libraries.toml":
+        for path_str in paths_set:
+            if path_str.endswith("/rebrew-libraries.toml") or path_str == "rebrew-libraries.toml":
+                path = Path(path_str)
                 store = metadata_store(path)
                 if store.name == "pgsql":
                     remote[path] = store
     # Match ``Path.__lt__`` (``p.parts``) order; on POSIX when every path is
     # absolute, ``s.replace("/", "\0")`` orders identically to ``s.split("/")``
     # (POSIX paths cannot contain NUL, and NUL sorts below every byte).
-    if os.name == "posix" and all(s.startswith("/") for s in paths_by_str):
-        ordered_items = [
-            (s, paths_by_str[s]) for s in sorted(paths_by_str, key=lambda s: s.replace("/", "\0"))
-        ]
+    if os.name == "posix" and all(s.startswith("/") for s in paths_set):
+        ordered_strs = sorted(paths_set, key=lambda s: s.replace("/", "\0"))
     else:
-        ordered_items = sorted(paths_by_str.items(), key=lambda item: item[1].parts)
+        ordered_strs = [
+            os.fspath(p) for p in sorted((Path(s) for s in paths_set), key=lambda p: p.parts)
+        ]
     stat_cache: dict[str, tuple[int, int, int, int]] | None = getattr(
         _META_INPUTS_TLS, "stat_cache", None
     )
     if stat_cache is not None and scans is not None:
         stat_get = stat_cache.get
         local_rows: list[tuple[str, int, int, int, int]] = []
-        for path_str, path in ordered_items:
+        append_row = local_rows.append
+        for path_str in ordered_strs:
             ident = stat_get(path_str)
             if ident is None:
-                ident = stat_identity(path)
+                ident = _stat_identity_str(path_str)
                 stat_cache[path_str] = ident
-            local_rows.append((path_str, *ident))
+            append_row((path_str, *ident))
         local_fp = tuple(local_rows)
     else:
         if stat_cache is not None:
             stat_cache.clear()
-        local_fp = tuple((path_str, *stat_identity(path)) for path_str, path in ordered_items)
+        local_fp = tuple((path_str, *_stat_identity_str(path_str)) for path_str in ordered_strs)
     if not remote:
         return local_fp
     return local_fp + tuple(

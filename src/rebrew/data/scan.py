@@ -12,6 +12,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+lazy import gc
 lazy import os
 lazy import stat as stat_mod
 lazy import struct
@@ -440,15 +441,15 @@ def _path_key(path: Path) -> str:
 
 def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str, list[int] | None]:
     """Resolve *path* key and stat stamp in one ``lstat`` for regular files."""
+    raw = os.fspath(path)
     try:
-        lst = path.lstat()
+        lst = os.lstat(raw)
     except OSError:
         return _path_key(path), None
     if stat_mod.S_ISLNK(lst.st_mode):
         return _path_key(path), _source_stamp(path)
     stamp = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
     if os.name == "posix":
-        raw = os.fspath(path)
         parent_raw, sep, name_raw = raw.rpartition("/")
         if sep:
             parent_key = parent_raw or "/"
@@ -540,24 +541,38 @@ def _begin_json_cache(
         return cached
     files: dict[str, Any] = {}
     cache_path = metadata_dir / ".rebrew" / filename
+    raw_bytes: bytes | None = None
     try:
-        payload = msgspec.json.decode(cache_path.read_bytes())
-    except (OSError, ValueError, TypeError) as exc:
+        raw_bytes = cache_path.read_bytes()
+    except OSError as exc:
         if cache_path.exists():
             log.warning("Ignoring unreadable %s %s: %s", label, cache_path, exc)
-        payload = None
-    stored_files = payload.get("files") if isinstance(payload, dict) else None
-    if (
-        isinstance(payload, dict)
-        and payload.get("version") == version
-        and payload.get("stamp") == stamp
-        and (identity is None or payload.get("identity") == identity)
-        and isinstance(stored_files, dict)
-    ):
-        for path_key, raw in stored_files.items():
-            parsed = parse_entry(raw)
-            if isinstance(path_key, str) and parsed is not None:
-                files[path_key] = parsed
+    payload: Any = None
+    if raw_bytes is not None:
+        gc_was_enabled = gc.isenabled()
+        if gc_was_enabled:
+            gc.disable()
+        try:
+            try:
+                payload = msgspec.json.decode(raw_bytes)
+            except (ValueError, TypeError) as exc:
+                log.warning("Ignoring unreadable %s %s: %s", label, cache_path, exc)
+                payload = None
+            stored_files = payload.get("files") if isinstance(payload, dict) else None
+            if (
+                isinstance(payload, dict)
+                and payload.get("version") == version
+                and payload.get("stamp") == stamp
+                and (identity is None or payload.get("identity") == identity)
+                and isinstance(stored_files, dict)
+            ):
+                for path_key, raw in stored_files.items():
+                    parsed = parse_entry(raw)
+                    if isinstance(path_key, str) and parsed is not None:
+                        files[path_key] = parsed
+        finally:
+            if gc_was_enabled:
+                gc.enable()
     # One lock per record: concurrent scans of one metadata root share this
     # object, and its file map is mutated by a scan while its flush serializes
     # it.  The outer dict lock only guards the bounded insert and the
