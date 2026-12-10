@@ -1401,7 +1401,7 @@ class TestGenGlobalsHeaderMetadata:
         assert ".rdata" in text
         assert "16 bytes" in text
 
-    def test_parse_failure_skips_file(
+    def test_parse_failure_fails_the_header(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = _cfg(tmp_path)
@@ -1422,13 +1422,9 @@ class TestGenGlobalsHeaderMetadata:
             return real_parse(src, **kw)
 
         monkeypatch.setattr("rebrew.metadata.bindings.read_source_bindings", _flaky)
-        gen_globals_header(cfg, cfg.reversed_dir)
-        out = cfg.reversed_dir / "rebrew_globals.h"
-        # bad.c is skipped without crashing and its DATA binding stays out of
-        # the header (comment-only, no extern); existence alone would pass a stale header.
-        assert out.exists()
-        text = out.read_text(encoding="utf-8")
-        assert "0x1000" not in text
+        with pytest.raises(RuntimeError, match="boom"):
+            gen_globals_header(cfg, cfg.reversed_dir)
+        assert not (cfg.reversed_dir / "rebrew_globals.h").exists()
 
 
 class TestDataMoreBranches:

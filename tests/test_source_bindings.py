@@ -1,6 +1,5 @@
 """Address-only sources bind syntax; dedicated stores own every other field."""
 
-import logging
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -60,25 +59,19 @@ class TestSourceBindings:
 
         assert read_source_bindings(source, target_name="GAME", metadata_dir=tmp_path) == []
 
-    @pytest.mark.parametrize("level", [logging.WARNING, logging.DEBUG])
-    def test_batch_conflict_reports_reason_with_traceback_only_at_debug(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, level: int
-    ) -> None:
+    def test_batch_conflict_refuses_the_batch(self, tmp_path: Path) -> None:
         source = tmp_path / "f.c"
         source.write_text("// ADDRESS: S 0x1000\nint f(void) { return 0; }\n")
         _record(tmp_path, "S", 0x1000, ".scratch/f.c", "f")
         valid = tmp_path / "g.c"
         valid.write_text("// ADDRESS: S 0x2000\nint g(void) { return 1; }\n")
 
-        with caplog.at_level(level, logger="rebrew.metadata.bindings"):
-            results = iter_source_bindings([source, valid], metadata_dir=tmp_path)
-
-        assert [path for path, _ in results] == [valid]
-        assert str(source) in caplog.text
-        assert (
-            "address anchor conflicts with the stored source binding '.scratch/f.c'" in caplog.text
-        )
-        assert ("Traceback" in caplog.text) == (level == logging.DEBUG)
+        with pytest.raises(
+            ValueError,
+            match="address anchor conflicts with the stored source binding '.scratch/f.c'",
+        ) as refused:
+            iter_source_bindings([source, valid], metadata_dir=tmp_path)
+        assert str(source) in str(refused.value)
 
     def test_invalid_anchor_reports_source_path(self, tmp_path: Path) -> None:
         source = tmp_path / "misplaced.c"
@@ -576,20 +569,21 @@ class TestInventoryReadChecksTheSource:
             "/* ADDRESS: GAME 0x1000 */\n/* STATUS: EXACT */\nint right(void) { return 0; }\n",
         ],
     )
-    def test_a_source_the_full_read_refuses_is_skipped(self, tmp_path: Path, text: str) -> None:
+    def test_a_source_the_full_read_refuses_is_refused(self, tmp_path: Path, text: str) -> None:
         source = tmp_path / "f.c"
         source.write_text(text)
         _record(tmp_path, "GAME", 0x1000, "f.c", "right")
         with pytest.raises(ValueError):
             read_source_bindings(source, "GAME", metadata_dir=tmp_path)
-        assert self._inventory(tmp_path, source) == []
+        with pytest.raises(ValueError):
+            self._inventory(tmp_path, source)
 
     @pytest.mark.parametrize(
         ("row_elsewhere", "expected"),
-        [(False, [("right", 0x1000), ("extra", 0x2000)]), (True, [])],
+        [(False, [("right", 0x1000), ("extra", 0x2000)]), (True, None)],
     )
     def test_an_anchor_without_a_row_in_the_file_binds_as_the_full_read(
-        self, tmp_path: Path, row_elsewhere: bool, expected: list[tuple[str, int]]
+        self, tmp_path: Path, row_elsewhere: bool, expected: list[tuple[str, int]] | None
     ) -> None:
         """The full read binds the unregistered anchor, or refuses one whose row names g.c."""
         source = tmp_path / "f.c"
@@ -600,7 +594,11 @@ class TestInventoryReadChecksTheSource:
         _record(tmp_path, "GAME", 0x1000, "f.c", "right")
         if row_elsewhere:
             _record(tmp_path, "GAME", 0x2000, "g.c", "extra")
-        assert self._inventory(tmp_path, source) == expected
+        if expected is None:
+            with pytest.raises(ValueError, match="conflicts with the stored source binding 'g.c'"):
+                self._inventory(tmp_path, source)
+        else:
+            assert self._inventory(tmp_path, source) == expected
 
     def test_catalog_scan_drops_a_contradicted_record(self, tmp_path: Path) -> None:
         from rebrew.catalog.loaders import scan_reversed_dir

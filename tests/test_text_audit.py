@@ -138,7 +138,10 @@ class TestTextAuditCli:
                         },
                     )
                 ),
-                "data.c": f"// {marker}: GAME 0x00002000\nint value = 7;\n",
+                "data.c": SourceFixture(
+                    "/* ADDRESS: GAME 0x00002000 */\nint value = 7;\n",
+                    {"GAME.0x00002000": {"kind": marker}},
+                ),
             },
         )
         assert expected_text_functions(load_config(tmp_path)) == {

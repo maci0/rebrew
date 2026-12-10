@@ -1418,9 +1418,8 @@ def iter_source_bindings(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
     check_sources: bool = True,
-    raise_source_errors: bool = False,
 ) -> list[tuple[Path, list[SourceBinding]]]:
-    """Load bindings from each source in *sources*, skipping failures.
+    """Load bindings from each source in *sources*; the first failing source raises.
 
     Returns ``(path, bindings)`` pairs, only for sources that yielded at
     least one binding.  The shared batch-mode loader over
@@ -1441,13 +1440,11 @@ def iter_source_bindings(
         include_evidence: When False, skip cloning nested provenance/evidence dicts
             (``origins``, ``verification``, ``locals``, ``comments``, ``prove_constraints``).
         check_sources: With *inventory_only*, read each stored file's comments and
-            address anchors: skip a source the full read refuses and a function record
+            address anchors: raise on a source the full read refuses and drop a function record
             whose anchor names another function (recorded in :func:`binding_conflicts`),
             as the full read does. A source with an anchor no stored row of that
             file holds is read in full. Readers that serve the stored identity as
             is pass False.
-        raise_source_errors: Raise a source's failure instead of logging it and
-            skipping the source.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
 
@@ -1462,103 +1459,87 @@ def iter_source_bindings(
     metadata_ready = False
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
-        try:
-            # Reuse store indexes across files. Load failures reach the per-source warning handler.
-            if metadata_dir is not None and not metadata_ready:
-                from rebrew.metadata.data import data_file_index, load_data_metadata
-                from rebrew.metadata.functions import load_metadata
+        # Reuse store indexes across files.
+        if metadata_dir is not None and not metadata_ready:
+            from rebrew.metadata.data import data_file_index, load_data_metadata
+            from rebrew.metadata.functions import load_metadata
 
-                metadata_dir = resolve_metadata_dir(metadata_dir)
-                project_root = project_root or _binding_project_root(metadata_dir)
-                if function_entries is None:
-                    if inventory_only and not include_evidence:
-                        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
-                    else:
-                        function_entries = load_metadata(metadata_dir, deepcopy=False)
-                data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-                data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
-                metadata_root = metadata_dir.resolve()
-                metadata_root_str = str(metadata_root)
-                metadata_ready = True
-            src_str = os.fspath(src)
-            if metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
-                child = posix_child(src_str, metadata_root_str)
-                if child is not None:
-                    store_rel = child or "."
+            metadata_dir = resolve_metadata_dir(metadata_dir)
+            project_root = project_root or _binding_project_root(metadata_dir)
+            if function_entries is None:
+                if inventory_only and not include_evidence:
+                    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
                 else:
-                    # A walked source is already absolute; resolved_path memoizes
-                    # on lstat identity where bare resolve() re-walks per file.
-                    store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(
-                        os.sep, "/"
-                    )
-            elif metadata_root is not None:
-                store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
+                    function_entries = load_metadata(metadata_dir, deepcopy=False)
+            data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+            data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
+            metadata_root = metadata_dir.resolve()
+            metadata_root_str = str(metadata_root)
+            metadata_ready = True
+        src_str = os.fspath(src)
+        if metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
+            child = posix_child(src_str, metadata_root_str)
+            if child is not None:
+                store_rel = child or "."
             else:
-                store_rel = ""
-            if not store_rel.isascii():
-                store_rel = unicodedata.normalize("NFC", store_rel)
-            if (
-                inventory_only
-                and metadata_dir is not None
-                and project_root is not None
-                and function_entries is not None
-            ):
-                if function_index is None:
-                    function_index = _metadata_file_index(function_entries, copy=False)
-                rows = _indexed_function_rows(src, metadata_dir, project_root, function_index)
-                data_rows = data_index.get(store_rel, [])
-                if rows or data_rows:
-                    annos = _function_annotations_from_metadata(
-                        src,
-                        target,
-                        base_dir,
-                        metadata_dir,
-                        project_root=project_root,
-                        prototypes_needed=False,
-                        rows=rows,
-                        include_evidence=include_evidence,
+                # A walked source is already absolute; resolved_path memoizes
+                # on lstat identity where bare resolve() re-walks per file.
+                store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
+        elif metadata_root is not None:
+            store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
+        else:
+            store_rel = ""
+        if not store_rel.isascii():
+            store_rel = unicodedata.normalize("NFC", store_rel)
+        if (
+            inventory_only
+            and metadata_dir is not None
+            and project_root is not None
+            and function_entries is not None
+        ):
+            if function_index is None:
+                function_index = _metadata_file_index(function_entries, copy=False)
+            rows = _indexed_function_rows(src, metadata_dir, project_root, function_index)
+            data_rows = data_index.get(store_rel, [])
+            if rows or data_rows:
+                annos = _function_annotations_from_metadata(
+                    src,
+                    target,
+                    base_dir,
+                    metadata_dir,
+                    project_root=project_root,
+                    prototypes_needed=False,
+                    rows=rows,
+                    include_evidence=include_evidence,
+                )
+                annos.extend(
+                    _data_annotations_from_metadata(
+                        src, target, base_dir, metadata_dir, rows=data_rows
                     )
-                    annos.extend(
-                        _data_annotations_from_metadata(
-                            src, target, base_dir, metadata_dir, rows=data_rows
-                        )
+                )
+                annos.sort(key=lambda ann: ann.va)
+                checked = (
+                    _check_stored_rows(
+                        src, target, metadata_dir, project_root, annos, function_entries
                     )
-                    annos.sort(key=lambda ann: ann.va)
-                    checked = (
-                        _check_stored_rows(
-                            src, target, metadata_dir, project_root, annos, function_entries
-                        )
-                        if check_sources
-                        else annos
-                    )
-                    if checked is not None:
-                        if checked:
-                            results.append((src, checked))
-                        continue
-            preloaded_data = data_index.get(store_rel, []) if metadata_root is not None else None
-            annos = read_source_bindings(
-                src,
-                target_name=target,
-                base_dir=base_dir,
-                metadata_dir=metadata_dir,
-                project_root=project_root,
-                function_entries=function_entries,
-                data_entries=data_entries,
-                preloaded_data_rows=preloaded_data,
-            )
-        except Exception as exc:
-            if raise_source_errors:
-                raise
-            # Any per-source failure (parse error, I/O, encoding) silently
-            # drops the whole function from verify/todo/status output — one
-            # bad file must never abort a batch run.  Visible at WARNING.
-            logger.warning(
-                "Skipping %s due to annotation parse error: %s",
-                src,
-                exc,
-                exc_info=logger.isEnabledFor(logging.DEBUG),
-            )
-            continue
+                    if check_sources
+                    else annos
+                )
+                if checked is not None:
+                    if checked:
+                        results.append((src, checked))
+                    continue
+        preloaded_data = data_index.get(store_rel, []) if metadata_root is not None else None
+        annos = read_source_bindings(
+            src,
+            target_name=target,
+            base_dir=base_dir,
+            metadata_dir=metadata_dir,
+            project_root=project_root,
+            function_entries=function_entries,
+            data_entries=data_entries,
+            preloaded_data_rows=preloaded_data,
+        )
         if annos:
             results.append((src, annos))
     return results

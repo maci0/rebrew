@@ -8,6 +8,7 @@ from cli_json import cli_payload
 from typer.testing import CliRunner
 
 from rebrew.buildsys.link_anchors import anchor_symbols, app
+from rebrew.cli import EXIT_ERROR
 from rebrew.config import load_config
 from rebrew.metadata.functions import record_function_identity
 
@@ -95,3 +96,32 @@ module = "CLIENT"
         report = anchor_symbols(load_config(tmp_path, target="server"), [data], ["_mark"], "_")
         assert report["symbols"] == ["_first@4", "_second@4", "_allocated", "_exposed", "_mark"]
         assert report["functions"] == 2
+
+    def test_a_refused_source_fails_instead_of_dropping_its_anchor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "server"\n[targets.server]\nbinary = "server.dll"\n'
+            'reversed_dir = "src"\nmodule = "SERVER"\n'
+        )
+        source = tmp_path / "src"
+        source.mkdir()
+        for va, name, comment in [
+            (0x10001000, "first", ""),
+            (0x10002000, "second", "/* STATUS: EXACT */\n"),
+        ]:
+            (source / f"{name}.c").write_text(f"{comment}void {name}(void) {{}}\n")
+            record_function_identity(
+                tmp_path,
+                va=va,
+                module="SERVER",
+                file=f"src/{name}.c",
+                symbol=f"_{name}@4",
+                name=name,
+                kind="FUNCTION",
+            )
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == EXIT_ERROR, result.output
+        assert "STATUS is not a source field" in result.output
+        assert "_first@4" not in result.stdout
