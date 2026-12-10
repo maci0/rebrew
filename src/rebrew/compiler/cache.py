@@ -1687,50 +1687,18 @@ def _resolve_include_paths_with_stats(
     dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
     try:
-        if scan_include_closure is _DEFAULT_SCAN_INCLUDE_CLOSURE:
-            paths, fallback, observed, consistent = _scan_include_closure_impl(
-                source_content,
-                source_dir,
-                include_dirs,
-                unresolved=misses,
-                probes=misses,
-                shadow=shadows,
-                read_cache=read_cache,
-                msvc_differs_out=msvc_differs_flag,
-            )
-            if msvc_differs_flag[0] or not consistent:
-                msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = (
-                    _scan_include_closure_impl(
-                        source_content,
-                        source_dir,
-                        include_dirs,
-                        unresolved=misses,
-                        probes=misses,
-                        shadow=shadows,
-                        msvc_include_parents=True,
-                        read_cache=read_cache,
-                    )
-                )
-                observations = dict(zip(paths, observed, strict=True))
-                for path, observation in zip(msvc_paths, msvc_observed, strict=True):
-                    if path in observations and observations[path] != observation:
-                        consistent = False
-                    observations[path] = observation
-                paths = tuple(sorted(observations))
-                observed = tuple(observations[path] for path in paths)
-                fallback = fallback or msvc_fallback
-                consistent = consistent and msvc_consistent
-        else:
-            paths, fallback, observed, consistent = scan_include_closure(
-                source_content,
-                source_dir,
-                include_dirs,
-                unresolved=misses,
-                probes=misses,
-                shadow=shadows,
-                read_cache=read_cache,
-            )
-            msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
+        paths, fallback, observed, consistent = _scan_include_closure_impl(
+            source_content,
+            source_dir,
+            include_dirs,
+            unresolved=misses,
+            probes=misses,
+            shadow=shadows,
+            read_cache=read_cache,
+            msvc_differs_out=msvc_differs_flag,
+        )
+        if msvc_differs_flag[0] or not consistent:
+            msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = _scan_include_closure_impl(
                 source_content,
                 source_dir,
                 include_dirs,
@@ -1945,9 +1913,6 @@ def scan_include_closure(
         msvc_include_parents=msvc_include_parents,
         read_cache=read_cache,
     )
-
-
-_DEFAULT_SCAN_INCLUDE_CLOSURE = scan_include_closure
 
 
 def _scan_include_closure_impl(

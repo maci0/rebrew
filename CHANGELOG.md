@@ -9,6 +9,7 @@
 - **Changed:** the marker-scope test of `build_name_to_va` watches `iter_source_bindings`, which the 6.143.0 batch read calls, instead of `read_source_bindings`, which it no longer calls; the test failed on 6.143.0.
 - **Fixed:** `rebrew prove` fails closed on `UpdateWindow`, `ShowWindow`, `DestroyWindow` and `DialogBoxParamA/W`, which run a window or dialog procedure before they return; they were modelled as returning a symbolic value with no writes. (D-engines17-505)
 - **Changed:** the comment at the anchor-parse fallback in `buildsys/cmake_flags_collect.py` says the binding read raises the file's failure; it said the read warns, which it has not done since `iter_source_bindings` began raising. (D-engines17-506)
+- **Changed:** include closure resolution (`_resolve_include_paths`) always scans through the flag-tracking scanner and runs the MSVC-parent rescan only when that search differs or the first scan raced; a replaced `scan_include_closure` (as a test's monkeypatch does) no longer selects an older path that always scanned twice. (D-engines17-502)
 
 ## [6.143.0] - 2026-12-09
 

@@ -2870,7 +2870,7 @@ class TestEntryFingerprint:
         hashed: list[Path] = []
         scans: list[bool] = []
         read_bytes = Path.read_bytes
-        scan = cache.scan_include_closure
+        scan = cache._scan_include_closure_impl
         from rebrew.utils import sha256_file
 
         def counted_read(path: Path) -> bytes:
@@ -2888,13 +2888,14 @@ class TestEntryFingerprint:
             return scan(*args, **kwargs)
 
         monkeypatch.setattr(Path, "read_bytes", counted_read)
-        monkeypatch.setattr(cache, "scan_include_closure", counted_scan)
+        monkeypatch.setattr(cache, "_scan_include_closure_impl", counted_scan)
         monkeypatch.setattr(cache, "sha256_file", counted_hash)
         first = entry_fingerprint(cfg, entry)
         assert first is not None
         assert reads.count(source) == 1
         assert header in reads
-        assert scans == [False, True]
+        # The MSVC search matches the plain one for this tree, so one scan runs.
+        assert scans == [False]
 
         reads.clear()
         hashed.clear()
@@ -2922,11 +2923,11 @@ class TestEntryFingerprint:
             assert reads.count(source) == 1
             assert after.mtime_ns != first.mtime_ns
             assert (after.source_hash != first.source_hash) == (operation == "edit")
-            assert scans == ([False, True] if operation == "edit" else [])
+            assert scans == ([False] if operation == "edit" else [])
         else:
             assert source not in reads
             assert header in reads or header in hashed
-            assert scans == [False, True]
+            assert scans == [False]
             assert after.source_hash == first.source_hash
             assert (after.headers_fp != first.headers_fp) == (operation == "edit")
 

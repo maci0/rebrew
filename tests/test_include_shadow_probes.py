@@ -140,11 +140,14 @@ class TestPersistentIncludeClosures:
         monkeypatch.setattr(cache, "_INCLUDE_CLOSURE_MEMO", {})
         monkeypatch.setattr(cache, "_include_closure_memo_chars", 0)
         with (
-            patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closure) as scan,
+            patch.object(
+                cache, "_scan_include_closure_impl", wraps=cache._scan_include_closure_impl
+            ) as scan,
             cache.include_closure_cache(path),
         ):
             after = cache.header_dependency_hash(source, None, dirs)
-        assert scan.call_count == 2
+        # A flat tree searches the same dirs under MSVC rules: one scan, no rescan.
+        assert scan.call_count == 1
         assert (after != before) == (change == "config")
 
     @pytest.mark.skipif(os.name != "posix", reason="Uses symlinks")
@@ -196,10 +199,12 @@ from rebrew.compiler import cache
 root = Path(sys.argv[1])
 source = sys.argv[2]
 dirs = [str(root / "early"), str(root / "late")]
-with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closure) as scan:
+with patch.object(
+    cache, "_scan_include_closure_impl", wraps=cache._scan_include_closure_impl
+) as scan:
     with cache.include_closure_cache(root / "closures.json"):
         print(cache.header_dependency_hash(source, None, dirs))
-    print(scan.call_count)
+    print(sum(not call.kwargs.get("msvc_include_parents") for call in scan.call_args_list))
 """
         )
 
@@ -214,8 +219,10 @@ with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closur
         for p in (tmp_path, *tmp_path.rglob("*")):
             st = p.lstat()
             os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * 10**9), follow_symlinks=False)
+        # The script counts plain scans, one per resolve; the MSVC rescan runs
+        # only when that search differs, which depends on the change below.
         before, scans = run()
-        assert scans == 2
+        assert scans == 1
         assert run() == (before, 0)
         directory = {
             "shadow": early,
@@ -261,13 +268,15 @@ with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closur
 
         from unittest.mock import patch
 
-        with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closure) as scan:
+        with patch.object(
+            cache, "_scan_include_closure_impl", wraps=cache._scan_include_closure_impl
+        ) as scan:
             after = cache.header_dependency_hash(
                 source, None, [str(tmp_path / "early"), str(tmp_path / "late")]
             )
-        assert scan.call_count == 2
+        assert sum(not call.kwargs.get("msvc_include_parents") for call in scan.call_args_list) == 1
         assert after != before
-        assert run() == (after, 2)
+        assert run() == (after, 1)
         assert run() == (after, 0)
 
     def test_concurrent_persist_keeps_disjoint_keys(

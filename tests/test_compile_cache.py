@@ -1723,9 +1723,10 @@ class TestHeaderDependencyHash:
             header.write_text("int before;\n")
         child = tmp_path / "child.h"
         child.write_text("int child;\n")
-        source = "#include <nested/api.h>\n"
+        # The backslash spelling makes the MSVC search differ, so both scans run.
+        source = "#include <nested/api.h>\n#include <msvc\\absent.h>\n"
         roots = (str(tmp_path),)
-        real_scan = cache_module.scan_include_closure
+        real_scan = cache_module._scan_include_closure_impl
 
         def scan(*args: Any, **kwargs: Any) -> Any:
             if kwargs.get("msvc_include_parents"):
@@ -1738,7 +1739,7 @@ class TestHeaderDependencyHash:
             return real_scan(*args, **kwargs)
 
         with monkeypatch.context() as patch:
-            patch.setattr(cache_module, "scan_include_closure", scan)
+            patch.setattr(cache_module, "_scan_include_closure_impl", scan)
             _, fallback = cache_module._resolve_include_paths(source, None, roots)
         assert fallback
         assert not any(key[2] == roots for key in cache_module._INCLUDE_CLOSURE_MEMO)
@@ -1760,9 +1761,10 @@ class TestHeaderDependencyHash:
         (old / "api.h").symlink_to(target)
         new = root / "NESTED"
         child = new / "child.h"
-        source = "#include <nested/api.h>\n"
+        # The backslash spelling makes the MSVC search differ, so both scans run.
+        source = "#include <nested/api.h>\n#include <msvc\\absent.h>\n"
         roots = (str(root),)
-        real_scan = cache_module.scan_include_closure
+        real_scan = cache_module._scan_include_closure_impl
 
         def scan(*args: Any, **kwargs: Any) -> Any:
             if kwargs.get("msvc_include_parents"):
@@ -1773,7 +1775,7 @@ class TestHeaderDependencyHash:
             return real_scan(*args, **kwargs)
 
         with monkeypatch.context() as patch:
-            patch.setattr(cache_module, "scan_include_closure", scan)
+            patch.setattr(cache_module, "_scan_include_closure_impl", scan)
             paths, fallback = cache_module._resolve_include_paths(source, None, roots)
 
         assert fallback
@@ -1885,7 +1887,7 @@ class TestHeaderDependencyHash:
         def _stale(*_args: object, **_kwargs: object) -> tuple[object, ...]:
             return (), False, (), True
 
-        monkeypatch.setattr(cc, "scan_include_closure", _stale)
+        monkeypatch.setattr(cc, "_scan_include_closure_impl", _stale)
         # Force the fast path to miss so publish runs, while the peer entry
         # is still valid when re-checked under the lock.
         real_stats = cc._header_stats
@@ -1902,6 +1904,20 @@ class TestHeaderDependencyHash:
         assert paths == first_paths
         cached = next(iter(cc._INCLUDE_CLOSURE_MEMO.values()))
         assert cached[0] == first_paths
+
+    def test_resolves_through_the_scanner_whatever_scan_include_closure_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One resolve path: a patched ``scan_include_closure`` selects no other scan."""
+        header = tmp_path / "api.h"
+        header.write_text("int value;\n")
+
+        def _unused_scan(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+            raise AssertionError("_resolve_include_paths scanned through scan_include_closure")
+
+        monkeypatch.setattr(cache_module, "scan_include_closure", _unused_scan)
+        resolved = cache_module._resolve_include_paths("#include <api.h>\n", None, (str(tmp_path),))
+        assert resolved == ((str(header),), False)
 
 
 class TestGetCompileCache:
