@@ -454,7 +454,14 @@ def test_every_component_main_has_callback_decorator() -> None:
             exported = getattr(importlib.import_module(component.module), component.attr)
             assert isinstance(exported, typer.Typer) or callable(exported)
             continue
-        assert "@app.callback" in src or "@app.command" in src, (
+        if "@app.callback" in src or "@app.command" in src:
+            continue
+        # A module re-exporting `app` from a submodule (status -> status.cli)
+        # declares nothing itself; check the app it exports.
+        import importlib
+
+        app = getattr(importlib.import_module(component.module), "app", None)
+        assert app is not None and (app.registered_callback or app.registered_commands), (
             f"{mod_file}.py wires no callback and no subcommands — "
             "direct module execution fails at runtime"
         )
