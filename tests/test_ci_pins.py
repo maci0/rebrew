@@ -3892,7 +3892,7 @@ class TestCiPins:
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("\nensure-rust:\n", 1)[1].split("\n\n", 1)[0]
         assert "rustc --version | awk" not in recipe
-        assert "rustc_out=$$(rustc --version" in recipe
+        assert "rustc_out=$$(env -u RUSTUP_HOME -u CARGO_HOME rustc --version" in recipe
         assert "does not run" in recipe
         # Wheel-qualified Linux hosts (glibc 2.28+) install python-flirt's
         # prebuilt wheel, so ensure-rust exits before the cargo check there;
@@ -3912,6 +3912,63 @@ class TestCiPins:
         ).read_text(encoding="utf-8")
         assert "RUSTUP_HOME=" not in recipe and "CARGO_HOME=" not in recipe
         assert "with RUSTUP_HOME and CARGO_HOME unset" in recipe
+
+    def test_makefile_ensure_rust_probes_rustc_without_custom_rustup_home(
+        self, tmp_path: Path
+    ) -> None:
+        """ensure-rust must probe rustc in the environment the sync builds in.
+
+        tools/ci_uv_sync.sh unsets RUSTUP_HOME and CARGO_HOME before the
+        python-flirt build, so a rustc that only runs with the caller's
+        custom RUSTUP_HOME passed the check and failed later in the sync.
+        A fake ``uname`` (Linux/riscv64) skips the wheel-qualified exit.
+        """
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir()
+        custom_home = tmp_path / "custom-rustup"
+        custom_home.mkdir()
+        fake_uname = fake_bin / "uname"
+        fake_uname.write_text(
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            "  -s) echo Linux ;;\n"
+            "  -m) echo riscv64 ;;\n"
+            "  *) echo unknown ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_cargo = fake_bin / "cargo"
+        fake_cargo.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_rustc = fake_bin / "rustc"
+        fake_rustc.write_text(
+            "#!/bin/sh\n"
+            f'if [ "${{RUSTUP_HOME:-}}" = "{custom_home}" ]; then\n'
+            "  echo 'rustc 1.99.1 (fake)'\n"
+            "  exit 0\n"
+            "fi\n"
+            "echo 'error: rustup could not choose a version of rustc to run' >&2\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        for fake in (fake_uname, fake_cargo, fake_rustc):
+            fake.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = f"{fake_bin}{os.pathsep}" + env.get("PATH", "")
+        env["RUSTUP_HOME"] = str(custom_home)
+        result = subprocess.run(
+            ["make", "--no-print-directory", "ensure-rust"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode != 0, (result.stdout, result.stderr)
+        assert "rustc on PATH does not run" in result.stdout
+        assert "with RUSTUP_HOME and CARGO_HOME unset" in result.stdout
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""

@@ -542,6 +542,8 @@ ensure-patch:
 # A present-but-broken rustc (failing `--version`, empty parse) is hard too:
 # POSIX sh reports the pipeline status of awk, so without this check it
 # warned `rustc  differs` and `make setup` failed later inside maturin.
+# The probe drops RUSTUP_HOME/CARGO_HOME as tools/ci_uv_sync.sh does, so a
+# rustc that only runs with a custom rustup home fails here, not in the sync.
 ensure-rust:
 	@set -eu; \
 	case "$$(uname -s 2>/dev/null || echo unknown)-$$(uname -m 2>/dev/null || echo unknown)" in \
@@ -562,7 +564,7 @@ ensure-rust:
 	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
 	  exit 1; \
 	fi; \
-	if ! rustc_out=$$(rustc --version 2>&1); then \
+	if ! rustc_out=$$(env -u RUSTUP_HOME -u CARGO_HOME rustc --version 2>&1); then \
 	  echo "ERROR: rustc on PATH does not run ('$$rustc_out'). 'make setup' needs a working Rust toolchain to build python-flirt from source."; \
 	  case "$$rustc_out" in *rustup*|*".rustup"*|*"RUSTUP_HOME"*|*"could not create home directory"*) \
 	    echo "rustup cannot reach its home directory; check HOME writability. 'make setup' builds python-flirt with RUSTUP_HOME and CARGO_HOME unset, so install the pinned toolchain under the default ~/.rustup (rustup toolchain install $(RUST_VERSION)) or put a Rust without rustup on PATH." ;; \
