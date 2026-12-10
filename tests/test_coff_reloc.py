@@ -333,14 +333,14 @@ def test_function_catalog_scan_is_marker_scoped(
     )
 
     seen: list[str | None] = []
-    real_parse = annotation_mod.read_source_bindings
+    real_read = annotation_mod.iter_source_bindings
 
-    def spy(path: Path, target_name: str | None = None, *args: Any, **kwargs: Any) -> Any:
-        seen.append(target_name)
-        return real_parse(path, target_name, *args, **kwargs)
+    def spy(sources: Any, *args: Any, target: str | None = None, **kwargs: Any) -> Any:
+        seen.append(target)
+        return real_read(sources, *args, target=target, **kwargs)
 
     monkeypatch.setattr(cr, "iter_sources", lambda _dir, _cfg: [shared])
-    monkeypatch.setattr(annotation_mod, "read_source_bindings", spy)
+    monkeypatch.setattr(annotation_mod, "iter_source_bindings", spy)
     monkeypatch.setattr(
         data_mod,
         "scan_globals",
