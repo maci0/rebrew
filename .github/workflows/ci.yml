@@ -915,6 +915,14 @@ jobs:
         with:
           clone-resembl: "false"
           cache-suffix: package
+      - name: Populate the offline packaging cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The packaging recipes unset UV_CACHE_DIR and use uv's default cache.
+          unset UV_CACHE_DIR
+          bash tools/ci_uv_sync.sh --frozen --no-default-groups --no-install-project
+          uv pip install --python .venv/bin/python --require-hashes -r build-constraints.txt
       - name: Build sdist and wheel
         # Use the contributor targets for building and checking dist/. This
         # step and the reproducibility step each export the commit timestamp

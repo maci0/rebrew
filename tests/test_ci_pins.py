@@ -980,14 +980,16 @@ class TestCiPins:
         ``uv lock`` installs the previous set and every gate in the job then
         runs against an environment the manifest does not describe.  Every
         install that can read the sibling checkout syncs with ``--locked``.
-        The one frozen sync left is the ``smoke-wheel`` overlay: re-resolving
-        reads ``[tool.uv.sources]``, and running without ``../resembl`` is
-        that target's whole point.
+        Packaging and the ``smoke-wheel`` overlay both install only locked
+        runtime dependencies. Re-resolving would require ``../resembl``,
+        which the package job deliberately does not clone.
         """
         workflows = CI_YML.read_text(encoding="utf-8") + SYNC_YML.read_text(encoding="utf-8")
         installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", workflows)
         assert installs, "no uv sync install step found in the workflows"
-        assert [step for step in installs if "--locked" not in step] == []
+        assert [step for step in installs if "--locked" not in step] == [
+            "--frozen --no-default-groups --no-install-project"
+        ]
 
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert (
