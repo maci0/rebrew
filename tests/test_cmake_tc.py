@@ -1319,12 +1319,16 @@ def test_borland_toolchain_drives_compile_and_link(tmp_path: Path) -> None:
     env = {**os.environ, "REBREW_EXECUTABLE": str(stub)}
     build = tmp_path / "build"
     toolchain = tmp_path / "cmake" / "toolchain-borland-5.0-docker.cmake"
-    for command in (
+    result = subprocess.run(
         [cmake, "-S", str(src), "-B", str(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"],
-        [cmake, "--build", str(build)],
-    ):
-        result = subprocess.run(command, env=env, capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    log.unlink(missing_ok=True)  # Configure may run compiler probes.
+    result = subprocess.run([cmake, "--build", str(build)], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
     compile_line, link_line = log.read_text(encoding="utf-8").splitlines()
     assert compile_line.startswith("build driver cl -- /REBREW_TOOLCHAIN:borland-5.0 ")
     assert " -c -o" in compile_line and compile_line.endswith(f"{src}/a.c")

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the Borland CMake integration test counts build commands separately from configure-time compiler probes.
 - **Fixed:** shell completion (`_REBREW_COMPLETE=complete_bash`) lists commands again. The root-help fast path also caught the empty argv a completion request runs with, and printed help instead.
 - **Fixed:** the unshare backend removes image exports nothing uses. Each rebuilt tag left a full rootfs export (about 1.8 GB for a Wine toolchain) in `~/.cache/rebrew/experimental-unshare/images-v2` forever. Recording a tag's new image now removes every export that no recorded tag names and no running compile or warm session holds; runs hold their export with a shared lock taken under `prepare.lock`. A tag forgotten by `rebrew toolchain pull` loses its export until its next compile exports it again.
 - **Fixed:** `rebrew build symbol-stubs` output compiles under Borland whatever its size. Each stub body ignores its parameters, and bcc stops after 100 warnings, so a stub file with more than 100 unused parameters failed. The file now turns off that warning under `__BORLANDC__`.
