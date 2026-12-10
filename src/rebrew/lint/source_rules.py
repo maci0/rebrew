@@ -2071,6 +2071,10 @@ def lint_file(
         check_W023_default_func_names(result, lines, pedantic, source=text)
     if len(all_headers) >= 2:
         check_W030_va_order(result, all_headers, lines)
-    if cfg is not None:
+    if cfg is not None and (
+        getattr(cfg, "lint_brace_style", "none") != "none"
+        or getattr(cfg, "lint_indent_style", "none") != "none"
+        or getattr(cfg, "lint_naming_convention", "none") != "none"
+    ):
         check_style_rules(result, cfg, source=text)
     return result

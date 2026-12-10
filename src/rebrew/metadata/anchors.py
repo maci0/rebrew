@@ -241,10 +241,9 @@ def _declarations_from_fn_nodes(
 
 
 _BODY_SCAN_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
-    r"|([{}])",
-    re.MULTILINE | re.DOTALL,
+    r'(?://[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|"(?:[^"\\]++|\\.)*+"|\'(?:[^\'\\]++|\\.)*+\')'
+    r"|#[ \t]*+(?:(if|ifdef|ifndef|elif|else|endif)\b)?[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+"
+    r"|([{}])"
 )
 
 
@@ -591,6 +590,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     back to the full AST path.
     """
     n = len(source)
+    has_block_comment = "/*" in source
     anchors_raw: list[tuple[str, int, int, int]] = []
     pos = source.find("ADDRESS:")
     line_cursor = 0
@@ -652,9 +652,10 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             or (line_start >= 3 and source[line_start - 3 : line_start - 1] == "\\\r")
         ):
             return None
-        last_open = source.rfind("/*", 0, line_start)
-        if last_open >= 0 and source.find("*/", last_open + 2, line_start) < 0:
-            return None
+        if has_block_comment:
+            last_open = source.rfind("/*", 0, line_start)
+            if last_open >= 0 and source.find("*/", last_open + 2, line_start) < 0:
+                return None
         brace_balance += source.count("{", brace_cursor, line_start) - source.count(
             "}", brace_cursor, line_start
         )
@@ -710,8 +711,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             if source[p] == "#":
                 return None
             brace = source.find("{", p)
-            semi = source.find(";", p)
-            if brace < 0 or (semi >= 0 and semi < brace):
+            if brace < 0 or source.find(";", p, brace) >= 0:
                 return None
             header = source[p:brace]
             if (

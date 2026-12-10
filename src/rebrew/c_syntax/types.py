@@ -104,6 +104,8 @@ def type_size(
     # unknown and the layout truncates.
     if pointer_width <= 0:
         return None
+    if spelling in _PRIMITIVE_SIZES:
+        return _PRIMITIVE_SIZES[spelling]
     text = " ".join(spelling.strip().split())
     if not text:
         return None
