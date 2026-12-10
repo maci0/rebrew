@@ -14,7 +14,8 @@ lazy from rebrew.metadata.binding_history import historical_source_paths, retire
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import load_source_files
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import iter_source_strs
+lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import preset_module_key, resolved_path
 
 _COMPILED_SUFFIXES = frozenset({".c", ".cpp", ".cc", ".cxx"})
@@ -25,21 +26,15 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="surrogateescape")
 
 
-def collect_target_sources(
+def collect_target_source_strs(
     cfg: ProjectConfig,
     target_module_name: str,
     *,
     sources: Sequence[Path] | None = None,
-) -> tuple[list[Path], list[Path]]:
-    """``(own, foreign)`` absolute source paths for *target_module_name*.
-
-    *own* holds target-bound identities, target-scoped support files, and
-    unbound helpers. *foreign* holds files bound only to other targets.
-    *sources* is an already-discovered source list; the walk runs only when
-    a caller has none.
-    """
-    own: list[Path] = []
-    foreign: list[Path] = []
+) -> tuple[list[str], list[str]]:
+    """String-path core of :func:`collect_target_sources`, avoiding ``Path`` churn."""
+    own: list[str] = []
+    foreign: list[str] = []
     # Library providers are project-root relative; FUNCTION rows use metadata-relative
     # paths. Retain every module's bindings
     # before deciding a body is an unannotated helper shared by all targets.
@@ -51,14 +46,18 @@ def collect_target_sources(
     # and re-fingerprints the store once per source below.
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-    discovered = list(sources) if sources is not None else list(iter_sources(cfg.reversed_dir, cfg))
-    # iter_sources already proved every yielded path is an existing non-symlink
+    if sources is not None:
+        discovered_strs_list = [os.fspath(p) for p in sources]
+    else:
+        discovered_strs_list = iter_source_strs(cfg.reversed_dir, cfg)
+    # iter_source_strs already proved every yielded path is an existing non-symlink
     # file; when reversed_dir (and shared_dir, if configured) are themselves
     # resolved paths on POSIX, every discovered path is already canonical and
     # real, so matching rows skip lstat + Path.resolve() completely.
-    path_by_str = {os.fspath(p): p for p in discovered}
-    discovered_strs = path_by_str.keys()
-    discovered_existing = discovered_strs if sources is None else frozenset()
+    discovered_strs = set(discovered_strs_list)
+    discovered_existing: set[str] | frozenset[str] = (
+        discovered_strs if sources is None else frozenset()
+    )
     discovered_resolved = False
     if sources is None and os.sep == "/":
         rev_path = Path(cfg.reversed_dir)
@@ -90,23 +89,25 @@ def collect_target_sources(
     compiled_rows: list[tuple[tuple[str, int], str, str, str]] = []
     compiled_kinds = _COMPILED_KINDS
     compiled_suffixes = _COMPILED_SUFFIXES
+    compiled_rows_append = compiled_rows.append
     for key, row in function_entries.items():
-        kind = row.get("kind")
+        rget = row.get
+        kind = rget("kind")
         if kind not in compiled_kinds:
             continue
-        bh = row.get("binding_history")
+        bh = rget("binding_history")
         if bh and (
             type(bh) is not list or (isinstance(bh[-1], dict) and bh[-1].get("action") == "retire")
         ):
             retired_candidates[key] = row
-        stored = row.get("file") or ""
+        stored = rget("file") or ""
         if type(stored) is not str:
             stored = str(stored)
         if not stored.endswith(".c"):
             dot = stored.rfind(".")
             if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
                 continue
-        compiled_rows.append((key, kind, key[0], stored))
+        compiled_rows_append((key, kind, key[0], stored))
 
     retired_set = retired_keys(retired_candidates) if retired_candidates else frozenset()
     resolved_cache: dict[tuple[bool, str], str] = {}
@@ -150,7 +151,6 @@ def collect_target_sources(
                 if source_str not in discovered_existing and not source.is_file():
                     raise ValueError(f"compiled source is missing: {source}")
                 resolved_cache[cache_key] = source_str
-                path_by_str.setdefault(source_str, source)
         mod_key = mod_key_get(module)
         if mod_key is None:
             mod_key = mod_key_cache[module] = preset_module_key(module)
@@ -190,16 +190,15 @@ def collect_target_sources(
     meta_prefix_len = len(meta_prefix)
     source_file_strs = sorted(discovered_strs | compiled_modules.keys())
     target_key = preset_module_key(target_module_name)
-    path_get = path_by_str.get
     custom_syntax = bool(getattr(cfg, "address_comments", None))
     any_remapped = False
+    own_append = own.append
+    foreign_append = foreign.append
     for src_str in source_file_strs:
         if src_str in compiled_modules or (discovered_resolved and src_str in discovered_existing):
             resolved_str = src_str
-            resolved: Path | None = path_get(src_str)
         else:
-            resolved = resolved_path(path_get(src_str) or Path(src_str))
-            resolved_str = os.fspath(resolved)
+            resolved_str = os.fspath(resolved_path(Path(src_str)))
             if resolved_str != src_str:
                 any_remapped = True
         mods = compiled_modules_get(resolved_str)
@@ -211,9 +210,7 @@ def collect_target_sources(
                 if not relative.isascii():
                     relative = unicodedata.normalize("NFC", relative)
             else:
-                if resolved is None:
-                    resolved = Path(resolved_str)
-                relative = identity_file(resolved, metadata_root)
+                relative = identity_file(Path(resolved_str), metadata_root)
             src_dmods = data_by_rel_get(relative)
         else:
             relative = ""
@@ -221,9 +218,8 @@ def collect_target_sources(
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
             # shared helper, or it drags that target's unbound callees in.
-            src_path = path_get(src_str) or Path(src_str)
-            if resolved is None:
-                resolved = Path(resolved_str)
+            src_path = Path(src_str)
+            resolved = Path(resolved_str)
             text = _read(src_path)
             if custom_syntax or "ADDRESS:" in text:
                 from rebrew.metadata.anchors import parse_address_anchors
@@ -234,7 +230,7 @@ def collect_target_sources(
                     raise ValueError(f"{src_path}: {exc}") from exc
                 modules_named = {preset_module_key(a.module) for a in raw}
                 if modules_named and target_key not in modules_named:
-                    foreign.append(resolved)
+                    foreign_append(resolved_str)
                     continue
             if not relative:
                 relative = identity_file(resolved, metadata_root)
@@ -249,19 +245,35 @@ def collect_target_sources(
                         function_entries, metadata_dir, cfg.root
                     )
                 if resolved in retired_sources:
-                    foreign.append(resolved)
+                    foreign_append(resolved_str)
                     continue
             if not modules or target_key in modules:
-                own.append(resolved)
+                own_append(resolved_str)
             else:
-                foreign.append(resolved)
+                foreign_append(resolved_str)
             continue
-        if resolved is None:
-            resolved = Path(resolved_str)
         if (mods and target_key in mods) or (src_dmods and target_key in src_dmods):
-            own.append(resolved)
+            own_append(resolved_str)
         else:
-            foreign.append(resolved)
+            foreign_append(resolved_str)
     if any_remapped:
-        return sorted(own, key=os.fspath), sorted(foreign, key=os.fspath)
+        own.sort()
+        foreign.sort()
     return own, foreign
+
+
+def collect_target_sources(
+    cfg: ProjectConfig,
+    target_module_name: str,
+    *,
+    sources: Sequence[Path] | None = None,
+) -> tuple[list[Path], list[Path]]:
+    """``(own, foreign)`` absolute source paths for *target_module_name*.
+
+    *own* holds target-bound identities, target-scoped support files, and
+    unbound helpers. *foreign* holds files bound only to other targets.
+    *sources* is an already-discovered source list; the walk runs only when
+    a caller has none.
+    """
+    own_strs, foreign_strs = collect_target_source_strs(cfg, target_module_name, sources=sources)
+    return [Path(s) for s in own_strs], [Path(s) for s in foreign_strs]

@@ -522,13 +522,13 @@ def caller_counts(
     """
     import os
 
-    from rebrew.source.discovery import iter_sources
+    from rebrew.source.discovery import iter_source_strs
     from rebrew.utils import read_source_text
 
     find_extern_function_names: Any = None
     counts: dict[str, int] = {}
     try:
-        files = list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
+        file_strs = iter_source_strs(cfg.reversed_dir, cfg, scanned=scanned)
     except OSError:
         return counts
     cache = begin_extern_cache(extern_cache_dir(cfg))
@@ -536,14 +536,18 @@ def caller_counts(
         files_snapshot = dict(cache["files"])
     base = Path(cfg.reversed_dir)
     base_root = os.fspath(base).rstrip("/\\")
+    base_prefix = f"{base_root}/" if (os.sep == "/" and base_root) else ""
+    base_prefix_len = len(base_prefix)
     snapshot_get = files_snapshot.get
     # Racy-stat window is a few seconds; files older than 10s cannot be racy.
     safe_cutoff_ns = time.time_ns() - 10_000_000_000
     is_posix = os.sep == "/"
     os_stat = os.stat
-    for path in files:
-        path_str = os.fspath(path)
-        key = path_str if (is_posix and path_str.startswith("/")) else extern_path_key(path)
+    counts_get = counts.get
+    for path_str in file_strs:
+        key = (
+            path_str if (is_posix and path_str.startswith("/")) else extern_path_key(Path(path_str))
+        )
         try:
             st = os_stat(path_str)
             stamp: list[int] | None = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
@@ -558,6 +562,7 @@ def caller_counts(
         ):
             names = entry["names"]
         else:
+            path = Path(path_str)
             try:
                 text = read_source_text(path)[0]
             except OSError as exc:
@@ -579,10 +584,16 @@ def caller_counts(
                 extern_cache_remember(cache, path, stamp, names)
         if not names:
             continue
-        if matched_files and display_path(path, base, base_root) in matched_files:
-            continue
+        if matched_files:
+            rel = (
+                path_str[base_prefix_len:]
+                if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)
+                else display_path(Path(path_str), base, base_root)
+            )
+            if rel in matched_files:
+                continue
         for callee in names:
-            counts[callee] = counts.get(callee, 0) + 1
+            counts[callee] = counts_get(callee, 0) + 1
     flush_extern_cache(cache)
     return counts
 

@@ -634,10 +634,13 @@ def load_verify_info(
     # Stat each path once. An unreadable cache mtime reports stale.
     stale = cache_mtime_ns is None
     if cache_mtime_ns:
-        paths = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
+        import os
+
+        os_stat = os.stat
+        paths: Any = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
         for src in [*paths, metadata_path(cfg)]:
             try:
-                if last_change_ns(src.stat()) > cache_mtime_ns:
+                if last_change_ns(os_stat(src)) > cache_mtime_ns:
                     stale = True
                     break
             except OSError:
@@ -1283,23 +1286,22 @@ def collect_status(
     (``trusted.bind``); the source scan and the bind are not repeated.
     """
     from rebrew.naming import load_data
-    from rebrew.source.discovery import scan_files
+    from rebrew.source.discovery import iter_source_strs, scan_file_strs
 
     report = StatusReport(target=cfg.target_name, binary=str(cfg.target_binary), arch=cfg.arch)
 
     # Reuse the reversed-tree walk for source counts and source and library bindings.
-    if tree is None:
-        tree = scan_files(cfg.reversed_dir)
+    scan_tree: Any = tree if tree is not None else scan_file_strs(cfg.reversed_dir)
 
     try:
         if data is not None:
             ghidra_funcs, existing, _covered_vas = data
         elif source_bindings is not None:
             ghidra_funcs, existing, _covered_vas = load_data(
-                cfg, tree=tree, metadata=metadata, source_bindings=source_bindings
+                cfg, tree=scan_tree, metadata=metadata, source_bindings=source_bindings
             )
         else:
-            ghidra_funcs, existing, _covered_vas = load_data(cfg, tree=tree, metadata=metadata)
+            ghidra_funcs, existing, _covered_vas = load_data(cfg, tree=scan_tree, metadata=metadata)
         from rebrew.naming import external_vas, inside_annotated_vas, scope_to_target
 
         # Before scoping: external .lib rows (library modules such as D3DX8,
@@ -1314,8 +1316,11 @@ def collect_status(
             inventory = bound_inventory
             if inventory is None:
                 inventory = trusted_function_list(cfg)
+                path_tree = tree if tree is not None else [Path(s) for s in scan_tree]
                 trusted.bind(
-                    cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory
+                    cfg,
+                    scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=path_tree),
+                    inventory,
                 )
             sizes = {int(item["va"]): int(item["size"]) for item in inventory}
             existing = {
@@ -1365,8 +1370,8 @@ def collect_status(
     report.covered_functions = len(function_vas)
 
     src_dir = Path(cfg.reversed_dir)
-    sources = iter_sources(src_dir, cfg, scanned=tree)
-    report.source_files = len(sources)
+    source_strs = iter_source_strs(src_dir, cfg, scanned=scan_tree)
+    report.source_files = len(source_strs)
 
     # Verify cache for the effective-status overlay: metadata may say RELOC
     # while verify says STUB. A cached byte verdict wins except against
@@ -1786,7 +1791,8 @@ def collect_status(
 
     # Verify info
     if trusted is None:
-        report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources)
+        sources_arg: Any = source_strs
+        report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
         attach_file_similarity(report, cfg)
 
     return report

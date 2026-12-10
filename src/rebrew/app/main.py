@@ -1177,7 +1177,7 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
         cfg = cfg_mod.load_config(target=target)
         target_module_name = cfg_mod.target_module(cfg) or cfg.target_name
         sel_mod = _import_mod("rebrew.source.selection")
-        own, _foreign = sel_mod.collect_target_sources(cfg, target_module_name)
+        own_strs, _foreign = sel_mod.collect_target_source_strs(cfg, target_module_name)
     except Exception:
         return False
     posix_child = _load_cmd_main("rebrew.utils", "posix_child")
@@ -1185,12 +1185,30 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
 
     root_str = os.fspath(cfg.root)
-    rels = [
-        child
-        if (child := posix_child(os.fspath(p), root_str)) is not None
-        else p.relative_to(cfg.root).as_posix()
-        for p in own
-    ]
+    root_prefix = (
+        (root_str if root_str.endswith("/") else f"{root_str}/")
+        if os.sep == "/" and root_str.startswith("/")
+        else ""
+    )
+    root_prefix_len = len(root_prefix)
+    if root_prefix:
+        rels = [
+            p[root_prefix_len:]
+            if p.startswith(root_prefix) and "\\" not in p
+            else (
+                child
+                if (child := posix_child(p, root_str)) is not None
+                else os.path.relpath(p, root_str).replace(os.sep, "/")
+            )
+            for p in own_strs
+        ]
+    else:
+        rels = [
+            child
+            if (child := posix_child(p, root_str)) is not None
+            else os.path.relpath(p, root_str).replace(os.sep, "/")
+            for p in own_strs
+        ]
     external: list[str] = []
     for spec in (getattr(cfg, "external_libs", None) or {}).values():
         s = (spec or "").strip()
@@ -1317,10 +1335,10 @@ def _fast_todo_json(
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
-        scan_files = _load_cmd_main("rebrew.source.discovery", "scan_files")
+        scan_file_strs = _load_cmd_main("rebrew.source.discovery", "scan_file_strs")
         load_metadata = _load_cmd_main("rebrew.metadata.functions", "load_metadata")
         naming_mod = _import_mod("rebrew.naming")
-        tree = scan_files(cfg.reversed_dir)
+        tree = scan_file_strs(cfg.reversed_dir)
         function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         loaded = naming_mod.load_data(cfg, tree=tree, metadata=function_entries)
         ghidra_funcs, existing, covered_vas = loaded

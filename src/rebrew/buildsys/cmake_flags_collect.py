@@ -20,7 +20,8 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.lint.cflags import codegen_cflags_key
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import iter_source_strs
+lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
     posix_child,
     preset_module_key,
@@ -87,49 +88,98 @@ def collect_str(
     indexed_lib_files: set[str] = set()
     code_index: dict[str, list[_CodeRow]] = {}
     lib_code_index: dict[str, list[_CodeRow]] = {}
+    mod_matches_get = mod_matches.get
+    indexed_add = indexed_files.add
+    indexed_lib_add = indexed_lib_files.add
+    code_index_get = code_index.get
+    lib_code_index_get = lib_code_index.get
+    code_kinds = CODE_KINDS
+    nfc_norm = unicodedata.normalize
 
-    for (module, va), entry in function_entries.items():
-        raw_file = entry.get("file")
-        if not raw_file or type(raw_file) is not str:
-            continue
-        norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
-        if not norm.isascii():
-            norm = unicodedata.normalize("NFC", norm)
-        kind = entry.get("kind", "FUNCTION")
-        is_lib = kind == "LIBRARY"
-        if same_roots:
-            indexed_files.add(norm)
-        elif is_lib:
-            indexed_lib_files.add(norm)
-        else:
-            indexed_files.add(norm)
+    if same_roots:
+        for (module, va), entry in function_entries.items():
+            eget = entry.get
+            raw_file = eget("file")
+            if not raw_file or type(raw_file) is not str:
+                continue
+            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+            if not norm.isascii():
+                norm = nfc_norm("NFC", norm)
+            indexed_add(norm)
+            matched_mod = mod_matches_get(module)
+            if matched_mod is None:
+                matched_mod = preset_module_key(module) == target_key
+                mod_matches[module] = matched_mod
+            if not matched_mod:
+                continue
+            kind = eget("kind", "FUNCTION")
+            if kind and (
+                kind not in code_kinds if type(kind) is str else str(kind).upper() not in code_kinds
+            ):
+                continue
+            tc_raw = eget("toolchain")
+            cf_raw = eget("cflags")
+            sym_raw = eget("symbol", "")
+            row: _CodeRow = (
+                module,
+                va,
+                sym_raw if type(sym_raw) is str else str(sym_raw),
+                (tc_raw if type(tc_raw) is str else str(tc_raw)) if tc_raw else None,
+                (cf_raw if type(cf_raw) is str else str(cf_raw)) if cf_raw else None,
+            )
+            bucket = code_index_get(norm)
+            if bucket is None:
+                code_index[norm] = [row]
+            else:
+                bucket.append(row)
+    else:
+        for (module, va), entry in function_entries.items():
+            eget = entry.get
+            raw_file = eget("file")
+            if not raw_file or type(raw_file) is not str:
+                continue
+            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+            if not norm.isascii():
+                norm = nfc_norm("NFC", norm)
+            kind = eget("kind", "FUNCTION")
+            is_lib = kind == "LIBRARY"
+            if is_lib:
+                indexed_lib_add(norm)
+            else:
+                indexed_add(norm)
 
-        matched_mod = mod_matches.get(module)
-        if matched_mod is None:
-            matched_mod = preset_module_key(module) == target_key
-            mod_matches[module] = matched_mod
-        if not matched_mod:
-            continue
-        if kind and (
-            kind not in CODE_KINDS if type(kind) is str else str(kind).upper() not in CODE_KINDS
-        ):
-            continue
-        tc_raw = entry.get("toolchain")
-        cf_raw = entry.get("cflags")
-        sym_raw = entry.get("symbol", "")
-        row: _CodeRow = (
-            module,
-            va,
-            sym_raw if type(sym_raw) is str else str(sym_raw),
-            (tc_raw if type(tc_raw) is str else str(tc_raw)) if tc_raw else None,
-            (cf_raw if type(cf_raw) is str else str(cf_raw)) if cf_raw else None,
-        )
-        target_map = lib_code_index if (not same_roots and is_lib) else code_index
-        bucket = target_map.get(norm)
-        if bucket is None:
-            target_map[norm] = [row]
-        else:
-            bucket.append(row)
+            matched_mod = mod_matches_get(module)
+            if matched_mod is None:
+                matched_mod = preset_module_key(module) == target_key
+                mod_matches[module] = matched_mod
+            if not matched_mod:
+                continue
+            if kind and (
+                kind not in code_kinds if type(kind) is str else str(kind).upper() not in code_kinds
+            ):
+                continue
+            tc_raw = eget("toolchain")
+            cf_raw = eget("cflags")
+            sym_raw = eget("symbol", "")
+            row = (
+                module,
+                va,
+                sym_raw if type(sym_raw) is str else str(sym_raw),
+                (tc_raw if type(tc_raw) is str else str(tc_raw)) if tc_raw else None,
+                (cf_raw if type(cf_raw) is str else str(cf_raw)) if cf_raw else None,
+            )
+            if is_lib:
+                bucket = lib_code_index_get(norm)
+                if bucket is None:
+                    lib_code_index[norm] = [row]
+                else:
+                    bucket.append(row)
+            else:
+                bucket = code_index_get(norm)
+                if bucket is None:
+                    code_index[norm] = [row]
+                else:
+                    bucket.append(row)
 
     sep = os.sep
     dir_cache: dict[str, str] = {}
@@ -232,21 +282,17 @@ def collect_str(
             )
         files[res_src_str] = cached_strip[1]
 
-    unindexed: list[tuple[Path, str, str, str]] = []
+    unindexed: list[tuple[str, str, str]] = []
     os_fspath = os.fspath
     dir_cache_get = dir_cache.get
-    code_index_get = code_index.get
-    lib_code_index_get = lib_code_index.get
     override_cache_get = override_cache.get
     flag_strip_cache_get = flag_strip_cache.get
-    nfc_norm = unicodedata.normalize
     with batch_override_scope():
-        # iter_sources (not a bare reversed_dir rglob): shared sources serve every
+        # iter_source_strs (not a bare reversed_dir rglob): shared sources serve every
         # target and need CMake flags too, and the glob honours source_ext
-        # (a bare "*.c" drops every .cpp source). iter_sources already skips
+        # (a bare "*.c" drops every .cpp source). iter_source_strs already skips
         # symlinked files, so only each unique parent directory needs resolving.
-        for src in iter_sources(cfg.reversed_dir, cfg):
-            src_str = os_fspath(src)
+        for src_str in iter_source_strs(cfg.reversed_dir, cfg):
             parent_str, _, fname = src_str.rpartition(sep)
             res_parent_str = dir_cache_get(parent_str)
             if res_parent_str is None:
@@ -264,7 +310,7 @@ def collect_str(
             meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
             if same_roots:
                 if meta_rel not in indexed_files:
-                    unindexed.append((src, src_str, parent_str, res_src_str))
+                    unindexed.append((src_str, parent_str, res_src_str))
                     continue
                 code_rows = code_index_get(meta_rel)
             else:
@@ -274,7 +320,7 @@ def collect_str(
                 in_meta = meta_rel in indexed_files
                 in_proj = proj_rel in indexed_lib_files
                 if not in_meta and not in_proj:
-                    unindexed.append((src, src_str, parent_str, res_src_str))
+                    unindexed.append((src_str, parent_str, res_src_str))
                     continue
                 meta_code = code_index_get(meta_rel)
                 lib_code = lib_code_index_get(proj_rel)
@@ -326,9 +372,9 @@ def collect_str(
             anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
             anchored_unindexed: list[Path] = []
             unindexed_info: dict[Path, tuple[str, str, str]] = {}
-            for src, src_str, parent_str, res_src_str in unindexed:
+            for src_str, parent_str, res_src_str in unindexed:
                 try:
-                    raw = src.read_bytes()
+                    raw = Path(src_str).read_bytes()
                 except OSError:
                     continue
                 if not custom_syntax:
@@ -344,6 +390,7 @@ def collect_str(
                 from rebrew.config import address_comments_for_file
                 from rebrew.metadata.anchors import parse_address_anchors
 
+                src = Path(src_str)
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),

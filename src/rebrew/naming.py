@@ -560,19 +560,19 @@ def load_data(
                 if not target_key or _mod_key(entry.module or "") == target_key:
                     source_vas.add(entry.va)
     else:
-        unindexed: list[Path] = []
-        os_fspath = _os.fspath
+        from rebrew.source.discovery import iter_source_strs
+
+        unindexed: list[str] = []
         known_statuses = KNOWN_STATUSES
         data_kinds = DATA_KINDS
         source_vas_add = source_vas.add
-        for cfile in iter_sources(src_dir, cfg, scanned=tree):
-            cfile_str = os_fspath(cfile)
+        for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
             res_parent_str, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
             if same_roots:
                 if meta_rel not in indexed_files:
-                    unindexed.append(cfile)
+                    unindexed.append(cfile_str)
                     continue
                 rows = file_index_get(meta_rel)
             else:
@@ -580,7 +580,7 @@ def load_data(
                     _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
                 )
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
-                    unindexed.append(cfile)
+                    unindexed.append(cfile_str)
                     continue
                 rows = file_index_get(meta_rel)
                 lib_rows = lib_index_get(proj_rel)
@@ -594,7 +594,7 @@ def load_data(
             rel_name = (
                 cfile_str[src_prefix_len:]
                 if (src_prefix and cfile_str.startswith(src_prefix) and "\\" not in cfile_str)
-                else rel_display_path(cfile, src_dir)
+                else rel_display_path(Path(cfile_str), src_dir)
             )
             for module, va, entry in rows:
                 if va < floor:
@@ -655,9 +655,9 @@ def load_data(
             custom_syntax = bool(getattr(cfg, "address_comments", None))
             anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
             anchored_unindexed: list[Path] = []
-            for cfile in unindexed:
+            for cfile_str in unindexed:
                 try:
-                    raw = cfile.read_bytes()
+                    raw = Path(cfile_str).read_bytes()
                 except OSError:
                     continue
                 if not custom_syntax:
@@ -672,6 +672,7 @@ def load_data(
                 from rebrew.config import address_comments_for_file
                 from rebrew.metadata.anchors import parse_address_anchors
 
+                cfile = Path(cfile_str)
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),
@@ -717,10 +718,11 @@ def load_data(
     # every target's headers, so count a row only when its module is this
     # target's or one of its external_libs; another target's LIBRARY binding
     # at the same VA must not replace this target's function.
-    lib_headers = list(iter_library_headers(src_dir, cfg, scanned=tree))
+    from rebrew.source.discovery import iter_library_header_strs
+
+    lib_headers = iter_library_header_strs(src_dir, cfg, scanned=tree)
     if lib_headers:
-        for hfile in lib_headers:
-            hfile_str = _os.fspath(hfile)
+        for hfile_str in lib_headers:
             res_parent_str, fname = _resolve_parent_str(hfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
             proj_rel = _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc

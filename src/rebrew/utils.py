@@ -782,6 +782,10 @@ def truncate_text(text: str, max_chars: int) -> str:
     if len(text) <= max_chars:
         return text
     cut = text[:max_chars]
+    if cut[-1].isascii() and text[max_chars].isascii():
+        if cut[-1] == "\r" and text[max_chars] == "\n":
+            return cut[:-1]
+        return cut
     while cut and len(cut) < len(text):
         nxt = text[len(cut)]
         prev = cut[-1]

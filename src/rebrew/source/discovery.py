@@ -118,13 +118,18 @@ def _str_folded_suffix(path_str: str) -> str:
     return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).lower()
 
 
-def _sort_posix_paths(paths: list[str]) -> list[Path]:
-    """Sort POSIX path strings in ``Path.parts`` order and wrap as ``Path``."""
+def _sort_posix_strs(paths: list[str]) -> list[str]:
+    """Sort POSIX path strings in ``Path.parts`` order."""
     # Mapping "/" to NUL (below any filename byte; ``os.scandir`` names
     # never contain NUL) makes string order match tuple-of-parts order
     # ("a/b" before "a-b.c") without constructing Path.__str__ per file.
     paths.sort(key=lambda s: s.replace("/", "\x00"))
-    return [Path(s) for s in paths]
+    return paths
+
+
+def _sort_posix_paths(paths: list[str]) -> list[Path]:
+    """Sort POSIX path strings in ``Path.parts`` order and wrap as ``Path``."""
+    return [Path(s) for s in _sort_posix_strs(paths)]
 
 
 def _scan_file_strs(directory: Path | str) -> list[str]:
@@ -161,6 +166,14 @@ def _scan_file_strs(directory: Path | str) -> list[str]:
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
     return files
+
+
+def scan_file_strs(directory: Path | str) -> list[str]:
+    """Every non-symlink file path string under *directory*, sorted in ``Path`` order."""
+    files = _scan_file_strs(directory)
+    if os.name == "posix":
+        return _sort_posix_strs(files)
+    return [os.fspath(p) for p in sorted(Path(s) for s in files)]
 
 
 def scan_files(directory: Path | str) -> list[Path]:
@@ -292,7 +305,7 @@ def contained_path(roots: Path | str | Sequence[Path | str], relative: str | Pat
 
 
 def _should_include_shared(
-    dir_path: Path, cfg: ProjectConfig | None, *, shared_scanned: Sequence[Path] | None = None
+    dir_path: Path, cfg: ProjectConfig | None, *, shared_scanned: Sequence[str | Path] | None = None
 ) -> Path | None:
     if cfg is None:
         return None
@@ -417,6 +430,150 @@ def files_with_ext(
     if os.name == "posix":
         return _sort_posix_paths(matched)
     return sorted(Path(s) for s in matched)
+
+
+def _merge_sorted_strs(first: list[str], second: list[str]) -> list[str]:
+    """Deduplicate and sort two path-string lists in ``Path`` order."""
+    if not second:
+        return first
+    if not first:
+        return second
+    merged = list(dict.fromkeys((*first, *second)))
+    if os.name == "posix":
+        return _sort_posix_strs(merged)
+    return [os.fspath(p) for p in sorted(Path(s) for s in merged)]
+
+
+def _library_header_strs_under(
+    directory: Path | str, *, scanned: Sequence[str | Path] | None = None
+) -> list[str]:
+    """String-path equivalent of :func:`_library_headers_under`."""
+    if scanned is not None:
+        if not scanned:
+            return []
+        if type(scanned[0]) is str:
+            str_scanned = cast("Sequence[str]", scanned)
+            return [s for s in str_scanned if is_library_header_name(_str_basename(s))]
+        os_fspath = os.fspath
+        return [s for p in scanned if is_library_header_name(_str_basename(s := os_fspath(p)))]
+    matched = [s for s in _scan_file_strs(directory) if is_library_header_name(_str_basename(s))]
+    if os.name == "posix":
+        return _sort_posix_strs(matched)
+    return [os.fspath(p) for p in sorted(Path(s) for s in matched)]
+
+
+def iter_library_header_strs(
+    directory: Path | str | ProjectConfig,
+    cfg: ProjectConfig | None = None,
+    *,
+    scanned: Sequence[str | Path] | None = None,
+    shared_scanned: Sequence[str | Path] | None = None,
+) -> list[str]:
+    """String-path equivalent of :func:`iter_library_headers`, avoiding ``Path`` churn."""
+    dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
+    files = _library_header_strs_under(dir_path, scanned=scanned)
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
+    if shared is not None:
+        files = _merge_sorted_strs(
+            files, _library_header_strs_under(shared, scanned=shared_scanned)
+        )
+    return files
+
+
+def files_with_ext_strs(
+    directory: Path | str, wanted: set[str], *, scanned: Sequence[str | Path] | None = None
+) -> list[str]:
+    """String-path equivalent of :func:`files_with_ext`, avoiding ``Path`` churn."""
+    folded = {fold_suffix(ext) for ext in wanted}
+    if len(folded) == 1:
+        (ext,) = folded
+        if ext.isascii() and len(ext) >= 2 and ext[0] == ".":
+            ext_upper = ext.upper()
+            ext_len = len(ext)
+            sep = os.sep
+            altsep = os.altsep or sep
+
+            exts = (ext, ext_upper)
+            bad_prev = (sep, altsep, ".")
+            single_char_ext = ext_len == 2
+
+            def _match_single(s: str) -> bool:
+                if s.endswith(exts):
+                    if len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
+                        return True
+                    return _str_folded_suffix(s) == ext
+                if single_char_ext and s.isascii():
+                    return False
+                return _str_folded_suffix(s) == ext
+
+            if scanned is not None:
+                if not scanned:
+                    return []
+                if type(scanned[0]) is str:
+                    str_scanned = cast("Sequence[str]", scanned)
+                    if single_char_ext:
+                        return [
+                            s
+                            for s in str_scanned
+                            if (
+                                (
+                                    (len(s) > 2 and s[-3] not in bad_prev)
+                                    or _str_folded_suffix(s) == ext
+                                )
+                                if s.endswith(exts)
+                                else (not s.isascii() and _str_folded_suffix(s) == ext)
+                            )
+                        ]
+                    return [s for s in str_scanned if _match_single(s)]
+                os_fspath = os.fspath
+                if single_char_ext:
+                    return [
+                        s
+                        for p in scanned
+                        if (
+                            ((len(s) > 2 and s[-3] not in bad_prev) or _str_folded_suffix(s) == ext)
+                            if (s := os_fspath(p)).endswith(exts)
+                            else (not s.isascii() and _str_folded_suffix(s) == ext)
+                        )
+                    ]
+                return [s for p in scanned if _match_single(s := os_fspath(p))]
+            matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
+            if os.name == "posix":
+                return _sort_posix_strs(matched)
+            return [os.fspath(p) for p in sorted(Path(s) for s in matched)]
+
+    if scanned is not None:
+        if not scanned:
+            return []
+        if type(scanned[0]) is str:
+            str_scanned = cast("Sequence[str]", scanned)
+            return [s for s in str_scanned if _str_folded_suffix(s) in folded]
+        os_fspath = os.fspath
+        return [s for p in scanned if _str_folded_suffix(s := os_fspath(p)) in folded]
+    matched = [s for s in _scan_file_strs(directory) if _str_folded_suffix(s) in folded]
+    if os.name == "posix":
+        return _sort_posix_strs(matched)
+    return [os.fspath(p) for p in sorted(Path(s) for s in matched)]
+
+
+def iter_source_strs(
+    directory: Path | str | ProjectConfig,
+    cfg: ProjectConfig | None = None,
+    *,
+    scanned: Sequence[str | Path] | None = None,
+    shared_scanned: Sequence[str | Path] | None = None,
+) -> list[str]:
+    """String-path equivalent of :func:`iter_sources`, avoiding ``Path`` churn."""
+    dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
+    exts = source_exts(cfg) or [".c"]
+    wanted = {fold_suffix(ext) for ext in exts}
+    base = files_with_ext_strs(dir_path, wanted, scanned=scanned)
+
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
+    if shared is not None:
+        shared_files = files_with_ext_strs(shared, wanted, scanned=shared_scanned)
+        return _merge_sorted_strs(base, shared_files)
+    return base
 
 
 def iter_sources(
