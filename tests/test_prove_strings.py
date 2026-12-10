@@ -242,14 +242,25 @@ class TestStringImports:
             "LoadLibraryA",
             "LoadLibraryW",
             "FreeLibrary",
+            "CloseHandle",
+            "RegCloseKey",
         ],
     )
     def test_calls_with_an_external_effect_refuse(  # type: ignore[misc]
         self, state: Any, name: str
     ) -> None:
-        """A file, registry, message-queue, last-error or DLL effect is not compared, so two
-        calls with different effects must not prove equal."""
+        """A file, registry, message-queue, last-error, DLL or handle-close effect is not
+        compared, so two calls with different effects must not prove equal."""
         with pytest.raises(angr.errors.SimProcedureError, match="effect outside process memory"):
+            _run(state, name)
+
+    @pytest.mark.parametrize(
+        "name", ["HeapFree", "VirtualFree", "LocalFree", "GlobalFree", "free", "_free"]
+    )
+    def test_frees_refuse(self, state: Any, name: str) -> None:  # type: ignore[misc]
+        """A dropped free proves a function that leaks or frees twice equal to one that
+        frees once (D-engines17-907)."""
+        with pytest.raises(angr.errors.SimProcedureError, match="releases memory"):
             _run(state, name)
 
     def test_wide_length_counts_utf16_units(self, state: Any) -> None:

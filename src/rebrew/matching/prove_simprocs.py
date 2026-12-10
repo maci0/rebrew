@@ -305,6 +305,16 @@ def _build_win32_simprocs() -> dict[str, type]:
                 "the prover does not compare"
             )
 
+    class RefuseMemoryRelease(angr.SimProcedure):
+        """A free: the prover does not track which blocks are live, so the state errors (the
+        proof is INCONCLUSIVE) instead of proving a leak or a double free equal to one free."""
+
+        @override
+        def run(self, *args: Any, **kwargs: Any) -> Never:
+            raise angr.errors.SimProcedureError(
+                f"{type(self).__name__} releases memory the prover does not track"
+            )
+
     class ReturnVoid(angr.SimProcedure):
         """Void return — no value, no side effects."""
 
@@ -369,9 +379,6 @@ def _build_win32_simprocs() -> dict[str, type]:
     for name in ("strrchr", "strspn", "strcspn", "strpbrk"):
         procs[name] = procs[f"_{name}"] = type(name, (StringSearch,), {"function": name})
 
-    # --- File I/O ---
-    procs["CloseHandle"] = ReturnSymbolicBool
-
     # --- Memory allocation ---
     for name in (
         "HeapAlloc",
@@ -389,7 +396,7 @@ def _build_win32_simprocs() -> dict[str, type]:
     ):
         procs[name] = ReturnSymbolicHandle  # non-zero pointer
     for name in ("HeapFree", "LocalFree", "GlobalFree", "VirtualFree", "free", "_free"):
-        procs[name] = ReturnVoid
+        procs[name] = type(name, (RefuseMemoryRelease,), {})
 
     # --- Window / GDI ---
     for name in ("GetDC", "CreateCompatibleDC", "GetWindowDC"):
@@ -410,9 +417,6 @@ def _build_win32_simprocs() -> dict[str, type]:
         "GlobalUnlock",
     ):
         procs[name] = ReturnSymbolicDword
-
-    # --- Registry ---
-    procs["RegCloseKey"] = ReturnSymbolicDword  # LONG error code
 
     # --- String ---
     for name in (
@@ -582,6 +586,9 @@ def _build_win32_simprocs() -> dict[str, type]:
         "LoadLibraryA",
         "LoadLibraryW",
         "FreeLibrary",
+        # Closing a kernel object's or registry key's handle.
+        "CloseHandle",
+        "RegCloseKey",
     ):
         procs[name] = type(name, (RefuseExternalEffect,), {})
 

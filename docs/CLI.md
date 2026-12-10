@@ -1129,8 +1129,11 @@ import (`Beep is an import prove has no model for`), whether it goes through
 the IAT slot or the import's jump thunk: what the import writes or changes is
 unknown. Imports that write through a pointer argument, run window code, or
 have an effect outside process memory the prover cannot compare (a file, the
-registry, a message queue, the last-error value, a DLL load: `SendMessageA`,
-`DeleteFileA`, `RegSetValueExA`, `LoadLibraryA`) are refused the same way.
+registry, a message queue, the last-error value, a DLL load, a closed handle:
+`SendMessageA`, `DeleteFileA`, `RegSetValueExA`, `LoadLibraryA`, `CloseHandle`)
+are refused the same way, as are the frees (`HeapFree`, `VirtualFree`,
+`LocalFree`, `GlobalFree`, `free`): the prover does not track which blocks are
+live.
 
 The x86-32 prover supports cdecl, stdcall (including WINAPI/CALLBACK/APIENTRY),
 fastcall and thiscall. Pointers, arrays, callbacks and 8/16/32/64-bit integer
