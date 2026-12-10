@@ -1597,7 +1597,11 @@ def main() -> None:
     component = _invoked_builtin(argv)
     domain_sub = _invoked_domain_subcommand(argv, component) if component else None
     version_only = not component and _asks_only_version(argv)
-    root_help_only = not component and not version_only and _asks_only_root_help(argv)
+    # Shell completion runs with no argv too; it needs the full command tree.
+    completing = bool(os.environ.get("_REBREW_COMPLETE"))
+    root_help_only = (
+        not component and not version_only and not completing and _asks_only_root_help(argv)
+    )
     if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
         return
     honor_force_color_off()
