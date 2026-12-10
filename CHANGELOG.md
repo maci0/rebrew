@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.142.0] - 2026-12-09
+
+- **Changed:** added self-invalidating `.rebrew/metadata-doc/{data-status,status,todo}.<slug>.json` fast-dispatch caches in `app/main.py` (with end-to-end cache-hit and invalidation tests in `tests/test_fast_dispatch_cache.py`): `rebrew data status --json` (-59% to -62%), `rebrew status --json` (-87% to -88%), and `rebrew todo --json` (-84% to -86%) warm CPU.
+- **Changed:** accelerated `rebrew lint --json` via threaded `resolved_filepath`/`relative_path` in `metadata/bindings.py` and `lint/source_rules.py`, direct `lint_file_core` batch dispatch, zero-`Path` warm batch loop, hoisted `rel_display_path` for `E013`, and faster `_brace_in_noncode`: **~4.9–5.0s cold (-72%)** and **~0.42–0.45s warm (-97.5% / ~40x faster)**.
+- **Changed:** accelerated SQLite recovery, live coverage polling, and global data scanning: `metadata/sqlite.py` (`restore_metadata_database` -75.2% / 4.04x via stored `content_sha256` and streaming `file_digest` backup verification), `coverage/project.py` (`load_project_coverage` -69.7% / 3.30x via string-path `coverage_inputs`), and `data/scan.py` (`scan_globals` -48.2% / 1.93x via `os.lstat` and GC-paused JSON cache decode).
+- **Changed:** accelerated FLIRT pattern generation and reachable-code analysis via chunked `disasm_lite` in `library/gen_flirt_pat.py:_i386_function_starts` (-85.0% / 6.7x) and `binary/analysis.py:reachable_code` (-72.1% / 3.6x).
+
 ## [6.141.0] - 2026-12-09
 
 - **Added:** scaffold a default `.gitignore` for new projects created by `init` or `intake`.
