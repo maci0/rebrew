@@ -242,7 +242,8 @@ class TestBenchmarkInputs:
 
         parser_mod.clear_parse_caches()
         estimate_type_size.cache_clear()
-        assert estimate_type_size("unsigned char [256]") == 256
+        # An expression bound: a plain decimal one is sized without parsing.
+        assert estimate_type_size("unsigned char [16 * 16]") == 256
         assert getattr(parser_mod._tls, "parse_memo", {})
         bench._reset_type_size_memo()
         assert not getattr(parser_mod._tls, "parse_memo", {}), (
