@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.140.0] - 2026-12-09
+
+- **Changed:** slashed `rebrew lint --json` CPU to **5.54s cold (-69.2% vs 18.01s)** and **1.63s warm (-91.0% / 11.1x faster)** via a self-invalidating per-file incremental lint cache (`.rebrew/metadata-doc/lint-files.<target>.json`), content-verified store lint caching for `W031`/`W034`, memoized `lint/cflags.py` resolution, charset-prefixed possessive body scanning and early-exit extern checks in `c_syntax/parser.py` and `metadata/anchors.py`, guarded no-op style checks in `lint/source_rules.py`, and exact `_PRIMITIVE_SIZES` lookup in `c_syntax/types.py`.
+- **Changed:** eliminated Typer/Pydantic/Rich startup overhead across `rebrew build cmake-flags --dry-run`, `rebrew status --json`, and `rebrew todo --json` via zero-Typer fast runners in `app/main.py`, extracted CLI wiring into `buildsys/cmake_flags_collect.py`, `status/cli.py`, and `todo/cli.py`, fast-pathed auto-generated names in `todo._infer_module` and ASCII extensions in `source/discovery.py:files_with_ext`, and deferred `c_syntax.parser` imports in `todo/models.py`.
+- **Changed:** accelerated metadata loading and cache validation across `metadata/{files,document,replication,functions}.py`: dual-CRC64 `metadata_cache_digest` (-66.6%) with a racy-clean `stat()`-validated digest sidecar (26.16ms -> 0.236ms cross-process, -99.1%), thread-safe GC pause around document cache decode (-45.7% slim / -22.4% full), and `RoutedStore.is_toml_only()` fast path (-48% cold / -81% warm).
+- **Changed:** accelerated `binsync/state.py` by 46.3% combined CPU (16.71s -> 8.96s): `rtoml.dumps` baseline writes (-98.6% / 69x), tree-sitter `QueryCursor` struct collection with selective body blanking (-54.9%), and `sync_health` memoization (-22.4%).
 - **Fixed:** the Borland CMake integration test counts build commands separately from configure-time compiler probes.
 - **Fixed:** commands that show a progress bar on the shared console (`rebrew verify`) no longer crash with `'_LazyConsole' object does not support the context manager protocol`. The deferred console now enters and exits the real one.
 - **Fixed:** shell completion (`_REBREW_COMPLETE=complete_bash`) lists commands again. The root-help fast path also caught the empty argv a completion request runs with, and printed help instead.
@@ -7,6 +13,7 @@
 - **Fixed:** `rebrew build symbol-stubs` output compiles under Borland whatever its size. Each stub body ignores its parameters, and bcc stops after 100 warnings, so a stub file with more than 100 unused parameters failed. The file now turns off that warning under `__BORLANDC__`.
 - **Fixed:** a compile that exits 0 without writing the expected object reports `compiler exited 0 but wrote no <name>.obj (found: ...)`. Before, it reported `COMPILE_ERROR` with the compiler's banner as the error text.
 - **Fixed:** `rebrew build symbol-stubs` stubs an undecorated unresolved name (TLINK32's `WinMain`) as a `__stdcall` function. Before, it wrote `int WinMain = 0;`, which compiles to `_WinMain` and never resolves the reference.
+
 ## [6.139.0] - 2026-12-09
 
 - **Changed:** added zero-Typer fast runners in `app/main.py` for `rebrew data status --json` (-39.5%, 0.438s -> 0.265s) and `rebrew build cmake-sources --dry-run` (-30.3%, 1.086s -> 0.757s), inlined `naming.load_data` row construction and single-row `buildsys/cmake_flags.py` recording, and accelerated `buildsys/gen_stubs.py:collect_source_facts` to -39.9% cumulative CPU (15.82s -> 9.51s) via direct UTF-8 fast-read, declaration deduplication, and single-pass CRLF normalization in `utils.strip_comment_blocks`.
