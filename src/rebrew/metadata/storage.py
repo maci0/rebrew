@@ -145,6 +145,9 @@ def available_metadata_backends() -> tuple[str, ...]:
     return tuple(sorted(_current_backends()))
 
 
+_BUILTIN_BACKEND_NAMES: frozenset[str] = frozenset({"toml", "sqlite", "pgsql"})
+
+
 def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Validate independent ordered readers and replicated write destinations."""
     if not isinstance(raw, dict) or set(raw) - {
@@ -158,16 +161,25 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
         raise ValueError("choose backend or read_backends, not both")
     reads = raw.get("read_backends", [raw.get("backend", "toml")])
     writes = raw.get("write_backends", reads)
-    known = available_metadata_backends()
+    known: tuple[str, ...] | None = None
     for key, names in (("read_backends", reads), ("write_backends", writes)):
         if (
             not isinstance(names, list)
             or not names
-            or any(not isinstance(name, str) or name not in known for name in names)
+            or any(not isinstance(name, str) for name in names)
         ):
+            if known is None:
+                known = available_metadata_backends()
             raise ValueError(
                 f"unknown metadata backend in {key}; expected a nonempty list from {known}"
             )
+        if any(name not in _BUILTIN_BACKEND_NAMES for name in names):
+            if known is None:
+                known = available_metadata_backends()
+            if any(name not in known for name in names):
+                raise ValueError(
+                    f"unknown metadata backend in {key}; expected a nonempty list from {known}"
+                )
         if len(set(names)) != len(names):
             raise ValueError(f"[metadata].{key} must not contain duplicates")
     assert isinstance(reads, list)
@@ -254,6 +266,12 @@ def _project_root(directory: Path) -> _ProjectRoute:
 
 def _backend_factory(backend: str) -> BackendFactory:
     """The registered factory for *backend*, refreshing the registry once."""
+    if backend == "toml":
+        return TomlStore
+    if backend == "sqlite":
+        return cast("BackendFactory", SqliteStore)
+    if backend == "pgsql":
+        return cast("BackendFactory", PgsqlStore)
     current = _current_backends()
     factory = current.get(backend)
     if factory is None:
@@ -284,6 +302,14 @@ def _builtin_store(path: Path, backend: str, project: Path) -> MetadataStore:
         "sqlite": cast("BackendFactory", SqliteStore),
     }
     return factories[backend](path, project)
+
+
+def _lazy_sqlite_store(path: Path, root: Path) -> MetadataStore:
+    return cast("MetadataStore", SqliteStore(path, root))
+
+
+def _is_builtin_sqlite_factory(factory: BackendFactory) -> bool:
+    return factory is _lazy_sqlite_store or factory is SqliteStore
 
 
 def metadata_store(
@@ -318,10 +344,13 @@ def metadata_store(
         reads, writes = _configured_routes(config, config_identity)
         store: MetadataStore
         if len(reads) > 1 or len(writes) > 1 or reads != writes:
-            factories = {name: _backend_factory(name) for name in dict.fromkeys((*reads, *writes))}
+            factories = {
+                name: (_lazy_sqlite_store if name == "sqlite" else _backend_factory(name))
+                for name in dict.fromkeys((*reads, *writes))
+            }
             store = cast("MetadataStore", RoutedStore(path, project, reads, writes, factories))
             # Built-in backends only, as below: a plugin factory may be replaced.
-            if not set(factories.values()) <= {TomlStore, SqliteStore}:
+            if not all(f is TomlStore or _is_builtin_sqlite_factory(f) for f in factories.values()):
                 return store
         else:
             backend = reads[0]
@@ -454,7 +483,10 @@ def named_documents_token(
             type(selected) in (SqliteStore, PgsqlStore)
             or (
                 type(selected) is RoutedStore
-                and selected.factories[selected.name] in (SqliteStore, PgsqlStore)
+                and (
+                    _is_builtin_sqlite_factory(selected.factories[selected.name])
+                    or selected.factories[selected.name] is PgsqlStore
+                )
             )
         )
         and name in METADATA_FILENAMES
@@ -468,7 +500,7 @@ def named_documents_token(
     if isinstance(store, RoutedStore):
         journal = TomlStore(root / JOURNAL_PATH, root).fingerprint()
         primary = store.read_backends[0]
-        if type(store) is RoutedStore and store.factories[primary] is SqliteStore:
+        if type(store) is RoutedStore and _is_builtin_sqlite_factory(store.factories[primary]):
             store = _builtin_store(store.path, "sqlite", store.root)
         elif type(store) is RoutedStore and store.factories[primary] is PgsqlStore:
             store = _builtin_store(store.path, "pgsql", store.root)

@@ -4,6 +4,19 @@ lazy from collections.abc import Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
+from rebrew.errors import RebrewError
+
+DATABASE_FILENAME = "rebrew-metadata.sqlite3"
+
+
+class MetadataStorageError(RebrewError, ValueError):
+    """Raised when a metadata database is unusable or violates its schema."""
+
+
+class MetadataUnavailableError(MetadataStorageError):
+    """Raised when a metadata backend is transiently unavailable."""
+
+
 _RECORD_DEPTHS: dict[str, dict[str, int]] = {
     "rebrew-source.toml": {"definitions": 4, "files": 3},
     "rebrew-types.toml": {"types": 3},

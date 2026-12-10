@@ -36,6 +36,45 @@ FORMAT_KEY = "format"
 FORMAT_VERSION = 2
 FUNCTION_FORMAT_VERSION = 3
 
+#: Field value types shared between ``rebrew-functions.toml`` and ``rebrew-data.toml``.
+SHARED_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
+    "size": int,
+    "note": str,
+    "status": str,
+    "updated_by": str,
+    "updated_at": str,
+    "origins": dict,
+    "verification": dict,
+}
+
+
+def resolve_metadata_dir(directory: Path | str | Any) -> Path:
+    """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
+    if isinstance(directory, Path):
+        # Source scans pass resolved paths here per file and per store read;
+        # probing two attributes and rebuilding the Path cost more than the rest.
+        p = directory
+    elif hasattr(directory, "metadata_dir"):
+        return Path(getattr(directory, "metadata_dir"))  # noqa: B009
+    elif hasattr(directory, "reversed_dir"):
+        if hasattr(directory, "root") and directory.root is not None:
+            return Path(getattr(directory, "root"))  # noqa: B009
+        rev = Path(getattr(directory, "reversed_dir"))  # noqa: B009
+        return rev.parent.parent if rev.parent.name == "src" else rev.parent
+    else:
+        p = Path(directory)
+    if (
+        p.name == "src"
+        and not metadata_store(p / "rebrew-functions.toml").exists()
+        and not metadata_store(p / "rebrew-data.toml").exists()
+        and (
+            metadata_store(p.parent / "rebrew-functions.toml").exists()
+            or metadata_store(p.parent / "rebrew-data.toml").exists()
+        )
+    ):
+        return p.parent
+    return p
+
 
 def resolved_store_path(directory: Path | str, filename: str) -> Path:
     """``<directory>/<filename>`` under the caller's spelling.
@@ -539,9 +578,22 @@ def load_metadata_doc(
     store = metadata_store(path)
     # Share one read-only SQLite/PostgreSQL connection across
     # fingerprint() -> digest() -> read() for DB backends (or routed readers),
-    # skipping repeat connect + schema checks.
-    use_sqlite_scope = isinstance(store, (SqliteStore, RoutedStore))
-    use_pgsql_scope = isinstance(store, (PgsqlStore, RoutedStore))
+    # skipping repeat connect + schema checks, without eagerly importing
+    # unused DB backends on TOML-only routes.
+    if type(store) is TomlStore:
+        use_sqlite_scope = False
+        use_pgsql_scope = False
+    elif isinstance(store, RoutedStore):
+        if store.is_toml_only():
+            use_sqlite_scope = False
+            use_pgsql_scope = False
+        else:
+            use_sqlite_scope = "sqlite" in store.read_backends
+            use_pgsql_scope = "pgsql" in store.read_backends
+    else:
+        store_name = getattr(store, "name", None)
+        use_sqlite_scope = store_name == "sqlite" or isinstance(store, SqliteStore)
+        use_pgsql_scope = store_name == "pgsql" or isinstance(store, PgsqlStore)
     with (
         sqlite_reading() if use_sqlite_scope else contextlib.nullcontext(),
         pgsql_reading() if use_pgsql_scope else contextlib.nullcontext(),

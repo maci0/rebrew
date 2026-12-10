@@ -18,16 +18,16 @@ lazy from typing import Any
 from cachetools import LRUCache
 lazy import rtoml
 
-from rebrew.metadata.sqlite import (
+from rebrew.metadata.records import (
     DATABASE_FILENAME,
     MetadataStorageError,
     MetadataUnavailableError,
-    SqliteStore,
 )
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
+lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.utils import resolved_path
 
 if TYPE_CHECKING:
@@ -721,12 +721,22 @@ class RoutedStore:
         self._handles: dict[tuple[str, str], MetadataStore] = {}
         self._handles_lock = threading.Lock()
         self.name = read_backends[0]
-        self.location = self.store(self.name, self.key).location
+        if (
+            self.name == "sqlite"
+            and getattr(self.factories.get("sqlite"), "__name__", None) == "_lazy_sqlite_store"
+        ):
+            self.location = self.root / DATABASE_FILENAME
+        else:
+            self.location = self.store(self.name, self.key).location
 
     def store(self, name: str, key: str) -> MetadataStore:
         """Resolve the logical document *key* on backend *name*."""
         factory = self.factories[name]
-        if key in (self.key, STATE_PATH) and factory in (SqliteStore, TomlStore):
+        if key in (self.key, STATE_PATH) and (
+            factory is TomlStore
+            or getattr(factory, "__name__", None) == "_lazy_sqlite_store"
+            or factory is SqliteStore
+        ):
             # These handles contain paths only. Each probe still reads the current fingerprint.
             index = (name, key)
             handle = self._handles.get(index)
@@ -867,7 +877,7 @@ class RoutedStore:
         """Winning replica document as a dict; untracked keys read their backend."""
         direct = self._untracked_store()
         if direct is not None:
-            if isinstance(direct, (TomlStore, SqliteStore)):
+            if type(direct) is TomlStore or isinstance(direct, SqliteStore):
                 return direct.read(
                     _description, validate=validate, roundtrip=roundtrip, clone=clone
                 )
@@ -889,10 +899,16 @@ class RoutedStore:
             or "toml" not in self.read_backends
             or any(name not in ("sqlite", "toml") for name in self.read_backends)
             or self.factories.get("toml") is not TomlStore
-            or ("sqlite" in self.read_backends and self.factories.get("sqlite") is not SqliteStore)
             or self.root in getattr(_ACTIVE, "sessions", {})
         ):
             return False
+        if "sqlite" in self.read_backends:
+            sqlite_factory = self.factories.get("sqlite")
+            if (
+                getattr(sqlite_factory, "__name__", None) != "_lazy_sqlite_store"
+                and sqlite_factory is not SqliteStore
+            ):
+                return False
         root_str = os.fspath(self.root)
         if os.path.lexists(os.path.join(root_str, JOURNAL_PATH)):  # noqa: PTH118
             return False

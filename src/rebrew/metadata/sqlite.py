@@ -18,7 +18,15 @@ lazy from typing import Any, cast
 
 lazy from tomlkit.exceptions import ParseError
 
-from rebrew.errors import RebrewError
+from rebrew.metadata.records import (
+    DATABASE_FILENAME as DATABASE_FILENAME,
+)
+from rebrew.metadata.records import (
+    MetadataStorageError as MetadataStorageError,
+)
+from rebrew.metadata.records import (
+    MetadataUnavailableError as MetadataUnavailableError,
+)
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
@@ -96,7 +104,6 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-DATABASE_FILENAME = "rebrew-metadata.sqlite3"
 _SCHEMA_VERSION = 8
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
@@ -683,14 +690,6 @@ def _is_upgradable_v2(location: Path) -> bool:
             ("index", "sqlite_autoindex_metadata_documents_1"),
         },
     )
-
-
-class MetadataStorageError(RebrewError, ValueError):
-    """A metadata database is corrupt, incompatible, inaccessible or busy."""
-
-
-class MetadataUnavailableError(MetadataStorageError):
-    """A backend cannot currently be reached; another configured reader may be used."""
 
 
 def _connections() -> dict[Path, sqlite3.Connection]:

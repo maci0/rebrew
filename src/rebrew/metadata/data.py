@@ -24,17 +24,7 @@ lazy from pathlib import Path
 
 lazy import tomlkit
 
-from rebrew.metadata.functions import (
-    METADATA_FIELD_TYPES,
-    PROVENANCE_TAGS,
-    as_metadata_int,
-    canonical_status,
-    record_verification,
-    resolve_metadata_dir,
-    stamp_provenance,
-    validate_identity_file,
-    validate_provenance_table,
-)
+from rebrew.metadata.document import SHARED_METADATA_FIELD_TYPES
 lazy from rebrew.metadata.document import (
     MetadataDocCache,
     build_metadata_key_index,
@@ -46,8 +36,18 @@ lazy from rebrew.metadata.document import (
     parse_stamp,
     pop_metadata_doc_cache,
     qualified_key,
+    resolve_metadata_dir,
     resolve_metadata_key,
     stamp_format,
+)
+lazy from rebrew.metadata.functions import (
+    PROVENANCE_TAGS,
+    as_metadata_int,
+    canonical_status,
+    record_verification,
+    stamp_provenance,
+    validate_identity_file,
+    validate_provenance_table,
 )
 lazy from rebrew.metadata.storage import metadata_store, metadata_write_lock
 lazy from rebrew.utils import (
@@ -234,7 +234,7 @@ DATA_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "name": str,
     "type": str,
     **{
-        key: METADATA_FIELD_TYPES[key]
+        key: SHARED_METADATA_FIELD_TYPES[key]
         for key in ("size", "note", "status", "updated_by", "updated_at", "origins", "verification")
     },
     "section": str,

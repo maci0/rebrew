@@ -29,6 +29,10 @@ lazy from pathlib import Path
 lazy import tomlkit
 
 from rebrew.errors import RebrewError
+from rebrew.metadata.document import (
+    SHARED_METADATA_FIELD_TYPES,
+    resolve_metadata_dir,
+)
 lazy from rebrew.config import METADATA_FILENAME
 lazy from rebrew.metadata.document import (
     FUNCTION_FORMAT_VERSION,
@@ -180,34 +184,6 @@ __all__ = [
     "validate_metadata_field",
     "validate_provenance_table",
 ]
-
-
-def resolve_metadata_dir(directory: Path | str | Any) -> Path:
-    """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
-    if isinstance(directory, Path):
-        # Source scans pass resolved paths here per file and per store read;
-        # probing two attributes and rebuilding the Path cost more than the rest.
-        p = directory
-    elif hasattr(directory, "metadata_dir"):
-        return Path(getattr(directory, "metadata_dir"))  # noqa: B009
-    elif hasattr(directory, "reversed_dir"):
-        if hasattr(directory, "root") and directory.root is not None:
-            return Path(getattr(directory, "root"))  # noqa: B009
-        rev = Path(getattr(directory, "reversed_dir"))  # noqa: B009
-        return rev.parent.parent if rev.parent.name == "src" else rev.parent
-    else:
-        p = Path(directory)
-    if (
-        p.name == "src"
-        and not metadata_store(p / METADATA_FILENAME).exists()
-        and not metadata_store(p / "rebrew-data.toml").exists()
-        and (
-            metadata_store(p.parent / METADATA_FILENAME).exists()
-            or metadata_store(p.parent / "rebrew-data.toml").exists()
-        )
-    ):
-        return p.parent
-    return p
 
 
 def is_metadata_key(key: str) -> bool:
@@ -387,13 +363,13 @@ def _reject_reserved_field(key: Any, status_error: str) -> None:
 
 
 METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
-    "size": int,
+    "size": SHARED_METADATA_FIELD_TYPES["size"],
     "blocker_delta": (int, str),
     "cflags": str,
     "toolchain": str,
-    "status": str,
+    "status": SHARED_METADATA_FIELD_TYPES["status"],
     "blocker": str,
-    "note": str,
+    "note": SHARED_METADATA_FIELD_TYPES["note"],
     "ghidra": str,
     "analysis": str,
     "skip": (str, int, bool),
@@ -404,10 +380,10 @@ METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "struct": str,
     "callers": str,
     "prove_constraints": dict,
-    "updated_by": str,
-    "updated_at": str,
-    "origins": dict,
-    "verification": dict,
+    "updated_by": SHARED_METADATA_FIELD_TYPES["updated_by"],
+    "updated_at": SHARED_METADATA_FIELD_TYPES["updated_at"],
+    "origins": SHARED_METADATA_FIELD_TYPES["origins"],
+    "verification": SHARED_METADATA_FIELD_TYPES["verification"],
     "similarity": (int, float),
     "status_history": list,
     "binding_history": list,
