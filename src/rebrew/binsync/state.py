@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import lru_cache
 lazy import hashlib
 lazy import json
+lazy import os
 lazy import tomllib
 lazy import unicodedata
 lazy import warnings
@@ -23,24 +25,26 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy import msgspec
+lazy import rtoml
 lazy import tomlkit
-lazy from tomlkit.exceptions import TOMLKitError
 
-lazy from rebrew.c_syntax.parser import node_text, parse_c_source
+lazy from rebrew.c_syntax.parser import node_text, parse_c_source, prototype_name_span
 lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
 lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.functions import SYNC_FIELD_RULES
+lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_locked,
     file_lock,
+    fold_ident,
     is_safe_c_ident,
     parse_int_literal,
     preset_module_key,
     read_source_text,
     read_toml_text,
+    strip_body,
     try_parse_int,
     warnings_filters_locked,
 )
@@ -205,8 +209,8 @@ def load_manifest(state_dir: Path) -> dict[str, str]:
     if not manifest.exists():
         return {}
     try:
-        doc = tomlkit.parse(manifest.read_text(encoding="utf-8-sig", newline=""))
-    except (OSError, ValueError, TOMLKitError) as exc:
+        doc = tomllib.loads(read_toml_text(manifest))
+    except (OSError, ValueError) as exc:
         raise ValueError(f"unparseable BinSync manifest {manifest}: {exc}") from exc
     out: dict[str, str] = {}
     for key in (
@@ -569,12 +573,11 @@ def locals_map(entry: object) -> dict[int, dict[str, object]]:
 # ---------------------------------------------------------------------------
 
 
-def normalize_prototype(proto: str) -> str:
-    """Canonical signature for sync comparisons, without body or cosmetic spacing."""
-    from rebrew.c_syntax.parser import prototype_name_span
-    from rebrew.utils import strip_body
-
+@lru_cache(maxsize=4096)
+def _normalize_prototype_cached(proto: str) -> str:
     text = strip_body(proto).strip().rstrip(";").strip()
+    if not text:
+        return ""
     span = prototype_name_span(text)
     if span:
         _name, start, end = span
@@ -584,6 +587,13 @@ def normalize_prototype(proto: str) -> str:
         )
     text = " ".join(text.split())
     return _PUNCT_SPACE_RE.sub(r"\1", text)
+
+
+def normalize_prototype(proto: str) -> str:
+    """Canonical signature for sync comparisons, without body or cosmetic spacing."""
+    if not proto:
+        return ""
+    return _normalize_prototype_cached(proto)
 
 
 def normalize_comment_text(text: Any) -> str:
@@ -604,9 +614,6 @@ _WRAPPED_HYPHEN_RE = re.compile(r"(?<=\w)-\n[ \t]*")
 
 def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> Any:
     """Normalize native fields identically for baseline, push, pull and diff."""
-    from rebrew.metadata.functions import as_metadata_int
-    from rebrew.utils import fold_ident
-
     if field == "name":
         text = str(value or "").strip()
         if kind == "function":
@@ -804,14 +811,12 @@ def remote_sync_records(
 
 def records_hash(records: dict[str, dict[str, Any]]) -> str:
     """Stable SHA256 of the canonical integration projection; excludes edit stamps."""
-
-    normalized = {
-        key: {
-            field: normalize_sync_value(field, value, kind=key.split(".", 1)[0])
-            for field, value in fields.items()
+    normalized: dict[str, dict[str, Any]] = {}
+    for key, fields in records.items():
+        kind = key.split(".", 1)[0]
+        normalized[key] = {
+            field: normalize_sync_value(field, value, kind=kind) for field, value in fields.items()
         }
-        for key, fields in records.items()
-    }
     return hashlib.sha256(
         json.dumps(normalized, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode(
             "utf-8"
@@ -823,10 +828,17 @@ def artifact_hash(state_dir: Path) -> str:
     """Hash artifact paths and content, including removals, excluding sync bookkeeping."""
 
     digest = hashlib.sha256()
-    for path in sorted(state_dir.rglob("*.toml")):
-        relative = path.relative_to(state_dir)
-        if path.name == "manifest.toml" or ".git" in relative.parts:
-            continue
+    entries: list[tuple[Path, Path]] = []
+    if state_dir.is_dir():
+        for dirpath, dirnames, filenames in os.walk(state_dir):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            base = Path(dirpath)
+            for filename in filenames:
+                if filename.endswith(".toml") and filename != "manifest.toml":
+                    full = base / filename
+                    entries.append((full.relative_to(state_dir), full))
+    entries.sort(key=lambda item: item[0])
+    for relative, path in entries:
         name = relative.as_posix().encode("utf-8", errors="surrogateescape")
         try:
             body = path.read_bytes()
@@ -856,11 +868,17 @@ def binary_identity(cfg: ProjectConfig) -> str:
     return md5_file(Path(binary)) if binary and Path(binary).is_file() else ""
 
 
-def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[str, Any]]:
-    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
+def _dump_baseline_toml(doc: dict[str, Any]) -> str:
+    """Serialize a sync baseline document via rtoml, falling back to tomlkit."""
+    try:
+        return rtoml.dumps(doc)
+    except rtoml.TomlSerializationError, TypeError, ValueError:
+        return tomlkit.dumps(doc)
 
-    import rtoml
 
+def _load_sync_baseline(
+    cfg: ProjectConfig, state_dir: Path, *, binary_hash: str | None = None
+) -> dict[str, dict[str, Any]]:
     path = sync_baseline_path(cfg, state_dir)
     if not path.exists():
         return {}
@@ -873,7 +891,8 @@ def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[st
         doc = tomllib.loads(text)
     if doc.get("format") != 1 or not isinstance(doc.get("records"), dict):
         raise ValueError(f"invalid sync baseline {path}")
-    if doc.get("binary_hash", "") != binary_identity(cfg):
+    expected_hash = binary_identity(cfg) if binary_hash is None else binary_hash
+    if doc.get("binary_hash", "") != expected_hash:
         return {}
     records = doc["records"]
     if any(not isinstance(v, dict) for v in records.values()):
@@ -904,10 +923,17 @@ def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[st
     return result
 
 
+def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[str, Any]]:
+    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
+    return _load_sync_baseline(cfg, state_dir)
+
+
 def sync_action(
     field: str, local: Any, remote: Any, base: dict[str, Any], *, kind: str = "function"
 ) -> str:
     """Three-way decision; an omitted remote field never authorizes a deletion."""
+    if local is remote or (type(local) is type(remote) and local == remote):
+        return "same"
     left = normalize_sync_value(field, local, kind=kind)
     right = normalize_sync_value(field, remote, kind=kind)
     if left == right:
@@ -932,19 +958,32 @@ def acknowledge_sync(
 
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
+    binary = binary_identity(cfg)
     with file_lock(path.with_suffix(".lock")):
-        baseline = load_sync_baseline(cfg, state_dir)
-        before = {k: dict(v) for k, v in baseline.items()}
+        baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
+        changed = False
         for key in local.keys() & remote.keys():
-            for field in local[key]:
-                left = normalize_sync_value(field, local[key][field], kind=key.split(".", 1)[0])
-                if left == normalize_sync_value(
-                    field, remote[key].get(field), kind=key.split(".", 1)[0]
+            kind = key.split(".", 1)[0]
+            local_fields = local[key]
+            remote_fields = remote[key]
+            for field, local_val in local_fields.items():
+                remote_val = remote_fields.get(field)
+                left = normalize_sync_value(field, local_val, kind=kind)
+                if (
+                    local_val is remote_val
+                    or (type(local_val) is type(remote_val) and local_val == remote_val)
+                    or left == normalize_sync_value(field, remote_val, kind=kind)
                 ):
-                    baseline.setdefault(key, {})[field] = left
-        if baseline != before:
-            doc = {"format": 1, "binary_hash": binary_identity(cfg), "records": baseline}
-            atomic_write_locked(path, tomlkit.dumps(doc))
+                    entry = baseline.get(key)
+                    if entry is None:
+                        baseline[key] = {field: left}
+                        changed = True
+                    elif field not in entry or entry[field] != left:
+                        entry[field] = left
+                        changed = True
+        if changed:
+            doc = {"format": 1, "binary_hash": binary, "records": baseline}
+            atomic_write_locked(path, _dump_baseline_toml(doc))
 
 
 def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> None:
@@ -958,20 +997,24 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     Only identities present in the peer's state are seeded.
     """
 
-    own = load_sync_baseline(cfg, state_dir)
+    binary = binary_identity(cfg)
+    own = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
     if not own:
         return
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path.with_suffix(".lock")):
-        baseline = load_sync_baseline(cfg, peer_dir)
-        before = {k: dict(v) for k, v in baseline.items()}
+        baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
+        changed = False
         for key in present & own.keys():
-            baseline[key] = {**own[key], **baseline.get(key, {})}
-        if baseline != before:
-            doc = {"format": 1, "binary_hash": binary_identity(cfg), "records": baseline}
-            atomic_write_locked(path, tomlkit.dumps(doc))
+            merged = {**own[key], **baseline.get(key, {})}
+            if baseline.get(key) != merged:
+                baseline[key] = merged
+                changed = True
+        if changed:
+            doc = {"format": 1, "binary_hash": binary, "records": baseline}
+            atomic_write_locked(path, _dump_baseline_toml(doc))
 
 
 def has_state_data(state_dir: Path) -> bool:
@@ -1043,7 +1086,7 @@ def sync_health(
     local_hash = records_hash(local)
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
-    baseline = load_sync_baseline(cfg, state_dir)
+    baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
     counts = dict.fromkeys(("push", "pull", "conflict", "unbased", "deletion_required"), 0)
     items: list[dict[str, Any]] = []
     for key in sorted(local.keys() | remote.keys()):
@@ -1051,10 +1094,9 @@ def sync_health(
             continue
         kind = key.split(".", 1)[0]
         left, right = local.get(key, {}), remote.get(key, {})
+        base = baseline.get(key, {})
         for field, (_attr, direction) in SYNC_FIELD_RULES[kind].items():
-            action = sync_action(
-                field, left.get(field), right.get(field), baseline.get(key, {}), kind=kind
-            )
+            action = sync_action(field, left.get(field), right.get(field), base, kind=kind)
             if action == "same":
                 continue
             if direction == "push":
@@ -1082,17 +1124,19 @@ def sync_health(
         "function": None,
         "data": None,
     }
+    metadata_dir = cfg.metadata_dir
     indexed_local: dict[int, object] | None = indexed
     compiler_hash_val: str | None = None
     defines_json_val: str | None = None
     roots_val: tuple[Path, ...] | None = None
+    path_cache: dict[str, Path | None] = {}
     with batch_override_scope():
         for key, values in local.items():
             parsed = _sync_identity(key)
             if parsed is None:
                 continue
             kind, module, va = parsed
-            entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
+            entry = _sync_metadata_entry(kind, (module, va), metadata_dir, caches)
             for field, origin in (entry.get("origins") or {}).items():
                 if (
                     isinstance(origin, dict)
@@ -1137,7 +1181,13 @@ def sync_health(
                         if field in evidence
                     )
                 assert roots_val is not None
-                path = contained_path(roots_val, getattr(annotation, "filepath", ""))
+                raw_fp = getattr(annotation, "filepath", "")
+                fp_key = str(raw_fp) if raw_fp else ""
+                if fp_key in path_cache:
+                    path = path_cache[fp_key]
+                else:
+                    path = contained_path(roots_val, raw_fp)
+                    path_cache[fp_key] = path
                 if path is None:
                     stale = True
                 elif fingerprint is None:
@@ -1407,47 +1457,192 @@ def expand_type_aliases(text: str, aliases: dict[str, str]) -> str:
     return text
 
 
+_BODY_TOKEN_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[{}]")
+_BODY_KEEP_RE = re.compile(
+    r"\b(?:struct|enum)\b[^{;]*\{|\b(?:typedef|pack|__asm|_asm|asm)\b|#\s*(?:if|else|elif|endif)"
+)
+
+
+def _blank_plain_function_bodies(source: str) -> str:
+    """Replace top-level function bodies lacking type/pack/conditional syntax with spaces."""
+    if "{" not in source or ")" not in source:
+        return source
+    parts: list[str] = []
+    pos = 0
+    depth = 0
+    body_start = -1
+    for match in _BODY_TOKEN_RE.finditer(source):
+        tok = match.group()
+        if tok == "{":
+            if depth == 0:
+                j = match.start() - 1
+                while j >= 0 and source[j] in " \t\r\n":
+                    j -= 1
+                body_start = match.end() if j >= 0 and source[j] == ")" else -1
+            depth += 1
+        elif tok == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                end = match.start()
+                if end > body_start and not _BODY_KEEP_RE.search(source, body_start, end):
+                    parts.append(source[pos:body_start])
+                    parts.append(" " * (end - body_start))
+                    pos = end
+                body_start = -1
+    if not parts:
+        return source
+    parts.append(source[pos:])
+    return "".join(parts)
+
+
+@lru_cache(maxsize=2)
+def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
+    """Compiled tree-sitter queries for unsafe type checks, alias expansion, and pack extraction."""
+    from tree_sitter import Query
+
+    unsafe_q = Query(
+        language,
+        "(type_definition) @node\n"
+        "(struct_specifier body: (_)) @node\n"
+        "(enum_specifier body: (_)) @node",
+    )
+    expand_q = Query(
+        language,
+        "(struct_specifier body: (_)) @struct\n"
+        "(field_declaration type: (type_identifier) @member_type)",
+    )
+    combined_q = Query(
+        language,
+        "(type_definition) @typedef\n"
+        "(struct_specifier body: (_)) @struct\n"
+        "(enum_specifier body: (_)) @enum\n"
+        "(field_declaration type: (type_identifier) @member_type)",
+    )
+    combined_pack_q = Query(
+        language,
+        "(type_definition) @typedef\n"
+        "(struct_specifier body: (_)) @struct\n"
+        "(enum_specifier body: (_)) @enum\n"
+        "(field_declaration type: (type_identifier) @member_type)\n"
+        "(preproc_call) @pack",
+    )
+    return unsafe_q, expand_q, combined_q, combined_pack_q
+
+
+def _collect_member_type_edits(
+    source: bytes,
+    struct_nodes: Sequence[Any],
+    member_nodes: Sequence[Any],
+    aliases: dict[str, str],
+) -> list[tuple[int, int, bytes]]:
+    """Return sorted ``(start_byte, end_byte, replacement)`` edits for member type aliases."""
+    if not aliases or not member_nodes:
+        return []
+    declared: set[str] = set()
+    for node in struct_nodes:
+        parent = node.parent
+        if parent is not None and parent.type == "type_definition":
+            for child in parent.children:
+                if child.type == "type_identifier":
+                    declared.add(node_text(child, source))
+    active_aliases = (
+        {name: spelling for name, spelling in aliases.items() if name not in declared}
+        if declared
+        else aliases
+    )
+    if not active_aliases:
+        return []
+    edits: list[tuple[int, int, bytes]] = []
+    for base in member_nodes:
+        spelling = node_text(base, source)
+        if spelling in active_aliases:
+            expanded = expand_type_aliases(spelling, active_aliases)
+            if expanded != spelling:
+                edits.append(
+                    (
+                        base.start_byte,
+                        base.end_byte,
+                        expanded.encode("utf-8", errors="surrogateescape"),
+                    )
+                )
+    if len(edits) > 1:
+        edits.sort(key=lambda item: item[0])
+    return edits
+
+
 def _expand_member_types(source_text: str, aliases: dict[str, str]) -> str:
     """Expand member type identifiers without changing names, bounds or pragmas."""
+    from tree_sitter import QueryCursor
 
     tree, source = parse_c_source(source_text)
-    declared: set[str] = set()
-    member_types: list[Any] = []
-    edits: list[tuple[int, int, str]] = []
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        if node.type == "struct_specifier" and node.child_by_field_name("body") is not None:
-            parent = node.parent
-            if parent is not None and parent.type == "type_definition":
-                declared.update(
-                    node_text(child, source)
-                    for child in parent.children
-                    if child.type == "type_identifier"
-                )
-        if node.type == "field_declaration":
-            base = node.child_by_field_name("type")
-            if base is not None and base.type == "type_identifier":
-                member_types.append(base)
-        pending.extend(node.children)
-    aliases = {name: spelling for name, spelling in aliases.items() if name not in declared}
-    for base in member_types:
-        spelling = node_text(base, source)
-        expanded = expand_type_aliases(spelling, aliases)
-        if expanded != spelling:
-            edits.append((base.start_byte, base.end_byte, expanded))
-    if edits:
-        parts: list[bytes] = []
-        pos = 0
-        for start, end, spelling in sorted(edits):
-            if start < pos:
+    _, expand_q, _, _ = _state_type_queries(tree.language)
+    captures = QueryCursor(expand_q).captures(tree.root_node)
+    edits = _collect_member_type_edits(
+        source, captures.get("struct", ()), captures.get("member_type", ()), aliases
+    )
+    if not edits:
+        return source_text
+    parts: list[bytes] = []
+    pos = 0
+    for start, end, replacement in edits:
+        if start < pos:
+            continue
+        parts.append(source[pos:start])
+        parts.append(replacement)
+        pos = end
+    parts.append(source[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
+
+
+def _extract_expanded_struct_source_from_captures(
+    source: bytes,
+    captures: Mapping[str, Sequence[Any]],
+    aliases: dict[str, str],
+    *,
+    has_pack: bool,
+) -> str:
+    """Extract only struct/typedef and pack-pragma spans with member aliases expanded."""
+    struct_nodes = captures.get("struct", ())
+    if not struct_nodes:
+        return ""
+    edits = _collect_member_type_edits(
+        source, struct_nodes, captures.get("member_type", ()), aliases
+    )
+    spans: list[tuple[int, int, bool]] = []
+    for node in struct_nodes:
+        parent = node.parent
+        if parent is not None and parent.type == "type_definition":
+            spans.append((parent.start_byte, parent.end_byte, False))
+        else:
+            spans.append((node.start_byte, node.end_byte, True))
+    if has_pack:
+        for node in captures.get("pack", ()):
+            if b"pack" in source[node.start_byte : node.end_byte]:
+                spans.append((node.start_byte, node.end_byte, False))
+    if len(spans) > 1:
+        spans.sort(key=lambda item: (item[0], -item[1]))
+    parts: list[bytes] = []
+    prev_end = -1
+    edit_idx = 0
+    num_edits = len(edits)
+    for s_start, s_end, needs_semi in spans:
+        if s_start < prev_end:
+            continue
+        prev_end = s_end
+        while edit_idx < num_edits and edits[edit_idx][1] <= s_start:
+            edit_idx += 1
+        pos = s_start
+        while edit_idx < num_edits and edits[edit_idx][0] < s_end:
+            e_start, e_end, replacement = edits[edit_idx]
+            edit_idx += 1
+            if e_start < pos or e_end > s_end:
                 continue
-            parts.append(source[pos:start])
-            parts.append(spelling.encode("utf-8", errors="surrogateescape"))
-            pos = end
-        parts.append(source[pos:])
-        source = b"".join(parts)
-    return source.decode("utf-8", errors="surrogateescape")
+            parts.append(source[pos:e_start])
+            parts.append(replacement)
+            pos = e_end
+        parts.append(source[pos:s_end])
+        parts.append(b";\n" if needs_semi else b"\n")
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
 def _parsed_struct_fields(
@@ -1482,6 +1677,7 @@ def _typedef_declarator_or_tag(
     return node_text(tag, raw) if tag is not None else ""
 
 
+@lru_cache(maxsize=4096)
 def _tag_or_typedef_name(definition: str, specifier_type: str) -> str:
     """Return the typedef alias or tag name for a top-level struct/enum definition."""
 
@@ -1539,11 +1735,8 @@ def _node_type_name(node: Any, raw: bytes, node_text: Callable[[Any, bytes], str
     return node_text(tag, raw) if tag is not None else ""
 
 
-def _unsafe_type_names(source: str) -> set[str]:
-    """Names whose scope, conditional selection or repeated definition is unknown."""
-
-    tree, raw = parse_c_source(source)
-    root = tree.root_node
+def _unsafe_type_names_from_nodes(root: Any, raw: bytes, nodes: Iterable[Any]) -> set[str]:
+    """Compute unsafe type names from already-queried definition/specifier nodes."""
     allowed = {root}
     children = [child for child in root.named_children if child.type != "comment"]
     if len(children) == 1 and children[0].type == "preproc_ifdef":
@@ -1563,27 +1756,36 @@ def _unsafe_type_names(source: str) -> set[str]:
             allowed.add(guard)
     counts: dict[str, int] = {}
     unsafe: set[str] = set()
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        pending.extend(node.named_children)
-        if node.type == "type_definition" or (
-            node.type in {"struct_specifier", "enum_specifier"}
-            and node.child_by_field_name("body") is not None
-            and node.parent.type != "type_definition"
+    for node in nodes:
+        if (
+            node.type != "type_definition"
+            and node.parent is not None
+            and node.parent.type == "type_definition"
         ):
-            name = _node_type_name(node, raw, node_text)
-        else:
             continue
+        name = _node_type_name(node, raw, node_text)
         if not name:
             continue
         counts[name] = counts.get(name, 0) + 1
         parent = node.parent
-        if parent.type == "declaration":
+        if parent is not None and parent.type == "declaration":
             parent = parent.parent
         if parent not in allowed or node.has_error:
             unsafe.add(name)
     return unsafe | {name for name, count in counts.items() if count > 1}
+
+
+def _unsafe_type_names(source: str) -> set[str]:
+    """Names whose scope, conditional selection or repeated definition is unknown."""
+    from tree_sitter import QueryCursor
+
+    tree, raw = parse_c_source(_blank_plain_function_bodies(source))
+    unsafe_q, _, _, _ = _state_type_queries(tree.language)
+    nodes = QueryCursor(unsafe_q).captures(tree.root_node).get("node", ())
+    return _unsafe_type_names_from_nodes(tree.root_node, raw, nodes)
+
+
+_DEFAULT_UNSAFE_TYPE_NAMES = _unsafe_type_names
 
 
 def _unsafe_names_for(
@@ -1618,11 +1820,15 @@ def collect_struct_definitions(
     *type_blocks*, when provided, maps each file to its pre-extracted
     ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
+    from tree_sitter import QueryCursor
+
     from rebrew.c_syntax.types import parse_structs
 
     result: dict[str, tuple[str, list[dict[str, Any]], int | None]] = {}
     duplicates: set[str] = set()
     unresolved: set[str] = set()
+    use_shared_parse = _unsafe_type_names is _DEFAULT_UNSAFE_TYPE_NAMES
+    parsed_cache: dict[str, dict[str, StructDef]] = {}
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
             if type_blocks is not None:
@@ -1635,19 +1841,26 @@ def collect_struct_definitions(
             if not definitions:
                 continue
             source, _ = read_source_text(path)
-            unsafe = _unsafe_names_for(path, unsafe_cache, source=source)
-            file_aliases = dict(_BUILTIN_TYPE_ALIASES)
-            for text in typedefs:
-                if (
-                    "{" not in text
-                    and (alias := _typedef_name_and_type(text)) is not None
-                    and alias[0] not in unsafe
-                ):
-                    file_aliases[alias[0]] = alias[1]
-            for name in unsafe:
-                file_aliases.pop(name, None)
-            # shortcut: include packing is unknown, use preprocessed input to resolve it.
-            parsed = parse_structs(_expand_member_types(source, file_aliases))
+            tree, raw = parse_c_source(_blank_plain_function_bodies(source))
+            _, _, combined_q, combined_pack_q = _state_type_queries(tree.language)
+            has_pack = b"pack" in raw
+            captures = QueryCursor(combined_pack_q if has_pack else combined_q).captures(
+                tree.root_node
+            )
+            if unsafe_cache is not None and path in unsafe_cache:
+                unsafe = unsafe_cache[path]
+            elif use_shared_parse:
+                type_nodes = (
+                    *captures.get("typedef", ()),
+                    *captures.get("struct", ()),
+                    *captures.get("enum", ()),
+                )
+                unsafe = _unsafe_type_names_from_nodes(tree.root_node, raw, type_nodes)
+                if unsafe_cache is not None:
+                    unsafe_cache[path] = unsafe
+            else:
+                unsafe = _unsafe_names_for(path, unsafe_cache, source=source)
+            named_defs: list[tuple[str, str]] = []
             for typedef_text in definitions:
                 name = _struct_name(typedef_text)
                 if not name:
@@ -1660,6 +1873,28 @@ def collect_struct_definitions(
                         path,
                     )
                     continue
+                named_defs.append((name, typedef_text))
+            if not named_defs:
+                continue
+            file_aliases = dict(_BUILTIN_TYPE_ALIASES)
+            for text in typedefs:
+                if (
+                    "{" not in text
+                    and (alias := _typedef_name_and_type(text)) is not None
+                    and alias[0] not in unsafe
+                ):
+                    file_aliases[alias[0]] = alias[1]
+            for name in unsafe:
+                file_aliases.pop(name, None)
+            # shortcut: include packing is unknown, use preprocessed input to resolve it.
+            struct_source = _extract_expanded_struct_source_from_captures(
+                raw, captures, file_aliases, has_pack=has_pack
+            )
+            parsed = parsed_cache.get(struct_source)
+            if parsed is None:
+                parsed = parse_structs(struct_source)
+                parsed_cache[struct_source] = parsed
+            for name, typedef_text in named_defs:
                 struct = parsed.get(name)
                 if struct is None:
                     continue
@@ -1850,6 +2085,7 @@ def collect_enum_definitions(
     return {name: definition for name, definition in result.items() if name not in ambiguous}
 
 
+@lru_cache(maxsize=4096)
 def _typedef_name_and_type(definition: str) -> tuple[str, str] | None:
     """``(name, underlying_type)`` for a plain or pointer typedef with one declarator, else None.
 
