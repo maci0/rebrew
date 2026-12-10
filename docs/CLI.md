@@ -3592,6 +3592,10 @@ a named import. `hint_name_rva` is the hex RVA of the PE hint/name entry
 (including its two-byte hint prefix), null for ordinal and non-PE imports. This
 table position does not establish linker load order or ownership.
 
+An empty `imports` list means the table was read and lists nothing. A file
+whose import table cannot be read (truncated, malformed, or not an executable)
+exits 2 with `cannot read the import table of <binary>`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |

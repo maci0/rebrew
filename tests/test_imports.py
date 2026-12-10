@@ -322,6 +322,21 @@ class TestImportsCli:
         assert result.exit_code != 0
         assert "not found" in result.output
 
+    @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])
+    def test_an_unread_import_table_is_an_error_not_an_empty_list(self, name: str) -> None:
+        """``--json`` printed ``"imports": []`` for a table it could not read,
+        the same answer as a binary that imports nothing."""
+        from rebrew.binary.imports import app
+
+        binary = Path(__file__).parent / "fixtures" / "malformed" / name
+        result = CliRunner().invoke(app, ["list", "--json", str(binary)])
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"].startswith(f"cannot read the import table of {binary}")
+        result = CliRunner().invoke(app, ["list", str(binary)])
+        assert result.exit_code == 2, result.output
+        assert "cannot read the import table" in result.output
+        assert "No import table found" not in result.output
+
 
 ELF_IMAGE_BASE = 0x8048000
 ELF_TEXT_VA = 0x8049000

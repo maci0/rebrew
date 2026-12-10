@@ -26,7 +26,7 @@ from rebrew.cli import (
     resolve_binary_arg,
 )
 lazy from rebrew.config import target_module
-lazy from rebrew.formats.import_table import find_import_stubs, parse_imports
+lazy from rebrew.formats.import_table import find_import_stubs, parse_imports, read_imports
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import pe_name_token, read_source_text, untrusted_ident, untrusted_text
 
@@ -245,7 +245,6 @@ def inspect_imports(
             binary = cfg.target_binary
     binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
 
-    imports = parse_imports(binary)
     stubs = find_import_stubs(binary)
 
     if mark:
@@ -261,6 +260,15 @@ def inspect_imports(
             )
         mark_import_stubs(cfg, stubs, dry_run=dry_run, rebind_retired=rebind_retired)
         return
+
+    imports = read_imports(binary)
+    if imports is None:
+        # An empty list would read as a binary that imports nothing.
+        error_exit(
+            f"cannot read the import table of {binary}: truncated, malformed, or not an executable",
+            json_mode=json_output,
+            code=EXIT_ERROR,
+        )
 
     if json_output:
         json_print(imports_payload(binary, stubs))
