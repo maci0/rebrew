@@ -194,7 +194,6 @@ def promote_linked_exact(
     image_hash = image_sha256(built)
     image_ref = _image_ref(cfg, built)
     built_mtime = built.stat().st_mtime_ns
-    use_fast_extract = extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
     ref_info: Any = None
     built_info: Any = None
     infos_loaded = False
@@ -236,7 +235,7 @@ def promote_linked_exact(
                 continue
             size = int(getattr(entry, "size", 0) or 0)
             if size > 0:
-                if use_fast_extract and not infos_loaded:
+                if not infos_loaded:
                     infos_loaded = True
                     try:
                         ref_info = load_binary(cfg.target_binary)

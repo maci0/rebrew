@@ -145,6 +145,26 @@ class TestPromotion:
         assert counts.get("EXACT") == 1
         assert not counts.get("RELOC")
 
+    def test_promotion_reads_loaded_images_whatever_extract_raw_bytes_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One read path: a patched ``extract_raw_bytes`` selects no per-row image reader."""
+        from rebrew.formats import binary_loader
+
+        built = _project(tmp_path)
+        _mock(monkeypatch)
+        extract = binary_loader.extract_raw_bytes
+        read: list[Path] = []
+
+        def recorded(path: Path, va: int, size: int) -> bytes:
+            read.append(path)
+            return extract(path, va, size)
+
+        monkeypatch.setattr(binary_loader, "extract_raw_bytes", recorded)
+        report = _verify(tmp_path, "--text", "--raw-link")
+        assert report["text"]["linked"]["promoted"] == 1
+        assert built.resolve() not in {path.resolve() for path in read}
+
     def test_postlink_preserves_configured_promotion_evidence(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
