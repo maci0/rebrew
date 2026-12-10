@@ -1544,21 +1544,23 @@ def lint_file(
     result.lines = lines
 
     directory = metadata_directory or (cfg.metadata_dir if cfg else filepath.parent)
+    raw_parent = filepath.parent
     if (
         address_syntax_cache is not None
         and filepath.is_absolute()
-        and filepath.parent in address_syntax_cache
+        and raw_parent in address_syntax_cache
         and ".." not in filepath.parts
         and not filepath.is_symlink()
     ):
         resolved_file = filepath
+        parent_dir = raw_parent
     else:
         resolved_file = resolved_path(filepath)
+        parent_dir = resolved_file.parent
     resolved_dir = (
         resolved_metadata_dir if resolved_metadata_dir is not None else resolved_path(directory)
     )
     if address_syntax_cache is not None:
-        parent_dir = resolved_file.parent
         syntax = address_syntax_cache.get(parent_dir)
         if syntax is None:
             from rebrew.config import address_comments_for_file
@@ -1621,6 +1623,8 @@ def lint_file(
                 check_forbidden_comments=bool(forbidden_comments),
                 include_evidence=False,
                 resolved_metadata_dir=resolved_metadata_dir,
+                resolved_filepath=resolved_file,
+                relative_path=relative,
             )
         definition_lines: dict[str, int] = {}
         needs_def_lines = False

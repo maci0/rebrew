@@ -1009,8 +1009,10 @@ def _indexed_function_rows(
     metadata_dir: Path,
     project_root: Path,
     index: dict[str, list[tuple[str, int, dict[str, Any]]]],
+    *,
+    relative_path: str | None = None,
 ) -> list[tuple[str, int, dict[str, Any]]]:
-    rel = _relative_posix(filepath, metadata_dir)
+    rel = relative_path if relative_path is not None else _relative_posix(filepath, metadata_dir)
     if os.fspath(project_root) == os.fspath(metadata_dir) or project_root == metadata_dir:
         rows = index.get(rel)
         return list(rows) if rows else []
@@ -1082,6 +1084,7 @@ def _annotations_from_metadata(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     include_evidence: bool = True,
+    relative_path: str | None = None,
 ) -> list[SourceBinding]:
     """Build source bindings from canonical rows for this file.
 
@@ -1101,12 +1104,14 @@ def _annotations_from_metadata(
         anchored_prototypes=anchored_prototypes,
         function_entries=function_entries,
         include_evidence=include_evidence,
+        relative_path=relative_path,
     )
-    results.extend(
-        _data_annotations_from_metadata(
-            filepath, target_name, base_dir, metadata_dir, rows=preloaded_data_rows
+    if preloaded_data_rows is None or preloaded_data_rows:
+        results.extend(
+            _data_annotations_from_metadata(
+                filepath, target_name, base_dir, metadata_dir, rows=preloaded_data_rows
+            )
         )
-    )
     if len(results) > 1:
         results.sort(key=lambda ann: ann.va)
     return results
@@ -1133,6 +1138,7 @@ def _function_annotations_from_metadata(
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     library_only: bool = False,
     include_evidence: bool = True,
+    relative_path: str | None = None,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata
@@ -1145,7 +1151,9 @@ def _function_annotations_from_metadata(
         )
         effective_root = project_root or _binding_project_root(metadata_dir)
         file_index = _metadata_file_index(entries_by_key, copy=False)
-        rows = _indexed_function_rows(filepath, metadata_dir, effective_root, file_index)
+        rows = _indexed_function_rows(
+            filepath, metadata_dir, effective_root, file_index, relative_path=relative_path
+        )
         if library_only and project_root is not None and Path(project_root) != Path(metadata_dir):
             # Headers carry LIBRARY rows written in both namespaces:
             # project-relative (the rebind path, the current mark writer)
@@ -1155,7 +1163,12 @@ def _function_annotations_from_metadata(
             # compiled-source namespace guard in ``function_rows_for_file``
             # is unchanged.
             seen = {(row[0], row[1]) for row in rows}
-            for row in file_index.get(_relative_posix(filepath, metadata_dir), ()):
+            meta_rel = (
+                relative_path
+                if relative_path is not None
+                else _relative_posix(filepath, metadata_dir)
+            )
+            for row in file_index.get(meta_rel, ()):
                 if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen:
                     rows.append(row)
                     seen.add((row[0], row[1]))
@@ -1908,6 +1921,8 @@ def source_bindings(
     check_forbidden_comments: bool = True,
     include_evidence: bool = True,
     resolved_metadata_dir: Path | None = None,
+    resolved_filepath: Path | None = None,
+    relative_path: str | None = None,
 ) -> list[SourceBinding]:
     """Join the pre-read source's address bindings with both metadata stores.
 
@@ -1966,6 +1981,7 @@ def source_bindings(
         function_entries=function_entries,
         preloaded_data_rows=preloaded_data_rows,
         include_evidence=include_evidence,
+        relative_path=relative_path,
     )
     if not anchors:
         return rows
@@ -1988,10 +2004,10 @@ def source_bindings(
     # root when it carries binding history, while the walk costs a stat per
     # ancestor.  Resolving it per anchor made a 1000-anchor file pay 1000 walks.
     binding_project_root: Path | None = project_root
-    resolved_filepath_cache: Path | None = None
+    resolved_filepath_cache: Path | None = resolved_filepath
     resolved_meta_cache: Path | None = resolved_metadata_dir
     resolved_history_root_cache: Path | None = None
-    rel_to_meta_cache: str | None = None
+    rel_to_meta_cache: str | None = relative_path
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: set[tuple[str, int, bool]] = set()

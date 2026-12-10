@@ -742,7 +742,7 @@ def main(
             prev_globs_len = len(seen_globals)
             prev_hits_len = len(section_hits)
             misses += 1
-            result = lint_file(
+            result = lint_file_core(
                 cfile,
                 seen_vas=seen_vas,
                 seen_va_defines=seen_va_defines,
@@ -825,9 +825,9 @@ def main(
                         shared_nondef_out,
                     ]
                     cache_dirty = True
-            if misses & 255 == 0 and clear_parse_caches_fn is not None:
+            if misses & 1023 == 0 and clear_parse_caches_fn is not None:
                 # Each file is linted once; clearing per-thread tree-sitter memos
-                # every 256 files keeps every intra-file hit while capping C-heap RSS.
+                # every 1024 files keeps every intra-file hit while capping C-heap RSS.
                 clear_parse_caches_fn()
             _record_result(result)
         if w031_future is not None:
