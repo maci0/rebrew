@@ -113,10 +113,6 @@ def _no_library_hint() -> str:
 #: another value is refused, never read by guessing its shape.
 SIGNATURE_INDEX_SCHEMA_VERSION = 3
 RECONDB_INDEX_RELEASE = "3.0.0"
-
-#: recondb 3.0.0's table of the signature files it renamed (old and new key,
-#: tab-separated, ``#`` comment lines), relative to the checkout.
-RECONDB_RENAME_TABLE = "docs/renamed-3.0.0.tsv"
 _INSTALLED_SIGNATURES = ".rebrew-installed.json"
 _SIGNATURE_INSTALL_LOCK = Lock()
 #: The reason `init-signatures` gives for removing a stock copy of a key the index no longer lists.
@@ -251,7 +247,7 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
         if lock.is_symlink():
             raise ConfigError(f"signature install lock {lock} cannot be a symlink")
         with _SIGNATURE_INSTALL_LOCK, file_lock(lock):
-            renamed, copied, replaced, removed, preserved = _sync_project_sigs(repo, dest, wanted)
+            copied, replaced, removed, preserved = _sync_project_sigs(repo, dest, wanted)
     except (ConfigError, OSError) as exc:
         error_exit(str(exc), json_mode=json_output)
     total = len(signature_files([dest]))
@@ -259,7 +255,6 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
         json_print(
             {
                 "copied": copied,
-                "renamed": renamed,
                 "total": total,
                 "dir": str(dest),
                 "linkage": linkage,
@@ -332,10 +327,10 @@ def _installed_copies(dest: Path) -> dict[str, dict[str, Any]]:
 
 def _sync_project_sigs(
     repo: Path, dest: Path, wanted: set[str] | None
-) -> tuple[int, int, list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
-    """Bring *dest* in step with the checkout: renames, withdrawals, new copies.
+) -> tuple[int, list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
+    """Bring *dest* in step with the checkout: withdrawals, dropped keys, new copies.
 
-    Returns ``(renamed, copied, replaced, removed, preserved)``.
+    Returns ``(copied, replaced, removed, preserved)``.
     """
     base = _sig_base(repo)
     index = _read_sig_index(base)
@@ -343,7 +338,6 @@ def _sync_project_sigs(
     listed = {base: list(files)} if index is not None else None
     ledger = dest / _INSTALLED_SIGNATURES
     installed = _installed_copies(dest)
-    renamed = _follow_renames(repo, dest, installed)
     withdrawn = index.get("withdrawn", {}) if index is not None else {}
     if not isinstance(withdrawn, dict):
         raise ConfigError("signature index withdrawal table must be an object")
@@ -385,9 +379,9 @@ def _sync_project_sigs(
             "arch": _indexed_arch(files.get(key)),
         }
         copied += 1
-    if copied or renamed or replaced or removed:
+    if copied or replaced or removed:
         atomic_write_text(ledger, json.dumps(installed, sort_keys=True, indent=2) + "\n")
-    return renamed, copied, replaced, removed, preserved
+    return copied, replaced, removed, preserved
 
 
 def _withdrawal(key: str, entry: Any, files: dict[str, Any]) -> tuple[str, str | None, str]:
@@ -491,36 +485,6 @@ def _refresh_withdrawn(
     local_sig.unlink()
     installed.pop(key, None)
     return True
-
-
-def _follow_renames(repo: Path, dest: Path, installed: dict[str, dict[str, Any]]) -> int:
-    """Move the project's copies of files the checkout renamed to their new keys; how many moved.
-
-    A copy keeps its checkout key (``flirt_sigs/<key>``), and the key is what the
-    checkout's index filters it by; recondb 3.0.0 renamed 312 files
-    (:data:`RECONDB_RENAME_TABLE`), so a copy at an old key would be unlisted.  A
-    copy whose new key is already taken stays where it is.  Without the table
-    (another checkout) nothing moves.
-    """
-    table = repo / RECONDB_RENAME_TABLE
-    if not table.is_file():
-        return 0
-    moved = 0
-    for line in table.read_text(encoding="utf-8").splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        old, new = line.split("\t")
-        source = _local_signature_path(dest, old)
-        target = _local_signature_path(dest, new)
-        if source.suffix.casefold() != target.suffix.casefold():
-            raise ConfigError(f"signature rename {old!r} to {new!r} changes the format")
-        if source.is_file() and not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(source, target)
-            if old in installed:
-                installed[new] = installed.pop(old)
-            moved += 1
-    return moved
 
 
 def _detect_crt_linkage(cfg: Any) -> str:

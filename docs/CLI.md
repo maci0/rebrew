@@ -6613,9 +6613,8 @@ Setup step (separate from scanning): copy shared signature files from the
 need an accessible checkout) into `flirt_sigs/`, each under its path relative
 to the checkout's `sigs/` (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so
 same-named files in different directories both arrive and the index still
-filters them. Ordinary project copies are kept. A copy at a key recondb renamed
-(`docs/renamed-3.0.0.tsv`) moves to the new key first; `--json` counts these in
-`renamed`. When the index withdraws a compiled OMF signature, the newer pattern
+filters them. Ordinary project copies are kept. When the index withdraws a
+compiled OMF signature, the newer pattern
 is installed and the compiled copy removed after a digest check: managed copies
 against `flirt_sigs/.rebrew-installed.json`, older copies against the withdrawn
 file's published digest. A withdrawal without replacement (`reason` and

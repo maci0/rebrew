@@ -555,24 +555,39 @@ def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
     assert len(selected) == sum(1 for meta in index.values() if meta["arch"] == "x86")
 
 
-def test_init_signatures_moves_copies_the_checkout_renamed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_stock_copy_at_a_pre_3_0_0_key_is_skipped_then_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A project copy at a key recondb 3.0.0 renamed moves to the new key once."""
-    from types import SimpleNamespace
+    """rebrew no longer follows recondb 3.0.0's rename table (``docs/renamed-3.0.0.tsv``).
 
+    A recorded stock copy at a renamed file's old key is one the index no longer lists:
+    a scan skips it and names init-signatures, which removes it and copies the file at
+    its new key.
+    """
     repo = _checkout(tmp_path, {"gcc/x86/lib-2.pat": "x86", "gcc/arm/lib.pat": "arm"})
     (repo / "sigs" / "gcc" / "x86" / "lib.pat").rename(repo / "sigs" / "gcc" / "x86" / "lib-2.pat")
     (repo / "docs").mkdir()
     (repo / "docs" / "renamed-3.0.0.tsv").write_text(
         "# old\tnew\ngcc/x86/lib.pat\tgcc/x86/lib-2.pat\n", encoding="utf-8"
     )
-    project = tmp_path / "project"
-    _pat(project / "flirt_sigs" / "gcc" / "x86" / "lib.pat", 1)
-    monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(repo))
-    flirt._init_project_sigs(SimpleNamespace(root=project), json_output=True)
-    copies = sorted(
-        p.relative_to(project / "flirt_sigs").as_posix()
-        for p in (project / "flirt_sigs").rglob("*.pat")
+    sigs = tmp_path / "project" / "flirt_sigs"
+    old = sigs / "gcc" / "x86" / "lib.pat"
+    _pat(old, 1)
+    record = {"sha256": sha256(old.read_bytes()).hexdigest(), "arch": "x86"}
+    (sigs / ".rebrew-installed.json").write_text(
+        json.dumps({"gcc/x86/lib.pat": record}), encoding="utf-8"
     )
+
+    assert len(flirt.load_signatures_for([sigs, repo], "x86")) == 1
+    scan = capsys.readouterr()
+    assert "rebrew library init-signatures" in " ".join((scan.out + scan.err).split())
+
+    monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(repo))
+    flirt._init_project_sigs(SimpleNamespace(root=sigs.parent), json_output=True)
+    report = json.loads(capsys.readouterr().out)
+    assert "renamed" not in report
+    assert report["removed_withdrawn"] == [
+        {"old": "gcc/x86/lib.pat", "reason": "the checkout's index no longer lists it"}
+    ]
+    copies = sorted(p.relative_to(sigs).as_posix() for p in sigs.rglob("*.pat"))
     assert copies == ["gcc/arm/lib.pat", "gcc/x86/lib-2.pat"]
