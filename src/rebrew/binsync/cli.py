@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 lazy import contextlib
 lazy import io
-lazy import subprocess
 lazy from pathlib import Path
 
 import typer
@@ -34,7 +33,7 @@ from rebrew.cli import (
     json_print,
     require_config,
 )
-lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, one_line, run_git, validate_remote
+lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, git_failure, run_git, validate_remote
 lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.config import ProjectConfig
 
@@ -87,12 +86,6 @@ app.command(name="diff", epilog=diff.app.info.epilog)(diff.main)
 app.command(name="overlay", epilog=overlay.app.info.epilog)(overlay.main)
 
 
-def _git_failure(action: str, result: subprocess.CompletedProcess[str]) -> str:
-    """One-line error for a failed git *action*."""
-    detail = one_line(result.stderr or result.stdout) or f"git exited with {result.returncode}"
-    return f"{action} failed: {detail}"
-
-
 def _require_state_repo(state_dir: Path, *, json_mode: bool) -> None:
     """Abort unless *state_dir* is itself a git repository.
 
@@ -137,15 +130,19 @@ def push(
     # The git-commit helper prints a human "Committed ..." line to stderr; keep
     # the ``--json`` stream pure (warnings still ride in the JSON payload).
     sink = contextlib.redirect_stderr(io.StringIO()) if json_output else contextlib.nullcontext()
-    with sink:
-        result = export.export_state(
-            cfg,
-            state_dir,
-            dry_run=dry_run,
-            module=module,
-            git_commit=(not no_git and not dry_run),
-            user=user,
-        )
+    try:
+        with sink:
+            result = export.export_state(
+                cfg,
+                state_dir,
+                dry_run=dry_run,
+                module=module,
+                git_commit=(not no_git and not dry_run),
+                user=user,
+            )
+    except export.StateCommitError as exc:
+        # Reported after the sink closes, or the --json error line would be swallowed.
+        error_exit(str(exc), json_mode=json_output)
 
     if git_push and not no_git and not dry_run:
         _require_state_repo(state_dir, json_mode=json_output)
@@ -156,7 +153,7 @@ def push(
         for ref in (ROOT_BRANCH, "HEAD"):
             pushed = run_git(state_dir, "push", "--", remote, ref, timeout=GIT_NETWORK_TIMEOUT)
             if pushed.returncode != 0:
-                error_exit(_git_failure(f"git push {remote} {ref}", pushed), json_mode=json_output)
+                error_exit(git_failure(f"git push {remote} {ref}", pushed), json_mode=json_output)
 
     export.print_export_result(result, json_output=json_output, dry_run=dry_run)
 
@@ -211,12 +208,12 @@ def pull(
         if is_binsync_repo(resolved):
             fetched = fetch_peers(resolved, remote)
             if fetched is not None and fetched.returncode != 0:
-                error_exit(_git_failure(f"git fetch {remote}", fetched), json_mode=json_output)
+                error_exit(git_failure(f"git fetch {remote}", fetched), json_mode=json_output)
         else:
             pulled = run_git(resolved, "pull", "--ff-only", timeout=GIT_NETWORK_TIMEOUT)
             if pulled.returncode != 0:
                 error_exit(
-                    _git_failure("git pull --ff-only", pulled)
+                    git_failure("git pull --ff-only", pulled)
                     + "; resolve the state directory's git state by hand, or pass --no-git",
                     json_mode=json_output,
                 )

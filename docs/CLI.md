@@ -5963,6 +5963,12 @@ metadata was written), `conflicts`, and `proposed` in the
 
 Export the project into rebrew's own BinSync branch and commit it.
 
+When the state directory's `git add` or `git commit` fails or times out, push
+exits 2 with an error naming the failed commit (directory and commit message)
+and git's stderr; the exported files stay written and uncommitted. Nothing to
+commit is a success. A state directory without `.git`, or a missing `git`,
+skips the commit with a warning.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to export into |
@@ -6035,7 +6041,9 @@ State files are mode 0644 so BinSync can commit over them.
 `typedefs_file`, `comments_file` and `metadata_file` (`null` when not written).
 When present: `user` (the BinSync user written as), `health`, `cleaned` (stale
 state files `--clean` removed), `clean_skipped` (why `--clean` removed
-nothing), `commit` and `module`.
+nothing), `commit` and `module`. A failed or timed-out `git add` or
+`git commit` under `--git` exits 2, as in
+[`rebrew binsync push`](#rebrew-binsync-push).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

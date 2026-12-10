@@ -26,8 +26,9 @@ lazy from tomlkit.exceptions import TOMLKitError
 
 from rebrew.binsync.repo import USER_HELP, checkout_user_branch, is_binsync_repo, resolve_user
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config, run_standalone
+from rebrew.errors import RebrewError
 lazy from rebrew.binsync import serial
-lazy from rebrew.binsync.git import run_git
+lazy from rebrew.binsync.git import git_failure, run_git
 lazy from rebrew.binsync.state import (
     acknowledge_sync,
     artifact_hash,
@@ -71,6 +72,10 @@ app = typer.Typer(
 
 
 logger = logging.getLogger(__name__)
+
+
+class StateCommitError(RebrewError, RuntimeError):
+    """Git could not stage or commit a BinSync state directory the export wrote."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,8 +285,9 @@ def _validate_binsync_dir(outdir: Path) -> list[str]:
 def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
     """Stage + commit the BinSync state directory.
 
-    Returns the new commit hash on success, ``None`` on skip/failure (caller
-    decides whether to surface a warning).
+    Returns the new commit hash, or ``None`` (with a console note) when there is
+    nothing to commit or no repository or git to commit with.  Raises
+    :class:`StateCommitError` when ``git add`` or ``git commit`` fails or times out.
     """
     git_dir = state_dir / ".git"
     if not git_dir.exists():
@@ -296,8 +302,7 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
 
     result = run_git(state_dir, "add", "-A", timeout=15)
     if result.returncode != 0:
-        console.print(f"[yellow]warning:[/yellow] git add failed: {result.stderr.strip()}")
-        return None
+        raise StateCommitError(git_failure(f"git add for the commit of {state_dir}", result))
 
     status = run_git(state_dir, "status", "--porcelain", timeout=10)
     if status.returncode == 0 and not status.stdout.strip():
@@ -315,8 +320,7 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
         ):
             console.print("[dim]No changes to commit.[/dim]")
             return None
-        console.print(f"[yellow]warning:[/yellow] git commit failed: {commit.stderr.strip()}")
-        return None
+        raise StateCommitError(git_failure(f"git commit of {state_dir} ({msg!r})", commit))
 
     rev = run_git(state_dir, "rev-parse", "HEAD", timeout=10)
     commit_hash = rev.stdout.strip() if rev.returncode == 0 else None
@@ -366,9 +370,18 @@ def main(
         )
     cfg = require_config(target=target, json_mode=json_output)
 
-    result = export_state(
-        cfg, outdir, dry_run=dry_run, module=module, git_commit=git_commit, clean=clean, user=user
-    )
+    try:
+        result = export_state(
+            cfg,
+            outdir,
+            dry_run=dry_run,
+            module=module,
+            git_commit=git_commit,
+            clean=clean,
+            user=user,
+        )
+    except StateCommitError as exc:
+        error_exit(str(exc), json_mode=json_output)
     print_export_result(result, json_output=json_output, dry_run=dry_run)
 
 

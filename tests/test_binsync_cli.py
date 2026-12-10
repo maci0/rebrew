@@ -269,6 +269,31 @@ class TestUserBranches:
             'user = "tester"'
         )
 
+    @pytest.mark.parametrize("command", [("push",), ("export", "--git")])
+    def test_a_failed_state_commit_fails_the_command(
+        self, tmp_path: Path, monkeypatch: Any, command: tuple[str, ...]
+    ) -> None:
+        _make_project(tmp_path)
+        state = tmp_path / "state"
+        init_result = _invoke(tmp_path, monkeypatch, "init", str(state), "--user", "tester")
+        assert init_result.exit_code == 0, init_result.output
+        # Every commit is signed through a program that always fails.
+        signing = tmp_path / "signing.gitconfig"
+        signing.write_text(
+            '[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = false\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(signing))
+        monkeypatch.setenv("LC_ALL", "C")  # git's stderr untranslated
+
+        result = _invoke(tmp_path, monkeypatch, *command, str(state), "--json")
+
+        assert result.exit_code == 2, result.output
+        message = cli_payload(result)["error"]
+        assert message.startswith(f"git commit of {state} ('rebrew binsync export: A @ ")
+        assert "fatal:" in message  # git's stderr; its wording differs across git versions
+        assert _git(state, "log", "--oneline").stdout.count("\n") == 1  # only the root commit
+
     def test_push_never_writes_another_users_branch(self, tmp_path: Path, monkeypatch) -> None:
         state = self._pushed(tmp_path, monkeypatch)
         peer_head = _commit_as_peer(state, "ghidra", _rename_foo)

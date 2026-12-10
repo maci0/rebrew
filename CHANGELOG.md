@@ -12,6 +12,8 @@
 - **Changed:** include closure resolution (`_resolve_include_paths`) always scans through the flag-tracking scanner and runs the MSVC-parent rescan only when that search differs or the first scan raced; a replaced `scan_include_closure` (as a test's monkeypatch does) no longer selects an older path that always scanned twice. (D-engines17-502)
 - **Changed:** linked-image promotion (`promote_linked_exact`) always reads function bytes from the reference and built images it loads once; a replaced `extract_raw_bytes` (as a test's monkeypatch does) no longer selects a per-row reader that reloads both images. The per-row reader remains only for an image that fails to load, as before. (D-engines17-502)
 - **Changed:** the package source fingerprint behind the verify compare-logic hash (`_package_source_fingerprint`) always walks the package with `os.scandir`; a replaced `Path.stat` (as a test's monkeypatch does) no longer selects an older `rglob` walk. (D-engines17-502)
+- **Fixed:** `rebrew binsync push` and `rebrew binsync export --git` exit 2 (the `--json` error object on stderr) when the state directory's `git add` or `git commit` fails or times out, naming the commit and git's stderr; they printed a warning and exited 0. `export_state(git_commit=True)` raises the new `rebrew.errors.StateCommitError` in that case. Nothing to commit, no `.git`, and no `git` still exit 0 with a note. (D-engines17-901)
+- **Breaking:** `binsync.cli.one_line` is gone: the command module no longer imports it. Import `one_line` from `rebrew.binsync.git`, which defines it. (D-engines17-901)
 
 ## [6.143.0] - 2026-12-09
 

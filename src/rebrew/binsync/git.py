@@ -142,6 +142,12 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def git_failure(action: str, result: subprocess.CompletedProcess[str]) -> str:
+    """One-line error for a failed git *action*."""
+    detail = one_line(result.stderr or result.stdout) or f"git exited with {result.returncode}"
+    return f"{action} failed: {detail}"
+
+
 def git_argv(directory: Path, *args: str) -> list[str]:
     """``git -C directory`` argv that ignores repo-local execution config.
 
