@@ -1475,6 +1475,8 @@ def lint_file(
     preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
     resolved_metadata_dir: Path | None = None,
+    resolved_dir_str: str | None = None,
+    resolved_dir_is_cwd: bool = False,
     address_syntax_cache: dict[Path, Any] | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
@@ -1510,6 +1512,8 @@ def lint_file(
                         filename to assembly provenance records shared by a batch.
         metadata_directory: Metadata location already resolved by the batch.
         resolved_metadata_dir: Pre-resolved ``metadata_directory`` shared by a batch.
+        resolved_dir_str: String spelling of ``resolved_metadata_dir`` shared by a batch.
+        resolved_dir_is_cwd: True when ``resolved_metadata_dir`` equals the process cwd.
         address_syntax_cache: Per-parent-directory cache for ``address_comments_for_file``.
         function_index: ``(starts, spans)`` from the target function list
                         (built once per batch); enables the W028
@@ -1591,7 +1595,8 @@ def lint_file(
             line, "E024", f"{key} belongs in metadata; source accepts ADDRESS anchors only"
         )
 
-    _rel_child = _posix_child(str(resolved_file), str(resolved_dir))
+    _rdir_s = resolved_dir_str if resolved_dir_str is not None else str(resolved_dir)
+    _rel_child = _posix_child(str(resolved_file), _rdir_s)
     relative = _rel_child if _rel_child else rel_display_path(resolved_file, resolved_dir)
     if preloaded_source_files is not None:
         supported = relative in preloaded_source_files
@@ -1901,7 +1906,9 @@ def lint_file(
             )
         elif va_int is not None:
             if _e013_display is None:
-                _e013_display = rel_display_path(filepath)
+                _e013_display = (
+                    relative if (resolved_dir_is_cwd and _rel_child) else rel_display_path(filepath)
+                )
             if kind not in DATA_KINDS and mod:
                 _e013_key = (mod, va_int)
                 if _e013_key not in seen_vas:

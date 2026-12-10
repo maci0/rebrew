@@ -536,6 +536,9 @@ _C_HEADER_KEYWORDS = frozenset(
 )
 
 
+_TRAILING_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
 def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     """Extract ``(name, normalized_signature)`` for a trivial standard C function header.
 
@@ -556,13 +559,13 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     if not before:
         return None
     # Identifier immediately preceding '('.
-    end = len(before)
-    start = end
-    while start > 0 and (before[start - 1].isalnum() or before[start - 1] == "_"):
-        start -= 1
-    if start == end or before[start].isdigit():
+    ident_match = _TRAILING_IDENT_RE.search(before)
+    if ident_match is None:
         return None
-    name = before[start:end]
+    start = ident_match.start()
+    if start > 0 and (before[start - 1].isalnum() or before[start - 1] == "_"):
+        return None
+    name = ident_match.group(0)
     if name in _C_HEADER_KEYWORDS:
         return None
     ret_part = before[:start].strip()
@@ -971,7 +974,17 @@ def metadata_comments(
     cached = recall_source_value("metadata_comment_memo", source)
     if cached is not None:
         return list(cached)
-    tree, src = parse_c_source(source)
+    parse_input = source
+    if len(source) > 1024:
+        skeleton = _blank_top_level_bodies(source)
+        if isinstance(skeleton, str):
+            if not _has_reserved_key_colon(skeleton):
+                store_source_value("metadata_comment_memo", source, ())
+                return []
+            parse_input = skeleton
+    tree, src = parse_c_source(parse_input)
+    if parse_input is not source and tree.root_node.has_error:
+        tree, src = parse_c_source(source)
     found = []
     for node in comment_nodes(tree):
         parent = node.parent

@@ -603,6 +603,11 @@ def main(
                 for prov in prov_recs:
                     provenance_by_file.setdefault(prov.file, []).append(prov)
         function_index = build_function_index(cfg) if cfg else None
+        rdir_str = str(resolved_metadata_dir) if resolved_metadata_dir is not None else None
+        try:
+            rdir_is_cwd = rdir_str is not None and rdir_str == str(Path.cwd().resolve())
+        except OSError:
+            rdir_is_cwd = False
         batch_lint_kwargs = {
             "cfg": cfg,
             "preloaded_metadata": meta,
@@ -615,6 +620,8 @@ def main(
             "preloaded_provenance": provenance_by_file,
             "metadata_directory": metadata_directory,
             "resolved_metadata_dir": resolved_metadata_dir,
+            "resolved_dir_str": rdir_str,
+            "resolved_dir_is_cwd": rdir_is_cwd,
             "address_syntax_cache": address_syntax_cache,
             "function_index": function_index,
             "pedantic": pedantic,
