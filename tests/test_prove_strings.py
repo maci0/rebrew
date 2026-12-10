@@ -218,6 +218,40 @@ class TestStringImports:
         with pytest.raises(angr.errors.SimProcedureError, match="writes through a pointer"):
             _run(state, name)
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "CreateFileA",
+            "CreateFileW",
+            "_lopen",
+            "_lcreat",
+            "FlushFileBuffers",
+            "SetEndOfFile",
+            "DeleteFileA",
+            "DeleteFileW",
+            "RegSetValueExA",
+            "RegSetValueExW",
+            "RegDeleteKeyA",
+            "RegDeleteValueA",
+            "PostMessageA",
+            "PostMessageW",
+            "InvalidateRect",
+            "WinHelpA",
+            "WinHelpW",
+            "SetLastError",
+            "LoadLibraryA",
+            "LoadLibraryW",
+            "FreeLibrary",
+        ],
+    )
+    def test_calls_with_an_external_effect_refuse(  # type: ignore[misc]
+        self, state: Any, name: str
+    ) -> None:
+        """A file, registry, message-queue, last-error or DLL effect is not compared, so two
+        calls with different effects must not prove equal."""
+        with pytest.raises(angr.errors.SimProcedureError, match="effect outside process memory"):
+            _run(state, name)
+
     def test_wide_length_counts_utf16_units(self, state: Any) -> None:
         state.memory.store(0x1000, "a\u0100\0".encode("utf-16le"))
         assert state.solver.eval_one(_run(state, "_wcslen", claripy.BVV(0x1000, 32))) == 2

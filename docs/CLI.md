@@ -1127,8 +1127,10 @@ inputs leave the modeled call inconclusive.
 A call to an import with no model leaves equivalence unproven and names the
 import (`Beep is an import prove has no model for`), whether it goes through
 the IAT slot or the import's jump thunk: what the import writes or changes is
-unknown. Imports that write through a pointer argument or run window code
-(`SendMessageA`, `MessageBoxA`) are refused the same way.
+unknown. Imports that write through a pointer argument, run window code, or
+have an effect outside process memory the prover cannot compare (a file, the
+registry, a message queue, the last-error value, a DLL load: `SendMessageA`,
+`DeleteFileA`, `RegSetValueExA`, `LoadLibraryA`) are refused the same way.
 
 The x86-32 prover supports cdecl, stdcall (including WINAPI/CALLBACK/APIENTRY),
 fastcall and thiscall. Pointers, arrays, callbacks and 8/16/32/64-bit integer

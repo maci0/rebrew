@@ -404,7 +404,7 @@ class TestWin32SimProcedures:
 
         from rebrew.matching.prove_simprocs import get_win32_simprocs
 
-        handle_cls = get_win32_simprocs()["CreateFileA"]
+        handle_cls = get_win32_simprocs()["HeapAlloc"]
         assert handle_cls.__name__ == "ReturnSymbolicHandle"
         blob = bytes.fromhex("FF 15 00 20 00 00 C3")  # call dword ptr [0x2000]; ret
         results = []

@@ -293,6 +293,18 @@ def _build_win32_simprocs() -> dict[str, type]:
                 f"{type(self).__name__} writes through a pointer argument the prover does not model"
             )
 
+    class RefuseExternalEffect(angr.SimProcedure):
+        """An API whose effect lies outside process memory (a file, the registry, a message
+        queue): the prover cannot compare it, so the state errors (the proof is
+        INCONCLUSIVE) instead of proving two calls with different effects equal."""
+
+        @override
+        def run(self, *args: Any, **kwargs: Any) -> Never:
+            raise angr.errors.SimProcedureError(
+                f"{type(self).__name__} has an effect outside process memory "
+                "the prover does not compare"
+            )
+
     class ReturnVoid(angr.SimProcedure):
         """Void return — no value, no side effects."""
 
@@ -358,10 +370,7 @@ def _build_win32_simprocs() -> dict[str, type]:
         procs[name] = procs[f"_{name}"] = type(name, (StringSearch,), {"function": name})
 
     # --- File I/O ---
-    for name in ("CreateFileA", "CreateFileW", "_lopen", "_lcreat"):
-        procs[name] = ReturnSymbolicHandle
-    for name in ("CloseHandle", "FlushFileBuffers", "SetEndOfFile", "DeleteFileA", "DeleteFileW"):
-        procs[name] = ReturnSymbolicBool
+    procs["CloseHandle"] = ReturnSymbolicBool
 
     # --- Memory allocation ---
     for name in (
@@ -388,9 +397,6 @@ def _build_win32_simprocs() -> dict[str, type]:
     for name in (
         "ReleaseDC",
         "DeleteDC",
-        "InvalidateRect",
-        "PostMessageA",
-        "PostMessageW",
         "IsWindow",
         "IsWindowVisible",
         "IsWindowEnabled",
@@ -400,22 +406,13 @@ def _build_win32_simprocs() -> dict[str, type]:
         "GetDlgItem",
         "GetDlgCtrlID",
         "ChildWindowFromPoint",
-        "WinHelpA",
-        "WinHelpW",
         "CreateDCW",
         "GlobalUnlock",
     ):
         procs[name] = ReturnSymbolicDword
 
     # --- Registry ---
-    for name in (
-        "RegSetValueExA",
-        "RegSetValueExW",
-        "RegCloseKey",
-        "RegDeleteKeyA",
-        "RegDeleteValueA",
-    ):
-        procs[name] = ReturnSymbolicDword  # LONG error code
+    procs["RegCloseKey"] = ReturnSymbolicDword  # LONG error code
 
     # --- String ---
     for name in (
@@ -442,16 +439,12 @@ def _build_win32_simprocs() -> dict[str, type]:
     # --- Misc OS ---
     for name in (
         "GetLastError",
-        "SetLastError",
         "GetTickCount",
         "GetCurrentThreadId",
         "GetCurrentProcessId",
         "GetModuleHandleA",
         "GetModuleHandleW",
         "GetProcAddress",
-        "LoadLibraryA",
-        "LoadLibraryW",
-        "FreeLibrary",
         "LoadCursorA",
         "LoadCursorW",
         "LoadIconA",
@@ -560,6 +553,37 @@ def _build_win32_simprocs() -> dict[str, type]:
         "_snprintf",
     ):
         procs[name] = type(name, (RefusePointerWrite,), {})
+
+    # --- Effects outside process memory (unmodelled: fail closed) ---
+    for name in (
+        # The file system: create, truncate, flush, delete.
+        "CreateFileA",
+        "CreateFileW",
+        "_lopen",
+        "_lcreat",
+        "FlushFileBuffers",
+        "SetEndOfFile",
+        "DeleteFileA",
+        "DeleteFileW",
+        # The registry.
+        "RegSetValueExA",
+        "RegSetValueExW",
+        "RegDeleteKeyA",
+        "RegDeleteValueA",
+        # A window's message queue and update region, and the help program.
+        "PostMessageA",
+        "PostMessageW",
+        "InvalidateRect",
+        "WinHelpA",
+        "WinHelpW",
+        # The thread's last-error value, which GetLastError's model does not read back.
+        "SetLastError",
+        # Loading or unloading a DLL runs its DllMain.
+        "LoadLibraryA",
+        "LoadLibraryW",
+        "FreeLibrary",
+    ):
+        procs[name] = type(name, (RefuseExternalEffect,), {})
 
     for name in ("GlobalLock", "LocalAlloc"):
         procs[name] = SimAllocZeroed
