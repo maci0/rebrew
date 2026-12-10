@@ -415,6 +415,7 @@ def main(
     address_syntax_cache: dict[Path, Any] = {}
     display_buf: list[str] = []
     raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
+    store_lint_cache: dict[Path, tuple[list[str], list[str]]] = {}
     w031_store_results: list[LintResult] | None = None
 
     batch_lint_kwargs: dict[str, Any] = {
@@ -470,7 +471,12 @@ def main(
         # Overlap Rust TOML deserialization (releases GIL) in W031 with the
         # sequential file loop without paying 8-thread Python GIL contention.
         w031_pool = ThreadPoolExecutor(max_workers=1)
-        w031_future = w031_pool.submit(check_W031_metadata_store, cfg, raw_docs=raw_docs)
+        w031_future = w031_pool.submit(
+            check_W031_metadata_store,
+            cfg,
+            raw_docs=raw_docs,
+            store_lint_cache=store_lint_cache,
+        )
     try:
         for cfile in c_files:
             total += 1
@@ -571,7 +577,9 @@ def main(
     # describes and the per-file loop stays untouched.
     if cfg is not None:
         if w031_store_results is None:
-            w031_store_results = check_W031_metadata_store(cfg, raw_docs=raw_docs)
+            w031_store_results = check_W031_metadata_store(
+                cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache
+            )
         for artifact_result in (
             *w031_store_results,
             *check_W031_source_provenance(
@@ -579,7 +587,7 @@ def main(
             ),
             *check_W031_type_metadata(cfg),
             *check_W036_stray_metadata_store(cfg),
-            *check_W034_identity_paths(cfg, raw_docs=raw_docs),
+            *check_W034_identity_paths(cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache),
             *check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
             *check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
             *_check_W033_agent_scaffold(cfg),

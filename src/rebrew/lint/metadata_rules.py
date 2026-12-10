@@ -9,6 +9,8 @@ lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from typing import Any
 
+lazy import msgspec
+
 from rebrew.metadata.bindings import DATA_KINDS, MIN_VALID_VA, SYMBOL_KINDS
 lazy from rebrew.config import ProjectConfig, load_config
 lazy from rebrew.metadata.data import load_data_metadata
@@ -23,6 +25,7 @@ lazy from rebrew.metadata.source_provenance import (
     load_source_provenance,
 )
 lazy from rebrew.utils import (
+    atomic_write_text,
     console,
     preset_module_key,
     read_source_text,
@@ -499,8 +502,138 @@ def _read_store_doc(
     return entry
 
 
+_LINT_STORE_CACHE_VERSION = 1
+_LINT_STORE_CACHE_MIN_BYTES = 262_144
+_SAFE_IDENT_FILE_RE = re.compile(
+    r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+)
+_WIN_RESERVED_RE = re.compile(
+    r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
+)
+
+
+def _lint_store_cache_path(path: Path) -> Path:
+    """Sidecar path storing verified W031/W034 problems for a large metadata store."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.lint.json"
+
+
+def _fingerprint_json(fingerprint: Any) -> list[Any]:
+    """Normalize a store fingerprint tuple tree into JSON-comparable lists."""
+    return [list(part) if isinstance(part, tuple) else part for part in fingerprint]
+
+
+def _store_total_bytes(fingerprint: Any) -> int:
+    """Total byte size across file-backed store members (0 for non-file stores)."""
+    if not isinstance(fingerprint, tuple):
+        return 0
+    total = 0
+    for part in fingerprint:
+        if isinstance(part, tuple) and len(part) >= 4 and type(part[3]) is int:
+            total += part[3]
+        else:
+            return 0
+    return total
+
+
+def _load_cached_store_lint(path: Path, store: Any) -> tuple[list[str], list[str]] | None:
+    """Return cached ``(w031_problems, w034_problems)`` when fingerprint and content digest match."""
+    try:
+        fp = store.fingerprint()
+    except OSError:
+        return None
+    if _store_total_bytes(fp) < _LINT_STORE_CACHE_MIN_BYTES:
+        return None
+    cache_path = _lint_store_cache_path(path)
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    try:
+        payload = msgspec.json.decode(raw)
+    except msgspec.DecodeError, ValueError:
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("version") != _LINT_STORE_CACHE_VERSION
+        or payload.get("fingerprint") != _fingerprint_json(fp)
+    ):
+        return None
+    w031 = payload.get("w031")
+    w034 = payload.get("w034")
+    if not (isinstance(w031, list) and isinstance(w034, list)):
+        return None
+    try:
+        digest = store.cache_digest()
+    except OSError:
+        return None
+    if not digest or payload.get("digest") != digest:
+        return None
+    return w031, w034
+
+
+def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[str]) -> None:
+    """Best-effort atomic write of content-verified W031/W034 problems for large stores."""
+    try:
+        fp = store.fingerprint()
+        if _store_total_bytes(fp) < _LINT_STORE_CACHE_MIN_BYTES:
+            return
+        digest = store.cache_digest()
+        if not digest:
+            return
+        cache_path = _lint_store_cache_path(path)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        encoded = msgspec.json.encode(
+            {
+                "version": _LINT_STORE_CACHE_VERSION,
+                "fingerprint": _fingerprint_json(fp),
+                "digest": digest,
+                "w031": w031,
+                "w034": w034,
+            }
+        )
+        atomic_write_text(cache_path, encoded.decode("utf-8"), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _w034_problems_for_doc(doc: dict[str, Any]) -> list[str]:
+    """Collect W034 identity-path problems for a parsed metadata store mapping."""
+    from rebrew.metadata.functions import validate_identity_file
+
+    safe_file_match = _SAFE_IDENT_FILE_RE.match
+    win_reserved_search = _WIN_RESERVED_RE.search
+    seen_valid_files: set[str] = set()
+    problems: list[str] = []
+    for key, entry in doc.items():
+        if type(entry) is not dict and not isinstance(entry, dict):
+            continue
+        raw_file = entry.get("file")
+        if not raw_file:
+            continue
+        value = raw_file if type(raw_file) is str else str(raw_file)
+        if value in seen_valid_files:
+            continue
+        if (
+            len(value) <= 240
+            and ".." not in value
+            and safe_file_match(value) is not None
+            and win_reserved_search(value) is None
+        ):
+            seen_valid_files.add(value)
+            continue
+        try:
+            validate_identity_file(value)
+            seen_valid_files.add(value)
+        except ValueError as exc:
+            problems.append(f"{key}: {exc}")
+    return problems
+
+
 def check_W031_metadata_store(
-    cfg: ProjectConfig, *, raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+    store_lint_cache: dict[Path, tuple[list[str], list[str]]] | None = None,
 ) -> list[LintResult]:
     """W031: the metadata TOMLs carry something a reader will not honour.
 
@@ -746,6 +879,26 @@ def check_W031_metadata_store(
     results: list[LintResult] = []
 
     def check_store(path: Path, fields: frozenset[str], *, data_store: bool) -> None:
+        from rebrew.metadata.storage import metadata_store
+
+        store: Any = None
+        if raw_docs is None or path not in raw_docs:
+            cached_pair = store_lint_cache.get(path) if store_lint_cache is not None else None
+            if cached_pair is None:
+                store = metadata_store(path)
+                if not store.exists():
+                    return
+                cached_pair = _load_cached_store_lint(path, store)
+                if cached_pair is not None and store_lint_cache is not None:
+                    store_lint_cache[path] = cached_pair
+            if cached_pair is not None:
+                w031_cached = cached_pair[0]
+                if w031_cached:
+                    res = LintResult(path)
+                    for problem in w031_cached:
+                        res.warning(1, "W031", problem)
+                    results.append(res)
+                return
         doc, exc = _read_store_doc(path, "metadata lint", raw_docs)
         if exc is not None:
             # Returning here would report a clean run over a store this check
@@ -978,6 +1131,11 @@ def check_W031_metadata_store(
                 tag = str(updated_by_val or "")
                 if tag and tag not in PROVENANCE_TAGS:
                     problems.append(f"{key}: unknown provenance tag {tag!r}")
+        if store is not None:
+            w034_problems = _w034_problems_for_doc(doc)
+            if store_lint_cache is not None:
+                store_lint_cache[path] = (problems, w034_problems)
+            _save_cached_store_lint(path, store, problems, w034_problems)
         if problems:
             res = LintResult(path)
             for problem in problems:
@@ -1004,60 +1162,65 @@ def check_W031_metadata_store(
 
 
 def check_W034_identity_paths(
-    cfg: ProjectConfig, *, raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+    store_lint_cache: dict[Path, tuple[list[str], list[str]]] | None = None,
 ) -> list[LintResult]:
     """W034: invalid stored file identities or a store that cannot be checked."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
-    from rebrew.metadata.functions import validate_identity_file
+    from rebrew.metadata.storage import metadata_store
 
     results: list[LintResult] = []
     for filename in ("rebrew-functions.toml", DATA_METADATA_FILENAME):
         path = (Path(cfg.metadata_dir) / filename).resolve()
-        doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
-        if exc is not None:
-            # An unreadable store hides every W034 finding in it, which reads
-            # as a clean run over identities this check never saw.
-            res = LintResult(path)
-            res.warning(1, "W034", f"store could not be parsed, identities unchecked: {exc}")
-            results.append(res)
-            continue
-        if doc is None:
-            continue
-        if not isinstance(doc, dict):
-            res = LintResult(path)
-            res.warning(1, "W034", "store is not a TOML table, identities unchecked")
-            results.append(res)
-            continue
-        safe_file_match = re.compile(
-            r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
-        ).match
-        win_reserved_re = re.compile(
-            r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
-        )
-        seen_valid_files: set[str] = set()
-        problems: list[str] = []
-        for key, entry in doc.items():
-            if type(entry) is not dict and not isinstance(entry, dict):
+        if store_lint_cache is not None and path in store_lint_cache:
+            problems = store_lint_cache[path][1]
+        elif raw_docs is None or path not in raw_docs:
+            store = metadata_store(path)
+            if not store.exists():
                 continue
-            raw_file = entry.get("file")
-            if not raw_file:
+            cached_pair = _load_cached_store_lint(path, store)
+            if cached_pair is not None:
+                if store_lint_cache is not None:
+                    store_lint_cache[path] = cached_pair
+                problems = cached_pair[1]
+            else:
+                doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
+                if exc is not None:
+                    # An unreadable store hides every W034 finding in it, which reads
+                    # as a clean run over identities this check never saw.
+                    res = LintResult(path)
+                    res.warning(
+                        1, "W034", f"store could not be parsed, identities unchecked: {exc}"
+                    )
+                    results.append(res)
+                    continue
+                if doc is None:
+                    continue
+                if not isinstance(doc, dict):
+                    res = LintResult(path)
+                    res.warning(1, "W034", "store is not a TOML table, identities unchecked")
+                    results.append(res)
+                    continue
+                problems = _w034_problems_for_doc(doc)
+        else:
+            doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
+            if exc is not None:
+                # An unreadable store hides every W034 finding in it, which reads
+                # as a clean run over identities this check never saw.
+                res = LintResult(path)
+                res.warning(1, "W034", f"store could not be parsed, identities unchecked: {exc}")
+                results.append(res)
                 continue
-            value = raw_file if type(raw_file) is str else str(raw_file)
-            if value in seen_valid_files:
+            if doc is None:
                 continue
-            if (
-                len(value) <= 240
-                and ".." not in value
-                and safe_file_match(value) is not None
-                and win_reserved_re.search(value) is None
-            ):
-                seen_valid_files.add(value)
+            if not isinstance(doc, dict):
+                res = LintResult(path)
+                res.warning(1, "W034", "store is not a TOML table, identities unchecked")
+                results.append(res)
                 continue
-            try:
-                validate_identity_file(value)
-                seen_valid_files.add(value)
-            except ValueError as exc:
-                problems.append(f"{key}: {exc}")
+            problems = _w034_problems_for_doc(doc)
         if not problems:
             continue
         res = LintResult(path)

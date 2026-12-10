@@ -101,13 +101,25 @@ def check_redundant_cflags(
     metadata = (
         preloaded_metadata if preloaded_metadata is not None else _load_meta(cfg.metadata_dir)
     )
-    fn_redundant: list[RedundantFunctionCflags] = []
-    for (module, va), meta in sorted(metadata.items(), key=lambda kv: kv[0][1]):
-        fn_cflags = str(meta.get("cflags") or "").strip()
-        if not fn_cflags:
+    fn_candidates: list[tuple[str, int, str]] = []
+    for (module, va), meta in metadata.items():
+        raw_cflags = meta.get("cflags")
+        if not raw_cflags:
             continue
-        inherited = resolve_cflags(cfg, None, module)
-        if cflags_key(fn_cflags) == cflags_key(inherited):
+        fn_cflags = str(raw_cflags).strip()
+        if fn_cflags:
+            fn_candidates.append((module, va, fn_cflags))
+    fn_candidates.sort(key=lambda item: item[1])
+    inherited_by_module: dict[str, tuple[str, frozenset[str]]] = {}
+    fn_redundant: list[RedundantFunctionCflags] = []
+    for module, va, fn_cflags in fn_candidates:
+        cached = inherited_by_module.get(module)
+        if cached is None:
+            inherited = resolve_cflags(cfg, None, module)
+            cached = (inherited, cflags_key(inherited))
+            inherited_by_module[module] = cached
+        inherited, inherited_key = cached
+        if cflags_key(fn_cflags) == inherited_key:
             fn_redundant.append(
                 RedundantFunctionCflags(module=module, va=va, cflags=fn_cflags, inherited=inherited)
             )

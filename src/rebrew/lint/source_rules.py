@@ -609,10 +609,9 @@ def check_E023_naked_asm(
 
 
 _BODY_BLANK_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
-    r"|([{}])",
-    re.MULTILINE | re.DOTALL,
+    r'(?://[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|"(?:[^"\\]++|\\.)*+"|\'(?:[^\'\\]++|\\.)*+\')'
+    r"|#[ \t]*+(?:(if|ifdef|ifndef|elif|else|endif)\b)?[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+"
+    r"|([{}])"
 )
 _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
     ("size", "SIZE"),

@@ -2044,10 +2044,9 @@ def _iter_function_defs(root: Any) -> Iterator[Any]:
 
 
 _BODY_SCAN_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
-    r"|([{}])",
-    re.MULTILINE | re.DOTALL,
+    r'(?://[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|"(?:[^"\\]++|\\.)*+"|\'(?:[^\'\\]++|\\.)*+\')'
+    r"|#[ \t]*+(?:(if|ifdef|ifndef|elif|else|endif)\b)?[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+"
+    r"|([{}])"
 )
 
 
@@ -2771,6 +2770,8 @@ def find_extern_variables(
     existing callers ask specifically about declarations.
     """
     if not source or not source.strip():
+        return []
+    if not include_definitions and "extern" not in source:
         return []
     cacheable = function_filter is None
     memo_attr = "extern_definition_memo" if include_definitions else "extern_variable_memo"
