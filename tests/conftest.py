@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 
 import pytest
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    # The machine's git config (commit signing through a program, hooks, an fsmonitor)
+    # must not reach the suite's git runs or their outcome; a test that needs a global
+    # config sets GIT_CONFIG_GLOBAL itself.
+    os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
     config.addinivalue_line(
         "markers", "supervised: the compiling ops answer from their supervised children"
     )

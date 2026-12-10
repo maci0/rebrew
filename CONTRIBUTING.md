@@ -107,6 +107,10 @@ make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks
 ```
 
+The suite runs git with no global or system config (`tests/conftest.py` sets
+`GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`), so your commit signing,
+hooks or identity never change a test's result.
+
 ## Documentation, templates, and skills
 
 Follow [documentation style](docs/STYLE.md): current guides own runtime facts;

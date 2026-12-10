@@ -5,6 +5,7 @@
 - **Changed:** the function inventory cache (`cached_function_list`) reads `function_structure.json` through one path; a replaced `load_function_structure` (as a test's monkeypatch does) no longer selects an older per-entry loader, so the tests exercise the shipped reader. (D-engines16-602)
 - **Changed:** the memoized compile override resolution (`resolve_compile_overrides_cached`) always resolves from the library file fingerprint its memo key already holds; a replaced `resolve_compile_overrides` no longer selects the uncached resolver in its place. (D-engines16-602)
 - **Changed:** BinSync struct collection always takes a file's unsafe type names from the parse it already holds; a replaced `_unsafe_type_names` (as a test's monkeypatch does) no longer selects a second parse per file. (D-engines16-602)
+- **Changed:** the test suite runs git with no global or system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` from `tests/conftest.py`). On a machine that signs commits through a program, `binsync push` tests failed about one run in ten when the signer stalled past the 15-second commit timeout.
 
 ## [6.143.0] - 2026-12-09
 

@@ -252,6 +252,23 @@ class TestUserBranches:
             'user = "tester"'
         )
 
+    def test_the_machine_git_config_reaches_no_test(self, tmp_path: Path, monkeypatch) -> None:
+        """A machine that signs every commit through a program (here one that always
+        fails) must not decide whether the suite's push commits: tests run git on no
+        global or system config."""
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text(
+            '[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = false\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        state = self._pushed(tmp_path, monkeypatch)
+        assert _git(state, "show", "binsync/tester:metadata.toml").stdout.startswith(
+            'user = "tester"'
+        )
+
     def test_push_never_writes_another_users_branch(self, tmp_path: Path, monkeypatch) -> None:
         state = self._pushed(tmp_path, monkeypatch)
         peer_head = _commit_as_peer(state, "ghidra", _rename_foo)
