@@ -3690,3 +3690,15 @@ class TestGitText:
         for key in ("filter.evil.smudge", "filter.evil.clean"):
             subprocess.run(["git", "config", "--unset-all", key], cwd=tmp_path, check=True)
         assert git_text(tmp_path, "rev-parse", "--verify", "HEAD") != ""
+
+
+def test_shared_console_drives_a_rich_progress_bar() -> None:
+    """rich's Live enters its console (`with self.console:`); the lazy proxy had no __enter__."""
+    from rich.progress import Progress
+
+    from rebrew.utils import _LazyConsole
+
+    progress = Progress(console=_LazyConsole(), transient=True)
+    progress.start()
+    progress.add_task("work", total=1)
+    progress.stop()

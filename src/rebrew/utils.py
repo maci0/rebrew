@@ -643,6 +643,14 @@ class _LazyConsole:
         if real is not None:
             real.redetect_color_system()
 
+    # `with` looks these up on the type, so __getattr__ cannot forward them; rich's
+    # Live and Progress enter their console.
+    def __enter__(self) -> Any:
+        return self._materialize().__enter__()
+
+    def __exit__(self, *exc: object) -> None:
+        self._materialize().__exit__(*exc)
+
     def __getattr__(self, name: str) -> Any:
         # Dunders describe the proxy, not the console: forwarding `__dict__` let
         # pytest's monkeypatch read the real console's and delete `width` on undo.
