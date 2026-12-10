@@ -548,12 +548,20 @@ def caller_counts(
         key = (
             path_str if (is_posix and path_str.startswith("/")) else extern_path_key(Path(path_str))
         )
+        entry = snapshot_get(key)
+        if matched_files and entry is not None:
+            rel = (
+                path_str[base_prefix_len:]
+                if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)
+                else display_path(Path(path_str), base, base_root)
+            )
+            if rel in matched_files:
+                continue
         try:
             st = os_stat(path_str)
             stamp: list[int] | None = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
         except OSError:
             stamp = None
-        entry = snapshot_get(key)
         if (
             stamp is not None
             and entry is not None
@@ -584,7 +592,7 @@ def caller_counts(
                 extern_cache_remember(cache, path, stamp, names)
         if not names:
             continue
-        if matched_files:
+        if matched_files and entry is None:
             rel = (
                 path_str[base_prefix_len:]
                 if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)

@@ -161,7 +161,7 @@ def collect_active_functions(
             if va_str == f"0x{va:08x}":
                 padded[va] = entry
 
-    all_vas = set(existing) | verify_vas
+    all_vas = set(existing) | verify_vas if verify_vas else existing
     use_default_overlay = overlay_status is effective_status
     matched_statuses = MATCHED_STATUSES
     fast_statuses = frozenset(
@@ -176,11 +176,46 @@ def collect_active_functions(
             "EXTRACT_ERROR",
         }
     )
+    existing_get = existing.get
+    padded_get = padded.get
+    size_by_va_get = size_by_va.get
+    name_by_va_get = name_by_va.get
+    items_append = items.append
+    has_padded = bool(padded)
+    reloc_desc = (
+        "RELOC — identical only with relocations masked; the toolchain output itself still differs"
+    )
 
     for va in all_vas:
-        info = existing.get(va)
-        v_entry = padded.get(va)
+        info = existing_get(va)
+        v_entry = padded_get(va) if has_padded else None
         v_status = v_entry.status if v_entry else None
+        if (
+            use_default_overlay
+            and v_status is None
+            and info is not None
+            and info.get("status") == "RELOC"
+            and info.get("source") != "naked"
+        ):
+            raw_size = info.get("size")
+            if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+                size = int(raw_size) or size_by_va_get(va) or 0
+            else:
+                size = try_parse_int(raw_size) or size_by_va_get(va) or 0
+            items_append(
+                TodoItem(
+                    category=CAT_EXACT_ONLY,
+                    roi_score=0.0,
+                    va=va,
+                    name=info.get("symbol") or name_by_va_get(va) or f"FUN_{va:08x}",
+                    size=size,
+                    filename=info.get("filename", ""),
+                    description=reloc_desc,
+                    command=f"rebrew test 0x{va:08x} --linked",
+                    status="RELOC",
+                )
+            )
+            continue
         raw_status = info.get("status", "STUB") if info is not None else "STUB"
         # Same rule as `rebrew status`: a stale metadata EXACT whose cached
         # verdict no longer matches is live work. Canonical spelling, so a
@@ -207,18 +242,18 @@ def collect_active_functions(
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
         raw_size = info.get("size") if info is not None else None
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            size = int(raw_size) or size_by_va.get(va) or 0
+            size = int(raw_size) or size_by_va_get(va) or 0
         else:
-            size = try_parse_int(raw_size) or size_by_va.get(va) or 0
+            size = try_parse_int(raw_size) or size_by_va_get(va) or 0
         name = (
             (info.get("symbol") if info is not None else None)
-            or name_by_va.get(va)
+            or name_by_va_get(va)
             or f"FUN_{va:08x}"
         )
         filename = info.get("filename", "") if info is not None else ""
 
         if matched:
-            items.append(
+            items_append(
                 TodoItem(
                     category=CAT_NAKED if naked else CAT_EXACT_ONLY,
                     roi_score=0.0,
@@ -230,8 +265,7 @@ def collect_active_functions(
                         "Byte-exact via generated naked asm — implement the "
                         "real C body and drop the REBREW_ALLOW_NAKED fence"
                         if naked
-                        else "RELOC — identical only with relocations masked; "
-                        "the toolchain output itself still differs"
+                        else reloc_desc
                     ),
                     command=f"rebrew test 0x{va:08x}"
                     if naked
@@ -961,27 +995,47 @@ def collect_start_data(
     scope = target_scope(cfg)
     arch = getattr(cfg, "arch", "x86_32")
     visible_modules: dict[str, bool] = {}
+    vis_get = visible_modules.get
+    items_append = items.append
+    non_unchecked = frozenset({"EXACT", "RELOC", "DISPLACED", "MISMATCH", "STUB"})
     for (module, va), fields in data_entries.items():
         # Scope the shared store to modules visible to the selected target.
-        vis = visible_modules.get(module)
+        vis = vis_get(module)
         if vis is None:
             vis = module_visible_in_scope(module, scope)
             visible_modules[module] = vis
         if not vis:
             continue
+        fget = fields.get
         # Same unchecked bucket as ``rebrew status``, including a hand-edited
         # spelling the writer would have rejected.
-        if data_status_bucket(fields.get("status")) != "unchecked":
+        raw_status = fget("status")
+        if (
+            raw_status is not None
+            and raw_status not in {"", "UNCHECKED"}
+            and (raw_status in non_unchecked or data_status_bucket(raw_status) != "unchecked")
+        ):
             continue
-        raw_name = str(fields.get("name") or "")
-        section = str(fields.get("section") or "").lower()
+        raw_name_val = fget("name")
+        raw_name = (
+            raw_name_val
+            if type(raw_name_val) is str
+            else (str(raw_name_val) if raw_name_val else "")
+        )
+        raw_sec = fget("section")
+        section = (raw_sec if type(raw_sec) is str else str(raw_sec or "")).lower()
         if raw_name.startswith("__imp_") or section in (".idata", ".bss"):
             continue
-        size = data_symbol_size(fields, arch=arch)
+        raw_size = fget("size")
+        if type(raw_size) is int and raw_size > 0:
+            size = raw_size
+        else:
+            size = data_symbol_size(fields, arch=arch)
         if in_zero_fill_tail(fields, va, size):
             continue
         name = raw_name or f"DAT_{va:08x}"
-        items.append(
+        note_val = fget("note")
+        items_append(
             TodoItem(
                 category=CAT_START_DATA,
                 roi_score=10.0,
@@ -991,8 +1045,10 @@ def collect_start_data(
                 filename="",
                 description=f"data symbol {name} never verified ({module} 0x{va:x})",
                 command="rebrew verify --data",
-                status=str(fields.get("status") or "UNCHECKED"),
-                blocker=str(fields.get("note") or ""),
+                status=raw_status
+                if (type(raw_status) is str and raw_status)
+                else (str(raw_status) if raw_status else "UNCHECKED"),
+                blocker=note_val if type(note_val) is str else (str(note_val) if note_val else ""),
             )
         )
     return items

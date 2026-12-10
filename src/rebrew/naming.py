@@ -479,15 +479,15 @@ def load_data(
 
     if same_roots:
         for (module, va), entry in metadata.items():
-            raw_file = entry.get("file")
+            eget = entry.get
+            raw_file = eget("file")
             if not raw_file or type(raw_file) is not str:
                 continue
             norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
             if not norm.isascii():
                 norm = nfc_norm("NFC", norm)
             indexed_add(norm)
-            is_lib = entry.get("kind") == "LIBRARY"
-            if is_lib:
+            if eget("kind") == "LIBRARY":
                 mkey = mod_keys_get(module) if module else ""
                 if mkey is None:
                     mkey = _mod_key(module)

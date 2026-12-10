@@ -86,39 +86,17 @@ def collect_target_source_strs(
     # per path: collect_target_sources only inspects module membership, so
     # allocating tens of thousands of SourceBinding objects is pure overhead.
     retired_candidates: dict[tuple[str, int], dict[str, object]] = {}
-    compiled_rows: list[tuple[tuple[str, int], str, str, str]] = []
+    deferred_rows: list[tuple[tuple[str, int], str, str, str]] = []
     compiled_kinds = _COMPILED_KINDS
     compiled_suffixes = _COMPILED_SUFFIXES
-    compiled_rows_append = compiled_rows.append
-    for key, row in function_entries.items():
-        rget = row.get
-        kind = rget("kind")
-        if kind not in compiled_kinds:
-            continue
-        bh = rget("binding_history")
-        if bh and (
-            type(bh) is not list or (isinstance(bh[-1], dict) and bh[-1].get("action") == "retire")
-        ):
-            retired_candidates[key] = row
-        stored = rget("file") or ""
-        if type(stored) is not str:
-            stored = str(stored)
-        if not stored.endswith(".c"):
-            dot = stored.rfind(".")
-            if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
-                continue
-        compiled_rows_append((key, kind, key[0], stored))
-
-    retired_set = retired_keys(retired_candidates) if retired_candidates else frozenset()
     resolved_cache: dict[tuple[bool, str], str] = {}
     resolved_cache_get = resolved_cache.get
     compiled_modules: dict[str, set[str]] = {}
     compiled_modules_get = compiled_modules.get
     mod_key_cache: dict[str, str] = {}
     mod_key_get = mod_key_cache.get
-    for key, kind, module, stored in compiled_rows:
-        if retired_set and key in retired_set:
-            continue
+
+    def _index_compiled(kind: str, module: str, stored: str) -> None:
         is_lib = kind == "LIBRARY"
         cache_key = (is_lib, stored)
         source_str = resolved_cache_get(cache_key)
@@ -159,6 +137,33 @@ def collect_target_source_strs(
             compiled_modules[source_str] = {mod_key}
         else:
             mods.add(mod_key)
+
+    for key, row in function_entries.items():
+        rget = row.get
+        kind = rget("kind")
+        if kind not in compiled_kinds:
+            continue
+        stored = rget("file") or ""
+        if type(stored) is not str:
+            stored = str(stored)
+        if not stored.endswith(".c"):
+            dot = stored.rfind(".")
+            if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
+                continue
+        bh = rget("binding_history")
+        if bh and (
+            type(bh) is not list or (isinstance(bh[-1], dict) and bh[-1].get("action") == "retire")
+        ):
+            retired_candidates[key] = row
+            deferred_rows.append((key, kind, key[0], stored))
+            continue
+        _index_compiled(kind, key[0], stored)
+
+    if deferred_rows:
+        retired_set = retired_keys(retired_candidates)
+        for key, kind, module, stored in deferred_rows:
+            if key not in retired_set:
+                _index_compiled(kind, module, stored)
 
     data_modules_by_rel: dict[str, set[str]] = {}
     data_by_rel_get = data_modules_by_rel.get
