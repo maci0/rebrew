@@ -1661,6 +1661,12 @@ def main(
         if layout is not None:
             toml_content = _rewrite_compiler_paths(toml_content, layout)
 
+    try:
+        with (cwd / ".gitignore").open("x", encoding="utf-8", newline="\n") as ignore:
+            ignore.write("/.rebrew/\n/bin/\n/original/\n/output/\n/tools/\n")
+    except FileExistsError:
+        pass
+
     atomic_write_text(toml_path, toml_content, encoding="utf-8")
     console.print(f"[green]Created {toml_path.name}[/]")
 

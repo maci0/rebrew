@@ -143,7 +143,7 @@ def check_optional_tools(
     )
 
 
-def check_decompilers() -> CheckResult:
+def check_decompilers(*, arch: str | None = None) -> CheckResult:
     """Which packaged decompiler backends can run here (``rebrew.decompiler.cli_backend_state``).
 
     The same states ``rebrew.vocabulary`` reports for the engine; Ghidra is
@@ -151,7 +151,8 @@ def check_decompilers() -> CheckResult:
     """
     from rebrew.decompiler import PACKAGED_BACKEND_MAP, REASON_TEXT, cli_backend_state
 
-    states = [cli_backend_state(name) for name in PACKAGED_BACKEND_MAP]
+    x86 = arch in {"x86_16", "x86_32", "x86_64"}
+    states = [cli_backend_state(name) for name in PACKAGED_BACKEND_MAP if name != "m2c" or not x86]
     available = [state.name for state in states if state.reason is None]
     missing = [f"{state.name} ({REASON_TEXT[state.reason]})" for state in states if state.reason]
     message = f"available: {', '.join(available) or 'none'}"
@@ -164,7 +165,7 @@ def check_decompilers() -> CheckResult:
         fix=""
         if available
         else "Install kuna or rizin with rz-ghidra, or configure Ghidra "
-        "(REBREW_GHIDRA_MCP_ENDPOINT), to decompile.",
+        "(REBREW_GHIDRA_MCP_ENDPOINT). See the rebrew repo's docs/GETTING_STARTED.md#optional-tool-setup.",
     )
 
 
@@ -824,7 +825,7 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     report.checks.append(_resolve_check("check_external_libs")(cfg))
     report.checks.append(_resolve_check("check_layout_package")(cfg))
     report.checks.append(_resolve_check("check_optional_tools")())
-    report.checks.append(_resolve_check("check_decompilers")())
+    report.checks.append(_resolve_check("check_decompilers")(arch=getattr(cfg, "arch", None)))
     report.checks.append(_resolve_check("check_flirt_sigs")(cfg))
     report.checks.append(_resolve_check("check_ghidra_sync")(cfg))
     report.checks.append(_resolve_check("check_binsync_state")(cfg))

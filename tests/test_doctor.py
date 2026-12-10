@@ -1826,8 +1826,11 @@ class TestInventorySpanNumbers:
         assert inventory_spans(_make_cfg(tmp_path)) == [(0x1000, 16)]
 
 
-def test_doctor_lists_each_decompiler_and_what_it_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same states rebrew.vocabulary reports for the engine, with the same reasons."""
+@pytest.mark.parametrize("arch", ["x86_32", "arm32"])
+def test_doctor_lists_each_decompiler_and_what_it_lacks(
+    monkeypatch: pytest.MonkeyPatch, arch: str
+) -> None:
+    """Report backend availability for the selected architecture."""
     from rebrew import decompiler
     from rebrew.doctor import check_decompilers
 
@@ -1841,6 +1844,7 @@ def test_doctor_lists_each_decompiler_and_what_it_lacks(monkeypatch: pytest.Monk
             else decompiler.BackendState(name, "not-installed", "no-rizin")
         ),
     )
-    result = check_decompilers()
+    result = check_decompilers(arch=arch)
     assert result.status == OK
     assert result.message.startswith("available: kuna; not available: r2ghidra (neither rizin")
+    assert ("m2c" in result.message) == (arch == "arm32")

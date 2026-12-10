@@ -400,6 +400,23 @@ class TestInit:
         )
         assert not (tmp_path / "rebrew-project.toml").exists()
         assert not (tmp_path / "AGENTS.md").exists()
+        assert not (tmp_path / ".gitignore").exists()
+
+    def test_preserves_existing_gitignore(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ignore = tmp_path / ".gitignore"
+        ignore.write_bytes(b"/local-only/\r\n")
+        monkeypatch.chdir(tmp_path)
+        main(
+            target_name="server",
+            binary_name="server.dll",
+            compiler_profile="msvc-6.0",
+            install_wibo=False,
+            json_output=False,
+            write_completion_scripts=False,
+        )
+        assert ignore.read_bytes() == b"/local-only/\r\n"
 
     def test_msvc_6_0_resolves_available_toolchain(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

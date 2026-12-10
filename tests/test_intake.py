@@ -77,6 +77,13 @@ class TestIntake:
         assert data["functions"] == 2
         assert data["documented"] == 2
         assert data["target"] == "game"
+        assert (tmp_path / ".gitignore").read_text().splitlines() == [
+            "/.rebrew/",
+            "/bin/",
+            "/original/",
+            "/output/",
+            "/tools/",
+        ]
         # function_structure.json written
         funcs = (tmp_path / "src" / "game" / "function_structure.json").read_text()
         assert "0x00401000" not in funcs  # VAs are ints, not hex strings

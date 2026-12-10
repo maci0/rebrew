@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Added:** scaffold a default `.gitignore` for new projects created by `init` or `intake`.
+- **Fixed:** omit m2c from doctor reports for x86 targets and document optional tool installation.
+
 ## [6.140.0] - 2026-12-09
 
 - **Changed:** slashed `rebrew lint --json` CPU to **5.54s cold (-69.2% vs 18.01s)** and **1.63s warm (-91.0% / 11.1x faster)** via a self-invalidating per-file incremental lint cache (`.rebrew/metadata-doc/lint-files.<target>.json`), content-verified store lint caching for `W031`/`W034`, memoized `lint/cflags.py` resolution, charset-prefixed possessive body scanning and early-exit extern checks in `c_syntax/parser.py` and `metadata/anchors.py`, guarded no-op style checks in `lint/source_rules.py`, and exact `_PRIMITIVE_SIZES` lookup in `c_syntax/types.py`.

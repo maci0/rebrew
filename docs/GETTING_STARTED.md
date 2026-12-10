@@ -28,6 +28,21 @@ executable from its declared `host_path`. Packaged Linux-container profiles
 need WSL2 or a remote Recompile service; supervised ops need a Linux worker.
 See [compile backends](TOOLCHAIN.md#compile-backends).
 
+### Optional tool setup
+
+Install the tools for the commands you plan to use, then run `rebrew doctor`
+from your project directory.
+
+| Tool | Setup |
+| --- | --- |
+| angr and Claripy | Reinstall Rebrew with the [`prove` extra](../README.md#optional-features). It installs both for `rebrew prove`. FLIRT signature scanning uses Rebrew's core `python-flirt` dependency and works in the same environment. |
+| Rizin or radare2 | Install [Rizin](https://rizin.re/install/) or [radare2](https://www.radare.org/) and put its executable on PATH. With Rizin, run `rz-pm install rz-ghidra jsdec`. With radare2, follow the [r2ghidra](https://github.com/radareorg/r2ghidra) and [r2dec](https://github.com/wargio/r2dec-js) plugin instructions. Rebrew calls these backends `r2ghidra` and `r2dec` on both hosts. |
+| Kuna | Download the CLI for your platform from [Kuna releases](https://github.com/Noelo-Lab/kuna/releases). Extract it and put `kuna` on PATH. See [`KUNA_SPECS`](CONFIG.md#environment-variables) for older builds that need an external SLEIGH spec directory. |
+| Ghidra and ReVa | Follow the [Ghidra installation guide](https://github.com/NationalSecurityAgency/ghidra/blob/master/GhidraDocs/GettingStarted.md). Install the [ReVa extension](https://github.com/cyberkaida/reverse-engineering-assistant) compatible with your Ghidra version, enable its MCP server, and set `REBREW_GHIDRA_MCP_ENDPOINT` to that endpoint. |
+| BinSync | Install Rebrew's `binsync` extra and the [BinSync plugin](https://github.com/binsync/binsync) in your decompiler. Point both at the same state directory using the [BinSync setup guide](BINSYNC_INTEGRATION.md). |
+| m2c | From a Rebrew source checkout, run `uv sync --locked --group m2c`. For another environment, use the Git revision pinned in the [`m2c` dependency group](../pyproject.toml). Rebrew uses it for supported MIPS, PowerPC, ARM32, and SH2 targets. |
+| objconv | Rebrew reads supported OMF objects directly, including Borland 5.0 fixtures. For objects that need conversion, [build objconv](../CONTRIBUTING.md#bootstrap-clean-clone) from [gitGNU/objconv](https://github.com/gitGNU/objconv), then put it on PATH or at `tools/objconv/objconv` in the Rebrew source checkout. See [OMF notes](OMF_NOTES.md) for known stock-build limitations. |
+
 ## Walkthrough
 
 ### 1. Create a project directory
@@ -48,6 +63,9 @@ a function inventory, generates stubs for documentable unmatched functions, and
 summarizes discovered/documented counts. Pass `--toolchain <profile>` if you
 know the compiler. Manual setup and discovery errors:
 [onboarding](ONBOARDING.md).
+
+New projects get a `.gitignore` for local binaries, build output, tools, and
+Rebrew state. An existing `.gitignore` is preserved.
 
 ### 3. Check the project's health
 
