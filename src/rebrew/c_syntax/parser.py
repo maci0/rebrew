@@ -2284,13 +2284,13 @@ def _blank_top_level_bodies_inplace(source: str) -> str | None:
 def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
     """Return name and byte extent of each unambiguous parsed C definition."""
     parse_input = _blank_top_level_bodies_inplace(source) if len(source) > 512 else None
-    trees = _function_trees(parse_input if parse_input is not None else source)
+    trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
         parse_input is not None
         and parse_input is not source
         and any(tree.root_node.has_error for tree, _, _ in trees)
     ):
-        trees = _function_trees(source)
+        trees = list(_function_trees(source))
         parse_input = None
     spans = []
     for tree, parsed, _regions in trees:
@@ -3873,13 +3873,13 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
     by_line_all: dict[int, dict[str, str]] = {}
     sites: set[tuple[str, int]] = set()
     parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
-    trees = _function_trees(parse_input if parse_input is not None else source)
+    trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
         parse_input is not None
         and parse_input is not source
         and any(tree.root_node.has_error for tree, _, _ in trees)
     ):
-        trees = _function_trees(source)
+        trees = list(_function_trees(source))
         parse_input = None
 
     def _collect(tree_list: Any) -> None:
