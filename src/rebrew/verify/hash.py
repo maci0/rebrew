@@ -342,9 +342,6 @@ def cflags_equivalent(stored: str, current: str) -> bool:
         return False
 
 
-_ORIG_PATH_STAT = Path.stat
-
-
 def _scandir_py_entries(pkg_root_str: str) -> list[tuple[str, int, int, int, int, str]]:
     """Fast recursive ``.py`` stat walk using ``os.scandir``, skipping ``__pycache__``."""
     import os
@@ -371,6 +368,11 @@ def _scandir_py_entries(pkg_root_str: str) -> list[tuple[str, int, int, int, int
                     try:
                         st = de.stat(follow_symlinks=True)
                     except OSError:
+                        # Dropping the module makes this digest identical to a tree
+                        # that never contained it, so a verify result earned before
+                        # it existed is re-served as current. An unreadable marker
+                        # keeps the key distinct (same rule as
+                        # ``compiler.cache.include_fingerprint``).
                         append((f"{p_str}\0unreadable", 0, 0, 0, 0, ""))
                         continue
                     content = ""
@@ -402,31 +404,7 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], 
         if cached_fp is not None and now - cached_at < _PACKAGE_FP_TTL_SECONDS:
             return cached_fp
     pkg_root = Path(rebrew.__file__).resolve().parent
-    if Path.stat is _ORIG_PATH_STAT:
-        entries = _scandir_py_entries(str(pkg_root))
-    else:
-        entries = []
-        for path in pkg_root.rglob("*.py"):
-            try:
-                st = path.stat()
-            except OSError:
-                # Dropping the module makes this digest identical to a tree that
-                # never contained it, so a verify result earned before it
-                # existed is re-served as current.  An unreadable marker keeps
-                # the key distinct (same rule as
-                # ``compiler.cache.include_fingerprint``).
-                entries.append((f"{path}\0unreadable", 0, 0, 0, 0, ""))
-                continue
-            content = ""
-            if _is_racy(st.st_mtime_ns):
-                try:
-                    content = sha256_file(path)
-                except OSError:
-                    content = "unreadable"
-            entries.append(
-                (str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)
-            )
-    fingerprint = tuple(sorted(entries))
+    fingerprint = tuple(sorted(_scandir_py_entries(str(pkg_root))))
     with _PACKAGE_FP_LOCK:
         # Never overwrite a fresher peer's entry: a walk that started before
         # a peer's publish holds an older snapshot, and storing it under its

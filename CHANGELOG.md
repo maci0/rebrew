@@ -11,6 +11,7 @@
 - **Changed:** the comment at the anchor-parse fallback in `buildsys/cmake_flags_collect.py` says the binding read raises the file's failure; it said the read warns, which it has not done since `iter_source_bindings` began raising. (D-engines17-506)
 - **Changed:** include closure resolution (`_resolve_include_paths`) always scans through the flag-tracking scanner and runs the MSVC-parent rescan only when that search differs or the first scan raced; a replaced `scan_include_closure` (as a test's monkeypatch does) no longer selects an older path that always scanned twice. (D-engines17-502)
 - **Changed:** linked-image promotion (`promote_linked_exact`) always reads function bytes from the reference and built images it loads once; a replaced `extract_raw_bytes` (as a test's monkeypatch does) no longer selects a per-row reader that reloads both images. The per-row reader remains only for an image that fails to load, as before. (D-engines17-502)
+- **Changed:** the package source fingerprint behind the verify compare-logic hash (`_package_source_fingerprint`) always walks the package with `os.scandir`; a replaced `Path.stat` (as a test's monkeypatch does) no longer selects an older `rglob` walk. (D-engines17-502)
 
 ## [6.143.0] - 2026-12-09
 

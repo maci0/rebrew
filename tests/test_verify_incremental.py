@@ -2732,17 +2732,36 @@ class TestCompareLogicHashMembership:
         # Our walk starts at t=1.0; the peer publishes at t=2.0 mid-walk.
         clock = iter((1.0,))
         monkeypatch.setattr(verify_hash, "time", SimpleNamespace(monotonic=clock.__next__))
-        real_stat = Path.stat
+        walk = verify_hash._scandir_py_entries
 
-        def stat_after_peer(self: Path, **kwargs: Any) -> Any:
-            if self == package:
-                monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", fresh)
-            return real_stat(self, **kwargs)
+        def walk_then_peer_publishes(root: str) -> list[tuple[str, int, int, int, int, str]]:
+            entries = walk(root)
+            monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", fresh)
+            return entries
 
-        monkeypatch.setattr(Path, "stat", stat_after_peer)
+        monkeypatch.setattr(verify_hash, "_scandir_py_entries", walk_then_peer_publishes)
         result = verify_hash._package_source_fingerprint()
         assert result == fresh[0]
         assert fresh == verify_hash._PACKAGE_FP_MEMO
+
+    def test_walks_the_package_whatever_path_stat_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One walk: a patched ``Path.stat`` selects no other package walker."""
+        import rebrew
+        from rebrew.verify import hash as verify_hash
+
+        package = tmp_path / "__init__.py"
+        package.write_text("# package\n", encoding="utf-8")
+        monkeypatch.setattr(rebrew, "__file__", str(package))
+        monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", (None, 0.0))
+
+        def _unused_stat(_path: Path, **_kwargs: object) -> os.stat_result:
+            raise AssertionError("_package_source_fingerprint walked through Path.stat")
+
+        monkeypatch.setattr(Path, "stat", _unused_stat)
+        (entry,) = verify_hash._package_source_fingerprint()
+        assert entry[0] == str(package.resolve())
 
 
 class TestNonUtf8PathText:
