@@ -388,3 +388,16 @@ def test_an_anchor_scan_leaves_same_line_definitions_in_source_order() -> None:
         ("a", 2),
         *((name, 3) for name in names),
     ]
+
+
+def test_a_signature_scan_leaves_same_line_definitions_in_source_order() -> None:
+    """function_signatures seeds the definitions memo too; same-line definitions keep the
+    parser's (line, start byte, name) order, not a hash-seeded set order."""
+    names = ["uu", "tt", "ss", "rr", "qq", "pp"]
+    same_line = " ".join(f"int {name}(void) {{ return 1; }}" for name in names)
+    source = f"int z(void) {{ return 0; }}\n{same_line}\n"
+    c_parser.function_signatures(source)
+    assert c_parser.find_c_function_definitions(source) == [
+        ("z", 1),
+        *((name, 2) for name in names),
+    ]

@@ -3896,7 +3896,8 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
     # First signature per (line, name), built in this one walk so a later
     # ``line=`` lookup reuses it instead of re-walking the tree per anchor.
     by_line_all: dict[int, dict[str, str]] = {}
-    sites: set[tuple[str, int]] = set()
+    # (name, line) -> first start byte, ordered as find_c_function_definitions orders its memo.
+    sites: dict[tuple[str, int], int] = {}
     parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
     trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
@@ -3919,7 +3920,7 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
                     body = node.child_by_field_name("body")
                     name = find_function_name_in_node(declarator, parsed) if declarator else None
                     if name:
-                        sites.add((name, node_line))
+                        sites.setdefault((name, node_line), node.start_byte)
                     if name and body is not None:
                         slot = by_line_all.setdefault(node_line, {})
                         if name not in slot:
@@ -3941,7 +3942,9 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
         store_source_value("function_signatures_by_line_memo", source, by_line_all)
         # Address anchors also need the definition lines from this same walk.
         store_source_value(
-            "function_definitions_memo", source, tuple(sorted(sites, key=lambda site: site[1]))
+            "function_definitions_memo",
+            source,
+            tuple(sorted(sites, key=lambda site: (site[1], sites[site], site[0]))),
         )
     elif line in by_line_all:
         # A line-filtered first call has no full memo to seed; remember only

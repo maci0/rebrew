@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Changed:** the concurrent `rebrew toolchain vendor` test releases the first run only once the install lock has refused the second (or, with no lock, once the second reaches the extract), and checks both runs take the per-host file lock. It still passed 3 runs in 10 with both locks as no-ops: it released the first run when the second merely reached a lock, so the first could finish before the second checked the tree. (D-engines16-608)
+- **Fixed:** a function signature scan (`rebrew.c_syntax.parser.function_signatures`) no longer leaves definitions that share a line in hash-seed order for later definition lookups; it records them in source order, as the anchor scan has since 6.135.0. (D-engines16-605)
 
 ## [6.143.0] - 2026-12-09
 
