@@ -4063,9 +4063,6 @@ def strip_comment_blocks(text: str) -> str:
 
     for line in split_source_lines(text):
         if in_block:
-            if not in_string and "*/" in line and line.strip() == "*/":
-                in_block = False
-                continue
             close = line.find("*/")
             if close == -1:
                 continue
@@ -4080,8 +4077,18 @@ def strip_comment_blocks(text: str) -> str:
                     result_append(line)
                     last_blank = True
                 continue
-            c0 = line[0]
-            if c0 not in (" ", "\t", "*", "/") and scan_search(line) is None:
+            if "/" not in line and '"' not in line and "'" not in line:
+                if line.isspace():
+                    if not last_blank:
+                        result_append(line)
+                        last_blank = True
+                    continue
+                if "*" not in line:
+                    result_append(line)
+                    last_blank = False
+                    continue
+                if line.strip().startswith("* "):
+                    continue
                 result_append(line)
                 last_blank = False
                 continue

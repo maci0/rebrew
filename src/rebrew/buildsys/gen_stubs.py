@@ -1004,6 +1004,8 @@ def collect_conditional_callable_aliases(src_dir: Path) -> set[str]:
 
 _FACTS_QUERY_WRITES: typing.Any = None
 _FACTS_QUERY_NO_WRITES: typing.Any = None
+_FACTS_CACHE_VERSION = 1
+_FACTS_CACHE_MIN_FILES = 64
 
 
 def _facts_query(collect_written: bool) -> typing.Any:
@@ -1030,6 +1032,67 @@ def _facts_query(collect_written: bool) -> typing.Any:
     return query
 
 
+def _facts_cache_path(src_dir: Path, collect_written: bool) -> Path | None:
+    """Return ``<root>/.rebrew/metadata-doc/source-facts.<hash>.json`` when a project root exists."""
+    import hashlib
+
+    from rebrew.utils import resolved_path
+
+    try:
+        resolved_src = resolved_path(src_dir)
+    except OSError:
+        return None
+    cur = resolved_src
+    root: Path | None = None
+    for _ in range(8):
+        if (cur / ".rebrew").is_dir() or (cur / "rebrew-project.toml").is_file():
+            root = cur
+            break
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    if root is None:
+        return None
+    tag = hashlib.blake2b(
+        f"{os.fspath(resolved_src)}:{int(collect_written)}".encode(
+            "utf-8", errors="surrogateescape"
+        ),
+        digest_size=8,
+    ).hexdigest()
+    return root / ".rebrew" / "metadata-doc" / f"source-facts.{tag}.json"
+
+
+def _load_facts_cache(cache_path: Path) -> dict[str, list[typing.Any]]:
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return {}
+    try:
+        import msgspec
+
+        doc = msgspec.json.decode(raw)
+    except Exception:
+        return {}
+    if not isinstance(doc, dict) or doc.get("v") != _FACTS_CACHE_VERSION:
+        return {}
+    files = doc.get("files")
+    return files if isinstance(files, dict) else {}
+
+
+def _save_facts_cache(cache_path: Path, entries: dict[str, list[typing.Any]]) -> None:
+    try:
+        import msgspec
+
+        from rebrew.utils import atomic_write_bytes
+
+        payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": entries})
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(cache_path, payload)
+    except Exception:
+        return
+
+
 def collect_source_facts(
     src_dir: Path,
     *,
@@ -1045,47 +1108,152 @@ def collect_source_facts(
     from tree_sitter import QueryCursor
 
     from rebrew.c_syntax.parser import node_text, parse_c_source
+    from rebrew.source.discovery import files_with_ext_strs
+    from rebrew.utils import is_racy_stat
 
     externs: dict[str, dict[str, typing.Any]] = {}
     deferred: dict[str, dict[str, typing.Any]] = {}
-    seen_extern_decls: set[str] = set()
-    seen_deferred_decls: set[str] = set()
     called: set[str] = set()
     aliases: set[str] = set()
     raw_writes: set[tuple[str, bool]] = set()
-    cursor_writes = QueryCursor(_facts_query(True)) if collect_written else None
-    cursor_no_writes = QueryCursor(_facts_query(False))
+    file_strs = files_with_ext_strs(src_dir, {".c", ".h"})
+    use_cache = len(file_strs) >= _FACTS_CACHE_MIN_FILES
+    cache_path = _facts_cache_path(src_dir, collect_written) if use_cache else None
+    cached_files = _load_facts_cache(cache_path) if cache_path is not None else {}
+    next_cache: dict[str, list[typing.Any]] = {}
+    cache_dirty = False
+
+    cursor_writes: typing.Any = None
+    cursor_no_writes: typing.Any = None
     file_scope_containers = FILE_SCOPE_CONTAINERS
     preproc_branches = PREPROC_BRANCH_TYPES
+    os_stat = os.stat
+    decl_cache: dict[tuple[bytes, bool], tuple[bool, dict[str, typing.Any] | None]] = {}
+    decl_cache_get = decl_cache.get
+    called_bytes_cache: dict[bytes, str] = {}
+    called_bytes_get = called_bytes_cache.get
+    externs_setdefault = externs.setdefault
+    deferred_setdefault = deferred.setdefault
+    called_update = called.update
+    aliases_update = aliases.update
+    raw_writes_add = raw_writes.add
 
-    for _src_file, text in _stripped_sources(src_dir):
-        if not text:
+    for src_str in file_strs:
+        try:
+            st = os_stat(src_str)
+            stamp: list[int] | None = [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+        except OSError:
+            stamp = None
+
+        hit = cached_files.get(src_str) if stamp is not None else None
+        if hit is not None and isinstance(hit, list) and len(hit) == 6 and hit[0] == stamp:
+            next_cache[src_str] = hit
+            for name, info in hit[1]:
+                externs_setdefault(name, info)
+            for name, info in hit[2]:
+                if name not in externs:
+                    deferred_setdefault(name, info)
+            if hit[3]:
+                called_update(hit[3])
+            if hit[4]:
+                aliases_update(hit[4])
+            if hit[5]:
+                for w_name, w_ptr in hit[5]:
+                    raw_writes_add((w_name, w_ptr))
             continue
+
+        cache_dirty = True
+        src_file = Path(src_str)
+        try:
+            raw_bytes = src_file.read_bytes()
+            if raw_bytes.startswith(b"\xef\xbb\xbf"):
+                raw_text = read_source_text(src_file)[0]
+            else:
+                raw_text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raw_text = read_source_text(src_file)[0]
+        except OSError:
+            raw_text = read_source_text(src_file)[0]
+
+        text = strip_comment_blocks(raw_text)
+        if not text:
+            if (
+                cache_path is not None
+                and stamp is not None
+                and not is_racy_stat(stamp[1])
+                and not is_racy_stat(stamp[2])
+            ):
+                next_cache[src_str] = [stamp, [], [], [], [], []]
+            continue
+
         masked = mask_msvc_syntax(text)
-        if "spec" in masked:
+        if "spec" in masked and (
+            "__declspec" in masked
+            or "_declspec" in masked
+            or "spec(" in masked
+            or "spec " in masked
+        ):
             masked = _DECLSPEC_RE.sub(lambda m: " " * len(m.group(0)), masked)
-        tree, _masked_bytes = parse_c_source(masked)
-        raw = text.encode("utf-8", errors="surrogateescape")
+        tree, masked_bytes = parse_c_source(masked)
+        raw = masked_bytes if masked is text else text.encode("utf-8", errors="surrogateescape")
         has_define = "define" in text
         want_writes = collect_written and ("=" in text or "++" in text or "--" in text)
-        cursor = cursor_writes if (want_writes and cursor_writes is not None) else cursor_no_writes
+        if want_writes:
+            if cursor_writes is None:
+                cursor_writes = QueryCursor(_facts_query(True))
+            cursor = cursor_writes
+        else:
+            if cursor_no_writes is None:
+                cursor_no_writes = QueryCursor(_facts_query(False))
+            cursor = cursor_no_writes
         captures = cursor.captures(tree.root_node)
 
         file_called: set[str] = set()
+        file_called_add = file_called.add
         for fn in captures.get("call", ()):
-            file_called.add(node_text(fn, raw))
-        called.update(file_called)
+            fb = raw[fn.start_byte : fn.end_byte]
+            fn_name = called_bytes_get(fb)
+            if fn_name is None:
+                fn_name = fb.decode("utf-8", errors="replace")
+                called_bytes_cache[fb] = fn_name
+            file_called_add(fn_name)
+        called_update(file_called)
 
+        file_raw_writes: set[tuple[str, bool]] = set()
         if want_writes:
+            seen_ident_writes: set[bytes] = set()
+            file_rw_add = file_raw_writes.add
             for lhs in captures.get("assign_lhs", ()):
-                target = _write_target(lhs, raw)
-                if target is not None:
-                    raw_writes.add(target)
+                if lhs.type == "identifier":
+                    lb = raw[lhs.start_byte : lhs.end_byte]
+                    if lb not in seen_ident_writes:
+                        seen_ident_writes.add(lb)
+                        w_name = called_bytes_get(lb)
+                        if w_name is None:
+                            w_name = lb.decode("utf-8", errors="replace")
+                            called_bytes_cache[lb] = w_name
+                        file_rw_add((w_name, False))
+                else:
+                    target = _write_target(lhs, raw)
+                    if target is not None:
+                        file_rw_add(target)
             for arg in captures.get("update_arg", ()):
-                target = _write_target(arg, raw)
-                if target is not None:
-                    raw_writes.add(target)
+                if arg.type == "identifier":
+                    ab = raw[arg.start_byte : arg.end_byte]
+                    if ab not in seen_ident_writes:
+                        seen_ident_writes.add(ab)
+                        w_name = called_bytes_get(ab)
+                        if w_name is None:
+                            w_name = ab.decode("utf-8", errors="replace")
+                            called_bytes_cache[ab] = w_name
+                        file_rw_add((w_name, False))
+                else:
+                    target = _write_target(arg, raw)
+                    if target is not None:
+                        file_rw_add(target)
+            raw_writes.update(file_raw_writes)
 
+        file_aliases: set[str] = set()
         if has_define and file_called:
             for pdef in captures.get("pdef", ()):
                 p = pdef.parent
@@ -1104,39 +1272,95 @@ def collect_source_facts(
                     if source_name in file_called:
                         target_val = node_text(val_node, raw).strip()
                         if is_safe_c_ident(target_val):
-                            aliases.add(target_val)
+                            file_aliases.add(target_val)
+            aliases_update(file_aliases)
 
+        file_externs: dict[str, dict[str, typing.Any]] = {}
+        file_deferred: dict[str, dict[str, typing.Any]] = {}
         for decl in captures.get("decl", ()):
+            p = decl.parent
+            if p is not None and p.type == "translation_unit":
+                at_file_scope = True
+            elif p is not None and p.type == "compound_statement":
+                if raw.find(b"extern", decl.start_byte, decl.end_byte) < 0:
+                    continue
+                at_file_scope = False
+            else:
+                at_file_scope = True
+                nested = False
+                while p is not None:
+                    ptype = p.type
+                    if ptype in ("declaration", "type_definition"):
+                        nested = True
+                        break
+                    if ptype not in file_scope_containers:
+                        at_file_scope = False
+                    p = p.parent
+                if nested:
+                    continue
+                if not at_file_scope and raw.find(b"extern", decl.start_byte, decl.end_byte) < 0:
+                    continue
             if decl.has_error:
                 continue
-            p = decl.parent
-            at_file_scope = True
-            nested = False
-            while p is not None:
-                ptype = p.type
-                if ptype in ("declaration", "type_definition"):
-                    nested = True
-                    break
-                if ptype not in file_scope_containers:
-                    at_file_scope = False
-                p = p.parent
-            if nested:
+            dkey = (raw[decl.start_byte : decl.end_byte], at_file_scope)
+            cached_decl = decl_cache_get(dkey)
+            if cached_decl is not None:
+                c_is_ext, c_info = cached_decl
+                if c_info is not None:
+                    c_name = c_info["name"]
+                    if c_is_ext:
+                        file_externs.setdefault(c_name, c_info)
+                    elif c_name not in file_externs:
+                        file_deferred.setdefault(c_name, c_info)
                 continue
-            if not at_file_scope and raw.find(b"extern", decl.start_byte, decl.end_byte) < 0:
-                continue
+            tmp_ext: dict[str, dict[str, typing.Any]] = {}
+            tmp_def: dict[str, dict[str, typing.Any]] = {}
             _record_declaration(
                 decl,
                 raw,
                 at_file_scope,
-                externs,
-                deferred,
+                tmp_ext,
+                tmp_def,
                 node_text,
-                seen_extern_decls,
-                seen_deferred_decls,
             )
+            if tmp_ext:
+                c_name, c_info = next(iter(tmp_ext.items()))
+                decl_cache[dkey] = (True, c_info)
+                file_externs.setdefault(c_name, c_info)
+            elif tmp_def:
+                c_name, c_info = next(iter(tmp_def.items()))
+                decl_cache[dkey] = (False, c_info)
+                if c_name not in file_externs:
+                    file_deferred.setdefault(c_name, c_info)
+            else:
+                decl_cache[dkey] = (False, None)
+
+        for name, info in file_externs.items():
+            externs_setdefault(name, info)
+        for name, info in file_deferred.items():
+            if name not in externs:
+                deferred_setdefault(name, info)
+
+        if (
+            cache_path is not None
+            and stamp is not None
+            and not is_racy_stat(stamp[1])
+            and not is_racy_stat(stamp[2])
+        ):
+            next_cache[src_str] = [
+                stamp,
+                list(file_externs.items()),
+                list(file_deferred.items()),
+                sorted(file_called),
+                sorted(file_aliases),
+                [[n, ptr] for n, ptr in sorted(file_raw_writes)],
+            ]
+
+    if cache_path is not None and (cache_dirty or len(next_cache) != len(cached_files)):
+        _save_facts_cache(cache_path, next_cache)
 
     for name, info in deferred.items():
-        externs.setdefault(name, info)
+        externs_setdefault(name, info)
 
     written: set[str] = set()
     if collect_written:
