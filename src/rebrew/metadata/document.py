@@ -197,6 +197,7 @@ def pop_metadata_doc_cache(
     global _METADATA_DOC_PUBLISH_SEQ
     sidecar = _doc_cache_file(path)
     slim_sidecar = _slim_doc_cache_file(path)
+    digest_sidecar = path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
         _SLIM_DOC_CACHE.pop(path, None)
@@ -205,6 +206,7 @@ def pop_metadata_doc_cache(
         _METADATA_DOC_PUBLISH_SEQ += 1
     sidecar.unlink(missing_ok=True)
     slim_sidecar.unlink(missing_ok=True)
+    digest_sidecar.unlink(missing_ok=True)
 
 
 def clear_metadata_doc_cache(

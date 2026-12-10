@@ -2,8 +2,11 @@
 
 import contextlib
 import logging
+import threading
 lazy import hashlib
+lazy import json
 lazy import os
+lazy import time
 lazy import tomllib
 lazy import zlib
 lazy from collections.abc import Callable, Generator
@@ -165,11 +168,17 @@ def metadata_digest(path: Path) -> str | None:
     return _hash_collection(path, hashlib.sha256)
 
 
-def _crc64_collection(path: Path) -> str | None:
-    """Fast 64-bit dual-stream CRC32 + length token for a metadata collection."""
-    paths = metadata_paths(path)
-    if not paths:
-        return None
+_DIGEST_SIDECAR_VERSION = 1
+_DIGEST_SIDECAR_MIN_BYTES = 64 * 1024
+_DIGEST_RACY_MARGIN_NS = 2_000_000_000
+_DIGEST_CACHE_LOCK = threading.Lock()
+_DIGEST_STAT_MEMO: BoundedLRU[tuple[str, tuple[tuple[str, int, int, int, int], ...]], str] = (
+    BoundedLRU(64)
+)
+
+
+def _crc64_collection_paths(path: Path, paths: tuple[Path, ...]) -> str:
+    """Fast 64-bit dual-stream CRC32 + length token for pre-resolved *paths*."""
     crc32 = zlib.crc32
     c0 = 0
     c1 = 0
@@ -205,14 +214,78 @@ def _crc64_collection(path: Path) -> str | None:
     return f"crc64:{c0:08x}{c1:08x}:{total:x}"
 
 
+def _digest_sidecar_file(path: Path) -> Path:
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"
+
+
 def metadata_cache_digest(path: Path) -> str | None:
     """Fast internal content token for cache/sidecar validation (dual-stream CRC32 + length).
 
     Public :func:`metadata_digest` stays SHA-256; cache layers only need a
     fast change token paired with the stat fingerprint to detect same-stat
-    rewrites of an aged store.
+    rewrites of an aged store.  When every member's ``mtime`` and ``ctime``
+    are strictly older than the 2s racy window and match the recorded stat
+    tuple in ``.rebrew/metadata-doc/<name>.digest.json`` (written strictly
+    after the store settled), the cached token is returned without reading
+    the store bytes.
     """
-    return _crc64_collection(path)
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    stat_rows: list[tuple[str, int, int, int, int]] = []
+    total_size = 0
+    max_ts = 0
+    for member in paths:
+        st = member.stat()
+        rel = member.name if member == path else member.relative_to(path.parent).as_posix()
+        stat_rows.append((rel, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino))
+        total_size += st.st_size
+        max_ts = max(max_ts, st.st_mtime_ns)
+        max_ts = max(max_ts, st.st_ctime_ns)
+    racy_clean = max_ts < time.time_ns() - _DIGEST_RACY_MARGIN_NS
+    memo_key = (os.fspath(path), tuple(stat_rows))
+    if racy_clean:
+        with _DIGEST_CACHE_LOCK:
+            cached = _DIGEST_STAT_MEMO.get(memo_key)
+        if cached is not None:
+            return cached
+        if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
+            sidecar = _digest_sidecar_file(path)
+            try:
+                sc_stat = sidecar.stat()
+                if sc_stat.st_mtime_ns >= max_ts + _DIGEST_RACY_MARGIN_NS:
+                    payload = json.loads(sidecar.read_bytes())
+                    if (
+                        isinstance(payload, dict)
+                        and payload.get("version") == _DIGEST_SIDECAR_VERSION
+                        and payload.get("stat") == [list(row) for row in stat_rows]
+                        and isinstance(payload.get("digest"), str)
+                    ):
+                        digest = payload["digest"]
+                        with _DIGEST_CACHE_LOCK:
+                            _DIGEST_STAT_MEMO.put(memo_key, digest)
+                        return digest
+            except OSError, ValueError:
+                pass
+    digest = _crc64_collection_paths(path, paths)
+    if racy_clean:
+        with _DIGEST_CACHE_LOCK:
+            _DIGEST_STAT_MEMO.put(memo_key, digest)
+        if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
+            sidecar = _digest_sidecar_file(path)
+            try:
+                encoded = json.dumps(
+                    {
+                        "version": _DIGEST_SIDECAR_VERSION,
+                        "stat": [list(row) for row in stat_rows],
+                        "digest": digest,
+                    },
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                atomic_write_bytes(sidecar, encoded, durable=False)
+            except OSError as exc:
+                logger.debug("metadata digest sidecar write skipped for %s: %s", sidecar, exc)
+    return digest
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any, *, clone: bool = True) -> None:
