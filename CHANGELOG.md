@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the unshare backend removes image exports nothing uses. Each rebuilt tag left a full rootfs export (about 1.8 GB for a Wine toolchain) in `~/.cache/rebrew/experimental-unshare/images-v2` forever. Recording a tag's new image now removes every export that no recorded tag names and no running compile or warm session holds; runs hold their export with a shared lock taken under `prepare.lock`. A tag forgotten by `rebrew toolchain pull` loses its export until its next compile exports it again.
 - **Fixed:** `rebrew build symbol-stubs` output compiles under Borland whatever its size. Each stub body ignores its parameters, and bcc stops after 100 warnings, so a stub file with more than 100 unused parameters failed. The file now turns off that warning under `__BORLANDC__`.
 - **Fixed:** a compile that exits 0 without writing the expected object reports `compiler exited 0 but wrote no <name>.obj (found: ...)`. Before, it reported `COMPILE_ERROR` with the compiler's banner as the error text.
 - **Fixed:** `rebrew build symbol-stubs` stubs an undecorated unresolved name (TLINK32's `WinMain`) as a `__stdcall` function. Before, it wrote `int WinMain = 0;`, which compiles to `_WinMain` and never resolves the reference.

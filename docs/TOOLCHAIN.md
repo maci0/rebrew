@@ -314,7 +314,9 @@ launcher from leaving Wine descendants running. SIGKILL or power loss can leave
 scratch files; the 24-hour stale-scratch sweep reclaims them, overlayfs mode-000
 work directories included. The exported image and compiled helper are deliberate
 persistent caches under `$XDG_CACHE_HOME/rebrew/experimental-unshare` (normally
-`~/.cache/...`).
+`~/.cache/...`). When a tag is recorded with a new image, rebrew removes every
+export in `images-v2/` that no recorded tag (`image-tags.json`) names and no run
+is using; an export still in use is removed by a later recording.
 
 This is a limited OCI-profile consumer, **not a general OCI runtime**: no Docker
 seccomp policy, no cgroup resource limits. Use it for trusted local projects and

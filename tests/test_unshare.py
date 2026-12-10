@@ -1339,6 +1339,7 @@ class TestSessionPoolReleaseRace:
 
         pool = unshare._SessionPool(1)
         worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._in_use = contextlib.ExitStack()
         worker._stopped = False
         lock = threading.Lock()
         calls = [0]
@@ -1381,6 +1382,7 @@ class TestSessionPoolReleaseRace:
         import threading
 
         worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._in_use = contextlib.ExitStack()
         worker._stopped = False
         worker._stop_lock = threading.Lock()
         lock = threading.Lock()
@@ -1427,6 +1429,7 @@ class TestSessionPoolReleaseRace:
         import threading
 
         worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._in_use = contextlib.ExitStack()
         worker._stopped = False
         worker._stop_lock = threading.Lock()
         waits = [0]
@@ -1496,6 +1499,7 @@ class TestSessionPoolReleaseRace:
         started = threading.Event()
         finish = threading.Event()
         worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._in_use = contextlib.ExitStack()
         worker.key = object()  # type: ignore[assignment]
         worker.stop = lambda: stopped.append("stop")  # type: ignore[method-assign]
 
@@ -2121,6 +2125,7 @@ class TestServeSessionsChildGroupCleanup:
         import threading
 
         worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._in_use = contextlib.ExitStack()
         worker._stopped = False
         worker._stop_lock = threading.Lock()
 
@@ -2372,3 +2377,72 @@ class TestMemfdFile:
         ):
             pass
         assert len(closed) == 1
+
+
+class TestExportRemoval:
+    """Recording a tag's new image removes exports nothing names or uses."""
+
+    OLD = "sha256:" + "c" * 64
+    NEW = "sha256:" + "d" * 64
+
+    def _export(self, cache: Path, image_id: str) -> Path:
+        directory = cache / "images-v2" / image_id.removeprefix("sha256:")
+        (directory / "rootfs" / "bin").mkdir(parents=True)
+        (directory / "rootfs" / "bin" / "tool").write_text("x")
+        (directory / "rootfs" / "bin").chmod(0o555)
+        return directory
+
+    def test_superseded_export_is_removed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        cache = tmp_path / "cache"
+        monkeypatch.setattr(unshare, "_cache_root", lambda: cache)
+        # A tag is recorded before its first compile exports the image.
+        unshare.record_image_tag("rebrew/msvc:6.0-win32", self.OLD)
+        unshare.record_image_tag("rebrew/msvc:other-win32", _IMAGE_ID)
+        old = self._export(cache, self.OLD)
+        other = self._export(cache, _IMAGE_ID)
+        new = self._export(cache, self.NEW)
+        unshare.record_image_tag("rebrew/msvc:6.0-win32", self.NEW)
+        assert not old.exists()
+        assert other.is_dir() and new.is_dir()
+        assert sorted(p.name for p in (cache / "images-v2").iterdir()) == sorted(
+            [other.name, new.name]
+        )
+
+    def test_export_in_use_is_kept(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        cache = tmp_path / "cache"
+        monkeypatch.setattr(unshare, "_cache_root", lambda: cache)
+        old = self._export(cache, self.OLD)
+        unshare.record_image_tag("rebrew/msvc:6.0-win32", self.OLD)
+        with unshare._using_export(old):
+            unshare.record_image_tag("rebrew/msvc:6.0-win32", self.NEW)
+            assert old.is_dir()
+        unshare.record_image_tag("rebrew/msvc:6.0-win32", self.NEW)
+        assert not old.exists()
+
+    def test_fresh_run_holds_its_export(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import fcntl
+
+        rootfs = tmp_path / "image" / "rootfs"
+        rootfs.mkdir(parents=True)
+        monkeypatch.setattr(unshare, "prepare_backend", lambda: tmp_path / "helper")
+        monkeypatch.setattr(unshare, "_cache_root", lambda: tmp_path / "cache")
+        monkeypatch.setattr(unshare, "_image", lambda *_: (rootfs, _info()))
+        held: list[bool] = []
+
+        def command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            with (rootfs.parent / "in-use.lock").open("a") as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(True)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        monkeypatch.setattr(unshare, "_command", command)
+        unshare.run_unshare(
+            _IMAGE_ID, ["cl"], entrypoint=None, workdir=tmp_path, mounts=[], env={}, timeout=5
+        )
+        assert held == [True]

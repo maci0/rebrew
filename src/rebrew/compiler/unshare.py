@@ -16,6 +16,7 @@ import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+lazy import fcntl
 lazy import hashlib
 lazy import logging
 lazy import os
@@ -39,6 +40,7 @@ lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    file_handle_lock,
     file_lock,
     kill_process_group,
     run_process_group,
@@ -111,25 +113,88 @@ def _tags(root: Path) -> dict[str, str]:
     return data
 
 
+def _write_tags(root: Path, change: dict[str, str | None]) -> dict[str, str]:
+    """Apply *change* to the tag record and return it; the caller holds ``prepare.lock``."""
+    tags = _tags(root)
+    for tag, image_id in change.items():
+        if image_id is None:
+            tags.pop(tag, None)
+        else:
+            tags[tag] = image_id
+    atomic_write_text(
+        root / _TAGS_FILE,
+        msgspec.json.format(msgspec.json.encode(tags, order="sorted"), indent=2).decode("utf-8")
+        + "\n",
+    )
+    return tags
+
+
 def _update_tags(change: dict[str, str | None]) -> None:
     root = _cache_root()
     with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
-        tags = _tags(root)
-        for tag, image_id in change.items():
-            if image_id is None:
-                tags.pop(tag, None)
-            else:
-                tags[tag] = image_id
-        atomic_write_text(
-            root / _TAGS_FILE,
-            msgspec.json.format(msgspec.json.encode(tags, order="sorted"), indent=2).decode("utf-8")
-            + "\n",
-        )
+        _write_tags(root, change)
+
+
+#: Every run overlaying an export holds this file in it shared; removal takes it
+#: exclusively. Both happen under ``prepare.lock``, so no run starts on an export
+#: being removed.
+_IN_USE = "in-use.lock"
+#: Prefix of an export moved aside for removal; one left by a crash is removed next time.
+_REMOVING = ".removing-"
+
+
+@contextlib.contextmanager
+def _using_export(directory: Path) -> Generator[None]:
+    """Keep the export *directory* from removal; enter under ``prepare.lock``."""
+    with (directory / _IN_USE).open("a", encoding="utf-8") as fh, file_handle_lock(fh, shared=True):
+        yield
+
+
+def _detach_unused_exports(root: Path, keep: set[str]) -> list[Path]:
+    """Move aside each export no id in *keep* names and no run holds; the caller holds ``prepare.lock``."""
+    images = root / "images-v2"
+    if not images.is_dir():
+        return []
+    detached: list[Path] = []
+    for directory in sorted(images.iterdir()):
+        if directory.name.startswith(_REMOVING):
+            detached.append(directory)
+            continue
+        if (
+            not directory.is_dir()
+            or directory.name.startswith("prepare-")
+            or f"sha256:{directory.name}" in keep
+        ):
+            continue
+        with (directory / _IN_USE).open("a", encoding="utf-8") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            target = images / f"{_REMOVING}{directory.name}"
+            directory.rename(target)
+        detached.append(target)
+    return detached
 
 
 def record_image_tag(tag: str, image_id: str) -> None:
-    """Remember that *tag* was admitted as *image_id*."""
-    _update_tags({tag: image_id})
+    """Remember that *tag* was admitted as *image_id*, and remove exports nothing uses.
+
+    An export no recorded tag names (an earlier build of a rebuilt tag) is
+    removed unless a run still holds it; a later recording retries it.
+    """
+    root = _cache_root()
+    with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
+        tags = _write_tags(root, {tag: image_id})
+        detached = _detach_unused_exports(root, set(tags.values()))
+    for directory in detached:
+        try:
+            _make_removable(directory)
+            shutil.rmtree(directory)
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "cannot remove unused image export %s: %s", directory, exc
+            )
 
 
 def forget_image_tag(tag: str | None = None) -> None:
@@ -557,13 +622,18 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
     return directory / "rootfs", info
 
 
-def _remove_bundle(bundle: Path) -> None:
-    """Remove private overlay work, including overlayfs mode-000 directories."""
-    for parent, directories, _ in os.walk(bundle, topdown=True, followlinks=False):
+def _make_removable(tree: Path) -> None:
+    """Give the owner full access to every directory under *tree* (overlayfs mode-000 work dirs, read-only image dirs)."""
+    for parent, directories, _ in os.walk(tree, topdown=True, followlinks=False):
         for name in directories:
             directory = Path(parent) / name
             if not directory.is_symlink():
                 directory.chmod(directory.stat().st_mode | 0o700)
+
+
+def _remove_bundle(bundle: Path) -> None:
+    """Remove private overlay work, including overlayfs mode-000 directories."""
+    _make_removable(bundle)
     remove_temp_dir(bundle)
 
 
@@ -817,6 +887,7 @@ def _run_fresh(
     helper = prepare_backend()
     root = _cache_root()
     bundle = writable_temp_dir("rebrew_unshare_")
+    in_use = contextlib.ExitStack()
     try:
         if any(c in str(bundle) for c in ",:\\\n\r"):
             raise UnshareError(
@@ -824,6 +895,7 @@ def _run_fresh(
             )
         with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
             rootfs, info = _image(root, image_id)
+            in_use.enter_context(_using_export(rootfs.parent))
         for child in ("rootfs", "upper", "overlay-work"):
             (bundle / child).mkdir()
         profile = _profile(
@@ -837,6 +909,7 @@ def _run_fresh(
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as exc:
         raise UnshareError(f"experimental runner preparation failed: {exc}") from exc
     finally:
+        in_use.close()
         _remove_bundle(bundle)
 
 
@@ -1045,12 +1118,18 @@ class _SessionWorker:
     def __init__(self, key: _SessionKey) -> None:
         helper = prepare_backend()
         root = _cache_root()
+        self._in_use = contextlib.ExitStack()
         with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
             rootfs, self._info = _image(root, key.image_id)
+            self._in_use.enter_context(_using_export(rootfs.parent))
         self.key = key
         self._stopped = False
         self._stop_lock = threading.Lock()
-        self._bundle = writable_temp_dir("rebrew_unshare_")
+        try:
+            self._bundle = writable_temp_dir("rebrew_unshare_")
+        except BaseException:
+            self._in_use.close()
+            raise
         try:
             if any(c in str(self._bundle) for c in ",:\\\n\r"):
                 raise UnshareError(
@@ -1097,6 +1176,7 @@ class _SessionWorker:
                         proc.wait(timeout=5)
                 raise
         except BaseException:
+            self._in_use.close()
             _remove_bundle(self._bundle)
             raise
 
@@ -1175,6 +1255,7 @@ class _SessionWorker:
             # A second interrupt (or a still-unkillable helper) must not skip
             # the bundle removal: the stopped claim above makes a retry a
             # no-op, so this finally is the only release left for the tree.
+            self._in_use.close()
             with contextlib.suppress(OSError):
                 _remove_bundle(self._bundle)
 
