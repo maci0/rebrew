@@ -417,6 +417,56 @@ def test_name_map_takes_store_only_data_rows_and_decorated_symbols(
     assert facts
 
 
+def test_name_map_derives_a_missing_stored_symbol_from_the_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored function row without a ``symbol`` still maps its decorated name.
+
+    The per-file read filled the symbol from the anchor's prototype; the batch
+    inventory read served the row as stored, so ``_Step@4`` left the map.
+    """
+    from types import SimpleNamespace
+
+    import rebrew.compare.coff_reloc as cr
+    import rebrew.data.scan as data_mod
+    from rebrew.metadata.functions import load_metadata
+
+    src = tmp_path / "src"
+    src.mkdir()
+    step = src / "step.c"
+    write_source(
+        step,
+        "/* ADDRESS: GAME 0x1000 */\nint __stdcall Step(int a)\n{\n    return a;\n}\n",
+        encoding="utf-8",
+        metadata_fields={"GAME.0x1000": {"kind": "FUNCTION", "symbol": ""}},
+        metadata_dir=tmp_path,
+    )
+    assert not load_metadata(tmp_path)[("GAME", 0x1000)].get("symbol")
+    monkeypatch.setattr(cr, "iter_sources", lambda _dir, _cfg: [step])
+    monkeypatch.setattr(
+        data_mod,
+        "scan_globals",
+        lambda _dir, _cfg, *, record_roles, fact_cache, facts_out, declarations=True: (
+            SimpleNamespace(data_annotations=[], globals={})
+        ),
+    )
+    cfg: Any = SimpleNamespace(
+        reversed_dir=src,
+        metadata_dir=tmp_path,
+        dll_exports={},
+        module="GAME",
+        target_name="game",
+    )
+
+    m = cr.build_name_to_va(cfg)
+
+    assert m["Step"] == 0x1000
+    assert m["_Step@4"] == 0x1000
+    facts: dict[str, list[dict[str, Any]]] = {}
+    assert cr.build_name_to_va(cfg, annotation_facts_out=facts) == m
+    assert cr.build_name_to_va(cfg, annotation_facts=facts) == m
+
+
 class TestStrictOperandProof:
     def test_binding_evidence_distinguishes_unknown_masks_and_full_native_checks(self) -> None:
         from rebrew.compare.coff_reloc import CoffRelocRecord, relocation_binding_evidence

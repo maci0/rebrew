@@ -1443,8 +1443,10 @@ def iter_source_bindings(
             address anchors: raise on a source the full read refuses and drop a function record
             whose anchor names another function (recorded in :func:`binding_conflicts`),
             as the full read does. A source with an anchor no stored row of that
-            file holds is read in full. Readers that serve the stored identity as
-            is pass False.
+            file holds, or with a stored function row that has no ``symbol``, is
+            read in full; the full read derives that symbol from the anchor
+            (``_Name@8`` for a ``__stdcall`` prototype). Readers that serve the
+            stored identity as is pass False.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
 
@@ -1501,7 +1503,9 @@ def iter_source_bindings(
                 function_index = _metadata_file_index(function_entries, copy=False)
             rows = _indexed_function_rows(src, metadata_dir, project_root, function_index)
             data_rows = data_index.get(store_rel, [])
-            if rows or data_rows:
+            # The full read fills a stored function row's empty symbol from its anchor.
+            needs_symbol = check_sources and any(not entry.get("symbol") for *_, entry in rows)
+            if (rows or data_rows) and not needs_symbol:
                 annos = _function_annotations_from_metadata(
                     src,
                     target,
