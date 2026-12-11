@@ -7,17 +7,15 @@ import http.client
 import json
 import os
 import secrets
-import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 from test_named_snapshot import _digest, _json
 from test_named_snapshot import intake as intake
 from test_named_snapshot import sample as sample
-from test_ops import _free_port, _store
+from test_ops import _start_ops_serve, _store
 
 from rebrew.ops import OPS, WorkerConfig, dispatch
 
@@ -119,28 +117,16 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
     assert exec_result["findings"][0]["rule"] == "unbounded-copy"
     assert exec_result["findings"][0]["file"] == "src/mini/vulnerable.c"
     assert exec_reply["source_snapshot_sha256"] == req["source_snapshot_sha256"]
-    port, token = _free_port(), secrets.token_hex(16)
-    process = subprocess.Popen(
-        [*argv, "serve", *worker_args, "--port", str(port), "--allowed-hosts", f"127.0.0.1:{port}"],
+    token = secrets.token_hex(16)
+    # Port 0: the kernel assigns the port at bind; loopback binds accept
+    # 127.0.0.1:<bound_port> as Host, so no --allowed-hosts is needed.
+    process, port = _start_ops_serve(
+        argv,
         env={**os.environ, "REBREW_OPS_TOKEN": token},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        extra_args=tuple(worker_args),
+        timeout=30,
     )
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            # Assert after the loop, not inside it: an assert here fires on
-            # the first poll before the server has had a chance to listen
-            # if poll/deadline ordering races, and hides the exit code.
-            if process.poll() is not None:
-                pytest.fail(f"ops serve exited early with {process.returncode}")
-            if time.monotonic() >= deadline:
-                pytest.fail("ops serve did not start listening within 30s")
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                break
-            except OSError:
-                time.sleep(0.05)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         try:
             connection.request(

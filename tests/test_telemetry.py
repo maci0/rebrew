@@ -6,18 +6,18 @@ import http.client
 import http.server
 import json
 import os
-import subprocess
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Self, override
+lazy import subprocess
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
 import httpx
 import pytest
-from test_ops import TOKEN, WAIT_SECONDS, _free_port, _rebrew, _worker_dirs
+from test_ops import TOKEN, WAIT_SECONDS, _rebrew, _start_ops_serve, _worker_dirs
 
 from rebrew import telemetry
 from rebrew.compiler.recompile_client import compile_source
@@ -442,32 +442,12 @@ def test_compile_request_carries_a_child_traceparent(
 @contextmanager
 def _serving(tmp_path: Path, endpoint: str) -> Generator[int]:
     filestore, workspace = _worker_dirs(tmp_path)
-    port = _free_port()
-    process = subprocess.Popen(
-        _rebrew(
-            "ops",
-            "serve",
-            "--port",
-            str(port),
-            "--filestore",
-            str(filestore),
-            "--workspace",
-            str(workspace),
-        ),
+    process, port = _start_ops_serve(
+        _rebrew("ops"),
         env={**os.environ, "REBREW_OPS_TOKEN": TOKEN, "REBREW_OTLP_ENDPOINT": endpoint},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        extra_args=("--filestore", str(filestore), "--workspace", str(workspace)),
     )
     try:
-        deadline = time.monotonic() + WAIT_SECONDS
-        while True:
-            assert process.poll() is None, "rebrew ops serve exited"
-            assert time.monotonic() < deadline, "rebrew ops serve did not start"
-            try:
-                http.client.HTTPConnection("127.0.0.1", port, timeout=1).connect()
-                break
-            except OSError:
-                time.sleep(0.005)
         yield port
     finally:
         process.terminate()
@@ -546,29 +526,16 @@ class TestServePlainHttpCollector:
 
     def _serve(self, tmp_path: Path, extra: dict[str, str]) -> tuple[subprocess.Popen[str], int]:
         filestore, workspace = _worker_dirs(tmp_path)
-        port = _free_port()
-        process = subprocess.Popen(
-            _rebrew(
-                "ops",
-                "serve",
-                "--port",
-                str(port),
-                "--filestore",
-                str(filestore),
-                "--workspace",
-                str(workspace),
-            ),
+        return _start_ops_serve(
+            _rebrew("ops"),
             env={
                 **os.environ,
                 "REBREW_OPS_TOKEN": TOKEN,
                 "REBREW_OTLP_ENDPOINT": self.ENDPOINT,
                 **extra,
             },
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
+            extra_args=("--filestore", str(filestore), "--workspace", str(workspace)),
         )
-        return process, port
 
     def test_refused_without_the_opt_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -616,6 +583,8 @@ class TestServePlainHttpCollector:
         finally:
             process.terminate()
             _, stderr = process.communicate(timeout=WAIT_SECONDS)
+        # Startup lines consumed while _start_ops_serve waited for the port.
+        stderr = getattr(process, "stderr_prefix", "") + stderr
         assert stderr.count(self.ENDPOINT) == 1, stderr
         assert "unencrypted" in stderr
 

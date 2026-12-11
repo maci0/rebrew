@@ -5530,10 +5530,64 @@ class TestExecTransport:
         }
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+_SERVING_RE = re.compile(r"serving rebrew ops on http://127\.0\.0\.1:(\d+)")
+
+
+def _start_ops_serve(
+    argv: list[str],
+    *,
+    env: dict[str, str],
+    extra_args: tuple[str, ...] = (),
+    timeout: float = WAIT_SECONDS,
+) -> tuple[subprocess.Popen[str], int]:
+    """Start ``ops serve --port 0`` and return ``(process, bound_port)``.
+
+    Binding port 0 lets the kernel assign a free port atomically at bind
+    time; the child announces it on stderr (``console`` is stderr-backed).
+    A probe-close-rebind helper races parallel xdist workers and other
+    processes for the same port between close and bind.
+    """
+    process = subprocess.Popen(
+        [*argv, "serve", "--port", "0", *extra_args],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stderr is not None
+    deadline = time.monotonic() + timeout
+    port: int | None = None
+    # Lines consumed while waiting for the port announcement (startup
+    # warnings precede the bind). Retained on the process so callers that
+    # later drain stderr via ``communicate`` still see them.
+    consumed: list[str] = []
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                pytest.fail(f"ops serve exited early with {process.returncode}")
+            # Bounded wait: a silent-but-alive child must not park the
+            # deadline check inside readline past *timeout*.
+            ready, _, _ = select.select(
+                [process.stderr], [], [], min(0.5, deadline - time.monotonic())
+            )
+            if not ready:
+                continue
+            line = process.stderr.readline()
+            if not line:
+                time.sleep(0.02)
+                continue
+            consumed.append(line)
+            match = _SERVING_RE.search(line)
+            if match:
+                port = int(match.group(1))
+                break
+    finally:
+        if port is None:
+            process.terminate()
+            process.wait(timeout=timeout)
+    assert port is not None, "ops serve did not announce a port"
+    process.stderr_prefix = "".join(consumed)  # ty: ignore[missing-attribute]
+    return process, port
 
 
 #: Environment variable naming the file the sleeping child writes its pid to.
@@ -7364,13 +7418,10 @@ class TestHttpTransport:
 
     def test_sigterm_drains_active_request(self, tmp_path: Path) -> None:
         filestore, workspace = _worker_dirs(tmp_path)
-        port = _free_port()
-        process = subprocess.Popen(
-            _rebrew(
-                "ops",
-                "serve",
-                "--port",
-                str(port),
+        process, port = _start_ops_serve(
+            _rebrew("ops"),
+            env={**os.environ, "REBREW_OPS_TOKEN": TOKEN},
+            extra_args=(
                 "--filestore",
                 str(filestore),
                 "--workspace",
@@ -7378,23 +7429,9 @@ class TestHttpTransport:
                 "--concurrency",
                 "1",
             ),
-            env={**os.environ, "REBREW_OPS_TOKEN": TOKEN},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
         )
         connection = None
         try:
-            deadline = time.monotonic() + WAIT_SECONDS
-            while True:
-                if process.poll() is not None:
-                    pytest.fail(f"rebrew ops serve exited early with {process.returncode}")
-                if time.monotonic() >= deadline:
-                    pytest.fail("rebrew ops serve did not start listening")
-                try:
-                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                    break
-                except OSError:
-                    time.sleep(0.02)
             # A stalled call sent once can lose the slot to the first probe and be refused,
             # leaving every later probe a 404: the helper sends it again until it holds the slot.
             connection = self._hold_the_only_slot(port)

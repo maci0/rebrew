@@ -11,10 +11,8 @@ import json
 import os
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +25,7 @@ from test_ops import (
     KEY,
     SHA256,
     _analyse_request,
-    _free_port,
+    _start_ops_serve,
     _store,
     _worker_dirs,
 )
@@ -708,26 +706,16 @@ def test_exec_and_http_transport(sample: tuple[WorkerConfig, dict]) -> None:
     # a bare truthy ``code`` passes for a blank stub body.
     assert exec_reply["code"].strip()
     assert exec_reply["backend"] == "kuna"
-    port = _free_port()
     token = secrets.token_hex(16)
-    process = subprocess.Popen(
-        [*argv, "serve", *worker_args, "--port", str(port), "--allowed-hosts", f"127.0.0.1:{port}"],
+    # Port 0: the kernel assigns the port at bind; loopback binds accept
+    # 127.0.0.1:<bound_port> as Host, so no --allowed-hosts is needed.
+    process, port = _start_ops_serve(
+        argv,
         env={**os.environ, "REBREW_OPS_TOKEN": token},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        extra_args=tuple(worker_args),
+        timeout=30,
     )
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            if process.poll() is not None:
-                pytest.fail(f"ops serve exited early with {process.returncode}")
-            if time.monotonic() >= deadline:
-                pytest.fail("ops serve did not start listening within 30s")
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                break
-            except OSError:
-                time.sleep(0.05)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         try:
             connection.request(
