@@ -456,7 +456,7 @@ class TestTargetRangeBodyCoordinates:
 
             # Each operator module binds query_cursor at import, so patch every one.
             patched: list[tuple[object, object]] = []
-            for name in ("basic", "structural", "advanced", "enhancements", "pragmas"):
+            for name in ("basic", "structural", "logical", "codegen", "pragmas"):
                 mod = importlib.import_module(f"rebrew.matcher.mutations.{name}")
                 if hasattr(mod, "query_cursor"):
                     patched.append((mod, mod.query_cursor))

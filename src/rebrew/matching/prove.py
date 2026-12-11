@@ -1292,8 +1292,8 @@ def prove_equivalence(
     try:
         proj_orig = _make_project(bytes(patched_orig))
         proj_comp = _make_project(bytes(patched_comp))
-    except Exception as e:
-        return False, f"Failed to create angr projects: {e}"
+    except Exception as exc:
+        return False, f"Failed to create angr projects: {exc}"
 
     # Return-value symbols keyed by (stub address, argument fingerprint). Each
     # reloc stub is one order-paired call site, so sharing its return across
@@ -1458,8 +1458,8 @@ def prove_equivalence(
         states_comp, incomplete_comp = _run_simulation(
             proj_comp, state_comp, loop_bound=loop_bound, timeout=timeout, clock=clock
         )
-    except Exception as e:
-        return False, f"Symbolic execution failed: {e}"
+    except Exception as exc:
+        return False, f"Symbolic execution failed: {exc}"
 
     incomplete = "; ".join(
         f"{side}: {reason}"
@@ -2667,9 +2667,9 @@ def _run_all_batch(
                 known_globals=known_globals,
                 function_entries=function_entries,
             )
-        except Exception as e:
+        except Exception as exc:
             log.debug("Prove failed for %s", src, exc_info=True)
-            proven, message = False, f"Error: {e}"
+            proven, message = False, f"Error: {exc}"
 
         already = isinstance(message, str) and message.startswith("ALREADY_MATCHED:")
         if proven:

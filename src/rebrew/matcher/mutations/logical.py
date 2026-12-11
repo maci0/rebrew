@@ -1,4 +1,4 @@
-"""advanced.py — logical/evaluation and manual-decomp mutation operators.
+"""Logical/evaluation and manual-decomp mutation operators.
 
 The logical/evaluation rewrites, the manual-decomp insights, the loop-break
 group, the if/else-call-to-ternary group, and the common-tail hoist/sink pair.

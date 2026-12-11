@@ -19,26 +19,6 @@ lazy import math
 lazy import random
 lazy from collections.abc import Callable
 
-from rebrew.matcher.mutations.advanced import (
-    mut_add_loop_break,
-    mut_commute_float_operands,
-    mut_extract_condition_to_var,
-    mut_hoist_common_tail,
-    mut_if_else_call_to_ternary_arg,
-    mut_loop_condition_extraction,
-    mut_loop_to_memcpy,
-    mut_memcpy_to_loop,
-    mut_merge_nested_ifs,
-    mut_register_param,
-    mut_remove_loop_break,
-    mut_sink_common_tail,
-    mut_split_and_condition,
-    mut_split_or_condition,
-    mut_ternary_arg_to_if_else_call,
-    mut_toggle_dllimport,
-    mut_unregister_param,
-    mut_widen_local_type,
-)
 from rebrew.matcher.mutations.basic import (
     compute_population_diversity,
     crossover,
@@ -111,7 +91,7 @@ from rebrew.matcher.mutations.basic import (
     quick_validate,
     split_preamble_body,
 )
-from rebrew.matcher.mutations.enhancements import (
+from rebrew.matcher.mutations.codegen import (
     mut_commute_add_general,
     mut_commute_bit_and,
     mut_commute_bit_or,
@@ -125,6 +105,26 @@ from rebrew.matcher.mutations.enhancements import (
     mut_invert_if_else,
     mut_retype_local_equiv,
     mut_zero_to_bitand,
+)
+from rebrew.matcher.mutations.logical import (
+    mut_add_loop_break,
+    mut_commute_float_operands,
+    mut_extract_condition_to_var,
+    mut_hoist_common_tail,
+    mut_if_else_call_to_ternary_arg,
+    mut_loop_condition_extraction,
+    mut_loop_to_memcpy,
+    mut_memcpy_to_loop,
+    mut_merge_nested_ifs,
+    mut_register_param,
+    mut_remove_loop_break,
+    mut_sink_common_tail,
+    mut_split_and_condition,
+    mut_split_or_condition,
+    mut_ternary_arg_to_if_else_call,
+    mut_toggle_dllimport,
+    mut_unregister_param,
+    mut_widen_local_type,
 )
 from rebrew.matcher.mutations.pragmas import (
     mut_add_auto_inline_pragma,

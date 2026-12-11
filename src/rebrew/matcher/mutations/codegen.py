@@ -1,4 +1,4 @@
-"""enhancements.py — MSVC6 codegen-insight and register-pressure operators.
+"""MSVC6 codegen-insight and register-pressure operators.
 
 Commutative/block-register/type-retyping/zero-clearing mutations, the
 binary-cleanup set, and register-pressure manipulation.

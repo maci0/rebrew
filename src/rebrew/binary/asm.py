@@ -92,6 +92,14 @@ lazy from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 
+def _error_exit_disasm(exc: Exception, *, json_output: bool) -> None:
+    """Map a disassembly failure to ``error_exit``: plain for named errors,
+    ``capstone error:``-prefixed for anything else (``CsError`` and friends)."""
+    if isinstance(exc, (OSError, KeyError, ValueError, TypeError)):
+        error_exit(str(exc), json_mode=json_output)
+    error_exit(f"capstone error: {exc}", json_mode=json_output)
+
+
 def _bytes_at_va(info: BinaryInfo) -> ImageReader:
     """Image reader bound to one loaded ``BinaryInfo`` (no per-probe reload)."""
 
@@ -1098,12 +1106,8 @@ def _run_hex_mode(
             pattern_hints=pattern_hints,
             json_output=json_output,
         )
-    except (OSError, KeyError, ValueError, TypeError) as e:
-        error_exit(str(e), json_mode=json_output)
-    except Exception as e:  # capstone.CsError and friends
-        # CsError (bad arch/mode config) and capstone internals are not in
-        # the tuple above; report them as clean errors, not tracebacks.
-        error_exit(f"capstone error: {e}", json_mode=json_output)
+    except Exception as exc:
+        _error_exit_disasm(exc, json_output=json_output)
 
     if view.capstone_missing:
         if json_output:
@@ -1269,10 +1273,8 @@ def _run_cfg_mode(
     """
     try:
         payload = build_cfg_payload(cfg, va_int, size or 0)
-    except (OSError, KeyError, ValueError, TypeError) as e:
-        error_exit(str(e), json_mode=json_output)
-    except Exception as e:  # capstone.CsError and friends
-        error_exit(f"capstone error: {e}", json_mode=json_output)
+    except Exception as exc:
+        _error_exit_disasm(exc, json_output=json_output)
     if output is not None:
         if json_output:
             text = json.dumps(payload, indent=2) + "\n"

@@ -115,14 +115,14 @@ def _refuse_foreign(root: Path, backend: str) -> None:
             if is_toml:
                 if name not in _SQLITE_FOREIGN_NAMES:
                     continue
-                relative = os.path.relpath(os.path.join(dirpath, name), root_str)
+                relative = Path(dirpath, name).relative_to(root).as_posix()
                 raise MetadataSetError(
-                    f"{relative.replace(os.sep, '/')} is not read by this project's {backend} metadata"
+                    f"{relative} is not read by this project's {backend} metadata"
                 )
-            parent_name = os.path.basename(dirpath)
-            suffix = os.path.splitext(name)[1]
-            rel_dir = os.path.relpath(dirpath, root_str)
-            relative = name if rel_dir == "." else f"{rel_dir.replace(os.sep, '/')}/{name}"
+            parent_name = Path(dirpath).name
+            suffix = Path(name).suffix
+            rel_dir = Path(dirpath).relative_to(root).as_posix()
+            relative = name if rel_dir == "." else f"{rel_dir}/{name}"
             if relative == STATE_PATH or _is_toml_metadata(name, parent_name, suffix):
                 raise MetadataSetError(
                     f"{relative} is not read by this project's {backend} metadata"
@@ -217,9 +217,7 @@ def describe_metadata(
     entries: list[dict[str, str]] = []
     for path in files:
         rel = path.relative_to(root).as_posix()
-        entries.append(
-            {"path": rel, "sha256": single_file_doc.get(rel) or sha256_file(path)}
-        )
+        entries.append({"path": rel, "sha256": single_file_doc.get(rel) or sha256_file(path)})
     return {
         "files": sorted(entries, key=lambda entry: _utf8(entry["path"])),
         "documents": [
