@@ -46,6 +46,7 @@ functions take precedence and exit 2.
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from threading import Lock
 lazy import json
 lazy import logging
 lazy import re
@@ -78,6 +79,7 @@ lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases,
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    file_lock,
     read_json_text,
     run_process_group,
     sha256_file,
@@ -912,6 +914,9 @@ def assert_library_is_stock(
 #: Image digests of stock archives, beside the cached copies; see
 #: :func:`assert_library_is_stock`.
 STOCK_DIGEST_CACHE = ".stock-digests.json"
+#: Thread lock for :func:`_store_stock_digest` (Windows ``msvcrt.locking``
+#: fails after a short retry window; the process lock waits instead).
+_STOCK_DIGEST_LOCK = Lock()
 
 
 def _stock_image_id(runtime: str, image: str) -> str | None:
@@ -959,9 +964,16 @@ def _stock_digests(cache_path: Path) -> dict[str, str]:
 
 
 def _store_stock_digest(cache_path: Path, key: str, digest: str) -> None:
-    digests = {**_stock_digests(cache_path), key: digest}
+    """Merge one digest into the sidecar under a thread + cross-process lock.
+
+    Concurrent ``ensure_stock_lib`` / ``assert_library_is_stock`` writers
+    otherwise interleave unlocked read-modify-writes and drop peer keys
+    (same shape as ``rebrew.verify.cache._verify_cache_write_lock``).
+    """
     try:
-        atomic_write_text(cache_path, json.dumps(digests, sort_keys=True), encoding="utf-8")
+        with _STOCK_DIGEST_LOCK, file_lock(Path(str(cache_path) + ".lock")):
+            digests = {**_stock_digests(cache_path), key: digest}
+            atomic_write_text(cache_path, json.dumps(digests, sort_keys=True), encoding="utf-8")
     except OSError as exc:
         logging.getLogger(__name__).debug(
             "cannot cache stock archive digest in %s: %s", cache_path, exc

@@ -311,12 +311,14 @@ def download_pinned_url(
 
     A transport failure is retried (a multi-hundred-MB media fetch over a
     flaky link is the common case, and the caller's sha256 check makes a
-    re-fetch safe).  Each attempt truncates *dest*, so a failed or abandoned
-    attempt unlinks the partial file rather than leaving a short archive that
-    reads as a complete download.  The retry budget is per redirect target:
-    following a redirect does not spend an attempt, so a multi-hop chain
-    still gets the full budget on the hop that actually transfers bytes.
+    re-fetch safe).  Bytes land in a sibling ``.part`` file and replace
+    *dest* only after the body completes, so a crash mid-stream never leaves
+    a short archive that reads as a complete download, and a failed retry
+    does not truncate a prior good *dest*.  The retry budget is per redirect
+    target: following a redirect does not spend an attempt, so a multi-hop
+    chain still gets the full budget on the hop that actually transfers bytes.
     """
+    import uuid
     from urllib.parse import urljoin
 
     import httpx
@@ -325,6 +327,7 @@ def download_pinned_url(
     current = trusted_toolchain_download_url(url)
 
     def _fetch_hop(hop_url: str) -> str | None:
+        staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
         try:
             with httpx.stream(
                 "GET", hop_url, timeout=timeout, follow_redirects=False, trust_env=False
@@ -339,7 +342,8 @@ def download_pinned_url(
                     return trusted_toolchain_download_url(urljoin(hop_url, location))
                 resp.raise_for_status()
                 received = 0
-                with dest.open("wb") as fh:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with staging.open("wb") as fh:
                     for chunk in resp.iter_bytes():
                         received += len(chunk)
                         if received > MAX_PINNED_DOWNLOAD_BYTES:
@@ -348,9 +352,10 @@ def download_pinned_url(
                                 kind="validation",
                             )
                         fh.write(chunk)
+                staging.replace(dest)
                 return None
         except BaseException:
-            dest.unlink(missing_ok=True)
+            staging.unlink(missing_ok=True)
             raise
 
     for _hop in range(DOWNLOAD_REDIRECT_LIMIT):
@@ -364,10 +369,9 @@ def download_pinned_url(
         try:
             next_url = retrying(_fetch_hop, current)
         except (httpx.HTTPError, OSError) as exc:
-            # A disk-full / permission failure on the write must surface as a
-            # ToolchainError with the cause, not escape as an unhandled OSError
-            # leaving a partial archive at *dest*.
-            dest.unlink(missing_ok=True)
+            # A disk-full / permission failure on the staging write must surface
+            # as a ToolchainError with the cause, not escape as an unhandled
+            # OSError.  Staging is already unlinked in ``_fetch_hop``.
             raise ToolchainError(
                 f"toolchain download failed from {current!r}: {exc}", kind="invocation"
             ) from exc
@@ -377,7 +381,6 @@ def download_pinned_url(
         # starts a fresh transport budget.  A chain longer than the limit still
         # terminates.
         current = next_url
-    dest.unlink(missing_ok=True)
     raise ToolchainError(
         f"toolchain download exceeded redirect limit from {url!r}", kind="validation"
     )
