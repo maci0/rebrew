@@ -89,6 +89,50 @@ def _entry_for(
 # ---------------------------------------------------------------------------
 
 
+class JumpTableProbe:
+    """Pre-resolved jump-table probe for one (arch, endian) pair.
+
+    The coverage grid probes every gap in a section with one pair;
+    resolving the pointer width, byte order, and pair unpacker once here
+    keeps :func:`is_jump_table`'s per-gap repeats out of that scan.
+    """
+
+    __slots__ = ("_is_x86", "_pair", "_ptr_size")
+
+    def __init__(self, arch: str = "x86_32", endian: str = "") -> None:
+        self._is_x86 = arch.startswith("x86")
+        self._ptr_size = arch_pointer_size(arch)
+        self._pair = _pair_struct(arch_byte_order(arch, endian), self._ptr_size)
+
+    def __call__(self, data: bytes, section_va: int, section_size: int) -> bool:
+        """Apply the jump-table test with this probe's resolved shape."""
+        ptr_size = self._ptr_size
+        if len(data) < 2 * ptr_size:
+            return False
+        off = 0
+        if self._is_x86:
+            while off < len(data) and data[off] in (0x90, 0xCC):
+                off += 1
+            # NOP/INT3 padding must be whole pointers; 1 to ptr_size-1 bytes
+            # would misalign every slot.
+            hotpatch = off + 1 < len(data) and data[off] == 0x8B and data[off + 1] == 0xFF
+            if off % ptr_size != 0:
+                return False
+            if hotpatch:
+                off += 2
+        # The bytes after the prefix are a whole number of pointer-sized entries.
+        if (len(data) - off) < 2 * ptr_size or (len(data) - off) % ptr_size != 0:
+            return False
+        first, second = self._pair.unpack_from(data, off)
+        end = section_va + section_size
+        return section_va <= first < end and section_va <= second < end
+
+
+def jump_table_probe(arch: str = "x86_32", endian: str = "") -> JumpTableProbe:
+    """A :class:`JumpTableProbe` for *arch* / *endian*; see the class."""
+    return JumpTableProbe(arch, endian)
+
+
 def is_jump_table(
     data: bytes, section_va: int, section_size: int, arch: str = "x86_32", endian: str = ""
 ) -> bool:
@@ -107,32 +151,7 @@ def is_jump_table(
 
     Only x86 targets skip alignment prefixes. Other targets check the pointer array directly.
     """
-    is_x86 = arch.startswith("x86")
-    ptr_size = arch_pointer_size(arch)
-    order = arch_byte_order(arch, endian)
-    if len(data) < 2 * ptr_size:
-        return False
-        # Skip the x86 NOP/INT3 prefix and optional MSVC hotpatch (8B FF)
-        # before testing for a whole pointer array.
-    off = 0
-    if is_x86:
-        while off < len(data) and data[off] in (0x90, 0xCC):
-            off += 1
-        # NOP/INT3 padding must be whole pointers; 1 to ptr_size-1 bytes
-        # would misalign every slot.
-        hotpatch = off + 1 < len(data) and data[off] == 0x8B and data[off + 1] == 0xFF
-        if off % ptr_size != 0:
-            return False
-        if hotpatch:
-            off += 2
-    # The bytes after the prefix are a whole number of pointer-sized entries.
-    if (len(data) - off) < 2 * ptr_size or (len(data) - off) % ptr_size != 0:
-        return False
-    first: int
-    second: int
-    first, second = _pair_struct(order, ptr_size).unpack_from(data, off)
-    end = section_va + section_size
-    return section_va <= first < end and section_va <= second < end
+    return JumpTableProbe(arch, endian)(data, section_va, section_size)
 
 
 # ---------------------------------------------------------------------------

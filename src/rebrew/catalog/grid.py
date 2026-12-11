@@ -22,7 +22,7 @@ lazy from rebrew.binary.sections import (
 )
 lazy from rebrew.catalog.loaders import load_ghidra_data_labels
 lazy from rebrew.catalog.models import GhidraDataLabel
-lazy from rebrew.catalog.registry import RegistryEntry, is_jump_table
+lazy from rebrew.catalog.registry import RegistryEntry, jump_table_probe
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.data import DATA_STATUS_UNCHECKED
@@ -479,7 +479,9 @@ def build_coverage_data(
     _bin_data: bytes | None = None  # Full binary bytes for batch function extraction
     # Target identity for the jump-table probe below.  The image header's own
     # byte order wins over the arch default, so a little-endian MIPS build is
-    # not probed as big-endian.
+    # not probed as big-endian. Resolved once for the whole section walk:
+    # every gap probe otherwise re-derives the pointer width, byte order,
+    # and pair unpacker for the same fixed (arch, endian) pair.
     jump_arch = "x86_32"
     jump_endian = ""
     if _bin_info is not None:
@@ -492,6 +494,7 @@ def build_coverage_data(
         if ".text" in _bin_info.sections:
             sec = _bin_info.sections[".text"]
             text_data = _bin_data[sec.file_offset : sec.file_offset + sec.raw_size]
+    is_jump_table = jump_table_probe(jump_arch, jump_endian)
 
     # Fallback if LIEF fails to populate .text section
     if ".text" not in sections:
@@ -813,7 +816,7 @@ def build_coverage_data(
                         label_va, dl_info = dl_result
                         if dl_info.state == "data":
                             is_switch_data = True
-                    elif is_jump_table(gap_bytes, sec_va, sec_size, jump_arch, jump_endian):
+                    elif is_jump_table(gap_bytes, sec_va, sec_size):
                         is_switch_data = True
 
                     if is_switch_data:
@@ -931,7 +934,7 @@ def build_coverage_data(
                             thunk_size = IMPORT_THUNK_SIZE
                         if thunk_size > 0:
                             gap_end = min(sec_size, off + thunk_size, next_off)
-                    elif is_jump_table(gap_bytes, sec_va, sec_size, jump_arch, jump_endian):
+                    elif is_jump_table(gap_bytes, sec_va, sec_size):
                         gap_state = "data"
 
                 # Auto-detect parent function (gap starts where a function ends)

@@ -1369,19 +1369,31 @@ def binding_summary(evidence: list[dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
-def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int) -> int:
+_NP_UNPROBED: Any = object()
+"""Sentinel for "caller has not probed" vs a probed ``None`` (no NumPy)."""
+
+
+def _equal_byte_count(
+    left: bytes | bytearray, right: bytes | bytearray, n: int, np: Any = _NP_UNPROBED
+) -> int:
     """Count equal bytes in ``left[:n]`` / ``right[:n]``.
 
     Routes through :func:`rebrew.utils.numpy_module` so tests can force the
     scalar lane the same way as span merge / ``ne_compare``; when the probe
     is empty the walk stays bit-identical to the NumPy count. ``n`` is capped
     to both buffers so a short view never raises in the NumPy lane while the
-    scalar ``zip(..., strict=True)`` rejects unequal slices.
+    scalar ``zip(..., strict=True)`` rejects unequal slices. *np* is the
+    caller's already-probed module when given: the :data:`_NP_UNPROBED`
+    sentinel separates "not probed" from a probed ``None``, so an
+    unrelocated compare in the scalar lane does not re-probe through the
+    delegate. The probe is otherwise taken here so direct callers keep
+    the forced-lane contract.
     """
     n = min(n, len(left), len(right))
     if n <= 0:
         return 0
-    np = numpy_module()
+    if np is _NP_UNPROBED:
+        np = numpy_module()
     if np is not None:
         return int(
             np.count_nonzero(
@@ -1398,19 +1410,24 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
     )
 
 
-def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
+def _infer_aligned_zero_slots(
+    obj_bytes: bytes, target_bytes: bytes, min_len: int, np: Any = _NP_UNPROBED
+) -> list[int]:
     """Aligned zero slots in *obj_bytes* whose target dword is nonzero.
 
     NumPy dword lanes and the scalar step walk stay bit-identical: ``min_len``
     is capped to both buffers so a short view never raises in ``frombuffer``
-    while the scalar slice under-reads a shorter window.
+    while the scalar slice under-reads a shorter window. *np* is the
+    caller's already-probed module when given; the probe is otherwise
+    taken here so direct callers keep the forced-lane contract.
     """
     align = _RELOC_ALIGNMENT
     min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len < align:
         return []
     zero_slot = b"\x00" * align
-    np = numpy_module() if align == 4 else None
+    if np is _NP_UNPROBED:
+        np = numpy_module() if align == 4 else None
     if np is not None:
         n_dwords = min_len // 4
         if not n_dwords:
@@ -1431,22 +1448,26 @@ def _masked_equal_count(
     min_len: int,
     valid_relocs: list[int],
     width_by_offset: dict[int, int],
+    np: Any = _NP_UNPROBED,
 ) -> int:
     """Count bytes that match or sit under a valid reloc mask.
 
     ``min_len`` is capped to both buffers so NumPy ``frombuffer`` and the
     scalar index walk share the same window (a short view never raises in
-    one lane while the other under-reads).
+    one lane while the other under-reads). *np* is the caller's
+    already-probed module when given; the probe is otherwise taken here
+    so direct callers keep the forced-lane contract.
     """
     min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len <= 0:
         return 0
+    if np is _NP_UNPROBED:
+        np = numpy_module()
     if not valid_relocs:
         # No mask to apply: delegate verbatim instead of allocating a
         # full-length zero mask (NumPy) or an empty masked set plus a
         # per-byte walk (scalar) around the same equal-byte count.
-        return _equal_byte_count(obj_bytes, target_bytes, min_len)
-    np = numpy_module()
+        return _equal_byte_count(obj_bytes, target_bytes, min_len, np)
     if np is not None:
         reloc_mask = np.zeros(min_len, dtype=bool)
         if valid_relocs and not width_by_offset:
@@ -1554,6 +1575,11 @@ def smart_reloc_compare(
         (matched, match_count, total_bytes, valid_relocs, invalid_relocs)
 
     """
+    # One probe for every lane this compare reaches, held in a local:
+    # ``numpy_module`` takes its lock on every call (the free-threading
+    # publish barrier), so per-function dispatch re-took it per compare
+    # even though the result is process-fixed once probed.
+    np = numpy_module()
     is_seq = isinstance(coff_relocs, (list, tuple))
     is_typed_seq = is_seq and bool(coff_relocs) and isinstance(coff_relocs[0], CoffRelocRecord)
     if is_typed_seq and any(
@@ -1571,7 +1597,7 @@ def smart_reloc_compare(
         resolved_len = len(resolved)
         target_len = len(target_bytes)
         _common = min(resolved_len, target_len)
-        count = _equal_byte_count(resolved, target_bytes, _common)
+        count = _equal_byte_count(resolved, target_bytes, _common, np)
         # Empty buffers compare equal vacuously; refuse like the main path.
         max_len = max(resolved_len, target_len)
         return (
@@ -1768,7 +1794,7 @@ def smart_reloc_compare(
         and min_len >= _RELOC_ALIGNMENT
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
-        valid_relocs.extend(_infer_aligned_zero_slots(obj_bytes, target_bytes, min_len))
+        valid_relocs.extend(_infer_aligned_zero_slots(obj_bytes, target_bytes, min_len, np))
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
     ambiguous_offsets: set[int] = set()
@@ -1834,13 +1860,13 @@ def smart_reloc_compare(
                     z = b"\x00" * (end - r)
                     o_buf[r:end] = z
                     t_buf[r:end] = z
-        match_count = min_len if o_buf == t_buf else _equal_byte_count(o_buf, t_buf, min_len)
+        match_count = min_len if o_buf == t_buf else _equal_byte_count(o_buf, t_buf, min_len, np)
     else:
         # Masked compare: NumPy lanes when the shared probe is live, else the
         # scalar walk tests force via ``numpy_module`` (same contract as
         # span merge / ``ne_compare``).
         match_count = _masked_equal_count(
-            obj_bytes, target_bytes, min_len, valid_relocs, width_by_offset
+            obj_bytes, target_bytes, min_len, valid_relocs, width_by_offset, np
         )
 
     has_mismatch = match_count < min_len
