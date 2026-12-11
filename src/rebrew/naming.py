@@ -379,7 +379,7 @@ def load_data(
         return {
             "filename": filename,
             "size": str(entry.size),
-            "status": entry.status or default_status if default_status else entry.status,
+            "status": entry.status or default_status,
             "module": entry.module or "",
             "kind": entry.kind or "",
             "blocker": entry.blocker or "",
@@ -387,6 +387,15 @@ def load_data(
             "symbol": entry.symbol,
             "source": entry.source or "",
         }
+
+    def _record_bound_entries(filename: str, entries: Sequence[Any]) -> None:
+        for entry in entries:
+            if entry.is_data or entry.va < floor:
+                continue
+            existing[entry.va] = _existing_row(filename, entry)
+            covered_vas[entry.va] = filename
+            if not target_key or _mod_key(entry.module or "") == target_key:
+                source_vas.add(entry.va)
 
     src_dir_str = _os.fspath(src_dir)
     src_prefix = (
@@ -572,14 +581,7 @@ def load_data(
         for cfile, entries in source_bindings:
             if not entries:
                 continue
-            rel_name = _rel_display(cfile, _os.fspath(cfile))
-            for entry in entries:
-                if entry.is_data or entry.va < floor:
-                    continue
-                existing[entry.va] = _existing_row(rel_name, entry)
-                covered_vas[entry.va] = rel_name
-                if not target_key or _mod_key(entry.module or "") == target_key:
-                    source_vas.add(entry.va)
+            _record_bound_entries(_rel_display(cfile, _os.fspath(cfile)), entries)
     else:
         from rebrew.source.discovery import iter_source_strs
 
@@ -698,14 +700,7 @@ def load_data(
                 )
                 if not entries:
                     continue
-                rel_name = _rel_display(cfile, _os.fspath(cfile))
-                for entry in entries:
-                    if entry.is_data or entry.va < floor:
-                        continue
-                    existing[entry.va] = _existing_row(rel_name, entry)
-                    covered_vas[entry.va] = rel_name
-                    if not target_key or _mod_key(entry.module or "") == target_key:
-                        source_vas.add(entry.va)
+                _record_bound_entries(_rel_display(cfile, _os.fspath(cfile)), entries)
             if parse_failed:
                 for cfile, entries in iter_source_bindings(
                     parse_failed,
@@ -719,14 +714,7 @@ def load_data(
                 ):
                     if not entries:
                         continue
-                    rel_name = _rel_display(cfile, _os.fspath(cfile))
-                    for entry in entries:
-                        if entry.is_data or entry.va < floor:
-                            continue
-                        existing[entry.va] = _existing_row(rel_name, entry)
-                        covered_vas[entry.va] = rel_name
-                        if not target_key or _mod_key(entry.module or "") == target_key:
-                            source_vas.add(entry.va)
+                    _record_bound_entries(_rel_display(cfile, _os.fspath(cfile)), entries)
 
     # Scan library_*.h for identified CRT/zlib functions. A shared tree holds
     # every target's headers, so count a row only when its module is this

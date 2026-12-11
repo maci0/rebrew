@@ -1146,7 +1146,6 @@ def check_style_rules(
         return
     lines = result.lines
 
-    # Naming convention (W024): function definitions should follow the rule.
     naming = getattr(cfg, "lint_naming_convention", "none")
     if naming != "none":
         from rebrew.c_syntax.parser import find_c_function_definitions
@@ -1158,7 +1157,6 @@ def check_style_rules(
             elif naming == "camelCase" and not _CAMEL_CASE_RE.fullmatch(func_name):
                 result.warning(line_num, "W024", f"Function '{func_name}' should be camelCase")
 
-    # Brace style (W025).
     brace = getattr(cfg, "lint_brace_style", "none")
     if brace != "none":
         for i, line in enumerate(lines, start=1):
@@ -1170,7 +1168,6 @@ def check_style_rules(
                     i, "W025", "Opening brace should be on same line as preceding statement"
                 )
 
-    # Indent style (W026).
     indent = getattr(cfg, "lint_indent_style", "none")
     if indent != "none":
         if indent == "spaces":
@@ -1182,7 +1179,6 @@ def check_style_rules(
                 if line.startswith(" "):
                     result.warning(i, "W026", "Line uses space indent, expected tabs")
 
-    # Max line length (W027).
     max_len = getattr(cfg, "lint_max_line_length", DEFAULT_LINT_MAX_LINE_LENGTH)
     if max_len and max_len > 0 and max(map(len, lines), default=0) > max_len:
         for i, line in enumerate(lines, start=1):

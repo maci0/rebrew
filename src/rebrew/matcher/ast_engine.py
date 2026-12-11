@@ -98,12 +98,10 @@ def decode_source(source: bytes) -> str:
 
 
 def parse_c_ast(source: bytes | str) -> ts.Tree:
-    """Parse C source code into a tree-sitter AST."""
     if isinstance(source, str):
         source = encode_source(source)
     return _parse_c_ast_cached(source)
 
 
 def replace_node(source: bytes, node: ts.Node, replacement: bytes) -> bytes:
-    """Replace the text of a node with new bytes."""
     return source[: node.start_byte] + replacement + source[node.end_byte :]
