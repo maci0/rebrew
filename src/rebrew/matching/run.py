@@ -391,7 +391,11 @@ def run_single_ga(
             "seed": ga.rng_seed,
         }
         if best_src is not None:
-            best_path = out_dir_path / "best.c"
+            # Prefer the per-symbol champion: under ``match batch -j`` the
+            # shared ``best.c`` can be another stub's last write.
+            best_path = out_dir_path / f"{filename_component(p.symbol)}.best.c"
+            if not best_path.is_file():
+                best_path = out_dir_path / "best.c"
             ga_payload["best_source_path"] = str(best_path)
         json_print(ga_payload)
     else:

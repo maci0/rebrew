@@ -1283,9 +1283,21 @@ class BinaryMatchingGA:
                     self.best_score = best_score
                     self.best_source = best_src
                     self.stagnant_gens = 0
+                    # Per-symbol champion: ``match batch -j N`` stubs that
+                    # share one ``out_dir`` (several functions in one .c)
+                    # must not overwrite each other's mid-run champion. The
+                    # unqualified ``best.c`` stays as the single-stub alias
+                    # (last writer under a parallel batch).
+                    champion = best_src
+                    atomic_write_text(
+                        self.out_dir / f"{filename_component(self.symbol)}.best.c",
+                        champion,
+                        encoding="utf-8",
+                        errors="surrogateescape",
+                    )
                     atomic_write_text(
                         self.out_dir / "best.c",
-                        best_src,
+                        champion,
                         encoding="utf-8",
                         errors="surrogateescape",
                     )
