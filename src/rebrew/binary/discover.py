@@ -362,12 +362,15 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             if not raw_name:
                 continue
             name = decode_binary_name(raw_name)
+            # try_parse_int: bare int() truncates a float size/VA (12.9 -> 12)
+            # and raises on None/NaN, aborting the whole ELF discoverer (caught
+            # below as unreadable) instead of skipping one bad section.
             flags = try_parse_int(getattr(section, "flags", None))
             if name.startswith(".plt") or flags is None or not (flags & exec_flag):
                 continue
             size = try_parse_int(getattr(section, "size", None))
             va = try_parse_int(getattr(section, "virtual_address", None))
-            if size is None or size <= 0 or va is None or va < 0:
+            if size is None or va is None or size <= 0 or va < 0:
                 continue
             code_ranges.append((va, va + size))
         if not code_ranges:
@@ -376,6 +379,8 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             for segment in elf.segments:
                 if segment.type != lief.ELF.Segment.TYPE.LOAD:
                     continue
+                # try_parse_int: bare int() truncates a float size/VA and
+                # raises on None/NaN, aborting the segment fallback.
                 seg_flags = try_parse_int(getattr(segment, "flags", None))
                 if seg_flags is None or not (seg_flags & pf_x):
                     continue

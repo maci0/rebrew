@@ -212,6 +212,10 @@ def _export_hash_from_pe(pe: Any) -> str | None:
         return None
     pairs: list[tuple[int, str]] = []
     for entry in entries:
+        # try_parse_int: bare int() truncates a float ordinal (12.9 -> 12),
+        # reads True as 1, and raises on None/NaN. A missing ordinal keeps
+        # the historical 0 default; a present but bad/negative one is
+        # skipped rather than hashed under an invented ordinal.
         raw_ordinal = getattr(entry, "ordinal", None)
         if raw_ordinal is None:
             ordinal = 0
@@ -220,7 +224,7 @@ def _export_hash_from_pe(pe: Any) -> str | None:
             if ordinal is None or ordinal < 0:
                 continue
         name = str(getattr(entry, "name", "") or "")
-        pairs.append((ordinal, name))
+        pairs.append((ordinal if ordinal is not None else 0, name))
     return export_hash_from_pairs(pairs)
 
 
@@ -241,6 +245,21 @@ def export_hash(path: str | Path) -> str | None:
     return _export_hash_from_pe(pe)
 
 
+def _u32(value: int) -> int:
+    """*value* as a uint32, or raise ``ValueError`` when outside the field.
+
+    ``struct.pack("<I", ...)`` raises ``struct.error`` (not ``ValueError``)
+    on a key/comp-id/count past ``2**32 - 1`` and ``TypeError`` on a
+    non-integral float from LIEF; both aborted ``fingerprint_bundle``
+    instead of reading as an unhashable header.  ``try_parse_int`` rejects
+    the truncating float (``1.9``) rather than inventing a comp-id.
+    """
+    parsed = try_parse_int(value)
+    if parsed is None or not 0 <= parsed <= 0xFFFFFFFF:
+        raise ValueError(f"Rich-header field out of uint32 range: {value!r}")
+    return parsed
+
+
 def rich_header_bytes_from_parts(key: int, entries: Iterable[tuple[int, int]]) -> bytes:
     """Canonical Rich-header bytes for *key* and ``(comp_id, count)`` *entries*.
 
@@ -248,11 +267,16 @@ def rich_header_bytes_from_parts(key: int, entries: Iterable[tuple[int, int]]) -
     ``comp_id ^ key`` / ``count ^ key`` pair per entry + ``Rich`` + the key
     as a little-endian uint32.  The 12 padding bytes are canonical zeros;
     the on-disk form stores them XORed with the key and they carry no data.
+    Fields outside uint32 (or non-integral) raise ``ValueError``.
     """
+    key_u32 = _u32(key)
     chunks: list[bytes] = [b"DanS", b"\x00" * _RICH_PADDING]
-    chunks.extend(struct.pack("<II", comp_id ^ key, count ^ key) for comp_id, count in entries)
+    chunks.extend(
+        struct.pack("<II", _u32(comp_id) ^ key_u32, _u32(count) ^ key_u32)
+        for comp_id, count in entries
+    )
     chunks.append(b"Rich")
-    chunks.append(struct.pack("<I", key))
+    chunks.append(struct.pack("<I", key_u32))
     return b"".join(chunks)
 
 
@@ -568,10 +592,23 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     if pe is not None:
         rh = getattr(pe, "rich_header", None)
         if rh is not None and rh.entries:
-            rich_hash = rich_header_hash_from_parts(
-                int(rh.key),
-                [((int(e.id) << 16) | int(e.build_id), int(e.count)) for e in rh.entries],
-            )
+            try:
+                rich_key = _u32(rh.key)
+                rich_entries: list[tuple[int, int]] = []
+                for entry in rh.entries:
+                    # try_parse_int: bare int() truncates a float id/count
+                    # (1.9 -> 1) and raises on None/NaN, aborting the bundle.
+                    entry_id = try_parse_int(getattr(entry, "id", None))
+                    build_id = try_parse_int(getattr(entry, "build_id", None))
+                    count = try_parse_int(getattr(entry, "count", None))
+                    if entry_id is None or build_id is None or count is None:
+                        raise ValueError("Rich-header entry is not integral")
+                    rich_entries.append((((entry_id & 0xFFFF) << 16) | (build_id & 0xFFFF), count))
+                rich_hash = rich_header_hash_from_parts(rich_key, rich_entries)
+            except (TypeError, AttributeError, ValueError):
+                # LIEF exposed a Rich header it cannot spell as uint32
+                # fields: unhashable, like the absent-header case below.
+                rich_hash = None
         else:
             rich_hash = None
     else:

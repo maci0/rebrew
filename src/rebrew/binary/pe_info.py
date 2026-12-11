@@ -763,8 +763,13 @@ def _timestamp_iso(timestamp: int) -> str | None:
     PE ``TimeDateStamp`` is a DWORD (unsigned).  Mask before conversion so a
     binding that surfaces the high bit as a signed int32 (post-2038 stamps)
     still yields the PE calendar date instead of being dropped as ``<= 0``.
+    Non-integral / non-finite values refuse (``None``) rather than raising
+    ``TypeError`` on ``&`` or truncating to a date the file never carried.
     """
-    stamp = timestamp & 0xFFFFFFFF
+    parsed = _to_int(timestamp)
+    if parsed is None:
+        return None
+    stamp = parsed & 0xFFFFFFFF
     if stamp == 0:
         return None
     try:

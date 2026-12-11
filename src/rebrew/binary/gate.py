@@ -14,6 +14,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.config.constants import SHA256_HEX_RE
+lazy from rebrew.utils import try_parse_int
 
 #: Bytes each section VA, size and the image base occupy in the layout
 #: fingerprint.  Changing it changes every recorded fingerprint.
@@ -26,10 +27,14 @@ def _fingerprint_field(value: int) -> bytes:
     A forged PE32+ ImageBase plus a section RVA can pass 2**64, which
     ``int.to_bytes`` refuses with ``OverflowError``.  The PE header bytes that
     hold both fields are hashed too, so wrapping loses no distinction between
-    images.
+    images.  Non-integral / non-finite values refuse via ``try_parse_int``:
+    ``1.5 % 2**64`` raised ``AttributeError`` (no ``to_bytes``) mid-hash.
     """
+    parsed = try_parse_int(value)
+    if parsed is None:
+        raise ValueError(f"layout fingerprint field is not integral: {value!r}")
     width = 8 * _FINGERPRINT_FIELD_BYTES
-    return (value % (1 << width)).to_bytes(_FINGERPRINT_FIELD_BYTES, "little")
+    return (parsed % (1 << width)).to_bytes(_FINGERPRINT_FIELD_BYTES, "little")
 
 
 def pe_relocation_snapshot(data: bytes) -> tuple[list[str], dict[str, int]]:
