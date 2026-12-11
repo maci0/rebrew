@@ -239,6 +239,10 @@ def _repair_free_text_names(
 
     module_key = preset_module_key(module)
     rows = []
+    # One read/parse per source file: many free-text names often share a TU,
+    # and re-walking anchors for every VA repeats the same tree-sitter work.
+    anchors_by_file: dict[str, dict[int, Any]] = {}
+    missing_files: set[str] = set()
     for (row_module, va), entry in sorted(existing.items()):
         name = str(entry.get("name") or "")
         stored = str(entry.get("file") or "")
@@ -251,20 +255,26 @@ def _repair_free_text_names(
         ):
             continue
         source = meta_base / stored
-        if not source.is_file():
+        path_key = str(source)
+        if path_key in missing_files:
             continue
-        syntax = address_comments_for_file(source, module=module)
-        text, _ = read_source_text(source)
-        anchor = next(
-            (
-                found
-                for found in parse_address_anchors(text, syntax=syntax)
-                if found.va == va
-                and found.kind == "FUNCTION"
-                and preset_module_key(found.module) == module_key
-            ),
-            None,
-        )
+        by_va = anchors_by_file.get(path_key)
+        if by_va is None:
+            if not source.is_file():
+                missing_files.add(path_key)
+                continue
+            syntax = address_comments_for_file(source, module=module)
+            text, _ = read_source_text(source)
+            by_va = {}
+            for found in parse_address_anchors(text, syntax=syntax):
+                if (
+                    found.kind == "FUNCTION"
+                    and preset_module_key(found.module) == module_key
+                    and found.va not in by_va
+                ):
+                    by_va[found.va] = found
+            anchors_by_file[path_key] = by_va
+        anchor = by_va.get(va)
         if anchor is None or anchor.name == name:
             continue
         rows.append(

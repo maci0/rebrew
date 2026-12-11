@@ -129,15 +129,22 @@ def remote_header_refusal(cfg: Any, sources: Iterable[Path]) -> None:
     spec = toolchain_registry.TOOLCHAINS.get(getattr(cfg, "compiler_profile", "") or "")
     first = ""
     affected = total = 0
+    # Base flags for an empty override depend only on the source directory:
+    # sources that share a parent reuse one resolution.
+    flags_by_parent: dict[Path, list[str]] = {}
     for source in sources:
         total += 1
         parent = source.resolve().parent
+        flags = flags_by_parent.get(parent)
+        if flags is None:
+            flags = effective_compile_flags(cfg, spec, "", parent)
+            flags_by_parent[parent] = flags
         try:
             bundle = remote_include_bundle(
                 cfg,
                 spec,
                 source.read_text(encoding="utf-8", errors="surrogateescape"),
-                effective_compile_flags(cfg, spec, "", parent),
+                flags,
                 parent,
             )
         except RecompileError as exc:
@@ -180,12 +187,23 @@ def retained_compile_refusal(cfg: Any, sources: Iterable[Path]) -> None:
     if not approved or cfg.recompile_url != approved:
         raise OpsError("retained compilation requires the configured private recompile service")
     source_list = list(sources)
+    # Flag resolution depends only on the source directory and the flag string:
+    # many TUs share a parent, so resolve once per (parent, flags) pair.
+    flag_sets = (cfg.cflags, *cfg.cflags_presets.values())
+    dirs_by_parent_flags: dict[tuple[Path, str], tuple[str, ...]] = {}
+    root = Path(cfg.root)
     for source in source_list:
-        for flags in (cfg.cflags, *cfg.cflags_presets.values()):
-            for item in extract_include_dirs(
-                effective_compile_flags(cfg, None, flags, source.parent)
-            ):
-                if "\\" in item or not Path(item).resolve().is_relative_to(cfg.root):
+        parent = source.parent
+        for flags in flag_sets:
+            key = (parent, flags)
+            items = dirs_by_parent_flags.get(key)
+            if items is None:
+                items = tuple(
+                    extract_include_dirs(effective_compile_flags(cfg, None, flags, parent))
+                )
+                dirs_by_parent_flags[key] = items
+            for item in items:
+                if "\\" in item or not Path(item).resolve().is_relative_to(root):
                     raise invalid_request(
                         "compiler include directory escapes the retained snapshot"
                     )
