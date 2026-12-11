@@ -432,6 +432,10 @@ class TestStructSizes:
         assert type_size("char[(-2) * (-2)]") == 4
         assert type_size("char[(-5) / 2 + 3]") == 1
         assert type_size("char[(-5) % 2 + 2]") == 1
+        # Remainder sign follows the dividend (C99), not Python's divisor sign:
+        # ``5 % -2`` is 1 in C and -1 in Python; ``(-5) % -2`` is -1 in both.
+        assert type_size("char[5 % -2 + 2]") == 3
+        assert type_size("char[(-5) % -2 + 3]") == 2
         assert type_size("char[+(1 + 1)]") == 2
         assert type_size("char[(-1) << 1]") is None
         assert type_size("char[1 << -1]") is None

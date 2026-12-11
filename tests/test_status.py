@@ -2048,6 +2048,41 @@ class TestCollectStatusSizeFallback:
         report = collect_status(cfg)  # type: ignore[arg-type]
         assert report.matched_bytes == 0
 
+    def test_bool_inventory_size_does_not_count_as_one_matched_byte(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``True`` is an int subclass; inventory size True must not store 1 byte."""
+        import rebrew.naming
+        from rebrew.catalog.models import FunctionEntry
+
+        cfg = _make_cfg(tmp_path)
+        existing = {
+            0x1000: {"filename": "f.c", "size": "64", "kind": "FUNCTION", "status": "EXACT"}
+        }
+        monkeypatch.setattr(
+            rebrew.naming,
+            "load_data",
+            lambda cfg, **kw: (
+                [FunctionEntry(va=0x1000, size=True)],  # type: ignore[arg-type]
+                existing,
+                {},
+            ),
+        )
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        # Annotation size 64 still counts when inventory extent is refused.
+        assert report.matched_bytes == 64
+        # A bare bool inventory with no annotation size must not invent 1 byte.
+        monkeypatch.setattr(
+            rebrew.naming,
+            "load_data",
+            lambda cfg, **kw: (
+                [FunctionEntry(va=0x1000, size=True)],  # type: ignore[arg-type]
+                {0x1000: {"filename": "f.c", "kind": "FUNCTION", "status": "EXACT"}},
+                {},
+            ),
+        )
+        assert collect_status(cfg).matched_bytes == 0  # type: ignore[arg-type]
+
 
 class TestCopiedSpanIndex:
     def test_matches_linear_scan(self) -> None:
@@ -2130,6 +2165,24 @@ class TestDataByteCoverage:
         not_pe = BinaryInfo(path=tmp_path / "notes.bin", format="elf")
 
         assert pe_data_directory(not_pe, "IAT") == (0, 0)
+
+    def test_bool_iat_size_does_not_invent_a_one_byte_cut(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``True`` as an IAT size must not cut a 1-byte postlink range."""
+        from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+        from rebrew.status import collect as status_collect
+
+        info = BinaryInfo(path=tmp_path / "t.exe", format="pe")
+        info.sections[".rdata"] = SectionInfo(
+            name=".rdata", va=0x2000, size=0x100, file_offset=0x200, raw_size=0x100
+        )
+        monkeypatch.setattr(
+            status_collect,
+            "pe_data_directory",
+            lambda _info, name: (0x2000, True) if name == "IAT" else (0, 0),
+        )
+        assert status_collect.postlink_copied_ranges(_make_cfg(tmp_path), info=info) == []
 
 
 class TestDataVerdicts:
