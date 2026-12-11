@@ -550,9 +550,10 @@ class OpsServer(ThreadingHTTPServer):
         # A non-finite or negative latency poisons every aggregate (NaN
         # average is invalid JSON and Prometheus text, ``max`` keeps NaN
         # by argument order, a negative lands in the first bucket): count
-        # the request, drop the measurement. The 0.0 stand-in still enters
-        # the avg/buckets, so bump ``_unmeasured_latency_count`` and let
-        # ``metrics_snapshot`` publish ``latency_figures_decide_nothing``.
+        # the request, drop the measurement. Like the dashboard, the 0.0
+        # stand-in enters no latency aggregate (measured-only avg/max/
+        # buckets); bump ``_unmeasured_latency_count`` so
+        # ``metrics_snapshot`` publishes ``latency_figures_decide_nothing``.
         unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
         if unmeasured:
             elapsed_ms = 0.0
@@ -582,24 +583,24 @@ class OpsServer(ThreadingHTTPServer):
             entry["count"] += 1
             if unmeasured:
                 entry["unmeasured_latency"] = entry.get("unmeasured_latency", 0) + 1
-            entry["latency_ns"] += elapsed_ns
-            entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
-            slow = elapsed_ms >= SLOW_REQUEST_MS
-            if slow:
-                self._slow_requests += 1
-                entry["slow_requests"] += 1
+            else:
+                entry["latency_ns"] += elapsed_ns
+                entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
+                if elapsed_ms >= SLOW_REQUEST_MS:
+                    self._slow_requests += 1
+                    entry["slow_requests"] += 1
+                self._latency_ns_total += elapsed_ns
+                self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
+                for index, bound in enumerate(LATENCY_BUCKETS_MS):
+                    if elapsed_ms <= bound:
+                        self._latency_ms_buckets[index] += 1
+                        break
+                else:
+                    self._latency_ms_buckets[-1] += 1
             if code >= 500:
                 entry["server_errors"] += 1
             elif code >= 400:
                 entry["client_errors"] += 1
-            self._latency_ns_total += elapsed_ns
-            self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
-            for index, bound in enumerate(LATENCY_BUCKETS_MS):
-                if elapsed_ms <= bound:
-                    self._latency_ms_buckets[index] += 1
-                    break
-            else:
-                self._latency_ms_buckets[-1] += 1
             if code >= 500:
                 self._server_error_count += 1
                 self._error_count += 1
@@ -706,6 +707,10 @@ class OpsServer(ThreadingHTTPServer):
             if uptime_unreliable:
                 uptime = 0.0
             latency_ms_total = telemetry.latency_ms_from_ns(self._latency_ns_total)
+            # Mean over timed samples only, like the dashboard: dividing
+            # by _request_count dilutes it with unmeasured 0.0 stand-ins
+            # (and timeouts/unhandled never reach record_request).
+            measured_samples = sum(self._latency_ms_buckets)
             snapshot: dict[str, float | int] = {
                 "request_count": self._request_count,
                 "error_count": self._error_count,
@@ -713,8 +718,8 @@ class OpsServer(ThreadingHTTPServer):
                 "client_error_count": self._client_error_count,
                 "latency_ms_total": latency_ms_total,
                 "latency_ms_max": _finite_latency_ms(self._latency_ms_max),
-                "latency_ms_avg": (latency_ms_total / self._request_count)
-                if self._request_count
+                "latency_ms_avg": (latency_ms_total / measured_samples)
+                if measured_samples
                 else 0.0,
                 "in_flight": active,
                 "connections": connections,
@@ -1728,7 +1733,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_latency histogram",
                 # The last bound is infinity, written +Inf as the exposition format spells it: one +Inf bucket.
                 *(
-                    f'rebrew_ops_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
+                    f'rebrew_ops_latency_bucket{{le="{"+Inf" if bound == float("inf") else int(bound)}"}} '
                     f"{_cumulative[i] if i < len(_cumulative) else _running}"
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),

@@ -10364,9 +10364,12 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert per_op["/ping"]["latency_ms"] == 10.0
         assert metrics["request_count"] == 4
         assert math.isfinite(metrics["latency_ms_avg"])
-        assert metrics["latency_ms_avg"] == 2.5
+        # Avg/buckets are over measured samples only (like the dashboard):
+        # 10ms / 1 measured, not diluted to 2.5 by three 0.0 stand-ins.
+        assert metrics["latency_ms_avg"] == 10.0
         assert metrics["latency_ms_max"] == 10.0
-        assert buckets[0] == 4
+        assert buckets[0] == 1
+        assert sum(buckets) == 1
     finally:
         server.server_close()
 

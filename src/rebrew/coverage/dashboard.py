@@ -2779,7 +2779,7 @@ def _metrics_text(totals: dict[str, Any]) -> str:
             "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
             "# TYPE rebrew_dashboard_latency histogram",
             *(
-                f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
+                f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else int(bound)}"}} '
                 f"{_cumulative[i] if i < len(_cumulative) else _running}"
                 for i, bound in enumerate(LATENCY_BUCKETS_MS)
             ),

@@ -150,7 +150,10 @@ def _alignment_histogram(vas: list[int]) -> dict[int, int]:
     """Count of function-start VAs per ``va % 16`` bucket."""
     hist = dict.fromkeys(range(16), 0)
     for va in vas:
-        hist[va % 16] += 1
+        # A negative VA is corrupt, not aligned: Python ``-16 % 16 == 0``
+        # would count it as a 16-aligned function start.
+        if va >= 0:
+            hist[va % 16] += 1
     return hist
 
 
