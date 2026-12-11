@@ -1655,12 +1655,34 @@ def _merge_definitions(
     providers: dict[str, set[str]] | None = None
     layout_resolved: dict[str, Path] = {}
     if getattr(cfg, "root", None) is not None:
+        from rebrew.source.discovery import iter_sources, scan_files
         from rebrew.source.selection import collect_target_sources
 
         providers = {layout.rel: set() for layout in layouts}
         layout_resolved = {layout.rel: resolved_path(Path(meta) / layout.rel) for layout in layouts}
+        # One walk feeds every target's provider selection; per-target collect
+        # would re-walk the shared tree once per target.
+        _prov_scanned: dict[str, Any] = {}
+
+        def _prov_scan(dir_path: Any) -> Any:
+            key = str(dir_path)
+            hit = _prov_scanned.get(key)
+            if hit is None:
+                hit = scan_files(dir_path)
+                _prov_scanned[key] = hit
+            return hit
+
         for context in configurations:
-            selected, _foreign = collect_target_sources(context, context.module)
+            _rev = _prov_scan(context.reversed_dir)
+            _shared = (
+                _prov_scan(context.shared_dir) if getattr(context, "shared_dir", None) else None
+            )
+            _discovered = iter_sources(
+                context.reversed_dir, context, scanned=_rev, shared_scanned=_shared
+            )
+            selected, _foreign = collect_target_sources(
+                context, context.module, sources=_discovered
+            )
             selected_paths = {resolved_path(path) for path in selected}
             for layout in layouts:
                 if layout_resolved[layout.rel] in selected_paths:

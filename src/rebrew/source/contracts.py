@@ -165,6 +165,7 @@ def contract_contexts(
     cfg: ProjectConfig,
     *,
     selected_sources: set[Path] | None = None,
+    scanned: Any = None,
     observed_contents: dict[Path, bytes] | None = None,
     lexical_includes: list[tuple[Path, Path]] | None = None,
     observed_identities: dict[Path, dict[str, Any]] | None = None,
@@ -175,9 +176,25 @@ def contract_contexts(
     """Read target providers and include closure; optionally capture bytes and lookup evidence."""
     module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir
-    sources, _foreign = collect_target_sources(cfg, module_name)
     if selected_sources is not None:
-        sources = [source for source in sources if resolved_path(source) in selected_sources]
+        # Pass only the selected candidates so selection skips the full tree
+        # walk (measured ~45x on 300 files) on the per-target review paths
+        # that filter to a handful of files. Selection still indexes every
+        # compiled row, so a foreign-bound file stays foreign below.
+        candidates = [Path(p) for p in selected_sources if Path(p).is_file()]
+        if candidates:
+            own, _foreign = collect_target_sources(cfg, module_name, sources=candidates)
+            keep = {resolved_path(source) for source in own}
+            sources = [source for source in candidates if resolved_path(source) in keep]
+        else:
+            sources = []
+    elif scanned is not None:
+        from rebrew.source.discovery import iter_sources
+
+        discovered = iter_sources(cfg.reversed_dir, cfg, scanned=scanned)
+        sources, _foreign = collect_target_sources(cfg, module_name, sources=discovered)
+    else:
+        sources, _foreign = collect_target_sources(cfg, module_name)
     contexts: dict[Path, set[Path]] = {}
     unknown = []
     backend = getattr(cfg, "execution_backend", "")

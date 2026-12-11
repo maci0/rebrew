@@ -37,16 +37,32 @@ def snapshot(root: Path) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in project_files(root)}
 
 
-def snapshot_with_stat(root: Path) -> dict[Path, tuple[bytes, os.stat_result]]:
+def snapshot_with_stat(root: Path) -> dict[Path, tuple[bytes, tuple[int, ...]]]:
     """Map project files outside ``.rebrew`` to bytes and stat for no-touch checks.
 
     Opens each file once and fstats the open fd, instead of a separate
-    ``read_bytes()`` + ``stat()`` pair (two path lookups per file).
+    ``read_bytes()`` + ``stat()`` pair (two path lookups per file). ``st_atime``
+    is excluded: relatime updates it on the first read after modification, so
+    a read-only command would trip the no-touch assert on an unchanged file.
     """
-    result: dict[Path, tuple[bytes, os.stat_result]] = {}
+    result: dict[Path, tuple[bytes, tuple[int, ...]]] = {}
     for path in project_files(root):
         with path.open("rb") as fh:
-            result[path] = (fh.read(), os.fstat(fh.fileno()))
+            stat = os.fstat(fh.fileno())
+            result[path] = (
+                fh.read(),
+                (
+                    stat.st_mode,
+                    stat.st_ino,
+                    stat.st_dev,
+                    stat.st_nlink,
+                    stat.st_uid,
+                    stat.st_gid,
+                    stat.st_size,
+                    int(stat.st_mtime),
+                    stat.st_ctime_ns,
+                ),
+            )
     return result
 
 

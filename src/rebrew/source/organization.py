@@ -23,6 +23,7 @@ lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
 lazy from rebrew.source.c_rename import ParsedSource
 lazy from rebrew.source.contracts import contract_contexts
+lazy from rebrew.source.discovery import iter_sources, scan_files
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
@@ -188,10 +189,29 @@ def review_organization(
     header_parse_cache: dict[str, tuple[bool, list[tuple[str, str, int]]]] = {}
     paths_strs = {str(p) for p in paths}
     paths_set = set(paths)
+    # One walk feeds every target's selection below (the shared tree is the
+    # same for all cfgs sharing root/reversed_dir); per-target collect would
+    # re-walk it N times.
+    _scanned_by_dir: dict[str, Any] = {}
+
+    def _scanned_for(dir_path: Any) -> Any:
+        key = str(dir_path)
+        hit = _scanned_by_dir.get(key)
+        if hit is None:
+            hit = scan_files(dir_path)
+            _scanned_by_dir[key] = hit
+        return hit
+
     for cfg in cfgs:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
-        sources, _foreign = collect_target_sources(cfg, target)
+        _rev_scanned = _scanned_for(cfg.reversed_dir)
+        _shared_dir = getattr(cfg, "shared_dir", None)
+        _shared_scanned = _scanned_for(_shared_dir) if _shared_dir is not None else None
+        discovered = iter_sources(
+            cfg.reversed_dir, cfg, scanned=_rev_scanned, shared_scanned=_shared_scanned
+        )
+        sources, _foreign = collect_target_sources(cfg, target, sources=discovered)
         active = set(sources) & paths_set
         participating = bool(active)
         compiled = {identifier for path in active for identifier in by_file[path]}
@@ -204,7 +224,7 @@ def review_organization(
                     "definitions": leaks,
                 }
             )
-        contexts, missing = contract_contexts(cfg, selected_sources=active)
+        contexts, missing = contract_contexts(cfg, selected_sources=active, scanned=_rev_scanned)
         unknown.extend({"target": cfg.target_name, **item} for item in missing)
         for path in contexts:
             if path not in inputs:

@@ -219,6 +219,27 @@ class TestContracts:
             str(cfg.reversed_dir / "user.c"),
         ]
 
+    def test_selected_sources_filter_still_excludes_foreign(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        (cfg.reversed_dir / "foreign.c").write_text("void queue(char *x) {}\n")
+        record_function_identity(
+            cfg.metadata_dir,
+            module="OTHER",
+            va=0x501000,
+            file="src/foreign.c",
+            name="queue",
+            symbol="_queue",
+            kind="FUNCTION",
+            size=8,
+        )
+        owner = cfg.reversed_dir / "owner.c"
+        foreign = cfg.reversed_dir / "foreign.c"
+        contexts, _unknown = contract_contexts(
+            cfg, selected_sources={owner.resolve(), foreign.resolve()}
+        )
+        assert owner.resolve() in contexts
+        assert foreign.resolve() not in contexts
+
     def test_header_declaration_is_attributed_to_each_real_context(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         (cfg.reversed_dir / "api.h").write_text("int queue(int id);\n")
