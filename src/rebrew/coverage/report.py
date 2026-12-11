@@ -41,6 +41,7 @@ Usage:
 
 import re
 from functools import lru_cache
+lazy import hashlib
 lazy import json
 lazy import logging
 lazy import math
@@ -699,6 +700,17 @@ def _status_legend(statuses: set[str]) -> str:
     return _render_template("status_legend.html.j2", rows=styled_rows)
 
 
+@lru_cache(maxsize=1)
+def _favicon_version() -> str:
+    """Content hash for the report favicon URL, mirroring the dashboard's.
+
+    A changed mark gets a new URL, so a static server may cache the icon
+    long-term (heuristic or ``immutable``) without serving a stale mark;
+    the stable ``favicon.svg`` name forced revalidation on every page.
+    """
+    return hashlib.sha256(FAVICON_SVG.encode("utf-8")).hexdigest()[:16]
+
+
 def _page(
     title: str,
     target: str,
@@ -722,6 +734,7 @@ def _page(
         "base.html.j2",
         title=title,
         target=target,
+        favicon_version=_favicon_version(),
         theme_color=TOKENS["ink"],
         active=active,
         pages=_PAGES,

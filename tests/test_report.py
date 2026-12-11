@@ -186,13 +186,17 @@ class TestReportCli:
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
         # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
         assert "html{scroll-padding-block-start:1rem}" in index
+        from rebrew.coverage.dashboard_assets import FAVICON_VERSION
         from rebrew.theme import FAVICON_SVG, SOCIAL_SVG
 
         # Prevent per-load /favicon.ico 404, and ship the mark rather than a
         # blank icon.  Linked, not inlined: a data URI would put 443 B of
         # percent-encoded payload in every page and could not be cached apart.
+        # Content-hashed like the dashboard mark, so a static server can cache
+        # it long-term and a changed mark is a new URL, never a stale icon.
+
         assert (
-            "<link rel='icon' href='favicon.svg' type='image/svg+xml' sizes='any' fetchpriority='low'>"
+            f"<link rel='icon' href='favicon.svg?v={FAVICON_VERSION}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
             in index
         )
         assert "data:image/svg+xml," not in index
