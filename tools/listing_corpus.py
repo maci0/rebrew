@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rebrew.binary.asm import listing_renderer
 from rebrew.ops import WorkerConfig, dispatch
+from rebrew.utils import atomic_write_bytes, atomic_write_text
 
 #: The formats the backend renders in process, and the arch rebrew lists as NASM source.
 FORMATS = ("nasm", "asm", "hex")
@@ -51,7 +52,9 @@ def render(scratch: Path, binary: Path) -> dict[str, Any]:
         shutil.rmtree(directory, ignore_errors=True)
     (filestore / "binaries").mkdir(parents=True)
     workspace.mkdir()
-    (filestore / "binaries" / digest).write_bytes(data)
+    # Atomic replace: an in-place write left a torn filestore blob that
+    # ``rebrew.analyse`` then hashed as the corpus binary.
+    atomic_write_bytes(filestore / "binaries" / digest, data)
     config = WorkerConfig(filestore.resolve(), workspace.resolve())
     request = {
         "binary_id": 1,
@@ -88,10 +91,13 @@ def main(argv: list[str]) -> None:
     scratch, output = Path(argv[0]), Path(argv[1])
     binaries = [render(scratch, Path(name)) for name in argv[2:]]
     doc = {"renderer": listing_renderer(), "binaries": binaries}
-    output.write_text(
+    # Atomic replace: a crash mid-write left a torn corpus that the listing
+    # comparison test then treated as authoritative.  ``atomic_write_text``
+    # encodes without newline translation (same as write_text newline="").
+    atomic_write_text(
+        output,
         json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True) + "\n",
         encoding="utf-8",
-        newline="",
     )
     for b in binaries:
         print(f"{b['path']}: {b.get('arch', b.get('refused'))}, {len(b['functions'])} functions")

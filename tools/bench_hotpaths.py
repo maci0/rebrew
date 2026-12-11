@@ -2604,7 +2604,11 @@ def main() -> int:
     }
     rendered = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if args.output:
-        args.output.write_text(rendered, encoding="utf-8")
+        # Atomic replace: a crash mid-write left a torn benchmark report that
+        # ``--compare`` then treated as the baseline.
+        from rebrew.utils import atomic_write_text
+
+        atomic_write_text(args.output, rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
     # Measurement-only runs decide nothing about a baseline: exit 0

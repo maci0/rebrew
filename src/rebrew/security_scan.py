@@ -340,10 +340,13 @@ _call_query_lock = threading.Lock()
 
 
 def _get_call_query(language: ts.Language) -> ts.Query:
-    """Compile the call-expression query once per process."""
+    """Compile the call-expression query once per process.
+
+    Every access takes :data:`_call_query_lock`: an unlocked fast-path read
+    races a concurrent first compile under free-threaded Python (3.15 can
+    run with the GIL disabled), and the lock is uncontended after init.
+    """
     global _call_query
-    if _call_query is not None:
-        return _call_query
     with _call_query_lock:
         if _call_query is None:
             _call_query = ts.Query(language, _CALL_QUERY_SOURCE)

@@ -49,6 +49,7 @@ import os
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -264,27 +265,31 @@ def _resolve_classname(
 #: One-slot reuse for :func:`_known_test_files`: ``main`` resolves classnames
 #: before shards (balancing) and after (proof), against the same ``tests/``
 #: tree. A full ``@cache`` would retain every tmp_path from the unit suite.
+#: The lock keeps a concurrent fill from publishing a torn ``(root, set)``
+#: pair or returning a set still being built.
 _known_files_slot: tuple[Path, set[Path]] | None = None
+_known_files_slot_lock = threading.Lock()
 
 
 def _known_test_files(root: Path) -> set[Path]:
     """Existing ``.py`` paths under *root*/tests for classname resolution."""
     global _known_files_slot
-    if _known_files_slot is not None and _known_files_slot[0] == root:
-        return _known_files_slot[1]
-    tests = root / "tests"
-    if not tests.is_dir():
-        known: set[Path] = set()
+    with _known_files_slot_lock:
+        if _known_files_slot is not None and _known_files_slot[0] == root:
+            return _known_files_slot[1]
+        tests = root / "tests"
+        if not tests.is_dir():
+            known: set[Path] = set()
+            _known_files_slot = (root, known)
+            return known
+        known = set()
+        for dirpath, dirs, files in os.walk(tests):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for name in files:
+                if name.endswith(".py"):
+                    known.add(Path(dirpath) / name)
         _known_files_slot = (root, known)
         return known
-    known = set()
-    for dirpath, dirs, files in os.walk(tests):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
-        for name in files:
-            if name.endswith(".py"):
-                known.add(Path(dirpath) / name)
-    _known_files_slot = (root, known)
-    return known
 
 
 def _shard_records(out_dir: Path) -> list[Path]:
