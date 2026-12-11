@@ -17,7 +17,7 @@ lazy import threading
 lazy import unicodedata
 lazy from collections import Counter
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, override
 
 import typer
 lazy import msgspec
@@ -602,6 +602,7 @@ def main(
                     self._loaded = False
                     self._lock = threading.Lock()
 
+                @override
                 def __contains__(self, item: object) -> bool:
                     # Hold the lock for the membership read too: an unlocked
                     # outer ``_loaded`` check is a data race under free

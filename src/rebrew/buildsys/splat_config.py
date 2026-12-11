@@ -77,7 +77,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 lazy from pathlib import Path
 
 import typer
@@ -1826,6 +1826,7 @@ class _StrictLoader(yaml.SafeLoader):
     floats and dates stay strings.
     """
 
+    @override
     def construct_mapping(self, node: Any, deep: bool = False) -> dict[str, Any]:
         mapping: dict[str, Any] = {}
         for key_node, value_node in node.value:

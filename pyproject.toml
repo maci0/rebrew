@@ -457,7 +457,6 @@ ignore = ["E501", "B008"]
 "tests/test_detect_cycles_unit.py" = ["TC002"]
 "tests/test_idempotency.py" = ["TC002"]
 "tests/test_inline_strings.py" = ["TC002"]
-"tests/test_library_override_routing.py" = ["TC002"]
 "tests/test_link_anchors.py" = ["TC002"]
 "tests/test_matcher_lazy_exports.py" = ["TC002"]
 "tests/test_nested_dirs.py" = ["TC002"]
@@ -824,9 +823,8 @@ useless-overload-body = "error"
 # naming mismatch is the same lie as the TypeVar rows above, an
 # ambiguous protocol member or ineffective final is dead contract
 # surface, and a possibly-missing import must not merge unseen.
-# missing-override-decorator, possibly-missing-attribute,
-# possibly-unresolved-reference, missing-type-argument and the unsound-*
-# rules still fire and stay off.
+# possibly-missing-attribute, possibly-unresolved-reference,
+# missing-type-argument and the unsound-* rules still fire and stay off.
 ambiguous-protocol-member = "error"
 dynamic-function-decorator-return = "error"
 experimental-syntax = "error"
@@ -839,6 +837,7 @@ mismatched-namedtuple-name = "error"
 mismatched-sentinel-name = "error"
 mismatched-type-alias-name = "error"
 mismatched-typeddict-name = "error"
+missing-override-decorator = "error"
 possibly-missing-implicit-call = "error"
 possibly-missing-import = "error"
 pydantic-discarded-extra-argument = "error"

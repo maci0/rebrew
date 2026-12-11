@@ -59,7 +59,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
-from typing import Any, Protocol
+from typing import Any, Protocol, override
 lazy import atexit
 lazy import contextlib
 lazy import json
@@ -179,12 +179,14 @@ class NoPickleDisk(diskcache.Disk):
     store degrades to a miss instead of executing attacker bytes.
     """
 
+    @override
     def get(self, key: object, raw: bool) -> object:
         """Raw-mode read only; a pickled key row raises instead of loading."""
         if not raw:
             raise ValueError("refusing pickled cache key")
         return super().get(key, raw)
 
+    @override
     def put(self, key: object) -> tuple[object, bool]:
         """Store a primitive key raw; refuse keys that would be pickled."""
         # Upstream Disk.put pickle-dumps any non-primitive key (raw=False row);
@@ -201,6 +203,7 @@ class NoPickleDisk(diskcache.Disk):
             "encode to str or bytes before caching"
         )
 
+    @override
     def store(
         self, value: object, read: bool, key: object = diskcache.UNKNOWN
     ) -> tuple[int, int, str | None, object]:
@@ -212,6 +215,7 @@ class NoPickleDisk(diskcache.Disk):
             )
         return super().store(value, read, key=key)
 
+    @override
     def fetch(self, mode: int, filename: str | None, value: object, read: bool) -> object:
         """Fetch a stored value, refusing MODE_PICKLE rows (mode 4)."""
         # MODE_PICKLE == 4 in diskcache.core; compare by int to avoid importing

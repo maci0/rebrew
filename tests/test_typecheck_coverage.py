@@ -439,6 +439,7 @@ class TestTyScope:
             "mismatched-typeddict-name": "error",
             "mismatched-typevar-name": "error",
             "mismatched-typevartuple-name": "error",
+            "missing-override-decorator": "error",
             "possibly-missing-implicit-call": "error",
             "possibly-missing-import": "error",
             "possibly-missing-submodule": "error",

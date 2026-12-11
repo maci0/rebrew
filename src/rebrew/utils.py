@@ -733,12 +733,14 @@ class _LazyConsole:
             raise AttributeError(name)
         return getattr(self._materialize(), name)
 
+    @override
     def __setattr__(self, name: str, value: Any) -> None:
         if name in _LAZY_CONSOLE_SLOTS:
             super().__setattr__(name, value)
         else:
             setattr(self._materialize(), name, value)
 
+    @override
     def __delattr__(self, name: str) -> None:
         if name in _LAZY_CONSOLE_SLOTS:
             super().__delattr__(name)

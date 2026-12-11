@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import override
 lazy import struct
 lazy import zlib
 lazy from collections.abc import Iterator
@@ -302,6 +303,7 @@ class _Loader(_Builder):
     the file.
     """
 
+    @override
     def apply(self, location: int, fixup: NeFixup) -> None:
         prep = self._prepare(location, fixup)
         if prep is None:

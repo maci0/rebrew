@@ -2,6 +2,7 @@
 
 import re
 import struct
+from typing import override
 lazy from pathlib import Path
 
 import pytest
@@ -738,15 +739,19 @@ class _CountedStart(int):
         _CountedStart.compared += 1
         return getattr(int(self), op)(other)
 
+    @override
     def __le__(self, other: object) -> bool:
         return self._count(other, "__le__")
 
+    @override
     def __lt__(self, other: object) -> bool:
         return self._count(other, "__lt__")
 
+    @override
     def __ge__(self, other: object) -> bool:
         return self._count(other, "__ge__")
 
+    @override
     def __gt__(self, other: object) -> bool:
         return self._count(other, "__gt__")
 
