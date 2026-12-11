@@ -276,7 +276,11 @@ repos:
           exec shellcheck $files' --
         language: system
         pass_filenames: false
-        files: ^\.shellcheckrc$
+        # Makefile too: warn-shellcheck's SKIPPED lines live there, so a
+        # Makefile-only edit to them must re-run this re-judgement
+        # locally, not only in CI (entry reads the tracked shell set from
+        # the tree, never "$@").
+        files: ^(\.shellcheckrc|Makefile)$
 
       # .shellcheckrc carries enable=all, the strictness the shell files
       # above are judged by, but it is not a shell file (no pre-commit

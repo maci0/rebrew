@@ -6507,8 +6507,10 @@ unshare() {
         # shell file under the edited rules in the same commit, so a
         # tightening that flags a tools/*.sh fails here, not only in CI.
         rules_hook = text.split("- id: shellcheck-rules\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^\.shellcheckrc$" in rules_hook, (
+        assert r"files: ^(\.shellcheckrc|Makefile)$" in rules_hook, (
             "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there)"
+            " and Makefile (warn-shellcheck's SKIPPED lines live there, so a"
+            " Makefile-only edit to them must re-run this re-judgement locally)"
         )
         assert "pass_filenames: false" in rules_hook, (
             "shellcheck-rules hook must ignore staged filenames and re-judge the tracked shell set"
