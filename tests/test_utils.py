@@ -950,6 +950,22 @@ class TestSafeShlexSplit:
 
         assert safe_shlex_split(command) == expected
 
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["apos'x", r"C:\sdk\include"],
+            [r"C:\Bob's Tools\sdk\cl.exe"],
+        ],
+    )
+    def test_shlex_join_windows_mix_round_trips(self, argv: list[str]) -> None:
+        """``shlex.join`` output (the compiler-command spelling) survives the
+        Windows lane, including its ``'"'"'`` idiom for an embedded apostrophe."""
+        import shlex
+
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(shlex.join(argv)) == argv
+
 
 class TestWatchFiles:
     def test_failed_run_reported_then_continues(

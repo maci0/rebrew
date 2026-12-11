@@ -3518,6 +3518,11 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     current: list[str] = []
     started = False
     quote: str | None = None
+    # True while the last thing read closed a quoted segment of this token
+    # with nothing unquoted since: a ``'`` there reopens (the ``shlex.join``
+    # ``'"'"'`` idiom for an embedded apostrophe), while a ``'`` after bare
+    # characters stays literal (``C:\\Bob's\\sdk``).
+    just_closed_quote = False
     index = 0
     while index < len(command):
         ch = command[index]
@@ -3530,6 +3535,7 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
             run = run_end - index
             current.append("\\" * (run // 2))
             started = True
+            just_closed_quote = False
             index = run_end
             if run % 2:
                 current.append('"')
@@ -3538,6 +3544,7 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
         if quote is not None:
             if ch == quote:
                 quote = None
+                just_closed_quote = True
             elif quote == '"' and ch == "\\" and command[index + 1 : index + 2] == "\\":
                 current.append("\\")
                 index += 1
@@ -3548,14 +3555,19 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
                 out.append("".join(current))
                 current = []
                 started = False
+            just_closed_quote = False
         elif comments and ch == "#":
             break
-        elif ch == '"' or (ch == "'" and not started):
+        elif ch == '"' or (ch == "'" and (not started or just_closed_quote)):
+            # ``"`` groups mid-token (``/I"C:\\..."``); a token-initial or
+            # just-closed ``'`` groups a ``shlex.join``-quoted segment.
             quote = ch
             started = True
+            just_closed_quote = False
         else:
             current.append(ch)
             started = True
+            just_closed_quote = False
         index += 1
     if quote is not None:
         return None
