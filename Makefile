@@ -1756,6 +1756,12 @@ c-unoptimized-check:
 # unshare_runner.c links and runs (the shipped binary, in a temp dir:
 # this gate installs nothing and leaves any cached helper untouched),
 # every other source compiles to an object in that temp dir.
+# The linked smoke uses -s (same as compiler/unshare.py): drops the
+# symbol table and DWARF, so a crash of this smoke has no file/line and
+# a profile of the binary has no function names. That is deliberate for
+# the shipped helper (smaller, reproducible cache); c-sanitizer-check
+# keeps -g for diagnosis. Object compiles and c-compile-cost omit -s
+# (link-only) and omit -g, matching this gate's non-link path.
 # c-unoptimized-check compiles at -O0 without fortify and
 # c-sanitizer-check links at -O1 with sanitizers, so neither compiles the
 # shipped mode; the native unshare tests that would are skipped where

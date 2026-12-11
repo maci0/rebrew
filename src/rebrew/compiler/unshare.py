@@ -454,6 +454,11 @@ def _helper(root: Path) -> Path:
                 # recorded below already identifies this exact output.  A
                 # build-id thus only varies the binary it indexes.
                 "-Wl,--build-id=none",
+                # -s strips the symbol table and DWARF from the cached
+                # helper: crashes then carry no file/line, and profiles
+                # carry no function names. Kept for a smaller,
+                # reproducible cache binary; c-sanitizer-check builds
+                # with -g instead when diagnosis matters.
                 "-s",
                 str(_SOURCE),
                 "-o",

@@ -6487,10 +6487,15 @@ unshare() {
         # for the shipped binary, one named test. It must stay
         # discoverable (help line + .PHONY) and install nothing: no cp
         # into the tree, no -O2/-O1 in the loop recipe, no helper cache.
+        # Every -o path stays under the recipe's mktemp dir so an empty
+        # project output directory stays empty (the contract the comment
+        # above the target states).
         text = MAKEFILE.read_text(encoding="utf-8")
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "c-fast" in phony
         assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
+        preamble = text.split("\nc-fast:", 1)[0].rsplit("\n# Edit loop", 1)[-1]
+        assert "empty output directory stays empty" in preamble
         recipe = text.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
         assert "c-unoptimized-check" in recipe
         assert "C_SRC=all" in recipe or '"$(C_SRC)" = "all"' in recipe
@@ -6501,6 +6506,13 @@ unshare() {
         assert " -O1" not in recipe and " -O2" not in recipe, recipe
         assert "cp " not in recipe and "install " not in recipe, recipe
         assert "compiler/cache" not in recipe
+        # Installs-nothing: every -o operand is under $$tmp (mktemp), never
+        # a tree path (dist/, src/, build/) that would fill an empty output
+        # directory or overwrite the cached -O2 helper.
+        for dest in re.findall(r"-o\s+(\S+)", recipe):
+            assert dest.startswith('"$$tmp/') or dest.startswith("$$tmp/"), dest
+        assert "-o dist/" not in recipe and "-o src/" not in recipe
+        assert "-o build/" not in recipe
         # Object compile must carry the same -Walloca/-Wstack-protector the
         # -O0 gate uses, or the edit loop accepts what CI rejects.
         obj = recipe.split("cc -O0", 1)[1].split(" -c ", 1)[0]
@@ -6665,6 +6677,15 @@ unshare() {
         ):
             assert f'"{flag}"' in shipped_src or f'"{flag}...' in shipped_src, flag
             assert flag in recipe, f"shipped flag {flag} missing from c-optimized-check"
+        # -s is deliberate on the linked smoke (and the shipped helper): the
+        # preamble must name what a stripped binary loses (file/line in
+        # crashes, function names in profiles), or a later edit can drop
+        # the strip — or keep it — with no record of the trade-off.
+        opt_preamble = text.split("\nc-optimized-check:", 1)[0].rsplit(
+            "\n# Compile every shipped C source", 1
+        )[-1]
+        assert "file/line" in opt_preamble and "function names" in opt_preamble
+        assert "no file/line" in shipped_src and "no function names" in shipped_src
         assert "pkg-config --cflags --libs json-c" in recipe
         assert "unshare_runner.c" in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
