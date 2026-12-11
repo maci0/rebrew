@@ -1089,7 +1089,9 @@ def plan_symbol_rename(
     if old_name == new_name and store == KIND_FUNCTION and new_filename is None:
         for path in sorted(project.containing(new_name), key=str):
             if definitions(project.parsed(path), new_name):
-                text, enc = read_source_text(path)
+                # project.texts already holds this file's text (read in
+                # _Project.__init__); a second read_source_text re-read it.
+                text, enc, _data = project.texts[path]
                 plan.files.append(FileChange(path, text, text, enc, []))
         if plan.files:
             return plan
@@ -1296,7 +1298,8 @@ def plan_symbol_rename(
                 return plan
             landed = RenamePlan(kind=kind, old_name=old_name, new_name=new_name)
             for path in sorted(new_defs, key=str):
-                text, enc = read_source_text(path)
+                # Same cached text as above; no second filesystem read.
+                text, enc, _data = project.texts[path]
                 landed.files.append(FileChange(path, text, text, enc, []))
             return landed
     if collisions and allow_counterpart_name:
