@@ -956,12 +956,16 @@ def artifact_hash(state_dir: Path) -> str:
     entries.sort(key=lambda item: item[0])
     for relative, path in entries:
         name = relative.as_posix().encode("utf-8", errors="surrogateescape")
+        digest.update(len(name).to_bytes(8, "big") + name)
         try:
-            body = path.read_bytes()
+            size = path.stat().st_size
+            digest.update(size.to_bytes(8, "big"))
+            # Streamed: read_bytes() pinned each artifact whole only to hash it.
+            with path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
         except OSError as exc:
             raise OSError(f"cannot hash BinSync artifact {path}: {exc}") from exc
-        digest.update(len(name).to_bytes(8, "big") + name)
-        digest.update(len(body).to_bytes(8, "big") + body)
     return digest.hexdigest()
 
 

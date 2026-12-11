@@ -27,6 +27,7 @@ lazy from rebrew.metadata.source_provenance import (
 lazy from rebrew.utils import (
     atomic_write_text,
     console,
+    file_bytes_equal,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -1557,7 +1558,7 @@ def check_W033_agent_scaffold(
     drifted: list[str] = []
     for rel, want in sorted(expected.items()):
         path = Path(cfg.root) / rel
-        if not path.is_file() or path.read_bytes() != want:
+        if not path.is_file() or not file_bytes_equal(path, want):
             drifted.append(rel)
     # A rendered skill file the packaged tree no longer ships is stale too
     # (`--refresh-agents` prunes it): the agent would read a workflow that

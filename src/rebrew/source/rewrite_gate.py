@@ -14,6 +14,7 @@ lazy from typing import Any
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 lazy from rebrew.utils import (
+    file_bytes_equal,
     run_process_group,
     sha256_file,
     split_source_lines,
@@ -191,7 +192,10 @@ def apply_verified_rewrite(
             for path in paths:
                 before, after = changes[path]
                 original = stage.get(path)
-                if (original.read_bytes() if original is not None else None) != before:
+                if original is None:
+                    if before is not None:
+                        raise ValueError(f"{path}: source changed before verification")
+                elif before is None or not file_bytes_equal(original, before):
                     raise ValueError(f"{path}: source changed before verification")
                 stage.publish(path, after)
             published = True

@@ -1592,9 +1592,13 @@ def _run_test_impl(
                 json_mode=json_output,
                 code=EXIT_ERROR,
             )
-        target_bytes = Path(target_bin).read_bytes()
+        # Bounded read: a sized run only compares the prefix, so pinning the
+        # whole target binary just to slice it wastes memory and I/O.
         if size_val is not None:
-            target_bytes = target_bytes[:size_val]
+            with Path(target_bin).open("rb") as stream:
+                target_bytes = stream.read(size_val)
+        else:
+            target_bytes = Path(target_bin).read_bytes()
         # --target-bin runs compare a raw byte blob with no VA — but the
         # FUNCTION binding still carries the function's VA, and REL32 callee
         # validation needs it (section_va=None masks every call as valid).

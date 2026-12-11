@@ -25,7 +25,12 @@ lazy from rebrew.source.c_rename import ParsedSource
 lazy from rebrew.source.contracts import contract_contexts
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import detect_source_encoding, resolved_path, same_byte_count
+lazy from rebrew.utils import (
+    detect_source_encoding,
+    file_bytes_equal,
+    resolved_path,
+    same_byte_count,
+)
 lazy from rebrew.workspace.config import read_config, targets_table
 
 
@@ -518,7 +523,7 @@ def check_reorganization(before: Path, after: Path) -> dict[str, Any]:
             }
         )
     if any(
-        path.read_bytes() != snapshot["file"]
+        not file_bytes_equal(path, snapshot["file"])
         for path, snapshot in zip((before, after), snapshots, strict=True)
     ):
         raise ValueError("raw links changed while comparing")
