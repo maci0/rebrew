@@ -14,6 +14,20 @@ from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--json``/``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first under a bare pytest whose ambient
+    seed is ``random``; that would hide every other check these tests pin.
+    ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+
+
 def test_digest_keys_match_workload_names() -> None:
     # A digest-only or name-only drift lets a dropped scenario pass a
     # plain run (validate_current would only see the measured subset).

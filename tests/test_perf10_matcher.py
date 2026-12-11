@@ -14,6 +14,20 @@ from rebrew.matcher import scoring
 from tools import bench_perf10_matcher as matcher_bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--json``/``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first under a bare pytest whose ambient
+    seed is ``random``; that would hide every other check these tests pin.
+    ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr(matcher_bench, "HASH_SEED", "0")
+    monkeypatch.setattr(matcher_bench, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -213,8 +227,13 @@ class TestLcsMatcher:
 
 
 def _old_score_matrix(sigs_a: list[_Sig], sigs_b: list[_Sig]) -> np.ndarray:
-    """The pre-rewrite arithmetic, kept as the bit-exact reference."""
-    from rebrew.binary.similarity import _pair_ratio
+    """Independent dense reference for :func:`score_matrix` (same contract).
+
+    Mirrors the shipped path: cosine snap for identical-histogram float noise,
+    then bare 6-decimal floor (not round-then-floor, which lifted
+    ``nextafter(cut, 0)`` onto threshold cuts the scalar scorer refuses).
+    """
+    from rebrew.binary.similarity import _COSINE_ONE_EPS, _SCORE_NOISE_DECIMALS, _pair_ratio
 
     vocab = sorted(
         {m for s in sigs_a for m in s["histogram"]} | {m for s in sigs_b for m in s["histogram"]}
@@ -237,18 +256,27 @@ def _old_score_matrix(sigs_a: list[_Sig], sigs_b: list[_Sig]) -> np.ndarray:
         where=(na[:, None] > 0) & (nb[None, :] > 0),
     )
     np.clip(cos, 0.0, 1.0, out=cos)
+    cos[cos > 1.0 - _COSINE_ONE_EPS] = 1.0
     ca = np.array([s["calls"] for s in sigs_a], dtype=float)[:, None]
     cb = np.array([s["calls"] for s in sigs_b], dtype=float)[None, :]
     ba = np.array([s["branches"] for s in sigs_a], dtype=float)[:, None]
     bb = np.array([s["branches"] for s in sigs_b], dtype=float)[None, :]
     raw = 0.6 * cos * 100.0 + 0.2 * _pair_ratio(ca, cb) * 100.0 + 0.2 * _pair_ratio(ba, bb) * 100.0
-    scores: np.ndarray = np.floor(np.round(raw * 10**6, 6)) / 10**6
+    scale = 10**_SCORE_NOISE_DECIMALS
+    scores: np.ndarray = np.floor(raw * scale) / scale
     return scores
 
 
 class TestScoreMatrixParity:
-    def test_matches_the_reference_bit_for_bit(self) -> None:
-        from rebrew.binary.similarity import score_matrix
+    def test_matches_the_independent_dense_reference(self) -> None:
+        """Blocked matrix path agrees with dense arithmetic within one floor unit.
+
+        Accumulation order differs (in-place block adds vs one dense expression),
+        so a raw score a few ulp below an exact sixth decimal can floor one unit
+        lower. That is the documented contract, not bit-identity: a larger drift
+        would mean different weights or flooring.
+        """
+        from rebrew.binary.similarity import _SCORE_NOISE_DECIMALS, score_matrix
 
         rng = random.Random(3)
         vocab = [f"op{i}" for i in range(40)]
@@ -266,9 +294,13 @@ class TestScoreMatrixParity:
         a.append({"histogram": {}, "calls": 0, "branches": 0})
         b.append({"histogram": {}, "calls": 0, "branches": 0})
         got = score_matrix(a, b)
+        ref = _old_score_matrix(a, b)
         assert got.shape == (71, 56)
         assert got[-1, -1] == pytest.approx(40.0)  # both empty: cosine 0, counts agree
-        assert np.array_equal(got, _old_score_matrix(a, b))
+        # Compare in scaled integer space: float subtraction of two
+        # sixth-decimal values can read slightly above ``1e-6``.
+        scale = 10**_SCORE_NOISE_DECIMALS
+        assert int(np.max(np.abs(np.round(got * scale) - np.round(ref * scale)))) <= 1
 
     def test_large_matrix_bounds_pairwise_scratch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.binary import similarity
@@ -290,7 +322,11 @@ class TestScoreMatrixParity:
         got = similarity.score_matrix(sigs, right)
         assert scratch
         assert max(scratch) <= 131_072
-        assert np.array_equal(got, _old_score_matrix(sigs, right))
+        # Dense reference also calls ``_pair_ratio`` at full N×M; measure
+        # the blocked path's scratch before it runs.
+        ref = _old_score_matrix(sigs, right)
+        scale = 10**similarity._SCORE_NOISE_DECIMALS
+        assert int(np.max(np.abs(np.round(got * scale) - np.round(ref * scale)))) <= 1
 
     @pytest.mark.parametrize(("na", "nb"), [(0, 3), (3, 0), (1, 1)])
     def test_degenerate_shapes(self, na: int, nb: int) -> None:

@@ -10,6 +10,21 @@ import pytest
 from tools import bench_hotpaths as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so compare tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` and ``validate_compare_baseline`` refuse
+    ``hash_seed='random'`` even against itself. Under a bare pytest without
+    ``PYTHONHASHSEED=0`` the ambient seed is ``random`` and that refusal
+    would hide every other compare check these tests pin. ``make test-one``
+    already exports ``PYTHONHASHSEED=0``. Tests that exercise the random
+    refusal re-pin ``HASH_SEED`` to ``"random"``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+
+
 class TestMeasurement:
     def test_descheduled_time_is_separate_from_cpu_work(
         self, monkeypatch: pytest.MonkeyPatch
