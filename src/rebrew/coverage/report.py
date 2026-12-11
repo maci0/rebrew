@@ -2006,10 +2006,13 @@ def decomp_dev_report(
                 try:
                     pct = float(mp)
                 except OverflowError:
-                    # Huge-int percent past float range: compare exactly.
-                    if isinstance(mp, bool) or mp <= 0:
+                    # Huge-int percent past float range: every positive int that
+                    # overflows float is already >= 100, so clamp to 100.0.
+                    # Re-calling ``float(mp)`` for a notional mid-range value
+                    # would raise again; negatives are unusable.
+                    if isinstance(mp, bool) or not isinstance(mp, int) or mp <= 0:
                         continue
-                    cached_pct[va_key] = 100.0 if mp >= 100 else float(mp)
+                    cached_pct[va_key] = 100.0
                     continue
                 except TypeError, ValueError:
                     continue

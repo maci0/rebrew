@@ -3897,6 +3897,9 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
 
     A cache-served row carries no percent when no real measurement ever
     recorded one (``VerifyCacheEntry.match_percent`` is ``float | None``).
+    Out-of-range and huge-int values clamp into ``[0.0, 100.0]`` so a
+    hand-edited report with ``match_percent: 250`` neither sorts past every
+    real score nor prints ``250.0% match``.
     """
     if row is None:
         return 0.0
@@ -3906,11 +3909,16 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
     if isinstance(pct, float) and not math.isfinite(pct):
         return 0.0
     try:
+        if pct <= 0:
+            return 0.0
+        if pct >= 100:
+            return 100.0
+    except OverflowError:
+        return 100.0 if isinstance(pct, int) and pct > 0 else 0.0
+    try:
         return float(pct)
     except OverflowError:
-        # Huge int past float range: pass through; floor_pct/bar_plain
-        # handle it exactly instead of crashing the summary render.
-        return pct
+        return 100.0 if isinstance(pct, int) and pct > 0 else 0.0
 
 
 def render_verify_summary(results: list[dict[str, Any]]) -> None:
