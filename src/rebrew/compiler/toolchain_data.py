@@ -113,7 +113,7 @@ def _shared_toolchains_manifest() -> dict[str, Any]:
     thread reads. Public and looped callers go through
     :func:`toolchains_manifest` (deep copy) or a cached projection
     (:func:`manifest_sources`, :func:`pinned_sources`) instead of paying a
-    full 346-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
+    full 347-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
     call — for a read-only scan.
     """
     return _toolchains_manifest(TOOLCHAINS_MANIFEST)

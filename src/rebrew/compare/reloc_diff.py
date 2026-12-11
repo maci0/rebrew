@@ -148,7 +148,7 @@ def describe_sites(
     data_rows: NameIndex,
 ) -> list[dict[str, Any]]:
     """One row per selected site of *info*: where it is and what its operand targets."""
-    # Built once: classify_section per probe rebuilt + re-sorted the ranges.
+    # Built once: the section ranges are not rebuilt and re-sorted per probe.
     classify = SectionClassifier(section_dict(info))
     rows: list[dict[str, Any]] = []
     for site in selected:

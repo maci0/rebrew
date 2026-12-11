@@ -597,7 +597,7 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     the synthesized format/arch only matter for empty projects.
 
     The merge runs once per toolchain-registry generation (keyed by the
-    registry mapping's identity): 346 specs were re-synthesized on every
+    registry mapping's identity): 347 specs were re-synthesized on every
     lookup, and wizard/init paths call this several times per command.
     Callers that mutate the result would poison later callers, so each
     call returns fresh inner dicts.
