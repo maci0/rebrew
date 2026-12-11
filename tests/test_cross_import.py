@@ -13,7 +13,7 @@ import os
 import shutil
 import threading
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 lazy from pathlib import Path
 
 import pytest
@@ -4206,3 +4206,70 @@ class TestInteriorPreview:
         assert row["head_offset"] == 0x04
         assert row["external_callers"] == 0, row
         assert row["prologue"] is False, row
+
+
+class TestSameVaPreviewChunkSeams:
+    """The differ-count lane in ``same_va_preview_rows`` is exact at seams.
+
+    The mismatch count is a chunked big-int XOR over ``_COMPARE_CHUNK``
+    bytes (``rebrew.cross_import.matching``); diffs landing on a seam or
+    in the short tail must count exactly once against a scalar oracle.
+    Shrink the chunk so seams land inside small bodies; under-counting
+    one seam byte is the planted fault the compare must reject.
+    """
+
+    def test_differ_message_counts_every_byte_across_chunk_seams(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.cross_import.matching as matching
+
+        chunk = 16
+        monkeypatch.setattr(matching, "_COMPARE_CHUNK", chunk)
+
+        def _flip(byte: int) -> int:
+            return 0xFF if byte != 0xFF else 0xFE
+
+        for size in (48, 2 * chunk + 1, 3 * chunk, 3 * chunk + 5):
+            body = bytes((i % 251) + 1 for i in range(size))
+            other = bytearray(body)
+            diff_offs = sorted({0, chunk - 1, chunk, chunk + 1, 2 * chunk - 1, 2 * chunk, size - 1})
+            for off in diff_offs:
+                if 0 <= off < size:
+                    other[off] = _flip(body[off])
+            want = sum(1 for a, b in zip(body, other, strict=True) if a != b)
+
+            src_bin = tmp_path / f"src{size}.exe"
+            dst_bin = tmp_path / f"dst{size}.exe"
+            src_bin.write_bytes(make_pe(body))
+            dst_bin.write_bytes(make_pe(bytes(other)))
+            cfg_src = SimpleNamespace(
+                root=tmp_path,
+                target_name="SRC",
+                reversed_dir=tmp_path,
+                metadata_dir=tmp_path,
+                target_binary=src_bin,
+                source_ext=".c",
+                module="SRC",
+                posix_style=False,
+            )
+            cfg_dst = SimpleNamespace(
+                root=tmp_path,
+                target_name="DST",
+                reversed_dir=tmp_path,
+                metadata_dir=tmp_path,
+                target_binary=dst_bin,
+                source_ext=".c",
+                module="DST",
+                posix_style=False,
+            )
+            _patch_matching(
+                monkeypatch,
+                "matched_source_bytes",
+                lambda cfg, only_va=None, _b=body: {0x401000: _b},
+            )
+            rows, _digest = matching.same_va_preview_rows(
+                cast("Any", cfg_src), cast("Any", cfg_dst), [0x401000]
+            )
+            assert rows[0]["verdict"] == "differ"
+            assert rows[0]["message"] == f"{want}/{size} byte(s) differ at the same VA"
+            assert rows[0]["message"] != f"{want - 1}/{size} byte(s) differ at the same VA"

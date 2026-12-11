@@ -151,3 +151,50 @@ def test_locate_body_skips_anchor_windows_that_cover_relocs() -> None:
     best = locate_body(text, body, set(range(24)), min_fixed=16)
     assert best is not None
     assert best["offset"] == 32
+
+
+def test_locate_body_xor_lanes_match_scalar_across_chunk_seams(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chunked XOR counts equal the scalar count on every lane, seams included.
+
+    ``locate_body`` replaced the per-byte lane with a chunked big-int XOR
+    (``_COMPARE_CHUNK`` bytes per chunk). A seam off-by-one (skipping or
+    double-counting the byte at a chunk edge) shifts ``fixed_matched``
+    without moving the anchor, so the 30 KiB ratio test alone cannot
+    catch it. Shrink the chunk so seams land inside small bodies, put
+    diffs exactly on and around each seam plus the short tail, and
+    require the exact scalar count; mis-counting a seam byte by one is
+    the planted fault the compare must reject.
+    """
+    import rebrew.library.presence as presence
+
+    chunk = 16
+    monkeypatch.setattr(presence, "_COMPARE_CHUNK", chunk)
+
+    def _flip(byte: int) -> int:
+        return 0xFF if byte != 0xFF else 0xFE
+
+    cases: list[tuple[bytes, bytes, set[int]]] = []
+    for size in (64, 2 * chunk + 1, 3 * chunk, 3 * chunk + 5, 4 * chunk + 1):
+        body = bytes((i % 251) + 1 for i in range(size))
+        text = bytearray(body)
+        for off in {24, chunk - 1, chunk, chunk + 1, 2 * chunk - 1, 2 * chunk, size - 1}:
+            if 24 <= off < size:
+                text[off] = _flip(body[off])
+        cases.append((bytes(text), body, set()))
+    body = bytes((i % 251) + 1 for i in range(3 * chunk + 5))
+    text = bytearray(body)
+    for off in (30, 2 * chunk + 1, len(body) - 1):
+        text[off] = _flip(body[off])
+    cases.append((bytes(text), body, {30, 2 * chunk + 1, len(body) - 1}))
+
+    for text, body, relocs in cases:
+        slots = {i for i in relocs if 0 <= i < len(body)}
+        want = sum(1 for i in range(len(body)) if text[i] == body[i] and i not in slots)
+        best = presence.locate_body(text, body, relocs, min_fixed=8)
+        assert best is not None
+        assert best["offset"] == 0
+        assert best["fixed_matched"] == want
+        assert best["fixed_total"] == len(body) - len(slots)
+        assert best["fixed_matched"] != want - 1
