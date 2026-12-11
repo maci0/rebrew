@@ -81,6 +81,29 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+#: Statement-budget guard for SQLite reads and writes (parity with the
+#: PostgreSQL store's 30s ``statement_timeout``): a progress handler that
+#: always returns 0 lets a query finish, but ``interrupt()`` at the deadline
+#: plus a wall-clock check turns a runaway full scan or rebuild into a
+#: bounded ``MetadataUnavailableError`` instead of an unbounded hang.
+_STATEMENT_BUDGET_S = 30.0
+_PROGRESS_TICK = 10_000
+
+
+def _apply_statement_budget(connection: sqlite3.Connection) -> None:
+    deadline = time.monotonic() + _STATEMENT_BUDGET_S
+
+    def _guard() -> int:
+        # Return nonzero only once the budget is spent; interrupt() then
+        # aborts the running statement with SQLITE_INTERRUPT.
+        if time.monotonic() >= deadline:
+            connection.interrupt()
+            return 1
+        return 0
+
+    connection.set_progress_handler(_guard, _PROGRESS_TICK)
+
+
 _READER_PRAGMAS = (
     "PRAGMA busy_timeout = 30000",
     "PRAGMA cache_size = -65536",
@@ -92,6 +115,7 @@ _READER_PRAGMAS = (
 def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
     for pragma in _READER_PRAGMAS:
         connection.execute(pragma)
+    _apply_statement_budget(connection)
 
 
 #: Lowercase hex alphabet of ``hashlib.sha256(...).hexdigest()``. A stored
@@ -1750,6 +1774,7 @@ class SqliteStore:
                     ) as connection,
                 ):
                     connection.execute("PRAGMA busy_timeout = 30000")
+                    _apply_statement_budget(connection)
                     connection.execute("PRAGMA journal_mode = DELETE")
                     connection.execute("PRAGMA synchronous = FULL")
                     connection.execute("BEGIN IMMEDIATE")
