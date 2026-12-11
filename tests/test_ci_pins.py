@@ -2783,8 +2783,15 @@ class TestCiPins:
         text = _makefile_text()
         for line in text.splitlines():
             stripped = line.strip()
-            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+            if stripped.startswith(("echo ", "#")):
+                continue
+            # Match any ``env -u … PYTHONPATH …`` scrub, not only the
+            # ``env -u PYTHONPATH`` spelling: a short ``env -u CPATH -u
+            # PYTHONPATH`` form used to slip past this gate and leave
+            # ``test-failed``'s collect-only step inheriting -O.
+            if "env -u " in line and "-u PYTHONPATH" in line:
                 assert "-u PYTHONOPTIMIZE" in line, line.strip()
+                assert "-u PYTHONSTARTUP" in line, line.strip()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert "PYTHONOPTIMIZE" in build.split("git status --porcelain")[0]
 
@@ -6526,6 +6533,17 @@ unshare() {
         assert "SKIPPED-stale-failures" in recipe
         assert recipe.index("--collect-only") < recipe.index('pytest "$$@"')
         assert recipe.index("printf '{}'") < recipe.index('pytest "$$@"')
+        # Collect-only is the same interpreter as the rerun: a short
+        # ``env -u CPATH -u PYTHONPATH`` scrub left ambient
+        # PYTHONOPTIMIZE/PYTHONSTARTUP/UV_*/compiler knobs into the
+        # nodeid filter while the final pytest ran scrubbed.
+        collect = recipe.split("--collect-only", 1)[0]
+        assert "-u PYTHONOPTIMIZE" in collect
+        assert "-u PYTHONSTARTUP" in collect
+        assert "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" in collect
+        assert collect.count("env -u CPATH") >= 1
+        # File list order must not follow the caller's locale.
+        assert "LC_ALL=C sort -u" in collect
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.
