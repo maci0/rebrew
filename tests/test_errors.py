@@ -59,12 +59,15 @@ def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
             if isinstance(node, ast.ClassDef):
                 all_classes.append((path, node))
 
+    # Base sets are fixed per class; resolve them once instead of
+    # recomputing them on every fixpoint pass over the whole tree.
+    bases_by_name = {node.name: _base_names(node) for _, node in all_classes}
     exceptions = {"RebrewError"}
     while True:
         grown = {
-            node.name
-            for _, node in all_classes
-            if _base_names(node) & (_STDLIB_EXCEPTION_BASES | exceptions)
+            name
+            for name, bases in bases_by_name.items()
+            if bases & (_STDLIB_EXCEPTION_BASES | exceptions)
         }
         if grown <= exceptions:
             break
@@ -109,10 +112,10 @@ class TestHierarchyCoverage:
         classes = _exception_classes()
         assert classes, "no exception classes found — the scan is broken, not the tree"
 
-        by_name = {node.name: node for _, node in classes}
+        bases_by_name = {node.name: _base_names(node) for _, node in classes}
         reachable = {"RebrewError"}
         while True:
-            grown = {name for name, node in by_name.items() if _base_names(node) & reachable}
+            grown = {name for name, bases in bases_by_name.items() if bases & reachable}
             if grown <= reachable:
                 break
             reachable |= grown

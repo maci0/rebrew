@@ -958,21 +958,25 @@ class TestCollectedTestFiles:
         harnesses = sorted(p for p in tests_dir.glob("fuzz_*.py") if p.stem != "fuzz_seeds")
         assert harnesses, "no fuzz harnesses found"
         this_file = Path(__file__).name
-        drivers = {
-            p: p.read_text(encoding="utf-8")
+        # Only a driver naming a harness entry point can drive one; keep
+        # those bodies once instead of rescanning every collected test
+        # file (and its marker substrings) per harness.
+        drivers = [
+            text
             for p in _tests_py_files()
             if (p.name.startswith("test_") or p.name.endswith("_test.py"))
             and p.name not in {this_file, "test_typecheck_coverage.py"}
-        }
+            and (
+                (text := p.read_text(encoding="utf-8"))
+                and ("run_one_input" in text or "TestOneInput" in text)
+            )
+        ]
         seed = (tests_dir / "fixtures" / "mini_pe.exe").read_bytes()[:2048]
         inputs = (b"", b"x", b"hello world", b"\x00" * 64, b"!<arch>\n", bytes(range(256)), seed)
         driven: list[str] = []
         undriven: list[str] = []
         for harness in harnesses:
-            calls_it = any(
-                harness.stem in text and ("run_one_input" in text or "TestOneInput" in text)
-                for text in drivers.values()
-            )
+            calls_it = any(harness.stem in text for text in drivers)
             if calls_it:
                 driven.append(harness.name)
                 continue
