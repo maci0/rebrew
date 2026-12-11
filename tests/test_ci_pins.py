@@ -114,8 +114,11 @@ _PROFILING_TIMED_RE = re.compile(
     r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
     r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
     r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
-    r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)"
-    r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)?"
+    # GNU time options with a separate argument (``-o FILE``, ``-f FMT``)
+    # bridge to the operand like flag-only options do; ``-oFILE`` and
+    # ``--output=FILE`` already match as one ``-\S+`` token.
+    r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:(?:-\S+\s+|-[of]\s+\S+\s+)*?)?)"
+    r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:(?:-\S+\s+|-[of]\s+\S+\s+)*?)?)?"
     r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
     r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
     r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
@@ -367,11 +370,6 @@ def _tools_sh_files() -> tuple[Path, ...]:
 @cache
 def _tools_py_files() -> tuple[Path, ...]:
     return tuple(sorted((ROOT / "tools").glob("*.py")))
-
-
-@cache
-def _tools_bench_py_files() -> tuple[Path, ...]:
-    return tuple(sorted((ROOT / "tools").glob("bench_*.py")))
 
 
 @cache
@@ -7479,8 +7477,13 @@ unshare() {
             ROOT / ".pre-commit-config.yaml",
             ROOT / "pyproject.toml",
             *_docs_md_files(),
-            *_tools_bench_py_files(),
-            *_tools_ci_sh_files(),
+            # Every tools script, not only ``bench_*``/``ci_*``: a timed
+            # recipe in a docstring or usage example of another tool
+            # (``corpus_sweep.py``, ``audit_projects.py``) prescribed an
+            # unpinned mode while the sibling bench gate already
+            # globbed all of tools. Mirror that surface here.
+            *_tools_py_files(),
+            *_tools_sh_files(),
             *_agent_skills_md_files(),
         ]
         # A recipe is a command line: ``python -O`` / ``python3 -O`` /
@@ -11390,6 +11393,15 @@ class TestBenchBuildModeGate:
             "PYTHONOPTIMIZE=0 hyperfine 'pytest tests/'\n"
             "hyperfine 'PYTHONOPTIMIZE=0 pytest tests/'\n"
             "PYTHONOPTIMIZE=0 time timeout 60 python -m pytest tests/\n"
+            # GNU time options carrying a separate argument (``-o FILE``,
+            # ``-f FMT``) bridged the timed operand like a flag-only
+            # option; both orders and the pytest operand join the pin.
+            "time -o out python x.py\n"
+            "time -f '%e' python x.py\n"
+            "time -v -o out python x.py\n"
+            "time -o out -v python x.py\n"
+            "time -o out python -m pytest tests/\n"
+            "PYTHONOPTIMIZE=0 time -o out python x.py\n"
             "command -v time rebrew status\n"
             "time is a shell keyword\n",
             encoding="utf-8",
@@ -11397,7 +11409,7 @@ class TestBenchBuildModeGate:
         offenders = [
             line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
         ]
-        assert len(offenders) == 15, offenders
+        assert len(offenders) == 20, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
