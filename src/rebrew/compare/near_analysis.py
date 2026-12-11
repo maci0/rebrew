@@ -48,17 +48,19 @@ lazy from rebrew.utils import floor_pct, truncate_text
 # catch.  Such spans are classified as ``equivalent`` instead of
 # ``structural``.
 #: Jump-mnemonic pairs compatible with a swapped cmp operand order.
-ALLOWED_JUMP_SWAPS: tuple[tuple[str, str], ...] = (
-    ("ja", "jb"),
-    ("jae", "jbe"),
-    ("jb", "ja"),
-    ("jbe", "jae"),
-    ("jg", "jl"),
-    ("jge", "jle"),
-    ("jl", "jg"),
-    ("jle", "jge"),
-    ("je", "je"),
-    ("jne", "jne"),
+ALLOWED_JUMP_SWAPS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("ja", "jb"),
+        ("jae", "jbe"),
+        ("jb", "ja"),
+        ("jbe", "jae"),
+        ("jg", "jl"),
+        ("jge", "jle"),
+        ("jl", "jg"),
+        ("jle", "jge"),
+        ("je", "je"),
+        ("jne", "jne"),
+    }
 )
 
 
@@ -115,8 +117,15 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
     # Mirrored conditional jump with the same displacement — the compiler
     # flipped the cmp operand order (reccmp's jump-swap equivalence).  Must
     # be checked before the same-mnemonic branch: ja/jb differ by mnemonic.
-    if target.op_str == compiled.op_str and jump_swap_ok(
-        f"{target.mnemonic} {target.op_str}", f"{compiled.mnemonic} {compiled.op_str}"
+    # Capstone mnemonics carry no space, so the mnemonic pair alone decides
+    # (``jump_swap_ok`` keeps the text form for direct callers/tests).
+    if (
+        target.op_str == compiled.op_str
+        and (
+            target.mnemonic.lower(),
+            compiled.mnemonic.lower(),
+        )
+        in ALLOWED_JUMP_SWAPS
     ):
         return "equivalent"
     if target.mnemonic == compiled.mnemonic:
@@ -136,6 +145,8 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
 
 def _insn_reloc_bytes(insn: Insn, base: int, reloc_offsets: set[int]) -> bool:
     """True if any byte of *insn* (offset relative to *base*) is a reloc site."""
+    if not reloc_offsets:
+        return False
     off = insn.va - base
     return any(o in reloc_offsets for o in range(off, off + insn.size))
 
@@ -236,13 +247,14 @@ def align_and_classify(
                 if compiled:
                     mismatch_sites["compiled"] = compiled.va
 
+    has_relocs = bool(reloc_offsets)
     for op in matcher.get_opcodes():
         a0, a1, b0, b1 = op.a_start, op.a_end, op.b_start, op.b_end
         comp_span = compiled_insns[a0:a1]
         tgt_span = target_insns[b0:b1]
         if len(tgt_span) == len(comp_span) and tgt_span:
             for t, c in zip(tgt_span, comp_span, strict=True):
-                if _insn_reloc_bytes(c, base, reloc_offsets):
+                if has_relocs and _insn_reloc_bytes(c, base, reloc_offsets):
                     byte_counts["reloc"] += t.size
                 else:
                     cat = classify_pair(t, c)
