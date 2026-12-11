@@ -391,17 +391,17 @@ def aggregate_similarity(
     sig_a: list[dict[str, Any]] = []
     meta_a: list[tuple[int, int, str]] = []  # (va, size, name)
     for f in funcs_a:
-        if f.get("signature") is not None and _positive_size(f) > 0:
+        size = _positive_size(f)
+        if f.get("signature") is not None and size > 0:
             sig_a.append(f["signature"])
-            meta_a.append((f["va"], _positive_size(f), f["name"]))
-    sig_b = [
-        f["signature"] for f in funcs_b if f.get("signature") is not None and _positive_size(f) > 0
-    ]
-    meta_b: list[tuple[int, int, str]] = [
-        (f["va"], _positive_size(f), f["name"])
-        for f in funcs_b
-        if f.get("signature") is not None and _positive_size(f) > 0
-    ]
+            meta_a.append((f["va"], size, f["name"]))
+    sig_b: list[dict[str, Any]] = []
+    meta_b: list[tuple[int, int, str]] = []
+    for f in funcs_b:
+        size = _positive_size(f)
+        if f.get("signature") is not None and size > 0:
+            sig_b.append(f["signature"])
+            meta_b.append((f["va"], size, f["name"]))
 
     n_a, n_b = len(sig_a), len(sig_b)
     if n_a == 0 or n_b == 0:

@@ -75,6 +75,16 @@ def _count_window_xor(
         width = chunk_end - base
         ref_b = reference[base:chunk_end]
         bul_b = built[base:chunk_end]
+        # Identical chunk (the common near-exact build): one C memcmp plus
+        # one zero count, versus two big-int conversions and two
+        # ``to_bytes`` zero scans. Counts are the same triple by definition:
+        # every byte matches, informative matches are the nonzero bytes.
+        if ref_b == bul_b:
+            nonzero = width - ref_b.count(0)
+            same += width
+            both_zero += ref_b.count(0)
+            informative_compared += nonzero
+            continue
         ref_i = int.from_bytes(ref_b, "little")
         bul_i = int.from_bytes(bul_b, "little")
         same += (ref_i ^ bul_i).to_bytes(width, "little").count(0)
