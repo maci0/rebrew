@@ -1084,12 +1084,12 @@ class TestConcurrentWrites:
             except BaseException as exc:
                 errors.append(exc)
 
+        from thread_util import join_all
+
         threads = [threading.Thread(target=_writer, args=(i,)) for i in range(8)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=30)
-            assert not t.is_alive(), "a writer deadlocked on the module lock"
+        join_all(threads)
         assert errors == []
 
         md = load_metadata(tmp_path)
@@ -1099,6 +1099,8 @@ class TestConcurrentWrites:
     def test_parallel_mixed_writers(self, tmp_path: Path) -> None:
         """update_field + remove_field racing on the same file."""
         import threading
+
+        from thread_util import join_all
 
         from rebrew.metadata.functions import load_metadata, remove_field, update_field
 
@@ -1119,9 +1121,7 @@ class TestConcurrentWrites:
         threads = [threading.Thread(target=_writer, args=(i,)) for i in range(9)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=30)
-            assert not t.is_alive(), "a writer deadlocked on the module lock"
+        join_all(threads)
         assert errors == []
 
         md = load_metadata(tmp_path)

@@ -4547,13 +4547,13 @@ class TestReconstructionOps:
             except BaseException as exc:  # surfaced by the assertion below
                 errors.append(exc)
 
+        from thread_util import join_all
+
         threads = [threading.Thread(target=_worker) for _ in range(8)]
         for thread in threads:
             thread.start()
         assert entered.wait(timeout=10)
-        for thread in threads:
-            thread.join(timeout=30)
-        assert all(not thread.is_alive() for thread in threads)
+        join_all(threads)
         assert errors == []
         # One transient probe (cleared), then one good probe held for all:
         # never more than the two generations.

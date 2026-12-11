@@ -2060,15 +2060,15 @@ class TestHeadersHash:
             return real_digest(entries, ext)
 
         monkeypatch.setattr(vh, "_headers_digest", counted_reads)
+        from thread_util import join_all
+
         results: list[str] = []
         threads = [
             threading.Thread(target=lambda: results.append(headers_hash(cfg))) for _ in range(8)
         ]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join(timeout=10)
-        assert all(not thread.is_alive() for thread in threads)
+        join_all(threads, timeout=10)
         assert len(set(results)) == 1
         assert reads.count(header) == 1
 

@@ -307,12 +307,12 @@ def test_warnings_filters_locked_serializes_overlapping_blocks(
             warnings.simplefilter("always", UserWarning)
             warnings.warn("b-always", UserWarning, stacklevel=1)
 
+    from thread_util import join_all
+
     threads = [threading.Thread(target=_a), threading.Thread(target=_b)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-        assert not thread.is_alive()
+    join_all(threads, timeout=10)
     assert order == ["a-enter", "a-exit", "b-enter"]
     assert shown == ["b-always"]
 
