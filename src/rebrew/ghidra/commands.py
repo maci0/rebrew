@@ -568,20 +568,11 @@ def pull_data(
             name_owner[symbol_name] = va
 
             length_raw = data_info.get("length", 0)
-            # Lengths may arrive as floats (16.0). Reject non-integral or
-            # non-finite ones: int(16.7) → 16 would emit a wrong ``N bytes``
-            # note and array size.
-            if isinstance(length_raw, bool):
-                length = 0
-            elif isinstance(length_raw, int):
-                length = length_raw
-            elif (
-                isinstance(length_raw, float) and length_raw.is_integer() and abs(length_raw) < 1e15
-            ):
-                length = int(length_raw)
-            else:
-                length = 0
-            length = max(length, 0)
+            # try_parse_int: bare int() truncates 16.7→16; bool True→1; a
+            # JSON string ``"16"`` from get-data must still size the array
+            # (the old isinstance ladder treated every str as length 0).
+            parsed_length = try_parse_int(length_raw)
+            length = max(parsed_length, 0) if parsed_length is not None else 0
             data_type = str(data_info.get("dataType") or "")
             decl, type_note = _build_extern_decl(data_type, symbol_name, length)
             section_name = _find_section(va, sections)

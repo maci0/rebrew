@@ -590,7 +590,14 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
                 f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
             )
     if key == "similarity":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        # Finite gate on floats only: math.isfinite raises OverflowError on
+        # ints past float range, and NaN/Inf must not store as a percentage
+        # (a bare ``0 <= nan <= 100`` already rejects, but spell it).
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("similarity must be a numeric percentage between 0 and 100")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("similarity must be a numeric percentage between 0 and 100")
+        if not 0 <= value <= 100:
             raise ValueError("similarity must be a numeric percentage between 0 and 100")
         return value
     if key == "status_history":
@@ -875,7 +882,11 @@ def set_fields_batch(
             va = u.get("va")
             if va is None:
                 raise ValueError(f"field update for {module!r} missing 'va': {u!r}")
-            va_int = int(va)
+            # as_metadata_int: bare int() truncates 0x401000.9 and turns True
+            # into VA 1, inventing a wrong stored address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             fields = u.get("fields") or {}
             if not fields:
                 continue
@@ -1133,7 +1144,11 @@ def record_function_rows(
         for row in rows:
             module = str(row.get("module") or "")
             _require_module(module)
-            va_int = int(row["va"])
+            # as_metadata_int: bare int() truncates a float VA and turns True
+            # into address 1 on identity registration.
+            va_int = as_metadata_int(row["va"])
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             updates: dict[str, Any] = {}
             for key, value in (row.get("fields") or {}).items():
@@ -1219,17 +1234,25 @@ def record_function_identity(
     """
     fields: dict[str, Any] = {}
     if size:
-        fields["size"] = int(size)
+        # as_metadata_int: bare int(True)->1 and int(12.9)->12 would store a
+        # wrong function size beside the identity row.
+        fields["size"] = as_metadata_int(size)
+        if fields["size"] < 0:
+            raise ValueError(f"size must be non-negative, got {fields['size']!r}")
     if cflags:
         fields["cflags"] = cflags
     if source:
         fields["source"] = source
+    # as_metadata_int: same VA gate as record_function_rows / data writers.
+    va_int = as_metadata_int(va)
+    if va_int < 0:
+        raise ValueError(f"VA must be non-negative, got {va_int:#x}")
     record_function_rows(
         metadata_dir,
         [
             {
                 "module": module,
-                "va": int(va),
+                "va": va_int,
                 "identity": {
                     "file": file,
                     "symbol": symbol,
@@ -1310,7 +1333,12 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
             keys = u.get("keys") or ()
             if not keys:
                 continue
-            toml_key = resolve_metadata_key(doc, str(module), int(va), index=key_index)
+            # as_metadata_int: bare int() would delete fields under VA 1 when
+            # a bool sneaks in, or under a truncated float address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
+            toml_key = resolve_metadata_key(doc, str(module), va_int, index=key_index)
             if toml_key not in doc:
                 continue
             entry = typing.cast("dict[str, Any]", doc[toml_key])
@@ -1690,7 +1718,11 @@ def update_statuses_batch(
                 raise ValueError(
                     f"unknown STATUS {new_status!r} (expected one of {sorted(KNOWN_STATUSES)})"
                 )
-            va_int = int(va)
+            # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
+            # STATUS under the wrong address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             publish_if = u.get("publish_if")
             if publish_if is not None and not publish_if():
                 continue
@@ -2002,13 +2034,13 @@ GA_CEILING_PREFIX = "GA_CEILING:"
 
 
 def as_metadata_int(value: Any) -> int:
-    """Coerce *value* to int for ``size`` / ``blocker_delta``.
+    """Coerce *value* to int for ``size`` / ``blocker_delta`` / VA keys.
 
     Accepts plain ``int`` (not ``bool``), decimal/hex strings, and finite
     integral floats (``12.0``).  Non-integral floats (``12.9``) and
     non-finite values are rejected: bare ``int()`` would truncate toward
     zero or raise ``OverflowError`` on ``±inf``, inventing a wrong size
-    or crashing a merge that only catches ``ValueError``.
+    or address, or crashing a merge that only catches ``ValueError``.
     """
     if isinstance(value, bool):
         raise ValueError(f"expected int, got {value!r}")

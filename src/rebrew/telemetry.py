@@ -79,9 +79,14 @@ def latency_ms_from_ns(ns: float) -> float:
     try:
         if ns <= 0:
             return 0.0
-        return ns / 1_000_000
+        ms = ns / 1_000_000
     except OverflowError:
         return sys.float_info.max if ns > 0 else 0.0
+    # Huge ints can raise above; some platforms yield ±inf from the
+    # quotient instead. Metrics and OTLP JSON need a finite millisecond.
+    if isinstance(ms, float) and not math.isfinite(ms):
+        return sys.float_info.max if ns > 0 else 0.0
+    return ms
 
 
 # ---------------------------------------------------------------------------
