@@ -2912,7 +2912,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 10059 bytes br-11 against 11585 gzip-9. HTML shell and `/app.js` are
+measures 9978 bytes br-11 against 11490 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -2932,11 +2932,14 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11283 bytes zstd / 10059 br / 11585 gzip, excluding the lazy
-`/views.js` chunk (4107 zstd / 3588 br): the Sections/Globals/History
+totaled 11199 bytes zstd / 9978 br / 11490 gzip, excluding the lazy
+`/views.js` chunk (4316 zstd / 3789 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
-their hint/empty/show-more CSS, the status meanings and the legend's
-open-contents rules. It is fetched on first intent only: lazy-tab hover
+their hint/empty/show-more CSS, the status meanings and their painters
+(`renderStatusReference`/`loadStatusReference`: the closed disclosure never
+paints cold, so the core keeps only the loading row, the
+`statusReferenceByStatus` handoff and the toggle's chunk gate), and the
+legend's open-contents rules. It is fetched on first intent only: lazy-tab hover
 (`pointerover` per tab, not the tablist's `pointerenter`, which never
 re-fires between tabs), touch press (`pointerdown`), or focus, opening the
 Status reference, switching views, or a hash naming a lazy view (import
@@ -2951,8 +2954,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11585 of 13600 budgeted body bytes, leaving 2015 (zstd 2317, br
-3541). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11490 of 13600 budgeted body bytes, leaving 2110 (zstd 2401, br
+3622). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 12900 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an

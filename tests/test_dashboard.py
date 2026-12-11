@@ -1242,7 +1242,13 @@ class TestHandle:
         assert "setLoadError" in body
         assert "data-status" in body
         assert 'id="status-reference"' in body
-        assert "renderStatusReference" in body
+        # The painters ride the lazy chunk with the meanings: the core keeps
+        # only the loading row, the statuses handoff and the toggle gate (the
+        # call sites stay in /app.js; the definitions move to /views.js).
+        assert "function renderStatusReference" not in js
+        assert "function loadStatusReference" not in js
+        assert "function renderStatusReference" in views_js
+        assert "function loadStatusReference" in views_js
         assert "__STATUS_REFERENCE__" not in body
         # Meanings ride the lazy chunk, not the cold entry: the closed disclosure
         # never paints, so they wait for first intent (opening it, hovering/focusing
@@ -3086,7 +3092,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11283), ("br", 10059), ("gzip", None)],
+        [("zstd", 11199), ("br", 9978), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

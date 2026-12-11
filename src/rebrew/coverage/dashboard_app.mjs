@@ -7,10 +7,13 @@
 // Biome lints this file (see biome.json overrides for the cross-chunk
 // globals), and dashboard_assets.py loads it verbatim with placeholders
 // replaced, then squeezes comments for the wire copy.
-// The status meanings ride the lazy /views.js chunk (globalThis.STATUS_REFERENCE):
-// the closed Status reference disclosure is never part of the first paint, so
-// its 815 raw bytes stay out of the cold entry flight. renderStatusReference
-// keeps the last summary's statuses so the chunk can paint them on arrival.
+// The status meanings and their painters ride the lazy /views.js chunk
+// (globalThis.STATUS_REFERENCE and renderStatusReference in the chunk): the
+// closed Status reference disclosure is never part of the first paint, so
+// their bytes stay out of the cold entry flight. The core keeps only the
+// last summary's statuses (statusReferenceByStatus, published below) so the
+// chunk can paint them on arrival; opening the disclosure fetches the chunk
+// through the same ensureLazyViews gate as a lazy-tab switch.
 let targets = [];
 let searchTimer = null;
 let functionsSeq = 0;
@@ -56,6 +59,10 @@ Object.assign(globalThis, {
   lz: { globalsSearchTimer: null, historySearchTimer: null, viewController: null },
   viewLoaded: { functions: false, sections: false, globals: false, history: false },
   reason: (error) => (error && error.message ? " (" + error.message + ")" : ""),
+  // The chunk's renderStatusReference/loadStatusReference read and write the
+  // last summary's statuses through this property: a classic-core ``let``
+  // would be invisible to the module chunk (see the header note).
+  statusReferenceByStatus: null,
 });
 globalThis.PAGE_LIMIT = PAGE_LIMIT;
 globalThis.PAGE_STEP = PAGE_STEP;
@@ -270,35 +277,14 @@ function syncCardActive() {
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
 }
-let statusReferenceByStatus = null;
-function loadStatusReference() {
-  if (!statusReferenceByStatus || globalThis.STATUS_REFERENCE) return;
-  void ensureLazyViews().then(() => {
-    if (!statusReferenceByStatus) return;
-    if (globalThis.STATUS_REFERENCE) renderStatusReference(statusReferenceByStatus);
-    else $("status-reference-list").innerHTML =
-      "<dd>Status meanings failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
-  });
-}
-function renderStatusReference(byStatus) {
-  statusReferenceByStatus = byStatus;
-  const reference = globalThis.STATUS_REFERENCE;
-  if (!reference) {
-    // The meanings ride /views.js, fetched on first intent (opening this
-    // disclosure or switching views), never on the cold flight: keep the
-    // disclosure visible with a loading row instead of flashing it away,
-    // and paint the real rows when the chunk lands; a failed chunk swaps
-    // in a note. bindControls wires the details toggle to loadStatusReference.
-    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
-    $("status-reference").hidden = false;
-    return;
-  }
-  const rows = reference.filter(([status]) =>
-    Object.hasOwn(byStatus, status));
-  $("status-reference-list").innerHTML = rows.map(([status, meaning]) =>
-    "<dt class='" + statusMark(status) + "'>" + esc(status) + "</dt><dd>" + esc(meaning) + "</dd>").join("");
-  $("status-reference").hidden = rows.length === 0;
-}
+// The Status reference painters (renderStatusReference/loadStatusReference)
+// ride /views.js with the meanings they paint: the closed disclosure never
+// paints on the cold flight, so the core keeps only the handoff. renderSummary
+// records the last summary's statuses on globalThis.statusReferenceByStatus
+// and paints the loading row; the chunk paints the real rows on arrival (or
+// the core swaps in the failure note when the chunk cannot be fetched).
+// The toggle in bindControls is gated on the chunk landing, as the lazy-tab
+// loaders are.
 function setStatusOptions(byStatus) {
   const select = $("status");
   const previous = select.value || pendingStatus;
@@ -553,7 +539,17 @@ async function loadFunctions(options) {
 }
 function renderSummary(s) {
   const byStatus = s.function_stats.by_status || {};
-  renderStatusReference(byStatus);
+  // The chunk paints the meanings when it has landed; until then the core
+  // keeps the visible loading row the toggle opened with, and records the
+  // statuses for the chunk's arrival repaint. A chunk that already landed
+  // repaints synchronously, exactly as the in-core painter used to.
+  statusReferenceByStatus = byStatus;
+  if (globalThis.STATUS_REFERENCE && typeof renderStatusReference === "function") {
+    renderStatusReference(byStatus);
+  } else if (!globalThis.STATUS_REFERENCE) {
+    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
+    $("status-reference").hidden = false;
+  }
   setStatusOptions(byStatus);
   setModuleOptions(s.function_stats.by_module_counts || {});
   pendingStatus = "";
@@ -923,7 +919,22 @@ function bindControls() {
   $("views").onpointerdown = warmOnIntent;
   $("views").onfocusin = warmOnIntent;
   $("status-reference").ontoggle = (ev) => {
-    if (ev.newState === "open" || $("status-reference").open) loadStatusReference();
+    if (!(ev.newState === "open" || $("status-reference").open)) return;
+    // Opening the disclosure is first intent: fetch the chunk through the
+    // same gate as a lazy-tab switch, then paint. A failed chunk swaps in
+    // the visible failure note rather than leaving the loading row spinning.
+    if (globalThis.STATUS_REFERENCE && typeof renderStatusReference === "function") {
+      renderStatusReference(statusReferenceByStatus);
+    } else {
+      void ensureLazyViews().then((ready) => {
+        if (ready && typeof renderStatusReference === "function") {
+          renderStatusReference(statusReferenceByStatus);
+        } else {
+          $("status-reference-list").innerHTML =
+            "<dd>Status meanings failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
+        }
+      });
+    }
   };
   $("views").onkeydown = (ev) => {
     const tab = ev.target.closest("button[data-view]");

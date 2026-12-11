@@ -4,10 +4,35 @@
 // biome.json overrides for the cross-chunk globals), and
 // dashboard_assets.py loads it verbatim with placeholders replaced, then
 // squeezes comments for the wire copy.
-// The status meanings ride this chunk: the closed Status reference is never
-// first paint, so their bytes stay out of the cold entry flight. The core
-// reads them off globalThis once the chunk lands (first intent or tab).
+// The status meanings and their painters ride this chunk: the closed Status
+// reference is never first paint, so their bytes stay out of the cold entry
+// flight. The core records the last summary's statuses on
+// globalThis.statusReferenceByStatus and shows the loading row; this chunk
+// paints the real rows on arrival. loadStatusReference stays on globalThis
+// for the core toggle's failed-chunk fallback shape (see the Object.assign
+// at the foot of this file).
 globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
+function renderStatusReference(byStatus) {
+  statusReferenceByStatus = byStatus;
+  const reference = globalThis.STATUS_REFERENCE;
+  if (!reference) {
+    // Defensive: the core paints this loading row before the chunk lands.
+    // A caller reaching here without the meanings keeps the disclosure
+    // visible instead of flashing it away.
+    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
+    $("status-reference").hidden = false;
+    return;
+  }
+  const rows = reference.filter(([status]) =>
+    Object.hasOwn(byStatus, status));
+  $("status-reference-list").innerHTML = rows.map(([status, meaning]) =>
+    "<dt class='" + statusMark(status) + "'>" + esc(status) + "</dt><dd>" + esc(meaning) + "</dd>").join("");
+  $("status-reference").hidden = rows.length === 0;
+}
+function loadStatusReference() {
+  if (!statusReferenceByStatus || globalThis.STATUS_REFERENCE) return;
+  renderStatusReference(statusReferenceByStatus);
+}
 // The legend's open-contents rules ride this chunk with the meanings they
 // style: the shell keeps only the closed disclosure's chrome above the
 // fold. Importing this chunk is the intent that opens the disclosure or a
@@ -467,4 +492,4 @@ async function loadHistory(options) {
       : "History could not be loaded" + reason(error) + ". Use Retry history to try again.");
   }
 }
-Object.assign(globalThis, { loadSections, loadGlobals, loadHistory, scheduleGlobalsSearch, scheduleHistorySearch });
+Object.assign(globalThis, { loadSections, loadGlobals, loadHistory, scheduleGlobalsSearch, scheduleHistorySearch, renderStatusReference, loadStatusReference });
