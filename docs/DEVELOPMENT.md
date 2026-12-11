@@ -168,7 +168,7 @@ make lint   # ruff check . + ruff format --check (make format for the formatter,
 make biome-check  # biome check on dashboard JS (make biome-format writes; make biome installs the pin)
 make types   # checks the modules listed in pyproject.toml; a ty warning fails it
 make check  # pre-commit hooks with consistent terminal settings
-make all    # lint+coverage floor (full test suite under slipcover)+cli-contract+shipped-C compile gates; make pr-check adds hooks, platforms, package gates (clean tree only — uncommitted: make all)
+make all    # lint, types, audit, coverage floor (full test suite under slipcover), generated-surface and layering checks, shipped-C gates, cli-contract; make pr-check adds hooks, platforms, package gates (clean tree only; uncommitted: make all)
 ```
 
 ## Performance notes (GA scoring hot loop)

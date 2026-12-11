@@ -9,7 +9,7 @@ One `rebrew ops serve` worker serves every tenant. In-process
 `timeout_seconds` bounds only caller wait. A tenant-driven regex, parser or
 count can hold the GIL or consume shared pod memory, stalling or killing
 other tenants' calls. In November 2026, three critical defects and three
-more of the same shape reached the worker through `rebrew.dispatch` with
+more of the same shape reached the worker through `rebrew.ops.dispatch` with
 tenant data. Per-finding input bounds bound each instance, not the next
 parser. [RFC-001](../rfc/001-supervised-tenant-parsers.md) has the evidence,
 measured costs and stage notes.
