@@ -1776,6 +1776,48 @@ class TestResolveStoredSymbol:
 class TestShellCompletionProtocol:
     """The generated completion scripts drive the live binary's protocol."""
 
+    def test_completion_protocol_error_exits_usage_not_mismatch(self, tmp_path: Path) -> None:
+        """``bash_complete`` (no shell by that name) exits 2, never 1.
+
+        Exit 1 is the mismatch outcome; typer's completion errors are usage
+        errors. A valid instruction still completes with exit 0.
+        """
+        import subprocess
+
+        launcher = tmp_path / "rebrew"
+        launcher.write_text(
+            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        base = dict(__import__("os").environ)
+        bad = subprocess.run(
+            [str(launcher), "-o", "json"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**base, "_REBREW_COMPLETE": "bash_complete"},
+            check=False,
+        )
+        assert bad.returncode == 2, (bad.stdout, bad.stderr)
+        assert "not supported" in bad.stderr
+        assert '{"error"' not in bad.stderr
+        good = subprocess.run(
+            [str(launcher)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={
+                **base,
+                "_REBREW_COMPLETE": "complete_bash",
+                "COMP_WORDS": "rebrew st",
+                "COMP_CWORD": "1",
+            },
+            check=False,
+        )
+        assert good.returncode == 0, good.stderr
+        assert "status" in good.stdout.splitlines()
+
     def test_bash_completion_instruction_returns_matches(self, tmp_path: Path) -> None:
         import subprocess
 

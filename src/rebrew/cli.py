@@ -1584,6 +1584,10 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             # the command's own path option, and the root prefix was already
             # validated by the root's eager callback.
             if getattr(cmd, "commands", None):
+                # A trailing valueless root ``-o`` must read as missing, not
+                # invalid: the bare-group ``--help`` append below would
+                # otherwise lend ``--help`` as its value.
+                VersionedGroup._reject_missing_root_output(args, ctx)
                 VersionedGroup._reject_bad_root_output(args, ctx)
             args = _help_args(cmd, args, ctx)
             # A bare group mirrors the bare root: help on stdout, exit 0 --
@@ -1791,6 +1795,7 @@ class VersionedGroup(TyperGroup):
     @override
     def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
         if not ctx.resilient_parsing:
+            self._reject_missing_root_output(args, ctx)
             self._reject_bad_root_output(args, ctx)
             if not args or (
                 _only_global_tokens(args)
@@ -1799,6 +1804,26 @@ class VersionedGroup(TyperGroup):
             ):
                 args = [*args, "--help"]
         return super().parse_args(ctx, args)
+
+    @staticmethod
+    def _reject_missing_root_output(args: list[str], ctx: TyperContext) -> None:
+        """Report a trailing valueless root ``-o``/``--output`` as missing, not invalid.
+
+        The bare-group help append below would otherwise lend ``--help`` as
+        the value (``must be auto, text, or json``). Only this group's own
+        prefix matters: stop at the command word like the sibling scan.
+        """
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg in ("--output", "-o"):
+                if index + 1 >= len(args):
+                    raise typer.BadParameter(f"Option '{arg}' requires an argument.", ctx=ctx)
+                index += 2
+                continue
+            if arg == "--" or not arg.startswith("-"):
+                break
+            index += 1
 
     @staticmethod
     def _reject_bad_root_output(args: list[str], ctx: TyperContext) -> None:
@@ -1962,6 +1987,46 @@ def honor_force_color_off() -> None:
     console.redetect_color_system()
 
 
+def _remap_completion_exit() -> None:
+    """Wrap typer's completion entry so protocol errors exit 2, not 1.
+
+    Typer exits 1 for an unknown shell, an unknown instruction, and a bare
+    instruction with no ``_`` — all usage errors here, where 1 is reserved
+    for the mismatch outcome. Fish's ``is-args`` probe also exits 1 to mean
+    "no completions, fall back to files"; that one must stay 1, so only the
+    error messages typer already printed are remapped.
+    """
+    import typer.completion as _completion
+
+    original = _completion.shell_complete
+
+    def shell_complete(*args: Any, **kwargs: Any) -> int:
+        # Typer echoes its protocol error to stderr itself before returning
+        # 1; capture that write to tell a protocol error from Fish's probe.
+        import io
+
+        captured = io.StringIO()
+        real_stderr = sys.stderr
+        sys.stderr = captured
+        try:
+            rv = original(*args, **kwargs)
+        finally:
+            sys.stderr = real_stderr
+        message = captured.getvalue()
+        if message:
+            real_stderr.write(message)
+            real_stderr.flush()
+        if rv == 1 and message:
+            # Claim the error slot so run_cli does not append a second,
+            # content-free envelope for this deliberately reported error.
+            with _invocation_lock:
+                globals()["_error_written"] = True
+            return EXIT_ERROR
+        return rv
+
+    _completion.shell_complete = shell_complete  # ty: ignore[invalid-assignment]
+
+
 def honor_no_color_env() -> None:
     """Honor ``NO_COLOR`` (any value, per no-color.org) as --no-color once per process."""
     if "NO_COLOR" in os.environ:
@@ -2035,11 +2100,15 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         _invocation_value_options
     # Typer registers completion classes only on --show-completion (skipped by
     # add_completion=False); without this the entry point exits 1 with "Shell
-    # bash not supported". Register them when a shell asks.
+    # bash not supported". Register them when a shell asks. Typer's own
+    # protocol errors (unknown shell/instruction) exit 1, which this CLI
+    # reserves for the mismatch outcome: remap those to the usage code 2 so
+    # 1 never means both. Valid completions still exit 0.
     if os.environ.get("_REBREW_COMPLETE"):
         from typer._completion_classes import completion_init
 
         completion_init()
+        _remap_completion_exit()
     honor_force_color_off()
     honor_no_color_env()
     sanitize_columns_env()

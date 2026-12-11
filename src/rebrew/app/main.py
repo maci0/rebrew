@@ -100,6 +100,10 @@ def _get_root_group_cls() -> type[Any]:
             def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
                 capture_invocation_args(ctx, args)
                 if not ctx.resilient_parsing:
+                    # A trailing value-less ``-o``/``--output`` must be reported
+                    # before ``--help`` is appended for the bare root, or the
+                    # appended flag becomes its value (``must be auto...``).
+                    _bare_root_missing_value(args)
                     _validate_root_output(args, ctx)
                     if not args or (_root_command_index(args) is None and _only_root_options(args)):
                         # Bare root (``rebrew`` or only global options): help on
@@ -152,6 +156,21 @@ def _accept_output_format(value: str) -> str:
     return value
 
 
+def _bare_root_missing_value(args: list[str]) -> None:
+    """Reject a root ``-o``/``--output`` with no following value, before help appends.
+
+    Only the bare-root shape (no command word) reaches the appended
+    ``--help``; with a command present, ``_validate_root_output`` already
+    reports the missing value and click reports the rest.
+    """
+    if _root_command_index(args) is not None:
+        return
+    tokens = iter(args)
+    for token in tokens:
+        if token in _ROOT_VALUE_OPTIONS and next(tokens, None) is None:
+            raise typer.BadParameter(f"Option '{token}' requires an argument.")
+
+
 def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
     """Reject an invalid root ``--output`` before eager ``--version`` runs.
 
@@ -164,7 +183,14 @@ def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
     for token in tokens:
         if token in ("--output", "-o"):
             value = next(tokens, None)
-            if value is not None and value not in _OUTPUT_FORMATS:
+            if value is None:
+                # A missing value is not an invalid one: name the option, like
+                # click's ``Option '--limit' requires an argument``. Click never
+                # reaches its own check because this pre-scan runs first. The
+                # bare-root path appends ``--help`` after this scan, so a
+                # trailing ``-o``/``--output`` here has no value to validate.
+                raise typer.BadParameter(f"Option '{token}' requires an argument.", ctx=ctx)
+            if value not in _OUTPUT_FORMATS:
                 raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:

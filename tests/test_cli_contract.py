@@ -686,6 +686,23 @@ class TestGroupWithoutSubcommand:
             assert result.exit_code == 2, args
             assert not result.stdout, args
 
+    def test_root_output_without_value_reports_the_missing_argument(self) -> None:
+        """``rebrew -o`` names the missing argument, not the format choices.
+
+        The bare-root help append used to lend ``--help`` as the value, so
+        the error claimed ``must be auto, text, or json`` for a flag that
+        was never given one.
+        """
+        from typer_command_cache import fresh_command, fresh_runner
+
+        from rebrew.app.main import app as umbrella
+
+        for args in (["-o"], ["--output"], ["-o", "json", "-o"]):
+            result = fresh_runner().invoke(fresh_command(umbrella), list(args))
+            assert result.exit_code == 2, args
+            assert "requires an argument" in result.output, args
+            assert "must be auto, text, or json" not in result.output, args
+
 
 class TestRowCountOptions:
     """A "how many rows" option rejects a negative value with exit 2.
