@@ -9784,6 +9784,24 @@ class TestBenchBuildModeGate:
     _OPT_AFTER_MODULE_FIGURE = re.compile(
         r"-m\s+(?:timeit|cProfile|profile)\b[^|;&]*?(?:^|\s)-\S*O\S*(?:\s|$)"
     )
+    # Explicit ``-O`` on a timed python command naming no figure
+    # token: ``time python -O x.py`` / ``time python -O -m pytest …``
+    # timed shipped code optimized while the prefix scan (figure
+    # first) and the ``--`` tail scan never saw the flag, unlike its
+    # ``hyperfine``/``perf`` wrapped forms (already offenders via
+    # the prefix scan). Anchored to the interpreter so a script
+    # operand (``python x.py -O``) and the lowercase ``-o`` output
+    # flag stay clean; a standard pin never excuses an explicit
+    # flag. Bare ``pytest -O`` stays out: verified ``pytest --version
+    # -O`` leaves ``sys.flags.optimize`` at 0 (pytest parses ``-O``
+    # itself, the interpreter never sees it), so it is not a
+    # wrong-mode figure; the sibling profiling gate still requires
+    # its standard pin like every timed pytest line.
+    _TIMED_EXPLICIT_OPT = re.compile(
+        r"(?:^|[\s'\"`;(])(?:[\w.]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*"
+        r"(?:(?:\S*/)?python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\b(?:\S*/)?python3?(?:\.\d+)*)\s+"
+        r"(?:(?:-X\s+\S+|-W\s+\S+|-\S+|[\w.]+=)\s+)*?-\S*O\S*(?:\s|$)"
+    )
     _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
@@ -10386,6 +10404,12 @@ class TestBenchBuildModeGate:
                 # (``hyperfine 'cargo bench --profile dev'`` matched
                 # ``hyperfine`` first) fails here; the Python/C scans
                 # below never classified a cargo profile.
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            if figure is None and _is_timed and self._TIMED_EXPLICIT_OPT.search(line) is not None:
+                # Timed ``python -O`` naming no figure token timed
+                # shipped code optimized unseen (see
+                # ``_TIMED_EXPLICIT_OPT`` above).
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if figure is None:
@@ -11217,6 +11241,41 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 3, offenders
+
+    def test_offenders_catch_timed_bare_python_spellings(self, tmp_path: Path) -> None:
+        # A timed ``python -O`` naming no figure token timed shipped
+        # code optimized while every other spelling (hyperfine/perf
+        # wrapped, bench runner, ``-m timeit``) failed: ``time python
+        # -O x.py`` and ``time python -O -m pytest`` read clean, so a
+        # prescribed timed recipe recorded optimized figures with no
+        # sign. A standard pin never excuses the explicit flag. A
+        # script operand (``python x.py -O``), standard timed lines,
+        # untimed ``python -O``, and bare ``pytest -O`` (verified:
+        # pytest parses ``-O`` itself, ``sys.flags.optimize`` stays
+        # 0; the sibling profiling gate still pins it) stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time python -O x.py\n"
+            "time python3.15 -B -OO x.py\n"
+            "time ./python -O x.py\n"
+            "time /usr/bin/python -O x.py\n"
+            "time uv run --frozen python -O x.py\n"
+            "time python -X dev -O x.py\n"
+            "time python -O -m pytest tests/\n"
+            "time uv run python -O -m pytest tests/\n"
+            "time env -u PYTHONOPTIMIZE python -O x.py\n"
+            "time python x.py\n"
+            "time python x.py -O\n"
+            "time python -m pytest tests/\n"
+            "time python -m pytest tests/ -O\n"
+            "time pytest -O tests/\n"
+            "time uv run pytest -O tests/\n"
+            "python -O x.py\n"
+            "time python -m cProfile -o out x.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_profiling_gate_catches_wrapper_wrapped_shell_time(self, tmp_path: Path) -> None:
         # A bare wrapper word (``command``/``nice``) or an ``env``
