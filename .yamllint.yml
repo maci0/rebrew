@@ -18,6 +18,11 @@ rules:
   # clean tree-wide except the splat fixture ignored below.
   octal-values: enable
 
+  # Implicit YAML floats (`1e2`, unquoted `.5`) lose precision or parse
+  # as timestamps under YAML 1.1. Verified clean tree-wide under
+  # --strict (except the binary garbage fixture the hook excludes).
+  float-values: enable
+
   # The tree has no `---` document start: every file opens on its first key.
   document-start: disable
 

@@ -419,10 +419,8 @@ ignore = ["E501", "B008"]
 "tests/test_cache_cli_extended.py" = ["TC002"]
 "tests/test_calibrate_bss.py" = ["TC002"]
 "tests/test_catalog.py" = ["TC002"]
-"tests/test_check_layering.py" = ["TC002"]
 "tests/test_context.py" = ["TC002"]
 "tests/test_cordis_docs.py" = ["TC002"]
-"tests/test_crt_match.py" = ["TC002"]
 "tests/test_data_mark_literals.py" = ["TC002"]
 "tests/test_data_status.py" = ["TC002"]
 "tests/test_delphi_build.py" = ["TC002"]
@@ -495,7 +493,7 @@ ignore = ["E501", "B008"]
 "tests/test_ci_pins.py" = ["PLW1510"]
 "tests/test_cli.py" = ["ANN001"]
 "tests/test_cli_choices.py" = ["PT006"]
-"tests/test_cli_contract.py" = ["ANN001", "PT006"]
+"tests/test_cli_contract.py" = ["ANN001"]
 "tests/test_cli_path_options.py" = ["PT006"]
 "tests/test_cli_visual.py" = ["TC002"]
 "tests/test_cli_watch_json.py" = ["PT006"]
@@ -510,7 +508,6 @@ ignore = ["E501", "B008"]
 "tests/test_config.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT017", "PT030", "PT006"]
 "tests/test_corpus_sweep.py" = ["TC002"]
 "tests/test_coverage_input_contract.py" = ["ANN001", "ANN201", "ANN202"]
-"tests/test_coverage_shards.py" = ["PLW1510"]
 "tests/test_cross_import.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
 "tests/test_dashboard.py" = ["PT006", "S104"]
 "tests/test_data.py" = ["ANN001", "PT006"]
@@ -531,7 +528,7 @@ ignore = ["E501", "B008"]
 "tests/test_depgraph.py" = ["ANN001"]
 "tests/test_depgraph_extended.py" = ["ANN001", "ANN202", "TC002"]
 "tests/test_diff_extended.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
-"tests/test_discover.py" = ["ANN001", "ANN002", "ANN202", "PT006", "B903"]
+"tests/test_discover.py" = ["ANN001", "ANN002", "ANN202", "PT006"]
 "tests/test_dispatch_table.py" = ["ANN001"]
 "tests/test_docs_hygiene.py" = ["TC002"]
 "tests/test_doctor.py" = ["ANN001", "ANN202", "PLW1510", "S324"]
@@ -592,7 +589,7 @@ ignore = ["E501", "B008"]
 "tests/test_parsers_relocs_full.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
 "tests/test_pdb_info.py" = ["ANN001"]
 "tests/test_perf10_matcher.py" = ["ANN002", "ANN003", "ANN202"]
-"tests/test_plugin.py" = ["ASYNC401", "PT012", "RUF029"]
+"tests/test_plugin.py" = ["ASYNC401", "RUF029"]
 "tests/test_progress_svg.py" = ["PT006"]
 "tests/test_property_arch_coff.py" = ["PTH108"]
 "tests/test_property_binsync_serial.py" = ["PTH108"]
@@ -618,7 +615,7 @@ ignore = ["E501", "B008"]
 "tests/test_refactor.py" = ["TC002"]
 "tests/test_rename.py" = ["ANN001", "ANN202", "PT006"]
 "tests/test_rendered_toml.py" = ["PT017"]
-"tests/test_report.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_report.py" = ["ANN001"]
 "tests/test_review_regressions.py" = ["ANN001", "PT006"]
 "tests/test_round_trip.py" = ["ANN001", "ANN202", "N817"]
 "tests/test_sdk_surface.py" = ["ANN001"]
@@ -681,9 +678,6 @@ ignore = ["E501", "B008"]
 # (the body already failed), while the surrounding `with` still cleans up.
 "src/rebrew/ops/named_snapshot.py" = ["RUF075"]
 "src/rebrew/ops/staging.py" = ["RUF075"]
-# archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
-# literal backslash-zero instead, so the unraw form is the correct one there.
-"src/rebrew/formats/archives.py" = ["RUF039"]
 # _Fixture in bench_perf10_metadata.py is the subject under test (a bench
 # fixture class holding a Path and dicts), so B903's dataclass advice does
 # not apply to it; every other non-tests file is gated.
@@ -812,6 +806,8 @@ include = [
     "tests/html_validate.py",
     "tests/thread_util.py",
     "tests/memory_cap.py",
+    "tests/collect_inventory.py",
+    "tests/ops_in_process.py",
     "tests/test_annotation_roundtrip.py",
     "tests/test_analysis_capture_inventory.py",
     "tests/test_apply_relocations.py",
@@ -1184,4 +1180,43 @@ include = [
     "tests/test_stack_cmp.py",
     "tests/test_verify_exports.py",
     "tests/test_perf10_metadata.py",
+    "tests/test_binary_gate.py",
+    "tests/test_binsync_diff.py",
+    "tests/test_clispec.py",
+    "tests/test_cmake_cache.py",
+    "tests/test_coverage_input_contract.py",
+    "tests/test_data_pair.py",
+    "tests/test_data_verify.py",
+    "tests/test_delphi_compare.py",
+    "tests/test_dispatch_table.py",
+    "tests/test_dosbox.py",
+    "tests/test_fast_dispatch_cache.py",
+    "tests/test_function_providers.py",
+    "tests/test_ghidra_cli_backend.py",
+    "tests/test_identify_library.py",
+    "tests/test_image_headers.py",
+    "tests/test_imports.py",
+    "tests/test_init_wizard.py",
+    "tests/test_intake.py",
+    "tests/test_lib_match.py",
+    "tests/test_matcher_compiler_helpers.py",
+    "tests/test_metadata_dropins.py",
+    "tests/test_mutation_precedence.py",
+    "tests/test_name_decomp.py",
+    "tests/test_named_snapshot.py",
+    "tests/test_ne_analysis.py",
+    "tests/test_pdb_info.py",
+    "tests/test_property_arch_coff.py",
+    "tests/test_property_dashboard.py",
+    "tests/test_property_data_layout_literals.py",
+    "tests/test_property_ghidra_client.py",
+    "tests/test_property_metadata_doc.py",
+    "tests/test_property_omf16.py",
+    "tests/test_property_struct_recover.py",
+    "tests/test_recompile_managed_adapter.py",
+    "tests/test_recoverage_contract.py",
+    "tests/test_skeleton_xrefs.py",
+    "tests/test_skills.py",
+    "tests/test_source_binding.py",
+    "tests/test_typer_convention.py",
 ]
