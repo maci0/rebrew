@@ -651,6 +651,18 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "kind", "type": "string"},
             {"name": "confidence", "type": "number"},
         ]
+    elif path == "library crt-match":
+        # Paginated --index rows: count stays the unpaged total while entries /
+        # offset / limit / truncated describe the page (match results stay full).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "module", "type": "string"},
+            {"name": "name", "type": "string"},
+            {"name": "file", "type": "string"},
+            {"name": "line", "type": "integer"},
+            {"name": "is_asm", "type": "boolean"},
+        ]
     elif path == "library presence":
         # Paginated symbol rows: counts stay the unpaged totals while symbols /
         # offset / limit / truncated describe the page.

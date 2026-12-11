@@ -1824,7 +1824,9 @@ def _store_include_closure_locked(
 
 
 _HEADER_DIGEST_MEMO: dict[tuple[str, int, int, int, int], str] = {}
-_HEADER_DIGEST_MAX = 8192
+#: Per-header content-digest memo size (must not share a name with
+#: ``_HEADER_DIGESTS_MAX`` below: same-name reassignment would shrink this).
+_HEADER_DIGEST_MEMO_MAX = 8192
 _HEADER_DIGEST_LOCK = threading.Lock()
 
 
@@ -1882,7 +1884,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             continue
         if not racy:
             with _HEADER_DIGEST_LOCK:
-                if len(_HEADER_DIGEST_MEMO) >= _HEADER_DIGEST_MAX:
+                if len(_HEADER_DIGEST_MEMO) >= _HEADER_DIGEST_MEMO_MAX:
                     _HEADER_DIGEST_MEMO.pop(next(iter(_HEADER_DIGEST_MEMO)))
                 _HEADER_DIGEST_MEMO[(p, mtime_ns, size, ino, ctime_ns)] = digest
         entry = (mtime_ns, size, ino, ctime_ns, digest)
@@ -2470,8 +2472,8 @@ def _hash_header_entries(
 # digest.  Every translation unit that reaches the same headers asks for the
 # same digest, and building it resolves each anchor. A hit re-reads reached
 # headers and checks directory identities before reusing the resolved digest.
-_HEADER_DIGEST_MAX = 256
-_HEADER_DIGESTS: BoundedLRU[tuple[object, ...], str] = BoundedLRU(_HEADER_DIGEST_MAX)
+_HEADER_DIGESTS_MAX = 256
+_HEADER_DIGESTS: BoundedLRU[tuple[object, ...], str] = BoundedLRU(_HEADER_DIGESTS_MAX)
 
 
 def _path_stat_id(path: str) -> tuple[int, int, int, int]:

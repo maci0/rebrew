@@ -1053,19 +1053,49 @@ def _collect_hygiene(
 
     with _lane("missing-externs"):
         from rebrew.c_syntax.parser import find_extern_function_names
+        from rebrew.todo import (
+            begin_extern_cache,
+            extern_cache_dir,
+            extern_cache_remember,
+            extern_path_key,
+            extern_source_stamp,
+            flush_extern_cache,
+        )
+        from rebrew.utils import is_racy_stat
 
         refs: list[tuple[str, str]] = []
         # ``recommend_missing_externs`` expands the C name. Stripping every
         # underscore here treated ``__foo`` as ``foo``.
         known = set(names.values())
+        # Same ``.rebrew/extern-names.json`` + process memo as todo/depgraph:
+        # a cold recommend over thousands of sources otherwise re-reads and
+        # re-parses every file that those commands already stamped.
+        cache = begin_extern_cache(extern_cache_dir(cfg))
+        with cache["lock"]:
+            files_snapshot = dict(cache["files"])
         for cfile in sources:
             rel = rel_display_path(cfile, cfg.reversed_dir)
-            try:
-                text, _ = read_source_text(cfile)
-            except OSError:
-                continue
-            for callee in find_extern_function_names(text):
+            key = extern_path_key(cfile)
+            entry = files_snapshot.get(key)
+            stamp = extern_source_stamp(cfile)
+            if (
+                stamp is not None
+                and entry is not None
+                and entry["stamp"] == stamp
+                and not is_racy_stat(stamp[0])
+            ):
+                callees = entry["names"]
+            else:
+                try:
+                    text, _ = read_source_text(cfile)
+                except OSError:
+                    continue
+                callees = find_extern_function_names(text) if "extern" in text else []
+                if stamp is not None:
+                    extern_cache_remember(cache, cfile, stamp, callees)
+            for callee in callees:
                 refs.append((rel, callee))
+        flush_extern_cache(cache)
         recs.extend(recommend_missing_externs(refs, known))
 
     with _lane("default-names"):

@@ -29,8 +29,12 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     parse_va,
     require_config,
+    require_non_negative,
+    truncated_notice,
 )
 from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
@@ -433,9 +437,17 @@ def _canonical_size(cfg: ProjectConfig, va: int) -> int:
     return size if size is not None and size > 0 else 0
 
 
-def match_all(cfg: ProjectConfig) -> list[CrtMatch]:
-    """Match all LIBRARY metadata entries against configured CRT source indices."""
-    indexes = _build_indexes(cfg)
+def match_all(
+    cfg: ProjectConfig,
+    indexes: dict[str, list[CrtSourceEntry]] | None = None,
+) -> list[CrtMatch]:
+    """Match all LIBRARY metadata entries against configured CRT source indices.
+
+    *indexes* reuses a caller-built map (``crt-match --all`` already built one
+    for the optional single-VA pass); omitting it builds the indexes once here.
+    """
+    if indexes is None:
+        indexes = _build_indexes(cfg)
     all_matches: list[CrtMatch] = []
 
     for _, ann in collect_library_annotations(cfg):
@@ -548,6 +560,7 @@ _EPILOG = (
     "  # Record library source provenance in metadata\n"
     "  rebrew library crt-match --fix-source --all\n\n"
     "  rebrew library crt-match --index  # Show CRT source index\n\n"
+    "  rebrew library crt-match --index --offset 20 --limit 10 --json\n\n"
     "  rebrew library crt-match --json  # JSON output"
 )
 
@@ -567,11 +580,21 @@ def main(
         False, "--index", help="Show CRT source index without matching"
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum index entries to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many index entries before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """CRT source cross-reference matcher."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     if not cfg.crt_sources:
         error_exit(
@@ -584,10 +607,18 @@ def main(
     flat_index = [entry for entries in indexes.values() for entry in entries]
 
     if index_only:
+        total = len(flat_index)
+        paged = flat_index[offset_val:]
+        if limit_val is not None:
+            paged = paged[:limit_val]
+        truncated = page_truncated(total, offset_val, len(paged))
         if json_output:
             json_print(
                 {
-                    "count": len(flat_index),
+                    "count": total,
+                    "offset": offset_val,
+                    "limit": limit_val,
+                    "truncated": truncated,
                     "entries": [
                         {
                             "module": entry.module,
@@ -596,12 +627,22 @@ def main(
                             "line": entry.line,
                             "is_asm": entry.is_asm,
                         }
-                        for entry in flat_index
+                        for entry in paged
                     ],
                 }
             )
         else:
-            _render_index_table(flat_index)
+            if truncated:
+                console.print(
+                    truncated_notice(
+                        len(paged),
+                        total,
+                        offset_val,
+                        limit_val,
+                        hint="increase --limit or omit it for all",
+                    )
+                )
+            _render_index_table(paged)
         return
 
     if va is None and not all_funcs:
@@ -642,7 +683,7 @@ def main(
             matches.extend(match_function(function_name, binary_size, idx_module, index, va=va_int))
 
     if all_funcs:
-        all_matches = match_all(cfg)
+        all_matches = match_all(cfg, indexes=indexes)
         seen_keys: set[tuple[int, str, float]] = {
             (m.va, m.source.file, m.confidence) for m in matches
         }

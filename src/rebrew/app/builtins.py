@@ -581,6 +581,12 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             module="rebrew.library.crt_match",
             help="CRT source cross-reference matcher.",
             panel="",
+            epilog=(
+                "[bold]Examples:[/bold]\n\n"
+                "  rebrew library crt-match 0x10006c00\n\n"
+                "  rebrew library crt-match --all\n\n"
+                "  rebrew library crt-match --index --offset 20 --limit 10 --json"
+            ),
         ),
         CliComponent(
             name="presence",
