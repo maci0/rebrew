@@ -425,6 +425,8 @@ def import_verify_rows(
     target_name: str,
     previous_measured: Mapping[int, tuple[Any, ...]],
     now_iso: str,
+    *,
+    cfg: Any = None,
 ) -> list[tuple[Any, ...]] | None:
     """Rows for ``verify_results``, or ``None`` when the cache says nothing about this target.
 
@@ -445,11 +447,12 @@ def import_verify_rows(
     """
     from rebrew.verify.cache import cache_path_for, load_verify_cache_raw
 
-    cfg = (
-        load_config(root_dir, target=target_name)
-        if (root_dir / "rebrew-project.toml").exists()
-        else SimpleNamespace(root=root_dir, target_name=target_name)
-    )
+    if cfg is None:
+        cfg = (
+            load_config(root_dir, target=target_name)
+            if (root_dir / "rebrew-project.toml").exists()
+            else SimpleNamespace(root=root_dir, target_name=target_name)
+        )
     from rebrew.config import target_module
     from rebrew.metadata.functions import load_metadata
     from rebrew.verify.hash import similarity_checker

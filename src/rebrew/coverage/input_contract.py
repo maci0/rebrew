@@ -210,6 +210,14 @@ def verify_coverage_readset(root: Path, value: Any, required_paths: set[str]) ->
 
 def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
     """Discover Rebrew's current coverage inputs inside a confined snapshot."""
+    paths, _cfg = _coverage_discovery(root, target)
+    return paths
+
+
+def _coverage_discovery(root: Path, target: str) -> tuple[set[str], Any]:
+    """`rebrew_coverage_paths` plus the config it loaded, so a caller that also
+    needs the config (``validate_coverage_execution``) does not parse
+    ``rebrew-project.toml`` and walk the tree a second time for one check."""
     from rebrew.coverage.project import coverage_inputs
 
     root = root.resolve(strict=True)
@@ -272,7 +280,7 @@ def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
         name = relative.as_posix()
         _path(name)
         paths.add(name)
-    return paths
+    return paths, cfg
 
 
 def plan_coverage_readset(root: Path, target: str) -> list[dict[str, Any]]:
@@ -424,11 +432,11 @@ def validate_coverage_execution(
             or source["digest"] != record["source_sha256"]
         ):
             raise CoverageInputError("verified function source differs from the retained source")
-    verify_coverage_readset(root, envelope, rebrew_coverage_paths(root, target))
+    required_paths, cfg = _coverage_discovery(root.resolve(strict=True), target)
+    verify_coverage_readset(root, envelope, required_paths)
     from rebrew.catalog.loaders import load_function_structure
 
     root = root.resolve(strict=True)
-    cfg = load_config(root, target=target)
     inventory = inventory_path_for(cfg.reversed_dir, cfg).resolve()
     try:
         name = inventory.relative_to(root).as_posix()

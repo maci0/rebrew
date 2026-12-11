@@ -858,6 +858,7 @@ def write_coverage_toml(
                 previous_measurements(previous),
                 # Fallback stamp when the cache mtime is unreadable.
                 stamp,
+                cfg=cfg,
             )
             atomic_write_text(
                 path,
