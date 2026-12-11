@@ -337,6 +337,26 @@ class TestClimb:
         assert best == 42.0
         assert moves == []
 
+    def test_nan_baseline_still_accepts_a_finite_improvement(self) -> None:
+        lines = _lines()
+        chunks = _statements(lines, *function_span(lines, "demo"))
+        want = _swap(lines, chunks[0], chunks[1])
+        calls = 0
+
+        def score(candidate: list[str]) -> float:
+            nonlocal calls
+            calls += 1
+            # First call is the baseline; NaN > x is always false, so without
+            # a usable-score gate the climb would refuse every swap.
+            if calls == 1:
+                return float("nan")
+            return 100.0 if candidate == want else 0.0
+
+        result, best, moves = _climb(lines, chunks, score, passes=2, symbol="demo")
+        assert result == want
+        assert best == 100.0
+        assert len(moves) == 1
+
     def test_stops_after_one_sweep_without_improvement(self) -> None:
         lines = _lines()
         chunks = _statements(lines, *function_span(lines, "demo"))

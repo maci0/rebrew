@@ -1765,6 +1765,43 @@ class TestNumericEdges:
         ranked = rank_by_impact([nan_item, good])
         assert ranked[0] is good
 
+    def test_same_va_dedup_prefers_finite_roi_over_nan(self) -> None:
+        from rebrew.todo import TodoItem
+        from rebrew.todo.collectors import item_domain
+        from rebrew.todo.models import comparable_roi
+
+        # Same domain+VA: NaN first, then a real score. Bare ``>`` keeps NaN
+        # forever (50.0 > nan is false); comparable_roi must let 50.0 win.
+        nan_item = TodoItem(
+            category="improve-match",
+            roi_score=float("nan"),
+            va=0x1000,
+            name="f",
+            size=10,
+            filename="f.c",
+            description="d",
+            command="c",
+        )
+        good = TodoItem(
+            category="improve-match",
+            roi_score=50.0,
+            va=0x1000,
+            name="f",
+            size=10,
+            filename="f.c",
+            description="d",
+            command="c",
+        )
+        assert item_domain(nan_item) == item_domain(good)
+        assert comparable_roi(good.roi_score) > comparable_roi(nan_item.roi_score)
+        best: dict[tuple[str, int], TodoItem] = {}
+        for item in (nan_item, good):
+            key = (item_domain(item), item.va)
+            prev = best.get(key)
+            if prev is None or comparable_roi(item.roi_score) > comparable_roi(prev.roi_score):
+                best[key] = item
+        assert best[("code", 0x1000)] is good
+
     def test_caller_boost_huge_count_saturates(self) -> None:
         from rebrew.todo.models import caller_boost
 

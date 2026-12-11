@@ -62,6 +62,7 @@ lazy from .models import (
     caller_count,
     caller_counts,
     caller_suffix,
+    comparable_roi,
     item_domain,
     load_verify_entries,
     rank_by_impact,
@@ -1369,7 +1370,10 @@ def collect_all(
             continue
         key = (item_domain(item), item.va)
         prev = best.get(key)
-        if prev is None or item.roi_score > prev.roi_score:
+        # comparable_roi: NaN > x is always false, so a NaN first row would
+        # keep blocking a later finite 50.0 at the same VA (50.0 > nan is
+        # false). Rank the comparable values, matching rank_by_impact.
+        if prev is None or comparable_roi(item.roi_score) > comparable_roi(prev.roi_score):
             best[key] = item
     items = non_va_items + list(best.values())
 

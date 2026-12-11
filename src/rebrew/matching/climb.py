@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache, partial
 lazy import contextlib
+lazy import math
 lazy import os
 lazy import signal
 lazy import tempfile
@@ -439,8 +440,27 @@ def _climb(
     is called with a candidate and must return a higher-is-better number, which
     keeps the search testable without a compiler.  *on_move*, when given, is
     called with each accepted move so a long search can report progress.
+
+    Non-finite scores are unusable: ``nan > x`` is always false, so a NaN
+    baseline would refuse every improvement, and a NaN candidate must not
+    replace a finite best. Treat non-finite as below every finite score;
+    if nothing finite is ever seen, report 0.0 (unmeasured) instead of
+    ``-inf``/``nan`` that would break JSON output.
     """
-    best = score_fn(lines)
+
+    def _usable(value: float) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            if not math.isfinite(value):
+                return None
+        except OverflowError:
+            return None
+        return float(value)
+
+    best = _usable(score_fn(lines))
+    if best is None:
+        best = float("-inf")
     moves: list[dict[str, int | float]] = []
     for sweep in range(passes):
         improved = 0
@@ -448,21 +468,24 @@ def _climb(
             if k + 1 >= len(chunks):
                 break
             candidate = _swap(lines, chunks[k], chunks[k + 1])
-            score = score_fn(candidate)
-            if score > best:
-                best = score
-                lines = candidate
-                # One comment-stripping pass feeds both the span and the
-                # rechunk; _statements scanned the whole file a second time.
-                moved = _code_lines(lines)
-                chunks = _statements(lines, *_span_of(moved, symbol), moved)
-                improved += 1
-                move: dict[str, int | float] = {"pass": sweep, "index": k, "after": best}
-                moves.append(move)
-                if on_move is not None:
-                    on_move(move)
+            score = _usable(score_fn(candidate))
+            if score is None or score <= best:
+                continue
+            best = score
+            lines = candidate
+            # One comment-stripping pass feeds both the span and the
+            # rechunk; _statements scanned the whole file a second time.
+            moved = _code_lines(lines)
+            chunks = _statements(lines, *_span_of(moved, symbol), moved)
+            improved += 1
+            move: dict[str, int | float] = {"pass": sweep, "index": k, "after": best}
+            moves.append(move)
+            if on_move is not None:
+                on_move(move)
         if improved == 0:
             break
+    if not math.isfinite(best):
+        best = 0.0
     return lines, best, moves
 
 

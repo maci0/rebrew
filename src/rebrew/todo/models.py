@@ -216,6 +216,31 @@ def item_domain(item: TodoItem) -> str:
 # ---------------------------------------------------------------------------
 
 
+def comparable_roi(score: Any) -> float:
+    """ROI value safe for ``>`` / sort keys: non-finite and non-numeric read as 0.0.
+
+    ``NaN > x`` is always false, so a bare ``item.roi_score > prev.roi_score``
+    same-VA dedup keeps a NaN row forever when a later finite 50.0 arrives
+    (``50.0 > nan`` is false). Ranking with ``-roi_score`` is equally
+    input-order-dependent for NaN. Map non-finite/huge/non-numeric scores to
+    0.0 (unmeasured), matching :meth:`TodoItem.to_dict`.
+    """
+    if type(score) is float:
+        return score if math.isfinite(score) else 0.0
+    if type(score) is bool:
+        return 0.0
+    if type(score) is int:
+        return (
+            float(score)
+            if -(10**308) < score < 10**308
+            else (1e308 if score > 0 else -1e308 if score < 0 else 0.0)
+        )
+    try:
+        return float(score) if math.isfinite(score) else 0.0
+    except OverflowError, TypeError:
+        return 0.0
+
+
 def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> float:
     """Estimate effort for breaking ties between equally sized work scopes.
 
@@ -320,27 +345,8 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
     def order(item: TodoItem) -> tuple[int, int, float, int]:
         cat = item.category
         tier = 0 if cat == CAT_SETUP else 3 if cat == CAT_DOCUMENTED else 2 if cat in audits else 1
-        # NaN compares false against every score, so a bare -roi_score key
-        # leaves a NaN row's rank input-order-dependent (it can sort ahead
-        # of a real 50.0). Read non-finite/huge scores as 0.0 (unmeasured),
-        # matching to_dict; compare before float() so huge ints saturate.
-        score = item.roi_score
-        if type(score) is float:
-            key_score = score if math.isfinite(score) else 0.0
-        elif type(score) is bool:
-            key_score = 0.0
-        elif type(score) is int:
-            key_score = (
-                float(score)
-                if -(10**308) < score < 10**308
-                else (1e308 if score > 0 else -1e308 if score < 0 else 0.0)
-            )
-        else:
-            try:
-                key_score = float(score) if math.isfinite(score) else 0.0
-            except OverflowError, TypeError:
-                key_score = 0.0
-        return tier, -item.impact_bytes, -key_score, item.va
+        # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
+        return tier, -item.impact_bytes, -comparable_roi(item.roi_score), item.va
 
     return sorted((item for item in items if id(item) not in suppressed), key=order)
 
@@ -754,6 +760,7 @@ __all__ = [
     "caller_count",
     "caller_counts",
     "caller_suffix",
+    "comparable_roi",
     "display_path",
     "extern_cache_dir",
     "extern_cache_remember",
