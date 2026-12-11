@@ -118,15 +118,24 @@ def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
     if len(changes) != len(rows):
         raise ValueError("rehome repeats a function address")
     effective = stored | changes
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key
+
     for (module, va), entry in changes.items():
         root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
         providers = function_rows_for_file(
             root / entry["file"], metadata_dir, effective, project_root=cfg.root
         )
+        module_key = _mod_key(module)
         for other_module, other_va, other in providers:
             if (
                 other_va != va
-                and preset_module_key(other_module) == preset_module_key(module)
+                and _mod_key(other_module) == module_key
                 and not retired_binding(other)
                 and (
                     _row_name(other) == _row_name(entry)

@@ -446,6 +446,10 @@ def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
         if resolved_path(source) == resolved:
             continue
         text, _ = read_source_text(source)
+        # Most TUs never include another source: skip the include walker when
+        # the literal token cannot appear (same gate as rebase_includes).
+        if "include" not in text:
+            continue
         if any(names_it(spelling) for _kind, spelling in include_specs(text)):
             return True
     return False
@@ -568,10 +572,16 @@ def _change(
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
+            mod_key_cache: dict[str, str] = {}
             for (other_module, other_va), other in load_metadata(
                 cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
-                if other_va == va or preset_module_key(other_module) != module_key:
+                if other_va == va:
+                    continue
+                other_key = mod_key_cache.get(other_module)
+                if other_key is None:
+                    other_key = mod_key_cache[other_module] = preset_module_key(other_module)
+                if other_key != module_key:
                     continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue

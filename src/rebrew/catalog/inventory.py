@@ -96,9 +96,16 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         prefix_reach.append(reach)
     binary = load_binary(cfg.target_binary)
     module = preset_module_key(target_module(cfg) or "")
-    items = []
-    for (row_module, va), row in sorted(load_metadata(cfg.metadata_dir, deepcopy=False).items()):
-        if preset_module_key(row_module) != module or row.get("kind") != "FUNCTION":
+    # Filter the store first, then sort only the target's FUNCTION rows by VA.
+    # Sorting every metadata key before the module/kind filter re-ordered rows
+    # this preview never emits, and re-folded each module string.
+    mod_key_cache: dict[str, str] = {}
+    matched: list[tuple[int, dict[str, Any]]] = []
+    for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+        mod_key = mod_key_cache.get(row_module)
+        if mod_key is None:
+            mod_key = mod_key_cache[row_module] = preset_module_key(row_module)
+        if mod_key != module or row.get("kind") != "FUNCTION":
             continue
         size = row.get("size")
         # type() rejects bool: isinstance(True, int) is true and would treat a
@@ -109,6 +116,10 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             or canonical_status(str(row.get("status") or "")) not in MATCHED_STATUSES
         ):
             continue
+        matched.append((va, row))
+    items = []
+    for va, row in sorted(matched, key=lambda item: item[0]):
+        size = row["size"]
         end = va + size
         old_size = rows.get(va)
         left, right = bisect_left(starts, va), bisect_left(starts, end)

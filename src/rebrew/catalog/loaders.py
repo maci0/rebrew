@@ -786,6 +786,17 @@ def scan_reversed_dir(
                 filepath_cache[cache_key] = bound.filepath
             return bound
 
+    # Module keys repeat across library headers and inventory rows; fold once.
+    mod_key_cache: dict[str, str] = {}
+
+    def _module_kept(module: str) -> bool:
+        if not target_module_name:
+            return True
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key in ("", target_module_name)
+
     for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree):
         parsed = library_bindings_for_file(
             hfile,
@@ -795,12 +806,7 @@ def scan_reversed_dir(
         )
         # One filter pass: binding then re-testing the same predicate below
         # re-normalized every kept row's module for nothing.
-        kept = [
-            entry
-            for entry in parsed
-            if not target_module_name
-            or preset_module_key(entry.module or "") in ("", target_module_name)
-        ]
+        kept = [entry for entry in parsed if _module_kept(entry.module or "")]
         if bind_row is not None:
             kept = [bind_row(entry) for entry in kept]
         entries.extend(kept)
@@ -810,10 +816,7 @@ def scan_reversed_dir(
         for entry in library_inventory_bindings(
             metadata_root, reversed_dir, function_entries=metadata
         ):
-            if (
-                not target_module_name
-                or preset_module_key(entry.module or "") in ("", target_module_name)
-            ) and (entry.module, entry.va) not in seen:
+            if _module_kept(entry.module or "") and (entry.module, entry.va) not in seen:
                 entries.append(bind_row(entry))
                 seen.add((entry.module, entry.va))
         for entry in compiled_source_annotations(cfg, metadata=metadata):
