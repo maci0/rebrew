@@ -1928,7 +1928,6 @@ def mut_postpre_increment(s: str, rng: random.Random) -> str | None:
             expr_node = caps["expr"]
             var = b_source[caps["var"].start_byte : caps["var"].end_byte]
             text = b_source[expr_node.start_byte : expr_node.end_byte]
-            # Determine if post or pre and the operator
             if text.endswith(b"++"):
                 candidates.append((caps, b"++" + var))
             elif text.endswith(b"--"):

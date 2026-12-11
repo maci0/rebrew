@@ -265,7 +265,6 @@ def mut_preinit_byte_load(s: str, rng: random.Random) -> str | None:
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     init_expr = b_source[caps["init"].start_byte : caps["init"].end_byte]
 
-    # Widen type to int and split into decl + assign with zero pre-init
     replacement = b"int " + var + b" = 0;\n    " + var + b" = " + init_expr + b";"
 
     stmt = caps["stmt"]
@@ -742,7 +741,6 @@ def mut_move_switch_default(s: str, rng: random.Random) -> str | None:
     if default_node is None or not case_nodes:
         return None
 
-    # Move default to top if currently at bottom, bottom if at top/middle
     new_order = case_nodes + [default_node] if default_idx == 0 else [default_node] + case_nodes
 
     open_brace = b_source[body_node.start_byte : body_node.start_byte + 1]

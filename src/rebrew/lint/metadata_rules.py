@@ -103,12 +103,7 @@ METADATA_TO_FOUND: dict[str, str] = {
 
 @dataclass(slots=True)
 class LintResult:
-    """Accumulated lint errors and warnings for a single source file.
-
-    Why a custom linter? Standard C linters don't understand rebrew's
-    metadata bindings. We need strict validation to ensure
-    the CI pipeline and other tools (like `rebrew test`) can parse them.
-    """
+    """Accumulated lint errors and warnings for a single source file."""
 
     filepath: Path
     errors: list[tuple[int, str, str]] = field(default_factory=list)

@@ -544,6 +544,22 @@ def _folded_match(needle: str, wanted_va: int | None, va: int, name: str, symbol
     return va == wanted_va or needle in name or needle in symbol
 
 
+def _module_matcher(module: str | None) -> Callable[[str], bool]:
+    """Cached module-key equality, or accept-all when *module* is None."""
+    if module is None:
+        return lambda _m: True
+    cache: dict[str, bool] = {}
+
+    def _ok(m: str) -> bool:
+        hit = cache.get(m)
+        if hit is None:
+            hit = preset_module_key(m) == module
+            cache[m] = hit
+        return hit
+
+    return _ok
+
+
 # Weak references guard against reused IDs without retaining old snapshots.
 _FOLD_CACHE_LOCK = threading.Lock()
 _FOLDED: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[tuple[str, str], ...]]] = {}
@@ -908,16 +924,7 @@ class Dashboard:
             page_rows: list[Function] = []
             page_append = page_rows.append
             total = 0
-            mod_cache: dict[str, bool] | None = {} if module is not None else None
-
-            def _module_ok(m: str) -> bool:
-                if mod_cache is None:
-                    return True
-                hit = mod_cache.get(m)
-                if hit is None:
-                    hit = preset_module_key(m) == module
-                    mod_cache[m] = hit
-                return hit
+            module_ok = _module_matcher(module)
 
             if q:
                 needle = _fold(q)
@@ -925,9 +932,9 @@ class Dashboard:
                 for fn, (f_name, f_sym) in zip(rows, _folded_functions(snapshot), strict=True):
                     if wanted_status is not None and fn.status != wanted_status:
                         continue
-                    if not _module_ok(fn.module):
+                    if not module_ok(fn.module):
                         continue
-                    if not (fn.va == wanted_va or needle in f_name or needle in f_sym):
+                    if not _folded_match(needle, wanted_va, fn.va, f_name, f_sym):
                         continue
                     if offset <= total < end_offset:
                         page_append(fn)
@@ -936,7 +943,7 @@ class Dashboard:
                 for fn in rows:
                     if wanted_status is not None and fn.status != wanted_status:
                         continue
-                    if not _module_ok(fn.module):
+                    if not module_ok(fn.module):
                         continue
                     if offset <= total < end_offset:
                         page_append(fn)
@@ -1007,31 +1014,22 @@ class Dashboard:
             page_rows: list[Global] = []
             page_append = page_rows.append
             total = 0
-            mod_cache: dict[str, bool] | None = {} if module is not None else None
-
-            def _module_ok(m: str) -> bool:
-                if mod_cache is None:
-                    return True
-                hit = mod_cache.get(m)
-                if hit is None:
-                    hit = preset_module_key(m) == module
-                    mod_cache[m] = hit
-                return hit
+            module_ok = _module_matcher(module)
 
             if q:
                 needle = _fold(q)
                 wanted_va = _va_query(q)
                 for item, f_name in zip(rows, _folded_globals(snapshot), strict=True):
-                    if not _module_ok(item.module):
+                    if not module_ok(item.module):
                         continue
-                    if not (item.va == wanted_va or needle in f_name):
+                    if not _folded_match(needle, wanted_va, item.va, f_name):
                         continue
                     if offset <= total < end_offset:
                         page_append(item)
                     total += 1
             else:
                 for item in rows:
-                    if not _module_ok(item.module):
+                    if not module_ok(item.module):
                         continue
                     if offset <= total < end_offset:
                         page_append(item)

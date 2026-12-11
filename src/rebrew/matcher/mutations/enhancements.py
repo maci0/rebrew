@@ -455,7 +455,6 @@ def mut_inject_dummy_registers(s: str, rng: random.Random) -> str | None:
         name = f"_dummy_reg_{reg_id}".encode()
         if name in b_source:
             return None
-        # Guard against duplicates within the batch itself.
         if name in b"".join(decls):
             return None
         decls.append(b"\n    register int " + name + b" = 0;")
@@ -486,7 +485,6 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
 
     candidates: list[tuple[ts.Node, ts.Node, bytes]] = []
 
-    # Nested function calls in arguments.
     nc_cursor = query_cursor(_QUERY_NESTED_CALL_ARG)
     for m in nc_cursor.matches(tree.root_node):
         caps = first_caps(m[1])
@@ -495,7 +493,6 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
         inner_text = b_source[inner_call_node.start_byte : inner_call_node.end_byte]
         candidates.append((call_node, inner_call_node, inner_text))
 
-    # Binary expressions as arguments (ptr arithmetic, shifts, etc.).
     ca_cursor = query_cursor(_QUERY_COMPLEX_ARG)
     for m in ca_cursor.matches(tree.root_node):
         caps = first_caps(m[1])
