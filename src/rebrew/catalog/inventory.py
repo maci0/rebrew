@@ -378,6 +378,10 @@ def repair_inventory_extents(
 
         merged: list[dict[str, Any]] = []
         _merged_tail_ids: set[int] = set()
+        # Sorted once; each merge deletes its tail from the list (O(n) memmove,
+        # no re-sort of every row per pair). Bisect positions stay valid
+        # because heads are never removed and tails are removed as we go.
+        _merge_vas = sorted(rows)
         for head_va, tail_va in merge_list:
             if head_va not in rows:
                 raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
@@ -421,16 +425,15 @@ def repair_inventory_extents(
                     f"merge head 0x{head_va:x}+{head_size} does not end at tail 0x{tail_va:x}"
                 )
             new_size = tail_va + tail_size - head_va
-            _sorted_vas = sorted(rows)
-            _nxt = bisect.bisect_right(_sorted_vas, head_va)
+            _nxt = bisect.bisect_right(_merge_vas, head_va)
             if (
-                _nxt < len(_sorted_vas)
-                and _sorted_vas[_nxt] != tail_va
-                and _sorted_vas[_nxt] < head_va + new_size
+                _nxt < len(_merge_vas)
+                and _merge_vas[_nxt] != tail_va
+                and _merge_vas[_nxt] < head_va + new_size
             ):
                 raise ValueError("merge must stop before the next inventory start")
-            _after = bisect.bisect_right(_sorted_vas, tail_va)
-            if _after < len(_sorted_vas) and tail_va + tail_size > _sorted_vas[_after]:
+            _after = bisect.bisect_right(_merge_vas, tail_va)
+            if _after < len(_merge_vas) and tail_va + tail_size > _merge_vas[_after]:
                 raise ValueError("merge must stop before the next inventory start")
             if not complete_span(head_va, new_size):
                 raise ValueError(
@@ -458,6 +461,7 @@ def repair_inventory_extents(
             # re-scan the whole document per pair (O(merges x rows)).
             _merged_tail_ids.add(id(tail_row))
             del rows[tail_va]
+            del _merge_vas[bisect.bisect_left(_merge_vas, tail_va)]
             merged.append(
                 {
                     "va": f"0x{head_va:x}",
@@ -474,13 +478,19 @@ def repair_inventory_extents(
         unknown = set(updates) - rows.keys()
         if unknown and not add_missing:
             raise ValueError(f"selected addresses are absent from inventory: {sorted(unknown)}")
+        _insert_at = 0
         for va in sorted(unknown):
             row = {"va": va, "size": 0, "name": f"fcn.{va:08x}"}
             rows[va] = row
             # Preserve the relative order and contents of every pre-existing row.
-            index = next((i for i, item_va in enumerate(row_vas) if item_va > va), len(document))
-            document.insert(index, row)
-            row_vas.insert(index, va)
+            # Admissions arrive ascending, so the insertion point only moves
+            # forward: advance a cursor instead of rescanning row_vas per VA
+            # (O(admissions x rows) on a large inventory).
+            while _insert_at < len(row_vas) and row_vas[_insert_at] <= va:
+                _insert_at += 1
+            document.insert(_insert_at, row)
+            row_vas.insert(_insert_at, va)
+            _insert_at += 1
         starts = sorted(rows)
         following = dict(zip(starts, [*starts[1:], None], strict=True))
         # Prefix-max of effective ends (admitted rows use their update size)
