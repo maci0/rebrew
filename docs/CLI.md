@@ -296,15 +296,17 @@ and a source selection by path, symbol, or VA. `--all-targets` excludes
 `--watch`, `--va`, and `--target-bin`.
 
 `test --json` function results and `diff --json` summaries include
-`aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
-and `similarity` (0–1), from climb's normalized instruction alignment
-(address operands folded) over the full compiled object, with no extra
-compile. Similarity = `2 * aligned_pairs / (target_instructions +
-candidate_instructions)` (zero when nothing decodes); hunks count non-equal
-alignment regions. An insertion keeps later matching pairs, though extra
-instructions still lower similarity. Pair these with native evidence when
-judging SIZE_MISMATCH edits; they prove neither behavior nor operand bindings,
-change no STATUS, and add no matched bytes (`match_count` stays positional).
+`aligned_pairs`, `target_instructions`, `candidate_instructions`, and `hunks`
+from climb's normalized instruction alignment (address operands folded) over
+the full compiled object, with no extra compile. The ratio is
+`2 * aligned_pairs / (target_instructions + candidate_instructions)` (zero
+when nothing decodes). `test` and `verify` store that ratio as `similarity`
+on a 0–100 percent scale (floored to six decimals); `diff --json` leaves the
+unit-interval ratio (0–1) in `similarity`. Hunks count non-equal alignment
+regions. An insertion keeps later matching pairs, though extra instructions
+still lower similarity. Pair these with native evidence when judging
+SIZE_MISMATCH edits; they prove neither behavior nor operand bindings, change
+no STATUS, and add no matched bytes (`match_count` stays positional).
 Promoting test/verify writes the percent as protected function-row
 `similarity`, counts in `verification`; `--no-promote` records neither.
 

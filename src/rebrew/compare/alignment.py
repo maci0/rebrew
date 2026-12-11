@@ -144,7 +144,13 @@ def align_texts(target: list[str], candidate: list[str]) -> dict[str, int | floa
 def measure_alignment(
     cfg: ProjectConfig, target: bytes, candidate: bytes, section_va: int
 ) -> dict[str, int | float]:
-    """Measure full compiled bytes without changing byte comparison semantics."""
+    """Measure full compiled bytes without changing byte comparison semantics.
+
+    Returned ``similarity`` is the unit-interval ratio (0–1). Callers that need
+    the 0–100 percent scale used by ``CompareResult.similarity`` and metadata
+    (``rebrew test`` / ``rebrew verify``) use :func:`record_alignment` instead;
+    ``rebrew diff --json`` keeps this unit-interval field.
+    """
     return align_texts(
         instruction_texts(cfg, target, section_va), instruction_texts(cfg, candidate, section_va)
     )
@@ -157,7 +163,13 @@ def record_alignment(
     section_va: int,
     evidence: dict[str, Any] | None = None,
 ) -> None:
-    """Attach alignment and optional verification evidence to one compiled result."""
+    """Attach alignment and percent-scale ``similarity`` to one compiled result.
+
+    Sets ``result.alignment`` to :func:`measure_alignment`'s unit-interval
+    metrics, then sets ``result.similarity`` (and optional *evidence*
+    ``similarity``) to that ratio × 100 floored to six decimals — the scale
+    test/verify JSON and function-row metadata store.
+    """
     if result.obj_bytes is None:
         return
     candidate = result.full_obj_bytes if result.full_obj_bytes is not None else result.obj_bytes

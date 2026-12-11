@@ -43,10 +43,10 @@ PostgreSQL, MySQL, DuckDB.
 
 Integration is package-level: the `similarity` dependency group selects the
 `resembl` checkout and its optional `code_similarity` helper. Rebrew's `test` /
-`verify` do not call that helper; they fill `CompareResult.similarity` by
-normalized instruction alignment, so verification stays scored without
-Resembl. Verify fills `diff_lines` only for unmatched functions. resembl has no
-Rebrew dependency and keeps its own database.
+`verify` do not call that helper; they fill `CompareResult.similarity` (0–100
+percent) from normalized instruction alignment, so verification stays scored
+without Resembl. Verify fills `diff_lines` only for unmatched functions.
+resembl has no Rebrew dependency and keeps its own database.
 
 `resembl` owns the *persisted corpus and approximate search* case (a
 cross-project snippet library, near neighbours, a query that is a fragment of a

@@ -63,13 +63,18 @@ VA keys support:
 
 - **Lookup in any direction**: from `FUN_10001000` in a Ghidra script, find the function-list name via the shared VA.
 - **Display name**: the coverage grid uses the selected source binding's name; `ghidra_name` and `list_name` stay separate provenance fields.
-- **Size**: the inventory is the only size source. `size_by_tool` holds it under `list`, `canonical_size` equals it, and `size_reason` is `list` (`none` when the row has no size).
+- **Size**: the inventory is the only size source. In the function registry,
+  `size_by_tool` holds it under `list`, `canonical_size` equals that size (or
+  0), and `size_reason` is `list` (`none` when the row has no size). The
+  portable coverage document stores the same byte count as `functions[].size`
+  (not `canonical_size`); see [metadata ownership](METADATA.md#who-owns-which-fact).
 
 ### Where This Lives
 
 | Layer | File | Key fields |
 |-------|------|------------|
-| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | Read `list_name`, `detected_by`, and `size_by_tool` here (`ghidra_name` is kept, empty). |
+| Function registry | `catalog/registry.py` (`build_function_registry`) | In-memory `list_name`, `detected_by`, `size_by_tool`, `canonical_size`, `size_reason` (`ghidra_name` stays empty: the registry reads no Ghidra source). |
+| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | Read `list_name`, `detected_by`, `size_by_tool`, and `size` here (`ghidra_name` is kept, empty). |
 | Dashboard API | `GET /api/functions?target=` (`rebrew coverage serve`) | The response omits `ghidra_name` and `list_name`. See the [dashboard API contract](dashboard-api.yaml). |
 
 ---
