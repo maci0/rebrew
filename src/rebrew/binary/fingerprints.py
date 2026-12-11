@@ -428,31 +428,18 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     return out
 
 
-def section_entropies(path: str | Path) -> list[dict[str, object]]:
-    """Per-section ``name`` / ``va`` / ``vsize`` / ``raw_size`` / ``entropy``.
-
-    Entropy is Shannon entropy over the section's raw file bytes, rounded to
-    4 decimals.  Sections appear in file order.  Returns ``[]`` when the
-    file is missing or carries no parseable format; raises
-    :class:`FingerprintError` for a PE the backend rejects, which is not
-    the same answer as "this PE has no sections".
-    """
-    p = Path(path)
-    if not p.exists():
-        return []
-    pe = _parse_pe_or_raise(p)
-    if pe is not None:
-        return _section_entropies_from_pe(pe)
+def _section_entropies_from_loader(path: Path) -> list[dict[str, object]]:
+    """Per-section entropy via the generic binary loader (non-PE formats)."""
     from rebrew.formats.binary_loader import load_binary
 
     try:
-        info = load_binary(p)
+        info = load_binary(path)
         raw = info.data
     except Exception as exc:
         # A readable file LIEF did not recognize as a PE still owes an
         # explanation when the generic loader rejects it too; "no sections"
         # is the answer for a format with no sections, not for a failed read.
-        log.warning("section_entropies: cannot load %s: %s", p, exc)
+        log.warning("section_entropies: cannot load %s: %s", path, exc)
         return []
     out: list[dict[str, object]] = []
     for name, section in info.sections.items():
@@ -472,6 +459,24 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
             }
         )
     return out
+
+
+def section_entropies(path: str | Path) -> list[dict[str, object]]:
+    """Per-section ``name`` / ``va`` / ``vsize`` / ``raw_size`` / ``entropy``.
+
+    Entropy is Shannon entropy over the section's raw file bytes, rounded to
+    4 decimals.  Sections appear in file order.  Returns ``[]`` when the
+    file is missing or carries no parseable format; raises
+    :class:`FingerprintError` for a PE the backend rejects, which is not
+    the same answer as "this PE has no sections".
+    """
+    p = Path(path)
+    if not p.exists():
+        return []
+    pe = _parse_pe_or_raise(p)
+    if pe is not None:
+        return _section_entropies_from_pe(pe)
+    return _section_entropies_from_loader(p)
 
 
 def _optional_backend(module: str) -> Any | None:
@@ -575,7 +580,11 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
         "imphash": None if pe is None else _imphash_from_pe(pe),
         "export_hash": None if pe is None else _export_hash_from_pe(pe),
         "rich_header_hash": rich_hash,
-        "section_entropies": section_entropies(p) if pe is None else _section_entropies_from_pe(pe),
+        # Reuse the PE already parsed above; for non-PE skip a second
+        # PE.parse probe and go straight to the generic loader.
+        "section_entropies": (
+            _section_entropies_from_pe(pe) if pe is not None else _section_entropies_from_loader(p)
+        ),
     }
     bundle.update(_fuzzy_hashes(p))
     return bundle

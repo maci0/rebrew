@@ -338,21 +338,56 @@ def _discover_eh_frame(binary: Path) -> list[tuple[int, int, str]]:
 
 
 def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
-    """Defined ELF function symbols in executable sections, excluding linkage stubs."""
+    """Defined ELF function symbols in executable sections, excluding linkage stubs.
+
+    One ``ELF.parse`` serves both the symbol table and the executable-section
+    filter: a preceding ``load_binary`` only re-read and re-parsed the same
+    image for section flags already available on the LIEF object.
+    """
 
     from rebrew.formats.binary_loader import decode_binary_name
 
     try:
-        info = load_binary(binary)
-        if info.format != "elf":
-            return []
-        elf = lief.ELF.parse(str(binary))
+        path = Path(binary)
+        if not path.exists():
+            raise FileNotFoundError(f"Binary not found: {path}")
+        elf = lief.ELF.parse(str(path))
         if elf is None:
             return []
-        sections = [
-            s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")
-        ]
-        containing = _ranges_containing([(s.va, s.va + s.size) for s in sections])
+        # ELF PF_X / LIEF Segment.FLAGS.X; same bit load_binary uses for
+        # sectionless images that still expose executable PT_LOAD spans.
+        exec_flag = int(lief.ELF.Section.FLAGS.EXECINSTR)
+        pf_x = 1
+        code_ranges: list[tuple[int, int]] = []
+        for section in elf.sections:
+            raw_name = section.name
+            if not raw_name:
+                continue
+            name = decode_binary_name(raw_name)
+            if name.startswith(".plt") or not (int(section.flags) & exec_flag):
+                continue
+            size = int(section.size)
+            if size <= 0:
+                continue
+            va = int(section.virtual_address)
+            code_ranges.append((va, va + size))
+        if not code_ranges:
+            # Match load_binary: sstripped / sectionless images keep code in
+            # executable PT_LOAD segments when section headers say none.
+            for segment in elf.segments:
+                if segment.type != lief.ELF.Segment.TYPE.LOAD:
+                    continue
+                if not int(getattr(segment, "flags", 0)) & pf_x:
+                    continue
+                size = int(getattr(segment, "physical_size", 0) or 0)
+                if not size:
+                    continue
+                va = int(segment.virtual_address)
+                vsize = int(getattr(segment, "virtual_size", size) or size)
+                code_ranges.append((va, va + vsize))
+        if not code_ranges:
+            return []
+        containing = _ranges_containing(code_ranges)
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
             # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
@@ -389,7 +424,9 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
     config = lief.PE.ParserConfig()
     config.parse_exceptions = True
     try:
-        pe = lief.PE.parse(str(binary), config) if lief.is_pe(str(binary)) else None
+        # PE.parse returns None for a non-PE; a preceding is_pe only re-reads
+        # the header bytes (same shape as fingerprints._parse_pe).
+        pe = lief.PE.parse(str(binary), config)
     except (OSError, ValueError) as exc:
         logger.warning("pdata discoverer: cannot parse %s: %s", binary, exc)
         return []

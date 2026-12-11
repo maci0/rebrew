@@ -142,18 +142,22 @@ def _collect_strings(
     }
 
 
-def _collect_imports(binary: Path) -> dict[str, Any]:
-    """Summarize imported APIs and stubs, or imported module counts for NE."""
+def _collect_imports(binary: Path, info: Any | None = None) -> dict[str, Any]:
+    """Summarize imported APIs and stubs, or imported module counts for NE.
+
+    *info* is the dossier's already-loaded :class:`BinaryInfo`; when omitted the
+    NE path loads once.  Reusing it avoids a second full parse of the same NE.
+    """
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import find_import_stubs, read_imports
 
     # 16-bit NE (Borland Delphi/Turbo Pascal Windows): the loader parses the
     # module reference + imported names tables; the dossier reports each
     # imported module block (an ordinal-import group) so the DLL set shows.
-    if is_ne(binary):
-        info = load_binary(binary)
+    if (info is not None and info.format == "ne") or (info is None and is_ne(binary)):
+        loaded = info if info is not None and info.format == "ne" else load_binary(binary)
         dlls = Counter[str]()
-        for mod in info.ne_imports:
+        for mod in loaded.ne_imports:
             dlls[mod.module] += 1
         return {
             "count": sum(dlls.values()),
@@ -195,7 +199,7 @@ def _collect_references(refs: list[Any]) -> dict[str, Any]:
     return {"total": len(refs), "by_kind": dict(kinds.most_common())}
 
 
-def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
+def _collect_far_calls(binary: Path, info: Any | None = None) -> list[dict[str, Any]] | None:
     """Catalog distinct 16-bit far-call targets (16-bit NE only).
 
     Delphi 1.0 code calls the RTL and other segments with ``lcall seg:off``.
@@ -203,29 +207,37 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
     marker convention); higher selectors are loader-assigned (system/RTL)
     and reported unmapped.  Returns ``[{selector, offset, count, segment}]``
     sorted by count, or None for non-NE binaries.
+
+    *info* is the dossier's already-loaded :class:`BinaryInfo`; when omitted a
+    fresh load is used.  Reusing it avoids a second full parse of the same NE.
     """
     from rebrew.binary.analysis import extract_bytes, ne_code_segments, section_range
     from rebrew.formats.binary_loader import load_binary
 
-    if not is_ne(binary):
-        return None
-    info = load_binary(binary)
-    if info.ne_header is None:
+    if info is not None:
+        if info.format != "ne":
+            return None
+        loaded = info
+    else:
+        if not is_ne(binary):
+            return None
+        loaded = load_binary(binary)
+    if loaded.ne_header is None:
         return None
 
-    seg_count = info.ne_header.segment_count
+    seg_count = loaded.ne_header.segment_count
     import capstone
 
     from rebrew.binary.analysis import capstone_handle
 
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     targets: Counter[tuple[int, int]] = Counter()
-    for name in ne_code_segments(info):
-        rng = section_range(info, name)
+    for name in ne_code_segments(loaded):
+        rng = section_range(loaded, name)
         if rng is None:
             continue
         va, size = rng
-        raw = extract_bytes(info, va, size)
+        raw = extract_bytes(loaded, va, size)
         for _addr, _size, mnem, op_str in md.disasm_lite(raw[2:], va + 2):  # skip Borland marker
             if mnem == "lcall" and "," in op_str:
                 seg_s, off_s = op_str.split(",", 1)
@@ -359,12 +371,12 @@ def _collect_flirt(
     """FLIRT library identification over the project's signature roots, as a scan reads them.
 
     Returns None (section skipped) outside a project, when no signature file is
-    selected, or the scan finds no code.
+    selected, or the scan finds no code.  *info* is the dossier's already-loaded
+    binary; a second ``load_binary`` of the same path is not paid again.
     """
     if not getattr(cfg, "root", None):
         return None
 
-    from rebrew.formats.binary_loader import load_binary
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         code_regions,
@@ -375,7 +387,6 @@ def _collect_flirt(
         unstated_matchers,
     )
 
-    info = load_binary(cfg.target_binary)
     # Filter to the target's arch family first: python-flirt builds one
     # matcher for everything loaded, so a mixed-arch flirt_sigs/ is the
     # documented out-of-memory case and probes far slower.
@@ -601,9 +612,9 @@ def build_dossier(
         "meta": _collect_binary_meta(info),
         "toolchain": read("toolchain", lambda: _collect_toolchain(binary)),
         "strings": read("strings", lambda: _collect_strings(info, min_len, top_n, all_refs)),
-        "imports": read("imports", lambda: _collect_imports(binary)),
+        "imports": read("imports", lambda: _collect_imports(binary, info)),
         "references": None if all_refs is None else _collect_references(all_refs),
-        "far_calls": read("far_calls", lambda: _collect_far_calls(binary)),
+        "far_calls": read("far_calls", lambda: _collect_far_calls(binary, info)),
         "functions": read("functions", lambda: _collect_functions(cfg)),
         "near_match": read("near_match", lambda: _collect_near_match(cfg)),
         "dispatch_tables": dispatch,

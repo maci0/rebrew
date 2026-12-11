@@ -131,19 +131,18 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     indexed: dict[int, tuple[Any, str]] = {}
     index = 0
     # Name -> defined symbols once: each literal reloc used to rescan the
-    # whole symbol table for the same name.
+    # whole symbol table for the same name. Local spans are filled in the
+    # same pass so the ambiguity check does not walk the table a third time.
     by_name: dict[str, list[Any]] = {}
+    local_symbols: dict[str, int] = {}
     for s, name in zip(symbols, names, strict=True):
         indexed[index] = (s, name)
         index += 1 + len(s.auxiliary_symbols)
         by_name.setdefault(name, []).append(s)
+        if s.section_idx == section_index and start <= s.value < end:
+            local_symbols[name] = s.value - start
     relocs: list[CoffRelocRecord] = []
     literals: list[ObjectLiteral] = []
-    local_symbols = {
-        name: s.value - start
-        for s, name in zip(symbols, names, strict=True)
-        if s.section_idx == section_index and start <= s.value < end
-    }
     for s, name in zip(symbols, names, strict=True):
         if name in local_symbols and s.section_idx > 0 and s.value != local_symbols[name] + start:
             raise ValueError("ambiguous object-local symbol")
