@@ -220,10 +220,14 @@ def squeeze_css(css: str) -> str:
         # Collapse leftover runs here, segment by segment: a final whole-string
         # pass would rewrite spaces inside quoted strings ("tab\there" became
         # "tab here"), and the docstring above promises they pass untouched.
+        # Comments go first: stripping one after the punctuation pass leaves
+        # the spaces that surrounded it collapsed to one, but never re-eaten
+        # by that pass ("} /* note */ .b" kept a dead space the second squeeze
+        # would drop), so the served copy was not even a fixed point.
         squeezed.append(
             _CSS_SPACE.sub(
                 " ",
-                _CSS_COMMENT.sub("", _CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part))).replace(
+                _CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", _CSS_COMMENT.sub("", part))).replace(
                     ";}", "}"
                 ),
             )

@@ -199,7 +199,8 @@ class TestTypeTokens:
         assert squeeze_css("a > b { padding: .5rem 1rem; }") == "a>b{padding:.5rem 1rem}"
         # Comments never reach the browser; a marker inside a quoted string
         # is content, not a comment, and passes through untouched.
-        assert squeeze_css("a { /* note */ color: red; }") == "a{ color:red}"
+        assert squeeze_css("a { /* note */ color: red; }") == "a{color:red}"
+        assert squeeze_css("a{x:1} /* note */ .b{y:2}") == "a{x:1}.b{y:2}"
         assert squeeze_css('a { content: "/* kept */"; }') == 'a{content:"/* kept */"}'
 
 
