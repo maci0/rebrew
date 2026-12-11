@@ -1253,9 +1253,10 @@ def _derive_function_stats(
         # Keep "" distinct: "GAME" is a real module name.
         module = fn.module or ""
         by_module_counts[module] = by_module_counts.get(module, 0) + 1
-        if fn.size is None:
+        # type() rejects bool (an int subclass): True would add 1 covered
+        # byte. Non-int/None sizes are unknown extent; negatives clamp to 0.
+        if type(fn.size) is not int:
             continue
-        # Clamp a negative SIZE (as the writer does) before clipping at next start.
         size = max(0, fn.size)
         nxt = next_start.get(fn.va)
         if nxt is not None and fn.va + size > nxt:

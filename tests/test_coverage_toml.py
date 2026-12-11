@@ -1117,6 +1117,47 @@ class TestDerivedAtLoad:
         assert dict(stats["by_module_counts"]) == {"": 3, "GAME": 1}
         assert stats["total_bytes"] == clamp_nonneg_int(data["sections"][".text"]["size"])
 
+    def test_bool_and_negative_sizes_do_not_inflate_covered_bytes(self) -> None:
+        """Hand-built rows: bool True must not count as 1B; negatives clamp to 0."""
+        from rebrew.coverage.toml import Function, _derive_function_stats
+
+        def row(va: int, size: Any, status: str = "STUB") -> Function:
+            return Function(
+                va=va,
+                name="f",
+                vaStart="",
+                size=size,
+                fileOffset=None,
+                status=status,
+                module="",
+                cflags="",
+                symbol="",
+                markerType="FUNCTION",
+                ghidra_name="",
+                list_name="",
+                is_thunk=0,
+                is_export=0,
+                sha256="",
+                files=(),
+                detected_by=(),
+                size_by_tool={},
+                textOffset=None,
+                blocker="",
+                blockerDelta=None,
+                size_reason="",
+                similarity=None,
+                updated_by="",
+                updated_at="",
+            )
+
+        stats = _derive_function_stats(
+            (row(0x1000, True), row(0x1100, 16, "EXACT"), row(0x1200, -5)),
+            None,
+        )
+        assert stats["total"] == 3
+        assert stats["covered_bytes"] == 16
+        assert stats["matched_bytes"] == 16
+
     def test_library_row_matches_even_when_its_status_does_not(
         self,
         write: Callable[[dict[str, Any]], list[Path]],

@@ -1296,6 +1296,20 @@ class TestRoiOrdering:
         ]
         assert unknown.impact_bytes == 0
 
+    def test_bool_size_does_not_count_as_one_byte_impact(self) -> None:
+        from rebrew.todo import rank_by_impact
+
+        # ``max(0, True)`` is True (bool is an int subclass with value 1),
+        # so a corrupt bool size used to rank as a 1-byte function ahead of
+        # a size-0 stub and serialize impact_bytes as JSON true.
+        flagged = self._item(CAT_IMPROVE_MATCH, True, 0x1000)  # type: ignore[arg-type]
+        stub = self._item(CAT_IMPROVE_MATCH, 0, 0x2000)
+        body = self._item(CAT_IMPROVE_MATCH, 200, 0x3000)
+        assert rank_by_impact([flagged, stub, body]) == [body, flagged, stub]
+        assert flagged.impact_bytes == 0
+        assert flagged.to_dict()["impact_bytes"] == 0
+        assert stub.impact_bytes == 0
+
     def test_equal_scope_uses_effort_then_address(self) -> None:
         from rebrew.todo import rank_by_impact
 

@@ -289,7 +289,12 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
     files: dict[str, list[TodoItem]] = {}
     errors: dict[str, list[TodoItem]] = {}
     for item in items:
-        item.impact_bytes = max(0, item.size)
+        # Same corrupt-size rule as calculate_roi: bool True is an int
+        # subclass (max(0, True) == True → impact 1), and a float size
+        # would leave a non-int impact_bytes in JSON. Only a real
+        # non-negative int extent counts.
+        size = item.size
+        item.impact_bytes = size if type(size) is int and size > 0 else 0
         is_code = item_domain(item) == "code"
         item.affected_functions = int(item.category != CAT_SETUP and is_code)
         if item.filename and is_code and item.category in definitions:
@@ -301,7 +306,11 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         affected = files[filename]
         first = min(failures, key=lambda item: item.va)
         first.impact_bytes = merged_span_bytes(
-            [(item.va, item.va + item.size) for item in affected if item.size > 0]
+            [
+                (item.va, item.va + item.size)
+                for item in affected
+                if type(item.size) is int and item.size > 0
+            ]
         )
         first.affected_functions = len(affected)
         if len(affected) > 1:

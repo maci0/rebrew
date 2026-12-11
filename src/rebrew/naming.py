@@ -827,7 +827,10 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     starts = sorted({f.va for f in funcs}.union(annotated))
     next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     for f in funcs:
-        size = max(0, f.size)
+        # bool True is an int subclass: max(0, True) is True and would
+        # write a 1-byte span (va+True) into the inventory. Non-int or
+        # negative sizes are corrupt; treat as unknown extent (0).
+        size = f.size if type(f.size) is int and f.size >= 0 else 0
         nxt = next_start.get(f.va)
         if nxt is not None and f.va + size > nxt:
             size = nxt - f.va

@@ -435,6 +435,19 @@ class TestInsideAnnotatedVasLanes:
 
 
 class TestClipToNextStartLanes:
+    def test_bool_size_reads_as_unknown_extent(self) -> None:
+        import rebrew.naming as naming_mod
+
+        # ``max(0, True)`` is True; writing it back made the next clip treat
+        # the entry as a 1-byte span (va+True). Non-int sizes stay 0.
+        funcs = [
+            SimpleNamespace(va=0x1000, size=True),
+            SimpleNamespace(va=0x1100, size=0x40),
+        ]
+        naming_mod._clip_to_next_start(funcs, set())
+        assert funcs[0].size == 0
+        assert funcs[1].size == 0x40
+
     def test_batch_lanes_match_scalar_clip_on_random_inventory(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
