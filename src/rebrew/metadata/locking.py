@@ -16,13 +16,15 @@ class _WriteLock:
     count: int = 0
 
 
-#: Per-filename thread locks for :func:`file_transaction`, so the function
+#: Per-path thread locks for :func:`file_transaction`, so the function
 #: and data stores don't contend. Reentrant: compound operations retake it
 #: (the GA batch splices a stub and promotes its STATUS through
 #: ``update_source_status`` in one critical section).
-#: ``filename -> [RLock, refcount]``: the refcount bounds the map to live
-#: filenames, so long-lived processes (verify --watch, dashboard) do not pin
-#: an ``RLock`` per filename ever written.
+#: ``resolved path -> [RLock, refcount]``: the refcount bounds the map to
+#: live paths, so long-lived processes (verify --watch, dashboard) do not
+#: pin an ``RLock`` per path ever written. Keyed by resolved path, not
+#: filename: two roots sharing a filename have disjoint ``.lock``
+#: sidecars, so a filename-keyed lock would serialize unrelated projects.
 METADATA_WRITE_LOCKS: dict[str, _WriteLock] = {}
 _METADATA_WRITE_LOCKS_LOCK = threading.Lock()
 
@@ -62,20 +64,21 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
     # first write to a fresh root raises FileNotFoundError. exist_ok keeps
     # concurrent creators safe.
     path.parent.mkdir(parents=True, exist_ok=True)
+    key = str(path)
     with _METADATA_WRITE_LOCKS_LOCK:
-        entry = METADATA_WRITE_LOCKS.get(filename)
+        entry = METADATA_WRITE_LOCKS.get(key)
         if entry is None:
             entry = _WriteLock(threading.RLock())
-            METADATA_WRITE_LOCKS[filename] = entry
+            METADATA_WRITE_LOCKS[key] = entry
         entry.count += 1
         lock = entry.lock
     depth: dict[str, int] | None = getattr(_METADATA_WRITE_DEPTH, "depth", None)
     if depth is None:
         depth = {}
         _METADATA_WRITE_DEPTH.depth = depth
-    # Depth is per resolved path, not per filename: a nested lock on the
-    # same-named file in another root must still take that root's flock.
-    key = str(path)
+    # Depth is per resolved path (same key as the registry): a nested lock
+    # on the same-named file in another root must still take that root's
+    # flock.
     try:
         with lock:
             if depth.get(key, 0):
@@ -97,4 +100,4 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
         with _METADATA_WRITE_LOCKS_LOCK:
             entry.count -= 1
             if entry.count == 0:
-                del METADATA_WRITE_LOCKS[filename]
+                del METADATA_WRITE_LOCKS[key]
