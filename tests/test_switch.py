@@ -8,6 +8,7 @@ import pytest
 from bin_util import make_pe
 
 from rebrew.binary.switch import find_switches
+from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 IMAGE_BASE = 0x400000
 TEXT_VA = 0x401000
@@ -393,13 +394,15 @@ class TestVaInImageVirtualSize:
     """``section_at_va`` (the production containment check) honors the
     virtual extent, falling back to raw size when virtual size is zero."""
 
-    def _info(self, size: int, raw_size: int) -> SimpleNamespace:
-        return SimpleNamespace(
+    def _info(self, size: int, raw_size: int) -> BinaryInfo:
+        return BinaryInfo(
+            path=Path("synthetic.pe"),
+            format="pe",
             sections={
-                ".text": SimpleNamespace(
-                    name=".text", va=0x401000, size=size, raw_size=raw_size
+                ".text": SectionInfo(
+                    name=".text", va=0x401000, size=size, file_offset=0, raw_size=raw_size
                 ),
-            }
+            },
         )
 
     def test_virtual_extent_counts(self) -> None:

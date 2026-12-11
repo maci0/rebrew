@@ -443,6 +443,7 @@ class TestTyScope:
             "mismatched-typeddict-name": "error",
             "mismatched-typevar-name": "error",
             "mismatched-typevartuple-name": "error",
+            "missing-direct-dependency": "error",
             "missing-override-decorator": "error",
             "missing-type-argument": "error",
             "possibly-missing-implicit-call": "error",
