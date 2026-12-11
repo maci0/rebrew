@@ -90,7 +90,8 @@ def refuse_random_hash_seed(parser: argparse.ArgumentParser, *, saving: bool) ->
     baseline written under it can never verdict (``validate_compare_baseline``
     refuses ``random`` even against itself). Plain tables and ``--json`` to
     stdout still print; ``--output`` / ``--compare`` must run with
-    ``PYTHONHASHSEED=0``.
+    ``PYTHONHASHSEED=0``. Runners whose only output is a saveable JSON
+    report (``bench_source_scans``) pass ``saving=True`` on every run.
     """
     if not saving or HASH_SEED != "random":
         return
@@ -2495,6 +2496,19 @@ def main() -> int:
             "--compare cannot be combined with --bench: a subset verdict "
             "would exit 0 over regressions in the unselected workloads; "
             "run without --bench to verdict the whole table"
+        )
+    if args.output and args.bench:
+        # A subset ``--output`` writes a short report whose later
+        # ``--compare`` (which always verdicts every pinned workload)
+        # refuses whole as missing cases. Saving that short table lets a
+        # reader treat it as a baseline while it can never gate the full
+        # suite; refuse the save, as ``--compare --bench`` refuses the
+        # subset verdict. ``--bench`` alone (or with ``--json`` to stdout)
+        # stays a measurement subset.
+        parser.error(
+            "--output cannot be combined with --bench: a subset report "
+            "carries fewer results than cases and cannot baseline a full "
+            "compare; run without --bench to save the whole table"
         )
     fingerprint = _runner_fingerprint()
     extract = lambda row: (  # ruff: ignore[lambda-assignment] -- bench timing keeps a lambda, not a def

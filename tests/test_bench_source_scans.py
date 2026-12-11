@@ -180,12 +180,29 @@ def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
 
 
 class TestMainSink:
+    def test_main_refuses_random_hash_seed(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Stdout is this runner's only report form (a redirectable
+        # baseline). A report timed under hash_seed='random' can never
+        # verdict, so every run must refuse — not only ``--compare``.
+        _pin_fixed_hash_seed(monkeypatch)
+        monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "random")
+        monkeypatch.setattr(scans, "HASH_SEED", "random")
+        monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+        with pytest.raises(SystemExit) as exc:
+            scans.main()
+        assert exc.value.code == 2
+        assert "random hash seed" in capsys.readouterr().err
+
     def test_main_rejects_workload_empty_on_every_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Emptied on the first run too: repeats matching an unpinned
         # ``first`` proved nothing; the empty hash compared equal to itself
         # as a speedup.
+        _pin_fixed_hash_seed(monkeypatch)
+
         def _empty_workload(case: str, root: Path) -> Any:
             return list
 
@@ -197,6 +214,8 @@ class TestMainSink:
     def test_main_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Non-empty canned output every run: repeats matched an unpinned
         # ``first``. The absolute EXPECTED_DIGEST pin refuses it at run one.
+        _pin_fixed_hash_seed(monkeypatch)
+
         def _canned(case: str, root: Path) -> Any:
             return lambda: ["canned"]
 
@@ -208,6 +227,8 @@ class TestMainSink:
     def test_main_rejects_empty_string_first_result(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # mask/asinc/include cases return strings: an emptied first run
         # passed the old list-only check and hashed consistently.
+        _pin_fixed_hash_seed(monkeypatch)
+
         def _empty_workload(case: str, root: Path) -> Any:
             return lambda: ""
 
@@ -223,6 +244,7 @@ class TestMainSink:
         # the old check-after-measure passed this as a speedup.
         import rebrew.c_syntax.parser as parser_mod
 
+        _pin_fixed_hash_seed(monkeypatch)
         orig = parser_mod.mask_msvc_syntax
         calls = {"n": 0}
 
@@ -263,6 +285,7 @@ def test_main_does_not_serialize_inside_timed_runs(
     # sunk raw during timing and compared after.
     import json as json_mod
 
+    _pin_fixed_hash_seed(monkeypatch)
     _stub_struct_scan(monkeypatch)
     orig_dumps = json_mod.dumps
     timed_dumps = {"n": 0}
@@ -460,6 +483,7 @@ def test_main_refuses_current_row_with_too_few_samples(
     # A 1-sample median recomputes but carries no spread: accepting it
     # printed a rate over noise and saved a baseline validate_compare_baseline
     # refuses whole. Mirrors the perf10 runners' current-row refusal.
+    _pin_fixed_hash_seed(monkeypatch)
     _stub_struct_scan(monkeypatch)
 
     def short_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
@@ -489,6 +513,7 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 ) -> None:
     # Samples disagreeing with the stored median verdict on a figure no
     # sample supports; refuse the current row before any rate prints.
+    _pin_fixed_hash_seed(monkeypatch)
     _stub_struct_scan(monkeypatch)
 
     def lying_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:

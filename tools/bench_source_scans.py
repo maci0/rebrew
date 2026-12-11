@@ -317,10 +317,11 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
-    # A report timed under hash_seed='random' can never verdict; refuse
-    # --compare before timing. Plain measurement still prints (its
-    # hash_seed label keeps a later compare from trusting it).
-    refuse_random_hash_seed(parser, saving=bool(args.compare))
+    # This runner's only output is a saveable JSON report (stdout is the
+    # durable baseline form; there is no plain table mode). A report
+    # timed under hash_seed='random' can never verdict, so refuse every
+    # run under a random seed — not only ``--compare`` — before timing.
+    refuse_random_hash_seed(parser, saving=True)
     # ``measure``/``compare_verdict`` come from bench_hotpaths: hashing only
     # this file would accept a baseline timed under a different timed
     # region or verdict rule as the same workload.

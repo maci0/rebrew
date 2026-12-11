@@ -764,6 +764,23 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "--compare cannot be combined with --bench" in capsys.readouterr().err
 
+    def test_output_refuses_bench_subset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``--bench NAME --output`` wrote a short report a later full
+        # ``--compare`` refused as missing workloads, so the saved file
+        # looked like a baseline while it could never gate the suite.
+        # Refuse the subset save, as ``--compare --bench`` refuses the
+        # subset verdict.
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(
+            sys, "argv", ["bench", "--output", str(tmp_path / "out.json"), "--bench", first]
+        )
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "--output cannot be combined with --bench" in capsys.readouterr().err
+
     def test_duplicate_bench_selection_refused(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

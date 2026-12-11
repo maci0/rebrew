@@ -42,6 +42,15 @@ def test_main_refuses_optimized_mode(
 ) -> None:
     # ``-O`` strips asserts, so timings there cannot stand in for the
     # shipped (standard) interpreter; every runner must refuse.
+    # Pin a fixed hash seed so ``bench_source_scans`` (which always saves
+    # JSON) reaches the optimized refusal under a bare pytest whose
+    # ambient seed is ``random``.
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    if hasattr(module, "HASH_SEED"):
+        monkeypatch.setattr(module, "HASH_SEED", "0")
+    if hasattr(module, "HASH_RANDOMIZATION"):
+        monkeypatch.setattr(module, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr(module, "BUILD_MODE", "optimized")
     monkeypatch.setattr(sys, "argv", ["bench", *argv])
     with pytest.raises(SystemExit) as exc:
