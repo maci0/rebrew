@@ -94,7 +94,7 @@ _symbols = st.text(
     st.lists(
         st.dictionaries(
             st.text(max_size=8),
-            st.one_of(st.text(max_size=8), st.none(), st.integers(-2**31, 2**31 - 1)),
+            st.one_of(st.text(max_size=8), st.none(), st.integers(-(2**31), 2**31 - 1)),
             max_size=2,
         ),
         max_size=4,

@@ -299,6 +299,11 @@ select = [
     "PTH111", "PTH112", "PTH113", "PTH114", "PTH115", "PTH116", "PTH117", "PTH118",
     "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH108", "PTH203", "PTH204", "PTH205",
     "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202", "PTH105", "PTH201",
+    # PTH101/PTH123 joined (2026-12): zero-finding on src/+tools/ after
+    # autofixing open()/os.chmod to Path; waived under tests/ below where
+    # they still fire. The one int-fd site (compiler/unshare.py
+    # _memfd_file) carries a scoped ignore: Path(fd) raises TypeError.
+    "PTH101", "PTH123",
     "PT002", "PT003", "PT006", "PT007", "PT008", "PT009", "PT010", "PT011", "PT012", "PT015", "PT016",
     "PT017", "PT019", "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
     "PT028", "PT031", "PT001", "PT013", "PT014",
@@ -444,7 +449,9 @@ ignore = ["E501", "B008"]
     # autofix; still fire across tests/ fixtures, waived here for now.
     # D413 dropped: its single tests/ finding (bin_util.py) is fixed, so
     # tests/ now gates it like src/+tools/.
-    "RUF031", "PTH105", "PTH201", "ISC004",
+    # PTH101/PTH123 joined: zero-finding on src/+tools/ after autofix;
+    # still fire in tests/ fixtures (six sites), waived here for now.
+    "RUF031", "PTH105", "PTH201", "ISC004", "PTH101", "PTH123",
 ]
 # Near-clean codes are waived only in the test files that still fire
 # (verified with `ruff check --preview --select <code> tests` under project config):

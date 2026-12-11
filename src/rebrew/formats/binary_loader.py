@@ -684,7 +684,7 @@ def is_ne(path: str | Path) -> bool:
     stub: Borland linkers put it near the start (e.g. 0x40), MSVC 16-bit
     linkers far past the stub (e.g. 0x400)."""
     try:
-        with open(path, "rb") as f:
+        with Path(path).open("rb") as f:
             head = f.read(0x40)
             if len(head) < 0x40 or head[:2] != b"MZ":
                 return False
@@ -921,7 +921,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
 def _unparseable(path: str | Path, kind: str) -> UnsupportedBinaryFormat:
     """A file whose magic names a format LIEF then cannot parse: truncated or malformed."""
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         magic = f.read(_MAGIC_BYTES).hex()
     return UnsupportedBinaryFormat(
         f"{Path(path).name} cannot be parsed as {kind}: it is truncated or malformed", magic=magic
@@ -936,7 +936,7 @@ def raise_malformed_binary(path: str | Path, exc: ValueError) -> NoReturn:
     """
     if isinstance(exc, UnsupportedBinaryFormat):
         raise exc
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         magic = f.read(_MAGIC_BYTES).hex()
     raise UnsupportedBinaryFormat(f"{Path(path).name} is malformed: {exc}", magic=magic) from exc
 
@@ -2005,7 +2005,7 @@ def detect_format_and_arch(path: Path) -> tuple[str, str | None]:
                 return "macho", None
             return "macho", _arch_maps()[2].get(b.header.cpu_type)
         return "macho", None
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         magic = f.read(_MAGIC_BYTES).hex()
     raise UnsupportedBinaryFormat(
         f"Cannot detect binary format (magic {magic or 'empty file'}): {path.name}", magic=magic
@@ -2040,7 +2040,7 @@ def object_arch(obj_data: bytes) -> tuple[str, str] | None:
 def is_mz(path: str | Path) -> bool:
     """True when *path* is a plain DOS MZ executable (not an NE/PE wrapper)."""
     try:
-        with open(path, "rb") as f:
+        with Path(path).open("rb") as f:
             head = f.read(0x40)
             if head[:2] != b"MZ":
                 return False
@@ -2072,7 +2072,7 @@ def parse_mz_header(path: str | Path) -> dict[str, int]:
     ``e_cs`` is at 0x16; ``e_ss`` at 0x0E is the stack segment, and mixing
     them silently shifts every VA in programs with separate code and data
     segments."""
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         head = f.read(0x40)
     if len(head) < 0x40 or head[:2] != b"MZ":
         raise _unparseable(path, "an MZ executable")

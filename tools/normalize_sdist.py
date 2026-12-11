@@ -95,7 +95,7 @@ def _replace_atomically(path: Path, write: Callable[[Path], None]) -> None:
     published = False
     try:
         write(tmp)
-        os.chmod(tmp, _FILE_MODE)
+        Path(tmp).chmod(_FILE_MODE)
         tmp.replace(path)
         published = True
     finally:

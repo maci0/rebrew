@@ -2624,7 +2624,7 @@ def make_writable_for_replace(filepath: Path) -> bool:
         mode = filepath.stat().st_mode
         if mode & 0o200:
             return False
-        os.chmod(filepath, mode | 0o200)
+        Path(filepath).chmod(mode | 0o200)
     except OSError:
         return False
     return True
@@ -2751,7 +2751,7 @@ def library_header_name(module: str) -> str:
 def _set_mode_quietly(filepath: Path, mode: int) -> None:
     """chmod *filepath* to *mode*, reporting rather than swallowing a failure."""
     try:
-        os.chmod(filepath, mode)
+        Path(filepath).chmod(mode)
     except OSError as exc:
         logger.warning("could not set mode %#o on %s: %s", mode, filepath, exc)
 
@@ -2924,7 +2924,7 @@ def atomic_write_locked(filepath: Path | str, text: str, encoding: str = "utf-8"
     """
     filepath = Path(filepath)
     with contextlib.suppress(OSError):
-        os.chmod(filepath, 0o644)  # chmod before touching the file
+        Path(filepath).chmod(0o644)  # chmod before touching the file
     try:
         atomic_write_text(filepath, text, encoding=encoding)
     except BaseException:
@@ -2954,7 +2954,7 @@ def unlink_readonly(filepath: Path, *, missing_ok: bool = False) -> None:
             raise
         mode = filepath.stat().st_mode
         if not mode & 0o200:
-            os.chmod(filepath, mode | 0o200)
+            Path(filepath).chmod(mode | 0o200)
         filepath.unlink(missing_ok=missing_ok)
 
 
@@ -2991,7 +2991,7 @@ def remove_tree(path: Path) -> None:
 def _relock_quietly(filepath: Path) -> None:
     """chmod *filepath* to 0444, reporting rather than swallowing a failure."""
     try:
-        os.chmod(filepath, 0o444)
+        Path(filepath).chmod(0o444)
     except FileNotFoundError:
         return  # first-write failure: nothing at the path to re-lock
     except OSError as exc:

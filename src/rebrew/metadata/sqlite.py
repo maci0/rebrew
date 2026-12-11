@@ -1800,7 +1800,7 @@ class SqliteStore:
                 if not existed and not committed:
                     self.location.unlink(missing_ok=True)
                 elif self.location.exists():
-                    os.chmod(self.location, 0o444)
+                    Path(self.location).chmod(0o444)
 
     def remove(self) -> None:
         """Remove this logical store without affecting other documents."""
@@ -3858,7 +3858,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
-    os.chmod(dest, 0o444)
+    Path(dest).chmod(0o444)
     check = sqlite3.connect(_sqlite_ro_uri(dest), uri=True, timeout=30)
     apply_statement_budget(check)
     try:
@@ -4227,7 +4227,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     f"restore ({exc}); move it aside to restore over it"
                 ) from exc
             finally:
-                os.chmod(location, 0o444)
+                Path(location).chmod(0o444)
             preserved_content = _snapshot_file(preserved) if preserved.is_file() else None
             backup_content = _snapshot_file(backup)
             # A rerun finds the backup's content already live; preserving
@@ -4262,7 +4262,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                         source.backup(target)
                 finally:
                     source.close()
-                os.chmod(staged, 0o444)
+                Path(staged).chmod(0o444)
                 if preserved.is_file() and preserved_content != current_content:
                     rotate_preserved_copy(preserved, preserved.read_bytes())
                 staged.replace(preserved)
@@ -4346,7 +4346,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            os.chmod(tmp, 0o444)
+            Path(tmp).chmod(0o444)
             # A killed writer's stale rollback journal (or WAL sidecar)
             # belongs to the pre-restore database; SQLite would replay it
             # against the new pages. Clear them before publishing and refuse

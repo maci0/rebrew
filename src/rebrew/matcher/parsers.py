@@ -112,7 +112,7 @@ def parse_obj_symbol_and_relocs(
     # Read the magic prefix to select the parser. OMF needs the full object,
     # so finish reading it from the same handle. LIEF reads other files itself.
     try:
-        with open(obj_path, "rb") as handle:
+        with Path(obj_path).open("rb") as handle:
             magic = handle.read(4)
             fmt = detect_obj_format_data(magic)
             data = magic + handle.read() if fmt == "omf" else None
@@ -478,7 +478,7 @@ def _coff_reloc_types_data(data: bytes, section: Any, relocations: list[Any]) ->
 def detect_obj_format(obj_path: str) -> str:
     """Detect object file format from magic bytes."""
     try:
-        with open(obj_path, "rb") as f:
+        with Path(obj_path).open("rb") as f:
             magic = f.read(4)
     except OSError:
         return "unknown"

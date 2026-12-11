@@ -204,7 +204,6 @@ def write_state_text(path: Path, text: str) -> None:
     writes the same files.  An identical file left read-only by an older
     rebrew is made writable without rewriting it.
     """
-    import os
     import stat
 
     from rebrew.utils import atomic_write_text
@@ -213,7 +212,7 @@ def write_state_text(path: Path, text: str) -> None:
         # newline="": a CRLF file differs from the LF canonical text, so it is rewritten.
         if not path.is_symlink() and path.read_text(encoding="utf-8-sig", newline="") == text:
             if not path.stat().st_mode & stat.S_IWUSR:
-                os.chmod(path, STATE_FILE_MODE)
+                Path(path).chmod(STATE_FILE_MODE)
             return
     except FileNotFoundError, UnicodeDecodeError:
         # Missing or corrupt: overwrite rather than abort the export.

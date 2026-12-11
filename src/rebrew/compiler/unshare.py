@@ -1041,7 +1041,8 @@ def _memfd_file(name: str) -> Generator[Any]:
     """A writable memfd as a file object; a failed ``open`` still closes the fd."""
     fd = os.memfd_create(name, os.MFD_CLOEXEC)
     try:
-        stream = open(fd, "w+b")  # ruff: ignore[open-file-with-context-handler] -- closed on the failure path below
+        # ruff: ignore[open-file-with-context-handler,builtin-open] -- int fd: closed on the failure path below; Path(fd) raises TypeError
+        stream = open(fd, "w+b")
     except BaseException:
         os.close(fd)
         raise
@@ -1540,7 +1541,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         # directory is the only barrier today. Pin the socket itself
         # owner-only so a widened or relocated directory cannot expose
         # the control channel that starts sandboxes.
-        os.chmod(address, 0o600)
+        Path(address).chmod(0o600)
         listener.listen()
         accept_thread = threading.Thread(target=_accept, args=(listener, pool), daemon=True)
         accept_thread.start()

@@ -986,7 +986,7 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     from rebrew.formats.binary_loader import parse_mz_header
 
     h = parse_mz_header(binary)
-    with open(binary, "rb") as f:
+    with Path(binary).open("rb") as f:
         f.seek(h["code_offset"])
         raw = f.read(h["code_size"])
     if not raw:

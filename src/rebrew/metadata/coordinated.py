@@ -46,10 +46,10 @@ def _unlink_one_name(
     except PermissionError:
         mode = name.stat().st_mode
         if not mode & 0o200:
-            os.chmod(name, mode | 0o200)
+            Path(name).chmod(mode | 0o200)
         name.unlink(missing_ok=True)
         if survivor_mode is not None:
-            os.chmod(survivor, survivor_mode)
+            Path(survivor).chmod(survivor_mode)
 
 
 def path_identity_digest(path: Path) -> str:
@@ -155,7 +155,7 @@ class CoordinatedStage(dict[Path, Path]):
                 # undeletable on Windows (DeleteFile honors the bit).
                 os.link(temp, path)
                 _unlink_one_name(temp, survivor=path, survivor_mode=mode)
-                os.chmod(path, mode)
+                Path(path).chmod(mode)
             else:
                 os.link(temp, path)
                 temp.unlink(missing_ok=True)

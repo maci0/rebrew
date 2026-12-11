@@ -364,7 +364,7 @@ def _extract_from_obj(
 
 def _read_obj_magic(obj_path: str | Path, target_ctx: str, effect: str) -> bytes | None:
     try:
-        with open(obj_path, "rb") as fh:
+        with Path(obj_path).open("rb") as fh:
             return fh.read(4)
     except OSError as exc:
         ctx = f" {target_ctx}" if target_ctx else ""
@@ -627,7 +627,7 @@ def _target_binary_format(cfg: Any) -> str:
     binary = getattr(cfg, "target_binary", None)
     if binary is not None:
         try:
-            with open(binary, "rb") as fh:
+            with Path(binary).open("rb") as fh:
                 magic = fh.read(4)
                 if magic == b"\x7fELF":
                     return "elf"

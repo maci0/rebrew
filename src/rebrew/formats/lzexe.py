@@ -206,7 +206,7 @@ def lzexe_version(path: str | Path) -> int | None:
     # ranges so a version probe does not reopen the packed image. The MZ/sig
     # checks live in _lzexe_version_from_parts; here only the entry offset
     # into the file is needed to seek to the stub.
-    with open(path, "rb") as fh:
+    with Path(path).open("rb") as fh:
         head = fh.read(0x40)
         size = fh.seek(0, 2)
         if len(head) < 0x40:

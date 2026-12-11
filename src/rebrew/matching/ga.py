@@ -114,7 +114,7 @@ def _scan_pair_keys(path: Path) -> set[str]:
     ``splitlines()`` list) for a value that is one 64-char string per record.
     """
     keys: set[str] = set()
-    with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+    with Path(path).open(encoding="utf-8", errors="surrogateescape") as handle:
         for line in handle:
             line = line.strip()
             if not line:
