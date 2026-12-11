@@ -231,13 +231,15 @@ class WindowIndex:
         found[constant] = self._longest_run[raw[:count][constant]] >= window
         keys = _window_keys(data, window, self._bases)
         first = np.searchsorted(self._ranked, keys, "left")
-        hit = first < len(self._ranked)
+        ranked_len = len(self._ranked)
+        hit = first < ranked_len
         hit[hit] = self._ranked[first[hit]] == keys[hit]
         candidates = np.flatnonzero(hit & ~constant)
         del hit, constant
         pixels = np.frombuffer(image, dtype=np.uint8)
         index = 0
-        while index < len(candidates):
+        candidate_count = len(candidates)
+        while index < candidate_count:
             i = int(candidates[index])
             piece = data[i : i + window]
             j = int(self._order[first[i]])

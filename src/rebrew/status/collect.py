@@ -1335,15 +1335,16 @@ def data_byte_coverage(
     # Ranges are the .data/.rdata file extents (a handful), but a fragmented
     # symbol can span several; walk both sorted lists once, not every pair.
     sorted_ranges = sorted((lo, hi) for lo, hi in ranges if hi > lo)
+    range_count = len(sorted_ranges)
     clipped: list[tuple[int, int]] = []
     ri = 0
     for lo, hi in sorted(spans):
         if hi <= lo:
             continue
-        while ri < len(sorted_ranges) and sorted_ranges[ri][1] <= lo:
+        while ri < range_count and sorted_ranges[ri][1] <= lo:
             ri += 1
         rj = ri
-        while rj < len(sorted_ranges) and sorted_ranges[rj][0] < hi:
+        while rj < range_count and sorted_ranges[rj][0] < hi:
             start = max(lo, sorted_ranges[rj][0])
             end = min(hi, sorted_ranges[rj][1])
             if end > start:
