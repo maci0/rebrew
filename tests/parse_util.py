@@ -3,11 +3,17 @@
 Each scan walks the tree with ``ast.parse`` under ``functools.cache``; the
 test that pins "a second call does not parse" counted parses identically in
 three files.
+
+Also holds the one cached package-tree walk: several whole-package scans
+(``rglob("*.py")`` over ``src/rebrew``) re-walked and re-read the same tree
+per test in one process, though the tree is immutable within a run.
 """
 
 from __future__ import annotations
 
 import ast
+from functools import cache
+from pathlib import Path
 from typing import Any, Protocol
 
 lazy import pytest
@@ -38,3 +44,23 @@ def assert_scan_parses_once[T](monkeypatch: pytest.MonkeyPatch, scan: _CachedSca
     assert once > 0
     assert scan() is first
     assert parses == once
+
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_PACKAGE_ROOT = _REPO_ROOT / "src" / "rebrew"
+
+
+@cache
+def package_py_files(root: Path = _PACKAGE_ROOT) -> tuple[Path, ...]:
+    """Sorted ``*.py`` under *root* (``__pycache__`` excluded), walked once.
+
+    Pre-filtered scans skip ``ast.parse`` for files whose text lacks their
+    needle; callers needing that skip read via :func:`package_py_text`.
+    """
+    return tuple(path for path in sorted(root.rglob("*.py")) if "__pycache__" not in path.parts)
+
+
+@cache
+def package_py_text(path: Path) -> str:
+    """Body of one packaged ``*.py`` file; whole-tree scans read each once."""
+    return path.read_text(encoding="utf-8")

@@ -4389,17 +4389,18 @@ class TestSingleCompileSeam:
         freeze a second, unsubstitutable binding."""
         import ast
 
+        from parse_util import package_py_files, package_py_text
         from stmt_walk import iter_statements
 
         root = Path(__file__).resolve().parent.parent / "src" / "rebrew"
         owner = "rebrew.matcher.compiler"
         offenders: list[str] = []
-        for path in sorted(root.rglob("*.py")):
+        for path in package_py_files(root):
             rel = path.relative_to(root).with_suffix("")
             module = "rebrew." + ".".join(rel.parts)
             if module == owner or module.startswith("rebrew.matcher."):
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = package_py_text(path)
             if "build_candidate" not in text:
                 continue
             tree = ast.parse(text)

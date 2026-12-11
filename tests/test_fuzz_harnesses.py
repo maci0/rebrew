@@ -202,8 +202,12 @@ def test_every_fuzz_harness_has_a_collected_driver() -> None:
     driven: set[str] = set()
     for path in discover_test_files(here):
         text = path.read_text(encoding="utf-8")
+        # One membership sweep per file, not per stem: the old form rescanned
+        # the whole text once for each of the ~50 harness stems.
         driven.update(
-            stem for stem in harnesses if f'"{stem}"' in text or f"from {stem} import" in text
+            stem
+            for stem in harnesses - driven
+            if f'"{stem}"' in text or f"from {stem} import" in text
         )
     missing = sorted(harnesses - driven)
     assert not missing, f"fuzz harnesses no collected test drives: {missing}"

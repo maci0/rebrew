@@ -18,6 +18,7 @@ lazy from collections.abc import Generator, Iterator
 
 import pytest
 from cli_json import cli_payload
+from parse_util import package_py_text
 
 import rebrew
 from rebrew.compiler.compile import CompareResult, CompareStatus
@@ -1087,7 +1088,7 @@ class TestMatcherLazyExportsStayTyped:
     def _type_checking_imports(self) -> set[str]:
         import rebrew.matcher as matcher_mod
 
-        source = Path(matcher_mod.__file__).read_text(encoding="utf-8")
+        source = package_py_text(Path(matcher_mod.__file__))
         tree = ast.parse(source)
         names: set[str] = set()
         for node in ast.walk(tree):
@@ -1125,7 +1126,7 @@ class TestGhidraLazyExportsStayTyped:
     def _type_checking_imports(self) -> set[str]:
         import rebrew.ghidra as ghidra_mod
 
-        source = Path(ghidra_mod.__file__).read_text(encoding="utf-8")
+        source = package_py_text(Path(ghidra_mod.__file__))
         tree = ast.parse(source)
         names: set[str] = set()
         for node in ast.walk(tree):

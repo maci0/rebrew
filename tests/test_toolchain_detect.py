@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 lazy from collections.abc import Iterator
 
 import pytest
+from parse_util import package_py_text
 
 from rebrew.toolchain_detect import (
     ToolchainInfo,
@@ -155,7 +156,7 @@ class TestDetectionText:
 
         import rebrew.toolchain_detect as detect
 
-        tree = ast.parse(Path(detect.__file__).read_text(encoding="utf-8"))
+        tree = ast.parse(package_py_text(Path(detect.__file__)))
         # Docstring owners are statements (plus the module root); collecting
         # them through the statement walk avoids a first full ``ast.walk``
         # over every expression just to name those constants.

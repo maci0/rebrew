@@ -13,7 +13,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from parse_util import assert_scan_parses_once
+from parse_util import assert_scan_parses_once, package_py_files, package_py_text
 
 from rebrew.compiler.temp_dirs import _TEMP_DIR_PREFIXES
 
@@ -33,8 +33,8 @@ def _shipped_prefixes() -> set[str]:
     does not rewrite those sources between them.
     """
     found: set[str] = set()
-    for path in sorted(_SRC.rglob("*.py")):
-        source = path.read_text(encoding="utf-8")
+    for path in package_py_files(_SRC):
+        source = package_py_text(path)
         if not any(factory in source for factory in _SANDBOX_FACTORIES):
             continue  # no call to a factory; parsing every file dominated the cost
         tree = ast.parse(source, filename=str(path))

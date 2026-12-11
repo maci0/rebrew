@@ -64,7 +64,9 @@ def test_placeholder_name_is_the_rule_rebrew_applies(tmp_path: Path) -> None:
 
     status, reply = _call(_config(tmp_path), "rebrew.vocabulary", {})
     assert status == 200, reply
-    rule = re.compile(reply["placeholder_name"])
+    pattern = reply["placeholder_name"]
     for name in ("", "FUN_00401000", "sub_401000", "fcn_00401000", "real_name", "sub_menu"):
-        assert (rule.fullmatch(name) is not None) == is_placeholder_name(name), name
-    assert rule.fullmatch("FUN_00401000") and not rule.fullmatch("real_name")
+        # re.fullmatch caches the compiled pattern itself; compiling here
+        # first per call only re-did that cache lookup explicitly.
+        assert (re.fullmatch(pattern, name) is not None) == is_placeholder_name(name), name
+    assert re.fullmatch(pattern, "FUN_00401000") and not re.fullmatch(pattern, "real_name")

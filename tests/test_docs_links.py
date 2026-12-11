@@ -80,9 +80,12 @@ def _all_links(path: Path) -> tuple[tuple[int, str, str], ...]:
     for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
         if "[" not in line:
             continue
-        found.extend(
-            (lineno, label, target) for label, target in _LINK.findall(_strip_code_spans(line))
-        )
+        stripped = _strip_code_spans(line)
+        # search (not findall) first: most bracket lines are array/prose
+        # brackets, and _LINK.findall builds the full match list regardless.
+        if _LINK.search(stripped) is None:
+            continue
+        found.extend((lineno, label, target) for label, target in _LINK.findall(stripped))
     return tuple(found)
 
 

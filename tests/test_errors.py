@@ -8,7 +8,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from parse_util import assert_scan_parses_once
+from parse_util import assert_scan_parses_once, package_py_files, package_py_text
 from stmt_walk import iter_statements
 lazy import pytest
 
@@ -50,8 +50,8 @@ def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
     sources between the two callers, and a second call does not parse again.
     """
     all_classes: list[tuple[Path, ast.ClassDef]] = []
-    for path in sorted(_package_root().rglob("*.py")):
-        text = path.read_text()
+    for path in package_py_files(_package_root()):
+        text = package_py_text(path)
         if "class " not in text:
             continue
         tree = ast.parse(text, filename=str(path))

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from parse_util import assert_scan_parses_once
+from parse_util import assert_scan_parses_once, package_py_files, package_py_text
 
 from rebrew.metadata.functions import PROVENANCE_TAGS
 
@@ -32,8 +32,8 @@ _LITERAL = re.compile(r"""["']?updated_by["']?[=:]\s*["']([a-z0-9-]+)["']""")
 def _src_py_texts() -> tuple[tuple[str, str], ...]:
     """``(relpath, body)`` for every package ``.py``; AST and literal scans share it."""
     return tuple(
-        (path.relative_to(_SRC).as_posix(), path.read_text(encoding="utf-8"))
-        for path in sorted(_SRC.rglob("*.py"))
+        (path.relative_to(_SRC).as_posix(), package_py_text(path))
+        for path in package_py_files(_SRC)
     )
 
 

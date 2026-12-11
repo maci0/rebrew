@@ -21,6 +21,8 @@ import re
 from functools import cache
 from pathlib import Path
 
+from parse_util import package_py_text
+
 _REPO = Path(__file__).resolve().parents[1]
 _NAME_RE = re.compile(r"REBREW_[A-Z0-9_]+")
 
@@ -68,7 +70,13 @@ def _source_names() -> set[str]:
     names: set[str] = set()
     for root in ("src", "tools"):
         for path in (_REPO / root).rglob("*.py"):
-            names.update(_NAME_RE.findall(path.read_text(encoding="utf-8", errors="replace")))
+            # src/ bodies are the shared package texts; tools/ keeps its own
+            # (lossy) read, as non-UTF-8 tool bytes must not fail the scan.
+            try:
+                text = package_py_text(path)
+            except UnicodeDecodeError:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            names.update(_NAME_RE.findall(text))
     return names - _NOT_ENV_VARS
 
 
