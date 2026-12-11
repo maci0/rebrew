@@ -1057,16 +1057,23 @@ def score_candidate(
             prologue_diffs = int(np.count_nonzero(byte_diff[:prologue_len]))
             body_diffs = int(np.count_nonzero(byte_diff[prologue_len:]))
         else:
-            prologue_diffs = 0
-            body_diffs = 0
-            for i in range(min_len):
-                if reloc_masked is not None and i in reloc_masked:
-                    continue
-                if target_bytes[i] != candidate_bytes[i]:
-                    if i < prologue_len:
-                        prologue_diffs += 1
-                    else:
-                        body_diffs += 1
+            # One C-speed XOR pass for the whole span (same counts as the
+            # per-byte walk): masked reloc bytes are first equalized so
+            # they read as matches on both sides of the prologue split.
+            if reloc_masked:
+                t_masked = bytearray(target_bytes[:min_len])
+                c_masked = bytearray(candidate_bytes[:min_len])
+                for i in reloc_masked:
+                    c_masked[i] = t_masked[i]
+                xor = int.from_bytes(t_masked, "little") ^ int.from_bytes(c_masked, "little")
+                xor_bytes = xor.to_bytes(min_len, "little")
+            else:
+                xor = int.from_bytes(target_bytes[:min_len], "little") ^ int.from_bytes(
+                    candidate_bytes[:min_len], "little"
+                )
+                xor_bytes = xor.to_bytes(min_len, "little")
+            prologue_diffs = prologue_len - xor_bytes[:prologue_len].count(0)
+            body_diffs = (min_len - prologue_len) - xor_bytes[prologue_len:].count(0)
         byte_score = float(prologue_diffs * _PROLOGUE_WEIGHT + body_diffs)
         byte_diff_count = prologue_diffs + body_diffs
     else:
@@ -1114,10 +1121,13 @@ def score_candidate(
                 reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
             else:
                 reloc_score = float(
-                    sum(
-                        a != b
-                        for a, b in zip(norm_target[:min_len], norm_cand[:min_len], strict=True)
+                    min_len
+                    - (
+                        int.from_bytes(norm_target[:min_len], "little")
+                        ^ int.from_bytes(norm_cand[:min_len], "little")
                     )
+                    .to_bytes(min_len, "little")
+                    .count(0)
                 )
 
     md = get_cs(cs_arch, cs_mode)

@@ -34,6 +34,11 @@ app = typer.Typer(
     ),
 )
 
+#: XOR window for the differing-section scan: bounds the big-int temporaries
+#: to one chunk instead of a whole-section copy (same bound as
+#: ``binary.gate.compare_bytes``).
+_DIFF_CHUNK_BYTES = 1 << 20
+
 
 def _rsrc_bytes(path: Path) -> tuple[bytes | None, dict[str, Any]]:
     """Return (.rsrc raw bytes, section info) for *path*, or (None, {})."""
@@ -87,9 +92,27 @@ def compare(
         original_info["sha256"] = hashlib.sha256(b_bytes).hexdigest()
         report["match"] = a_bytes == b_bytes
         if not report["match"]:
+            # One chunked XOR pass yields both numbers the old code got from
+            # two per-byte Python walks: the first nonzero XOR byte is the
+            # first diff, and its nonzero count is the diff count. Chunked
+            # (same bound as ``binary.gate.compare_bytes``) so a large .rsrc
+            # pins one window of temporaries, not whole-section copies.
             limit = min(len(a_bytes), len(b_bytes))
-            first_diff = next((i for i in range(limit) if a_bytes[i] != b_bytes[i]), limit)
-            diff_bytes = sum(1 for i in range(limit) if a_bytes[i] != b_bytes[i])
+            first_diff = limit
+            diff_bytes = 0
+            for base in range(0, limit, _DIFF_CHUNK_BYTES):
+                end = min(base + _DIFF_CHUNK_BYTES, limit)
+                a_chunk = a_bytes[base:end]
+                b_chunk = b_bytes[base:end]
+                if a_chunk == b_chunk:
+                    continue
+                width = end - base
+                xor_bytes = (
+                    int.from_bytes(a_chunk, "little") ^ int.from_bytes(b_chunk, "little")
+                ).to_bytes(width, "little")
+                diff_bytes += width - xor_bytes.count(0)
+                if diff_bytes and first_diff == limit:
+                    first_diff = base + width - len(xor_bytes.lstrip(b"\0"))
             report["first_diff_offset"] = first_diff
             report["diff_bytes"] = diff_bytes
             report["size_delta"] = len(a_bytes) - len(b_bytes)
