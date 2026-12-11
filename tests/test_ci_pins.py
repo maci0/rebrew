@@ -8662,9 +8662,24 @@ class TestBenchBuildModeGate:
         r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
     )
     # Generators that build a CMake tree without saying ``cmake --build``:
-    # a timed ``ninja -C build`` / ``make -C build`` after a wrong-mode
-    # configure prices the same Debug/flags tree as a bare ``cmake --build``.
-    _GENERATOR_BUILD = re.compile(r"\bninja\b|\bmake\s+-C\b")
+    # a timed ``ninja`` / ``samu`` / ``nmake`` / ``jom`` / ``make -C`` /
+    # ``msbuild`` after a wrong-mode configure prices the same
+    # Debug/flags tree as a bare ``cmake --build``. ``samu`` is the
+    # ninja-compatible driver; ``nmake``/``jom``/``msbuild`` are the
+    # MSVC generator rebuilds the earlier ninja-only scan missed.
+    _GENERATOR_BUILD = re.compile(
+        r"\b(?:ninja|samu|nmake|jom)\b|\bmake\s+-C\b|\bmsbuild(?:\.exe)?\b",
+        re.IGNORECASE,
+    )
+    _MSBUILD = re.compile(r"\bmsbuild(?:\.exe)?\b", re.IGNORECASE)
+    # MSBuild configuration switch (``/p:Configuration=Debug`` or
+    # ``-p:Configuration=Release``); last assignment wins like cmake
+    # ``--config``. Timed msbuild must name Release: VS defaults to
+    # Debug, so a bare timed msbuild would price the wrong mode.
+    _MSBUILD_CONFIG = re.compile(
+        r"(?:[/-]p:|/property:)Configuration\s*=\s*['\"]?([A-Za-z]+)",
+        re.IGNORECASE,
+    )
     _C_EXT = re.compile(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)")
     _CMAKE_CONFIG = re.compile(r"--config(?:=|\s+)['\"]?([A-Za-z]+)")
     _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
@@ -8911,14 +8926,19 @@ class TestBenchBuildModeGate:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                 elif self._GENERATOR_BUILD.search(line) is not None:
-                    # ``ninja`` / ``make -C`` rebuild the CMake tree
+                    # ``ninja`` / ``samu`` / ``nmake`` / ``jom`` /
+                    # ``make -C`` / ``msbuild`` rebuild the CMake tree
                     # without naming ``cmake --build``. Inherit the
                     # same configure posture: a prior Debug / debug-info
                     # / wrong-flags configure makes a timed generator
-                    # build a wrong-mode figure. No ``--config`` on
-                    # these drivers; a later Release/OFF/shipped-flags
-                    # configure clears the posture, and an untimed
-                    # generator line stays clean.
+                    # build a wrong-mode figure. A later Release/OFF/
+                    # shipped-flags configure clears the posture, and
+                    # an untimed generator line stays clean. ``msbuild``
+                    # also takes ``/p:Configuration=`` like cmake
+                    # ``--config``: an explicit Release clears a prior
+                    # Debug type (flags still fail), an explicit
+                    # non-Release fails, and a bare timed msbuild fails
+                    # because VS defaults to Debug.
                     _cmake_flags_bad = False
                     for _fval in cmake_flag_values.values():
                         if not _fval:
@@ -8941,10 +8961,25 @@ class TestBenchBuildModeGate:
                         ):
                             _cmake_flags_bad = True
                             break
-                    if _cmake_flags_bad or (
-                        (cmake_build_type is not None and cmake_build_type != "Release")
-                        or cmake_debug_info is True
-                    ):
+                    _msbuild_configs = self._MSBUILD_CONFIG.findall(line)
+                    _bad_generator = _cmake_flags_bad
+                    if _msbuild_configs:
+                        # Last Configuration= wins (left-to-right like
+                        # cmake --config / -D assignments).
+                        if _msbuild_configs[-1] != "Release":
+                            _bad_generator = True
+                        # Explicit Release clears inherited Debug type;
+                        # wrong-mode CMAKE_*_FLAGS still fail.
+                    else:
+                        _bad_generator = _bad_generator or (
+                            (cmake_build_type is not None and cmake_build_type != "Release")
+                            or cmake_debug_info is True
+                            # Bare timed msbuild (no Configuration=) is
+                            # Debug under VS; other generators inherit
+                            # only the cmake posture above.
+                            or self._MSBUILD.search(line) is not None
+                        )
+                    if _bad_generator:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
                 if _msvc_line:
@@ -9958,33 +9993,57 @@ class TestBenchBuildModeGate:
     def test_offenders_catch_timed_generator_after_wrong_mode_configure(
         self, tmp_path: Path
     ) -> None:
-        # ``ninja`` / ``make -C`` rebuild a CMake tree without saying
+        # ``ninja`` / ``samu`` / ``nmake`` / ``jom`` / ``make -C`` /
+        # ``msbuild`` rebuild a CMake tree without saying
         # ``cmake --build``. An untimed Debug / wrong-flags configure
         # above a timed generator line priced that tree as shipped
         # Release while the --build-only scan never saw it. A later
         # Release/shipped-flags configure, an untimed generator line,
-        # and prose stay clean.
+        # and prose stay clean. Explicit msbuild Configuration=Release
+        # clears a prior Debug type the way cmake --config Release does;
+        # bare timed msbuild (VS defaults to Debug) and
+        # Configuration=Debug fail closed.
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
             "time ninja -C build\n"
             "hyperfine 'make -C build'\n"
             "perf stat -- ninja\n"
+            "time samu -C build\n"
+            "time nmake\n"
+            "time jom\n"
+            "time msbuild build.sln\n"
+            "time msbuild build.sln /p:Configuration=Debug\n"
+            "time msbuild build.sln /p:Configuration=Release\n"
             "cmake -B build -DCMAKE_BUILD_TYPE=Release\n"
             "time ninja -C build\n"
             "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0\n"
             "time ninja\n"
             "time make -C build\n"
+            "time msbuild build.sln /p:Configuration=Release\n"
             "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2\n"
             "time ninja -C build\n"
             "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
             "ninja -C build\n"
             "make -C build\n"
+            "nmake\n"
+            "jom\n"
+            "samu -C build\n"
+            "msbuild build.sln /p:Configuration=Debug\n"
+            "time msbuild build.sln /p:Configuration=Release\n"
+            "hyperfine 'msbuild foo.sln /p:Configuration=Debug'\n"
+            "time msbuild.exe bar.sln -p:Configuration=Release\n"
             "set CMAKE_BUILD_TYPE=Debug then run ninja (prose)\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 5, offenders
+        # Debug posture: ninja, make -C, ninja, samu, nmake, jom,
+        # bare msbuild, msbuild Debug (8); after -O0 flags: ninja,
+        # make -C, msbuild Release-with-bad-flags (3); standalone
+        # hyperfine msbuild Debug (1); msbuild Release after Debug
+        # configure and after Release/-O2 clear stay clean; untimed
+        # lines stay clean.
+        assert len(offenders) == 12, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
