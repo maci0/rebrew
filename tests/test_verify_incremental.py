@@ -1829,6 +1829,116 @@ class TestIncrementalVerify:
         banded_rows = sorted((row["va"], row["name"], row["passed"]) for row in outcomes[3][1])
         assert banded_rows == serial_rows
 
+    def test_banded_run_preserves_each_entry_result_exactly(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Banded results must carry each entry's own verdict bits, not a neighbour's.
+
+        The drain loop above proves every entry runs once, but with identical
+        EXACT rows a band that started one entry late (or copied the prior
+        completion's row) would still pass the set compare.  Here each VA
+        yields a distinct status/delta/percent/object, and the banded rows
+        must equal the jobs=1 rows lane-for-lane (exact output contract).
+        The banded run must really use worker threads, else it compares the
+        serial path with itself.
+        """
+        import threading
+
+        from rebrew.verify.cli import run_verification
+
+        cfg = _make_cfg(tmp_path)
+        count = 7
+        for i in range(count):
+            (cfg.reversed_dir / f"lane_{i}.c").write_text(
+                f"int lane_{i}(void) {{ return {i}; }}\n", encoding="utf-8"
+            )
+
+        def _entries() -> list[SourceBinding]:
+            return [
+                SourceBinding(
+                    va=0x10002000 + i * 0x10,
+                    name=f"lane_{i}",
+                    filepath=f"lane_{i}.c",
+                    size=16,
+                    cflags="",
+                    symbol="",
+                    kind="FUNCTION",
+                    status="EXACT",
+                )
+                for i in range(count)
+            ]
+
+        def _verdict(va: int) -> CompareResult:
+            idx = (va - 0x10002000) // 0x10
+            if idx % 3 == 0:
+                return CompareResult(
+                    matched=True,
+                    status="EXACT",
+                    match_percent=100.0,
+                    delta=0,
+                    obj_bytes=bytes([idx]) * 4,
+                    reloc_offsets=[],
+                    message=f"lane-{idx}-exact",
+                )
+            return CompareResult(
+                matched=False,
+                status="SIZE_MISMATCH",
+                match_percent=90.0 + idx,
+                delta=idx,
+                obj_bytes=bytes([0xFF - idx]) * 4,
+                reloc_offsets=[idx],
+                message=f"lane-{idx}-mismatch",
+            )
+
+        worker_threads: set[int] = set()
+        main_thread = threading.get_ident()
+        lock = threading.Lock()
+
+        def fake_verify_entry(
+            entry: SourceBinding, _cfg: ProjectConfig, cache: object = None, **_kw: object
+        ) -> CompareResult:
+            with lock:
+                worker_threads.add(threading.get_ident())
+            return _verdict(int(entry.va))
+
+        monkeypatch.setattr("rebrew.verify.cli.verify_entry", fake_verify_entry)
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {})
+        monkeypatch.setattr("rebrew.compiler.compile.precompile_batch", lambda *a, **kw: {})
+
+        serial_passed, serial_failed, _sd, serial_results, _sf = run_verification(
+            _entries(), cfg, 1, total=count, cached_count=0, json_output=True
+        )
+        worker_threads.clear()
+        banded_passed, banded_failed, _bd, banded_results, _bf = run_verification(
+            _entries(), cfg, 3, total=count, cached_count=0, json_output=True
+        )
+        assert worker_threads - {main_thread}, "banded run used no worker threads"
+        assert (banded_passed, banded_failed) == (serial_passed, serial_failed)
+
+        def _rows(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+            return sorted(
+                (
+                    row["va"],
+                    row["name"],
+                    row["passed"],
+                    row.get("status"),
+                    row.get("delta"),
+                    row.get("match_percent"),
+                )
+                for row in rows
+            )
+
+        assert _rows(banded_results) == _rows(serial_results)
+        banded_by_va = {int(str(row["va"]), 16): row for row in banded_results}
+        for i in range(count):
+            va = 0x10002000 + i * 0x10
+            expected = _verdict(va)
+            row = banded_by_va[va]
+            assert row["passed"] is expected.matched
+            assert row["status"] == expected.status
+            assert row["delta"] == expected.delta
+            assert row["match_percent"] == expected.match_percent
+
     def test_status_always_promoted_fresh_not_cached(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
