@@ -705,6 +705,11 @@ _DRIFTS = [
     pytest.param(
         lambda t: t["checks"].update(extra=["content <> 'x'", True]), False, id="extra-check"
     ),
+    pytest.param(
+        lambda t: t["checks"].update(extra=["schema_version > 0", True]),
+        False,
+        id="extra-schema-version-check",
+    ),
     # A table from before the empty-content CHECK: absent under its name is
     # the writer's to add (SQLite v14 parity); the ``typeof``-only prior
     # form is replaced in place, like the prior path CHECKs.
@@ -888,6 +893,27 @@ class TestPgsqlSchemaCatalog:
             (pgsql._INDEX, None),
         ]
         assert catalog.public() == _current_catalog().public()
+
+    def test_writer_adds_missing_empty_content_check(self, tmp_path: Path) -> None:
+        # SQLite v14 parity: a table predating the content CHECK is refused
+        # by readers and upgraded in place by a writer (NOT VALID + VALIDATE,
+        # so a pre-existing empty row would fail validation and roll back).
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        table = catalog.public()
+        del table["checks"][pgsql._CONTENT_CHECK_NAME]
+        store = _catalog_store(tmp_path, catalog)
+        with pytest.raises(MetadataStorageError, match="unsupported"):
+            store._present(catalog)
+        with store.transaction():
+            pass
+        assert catalog.public() == _current_catalog().public()
+        adds = [sql for sql, _params in _public_ddl(catalog) if "ADD CONSTRAINT" in sql]
+        assert adds == [
+            f"ALTER TABLE {_TABLE_NAME} ADD CONSTRAINT {pgsql._CONTENT_CHECK_NAME} "
+            "CHECK (content <> '') NOT VALID"
+        ]
 
     def test_concurrent_reference_builds_share_one_cached_shape(self) -> None:
         """Workers racing ``_reference`` must not double-build or corrupt the map."""
@@ -1141,6 +1167,17 @@ class TestPgsqlStore:
                     "VALUES (%s, %s, %s)",
                     (store.project, key, "format = 3"),
                 )
+        # Empty content is refused too (SQLite v14 parity): writers store
+        # rendered TOML or "\\n", never ''.
+        with (
+            psycopg.connect(_DSN or "") as connection,
+            pytest.raises(psycopg.errors.CheckViolation, match="content_check"),
+        ):
+            connection.execute(
+                "INSERT INTO public.rebrew_metadata_documents(project, path, content) "
+                "VALUES (%s, %s, %s)",
+                (store.project, "rebrew-data.toml", ""),
+            )
         assert store.documents(recursive=True) == (store.path,)
 
 
