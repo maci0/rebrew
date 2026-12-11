@@ -451,8 +451,9 @@ A backup never restored is a hypothesis, not a backup: run
 bundle (manifest plus every pre-write restore check; installs nothing, leaves no
 receipt; nonzero exit / JSON error is the alertable signal). A SQLite bundle from
 an earlier release (schema 1 to 11) verifies and restores: checks run on an
-in-memory copy upgraded to the current schema (12), and restore installs the database
-at the current schema, which an earlier release that reads only schema 11 refuses. The drill needs only the bundle
+in-memory copy upgraded to the current schema (12), and restore installs the
+database at the current schema, which an earlier release that reads only
+schema 11 or older refuses. The drill needs only the bundle
 path, so it runs from any directory, including a fresh host with no project
 config (a bundle whose config selects PostgreSQL is refused, never verified: it
 never held the documents). Run the full restore procedure against a scratch copy
