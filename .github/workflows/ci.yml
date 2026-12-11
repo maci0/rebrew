@@ -21,6 +21,14 @@ concurrency:
   # commit's verified wheel, sdist, SBOM, and buildinfo in rebrew-dist-<sha>.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Pin bash workflow-wide: the default shell is pwsh on Windows and
+# `bash -e` (no pipefail) elsewhere, so a step that omitted `shell: bash`
+# or its own `set -euo pipefail` would swallow a piped failure or fail
+# to parse on the platforms leg. Steps pin `shell: bash` explicitly too.
+defaults:
+  run:
+    shell: bash
+
 # Both workflows share uv, Python, resembl and setup in .github/actions/uv-env/action.yml.
 # Pin third-party Actions by commit SHA to prevent tag retargeting.
 # Dependabot's github-actions group updates the SHAs weekly.

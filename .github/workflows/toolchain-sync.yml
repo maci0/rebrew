@@ -24,6 +24,13 @@ concurrency:
   # uploads nothing keyed by commit, unlike ci.yml's package artifact.
   cancel-in-progress: true
 
+# Pin bash workflow-wide, as ci.yml: a step that omitted `shell: bash`
+# would otherwise get `bash -e` without pipefail and swallow a piped
+# failure. Steps pin `shell: bash` explicitly too.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check-updates:
     runs-on: ubuntu-24.04

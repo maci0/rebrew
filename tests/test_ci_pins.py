@@ -924,11 +924,11 @@ class TestCiPins:
                             path.name,
                             step.get("name"),
                         )
-        # Both files carry upload steps (ci.yml: 5, sync: 0 today); without a
+        # Both files carry upload steps (ci.yml: 6, sync: 0 today); without a
         # count, deleting every step (or renaming the uses: prefix) passes
-        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 5.
-        assert counts[CI_YML.name] == 5, counts
-        assert sum(counts.values()) == 5, counts
+        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 6.
+        assert counts[CI_YML.name] == 6, counts
+        assert sum(counts.values()) == 6, counts
 
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""
@@ -1378,6 +1378,19 @@ class TestCiPins:
         job = ci["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert step.get("shell") == "bash", step
+
+    def test_workflows_default_to_bash(self) -> None:
+        """``defaults.run.shell: bash`` pins every step's shell workflow-wide.
+
+        Without it the default is pwsh on Windows and ``bash -e`` (no
+        pipefail) elsewhere, so a new step that forgets ``shell: bash``
+        runs under the wrong shell or swallows a piped failure.
+        """
+        import yaml
+
+        for path in (CI_YML, SYNC_YML):
+            doc = yaml.safe_load(_repo_text(path))
+            assert doc["defaults"]["run"]["shell"] == "bash", path.name
 
     def test_sbom_outlives_every_later_build(self) -> None:
         """``make build`` clears dist/*.cdx.json and ``sdist-check`` rebuilds.
@@ -2898,10 +2911,14 @@ class TestCiPins:
         swept = 0
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = _repo_text(path).splitlines()
-            for line in lines:
+            for idx, line in enumerate(lines):
                 stripped = line.strip()
                 if stripped.startswith("run:"):
                     swept += 1
+                # The workflow-level `defaults.run:` mapping header (whose
+                # only child is `shell: bash`) is not a step's one-liner.
+                if stripped == "run:" and idx > 0 and lines[idx - 1].strip() == "defaults:":
+                    continue
                 if stripped.startswith("run:") and stripped not in ("run: |", "run: |-"):
                     raise AssertionError(f"{path.name}: single-line run step: {stripped!r}")
         assert swept > 0, "no run: steps swept; the raw-text scan no longer matches the workflows"
@@ -8151,7 +8168,10 @@ unshare() {
         # diffing the baseline failed every run (timings never repeat
         # to the microsecond), and a skip would leave CI ungated.
         assert lint_job.count("make c-compile-cost") == 1, lint_job
-        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1\n" in lint_job, lint_job
+        # The timed step captures the exit code (`|| _rc=$?`) so it can
+        # record the step time; the invocation itself must still carry
+        # the verdict requirement, named once.
+        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1 || _rc=$?" in lint_job, lint_job
 
     def test_c_compile_cost_baseline_is_checked_in(self) -> None:
         """The blocking compile-cost baseline must be committed copies.
