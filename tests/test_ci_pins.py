@@ -9021,7 +9021,13 @@ class TestContributorToolPins:
         """
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         assert "uvx ty" not in agents
-        assert "uv run --frozen --no-sync ty check" in agents
+        # Omitting `--group dev` leaves `ty` uninstalled on a fresh venv
+        # (`Failed to spawn: ty`); the line must spell the dev group and
+        # the managed-python pin like every Makefile gate.
+        assert (
+            "uv run --frozen --managed-python --python 3.15.2 "
+            "--no-default-groups --group dev ty check"
+        ) in agents
 
 
 class TestRequireExtras:
