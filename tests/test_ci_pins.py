@@ -8949,18 +8949,32 @@ class TestBenchBuildModeGate:
     _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
     # ``cmake --preset <name>`` (configure or ``--build --preset``):
     # the preset name carries the build type the same way
-    # ``CMAKE_BUILD_TYPE`` does. A name component naming a non-Release
+    # ``CMAKE_BUILD_TYPE`` does. A name naming a non-Release
     # type (``debug``/``dev``/``sanitize``/``asan``/``ubsan``/``relwithdebinfo``,
-    # Xcode ``Debug``, joined ``msvc-debug-docker``) prices a build
+    # Xcode ``Debug``, joined ``msvc-debug-docker``,
+    # concatenated ``x64debug``/``ReleaseDebug``) prices a build
     # nobody ships; ``release``/``rel``/``optimized``/``opt``/``ship``
-    # name the shipped mode. Unsuffixed names (``shipped``) stay
+    # name the shipped mode. Tokens match as substrings, not whole
+    # ``[-_]``-components: ``x64debug`` fullmatches neither list and
+    # read clean. A name carrying both lists (``optimized-debug``,
+    # ``release-relwithdebinfo``) fails closed as bad, never as an
+    # inherited posture. ``no``/``non``-negated ``debug``/``sanit*``
+    # tokens (``nodebug``) claim the shipped mode and stay
     # unclassified, like a bare ``--build``.
     _CMAKE_PRESET = re.compile(r"--preset(?:=|\s+)['\"]?([^\s'\"|;&]+)")
+    # ``debug``/``sanitize``/``sanitizer``/``relwithdebinfo`` match as
+    # substrings (``x64debug``); the short ``dev``/``asan``/``ubsan``
+    # tokens need letter boundaries so ``devops``/``develop`` stay
+    # unclassified instead of failing a shipped name outright.
     _CMAKE_PRESET_BAD_COMPONENT = re.compile(
-        r"(?:debug|dev|sanitize|sanitizer|asan|ubsan|relwithdebinfo)", re.IGNORECASE
+        r"(?:debug|sanitize|sanitizer|relwithdebinfo)|(?<![A-Za-z])(?:dev|asan|ubsan)(?![A-Za-z])",
+        re.IGNORECASE,
     )
     _CMAKE_PRESET_GOOD_COMPONENT = re.compile(
         r"(?:release|optimized|optimised|opt|rel|ship)", re.IGNORECASE
+    )
+    _CMAKE_PRESET_NEGATED = re.compile(
+        r"(?:no|non)[-_]?debug|(?:no|non)[-_]?sanit\w*", re.IGNORECASE
     )
     _CMAKE_FLAGS = re.compile(
         r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)"""
@@ -9110,18 +9124,23 @@ class TestBenchBuildModeGate:
                 _presets_here = self._CMAKE_PRESET.findall(line)
                 if _presets_here:
                     _preset = _presets_here[-1]
-                    _components = [_part for _part in re.split(r"[-_]", _preset) if _part]
-                    if any(
-                        self._CMAKE_PRESET_BAD_COMPONENT.fullmatch(_part) for _part in _components
-                    ) and not any(
-                        self._CMAKE_PRESET_GOOD_COMPONENT.fullmatch(_part) for _part in _components
-                    ):
+                    # Substring tokens on the whole name (``x64debug``,
+                    # ``ReleaseDebug`` both carry ``debug``): a
+                    # ``[-_]``-component fullmatch never saw those
+                    # concatenations. A negated ``nodebug`` token is
+                    # stripped first so its ``debug`` substring cannot
+                    # misread as a Debug preset. A name carrying both
+                    # lists fails closed as bad rather than keeping
+                    # an inherited Release posture.
+                    _bare = self._CMAKE_PRESET_NEGATED.sub(" ", _preset)
+                    # ``opt``/``rel`` match inside ``optimized`` /
+                    # ``release`` already; the substring search needs
+                    # no boundary, matching the old fullmatch tokens.
+                    _has_bad = self._CMAKE_PRESET_BAD_COMPONENT.search(_bare) is not None
+                    _has_good = self._CMAKE_PRESET_GOOD_COMPONENT.search(_bare) is not None
+                    if _has_bad:
                         cmake_build_type = "Debug"
-                    elif any(
-                        self._CMAKE_PRESET_GOOD_COMPONENT.fullmatch(_part) for _part in _components
-                    ) and not any(
-                        self._CMAKE_PRESET_BAD_COMPONENT.fullmatch(_part) for _part in _components
-                    ):
+                    elif _has_good:
                         cmake_build_type = "Release"
                 _di_here = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
                 if _di_here is not None:
@@ -10293,6 +10312,11 @@ class TestBenchBuildModeGate:
         # Release while reading clean. A release/shipped-named preset,
         # a later release configure, ``--config Release`` on the timed
         # line, prose, and an untimed preset recipe stay clean.
+        # Concatenated names (``x64debug``, ``ReleaseDebug``) carry
+        # ``debug`` as a substring, so the token scan matches
+        # substrings rather than whole ``[-_]``-components; a name
+        # carrying both lists (``optimized-debug``) fails closed as
+        # bad. ``nodebug`` negates the token, stays unclassified.
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "time cmake --preset debug --build build\n"
@@ -10316,11 +10340,20 @@ class TestBenchBuildModeGate:
             "time cmake --build build\n"
             "cmake --preset debug --build build\n"
             "time cmake --preset debug --build build --config Release\n"
-            "Run cmake --preset debug to configure a Debug tree.\n",
+            "Run cmake --preset debug to configure a Debug tree.\n"
+            "time cmake --preset x64debug --build build\n"
+            "time cmake --preset ReleaseDebug --build build\n"
+            "time cmake --preset optimized-debug --build build\n"
+            "time cmake --preset release-relwithdebinfo --build build\n"
+            "cmake --preset x64debug\n"
+            "time cmake --build build\n"
+            "time cmake --preset x64release --build build\n"
+            "time cmake --preset nodebug --build build\n"
+            "time cmake --preset shipped --build build\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 9, offenders
+        assert len(offenders) == 14, offenders
 
     def test_offenders_catch_timed_generator_after_wrong_mode_configure(
         self, tmp_path: Path
