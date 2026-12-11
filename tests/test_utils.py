@@ -247,11 +247,13 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     )
     fresh_mtime = real_wall() + step
     false_after_step: list[int] = []
+    false_lock = threading.Lock()
 
     def _worker() -> None:
         for _ in range(500):
             if stepped.is_set() and not utils.is_racy_stat(fresh_mtime):
-                false_after_step.append(1)
+                with false_lock:
+                    false_after_step.append(1)
 
     workers = [threading.Thread(target=_worker) for _ in range(8)]
     for thread in workers:
@@ -2597,12 +2599,14 @@ class TestClipSpan:
             utils._NUMPY_CHECKED = False
             utils._NUMPY_MOD = None
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _work() -> None:
             try:
                 assert clip_spans_batch(starts, vas, sizes) == want
             except BaseException as exc:  # collected, asserted empty below
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_work) for _ in range(16)]
         for thread in threads:

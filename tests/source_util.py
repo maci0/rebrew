@@ -1,5 +1,6 @@
 """Build source fixtures with address anchors and explicit canonical metadata."""
 
+import threading
 from typing import Any, Self, SupportsIndex, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
@@ -20,18 +21,23 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _pytest_basetemp: Path | None = None
+#: ``write_source`` can run from worker threads while the session fixture
+#: publishes or clears the boundary; keep the global pair atomic.
+_pytest_basetemp_lock = threading.Lock()
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _source_fixture_boundary(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Confine inferred metadata to the actual pytest temporary tree."""
     global _pytest_basetemp
-    previous = _pytest_basetemp
-    _pytest_basetemp = tmp_path_factory.getbasetemp()
+    with _pytest_basetemp_lock:
+        previous = _pytest_basetemp
+        _pytest_basetemp = tmp_path_factory.getbasetemp()
     try:
         yield
     finally:
-        _pytest_basetemp = previous
+        with _pytest_basetemp_lock:
+            _pytest_basetemp = previous
 
 
 def write_source(
@@ -55,11 +61,11 @@ def write_source(
         source_parent = path.parent.absolute()
         project = walk_up_to_root(source_parent)
         fixture_root = None
-        if _pytest_basetemp is not None and source_parent.is_relative_to(_pytest_basetemp):
-            fixture_parts = source_parent.relative_to(_pytest_basetemp).parts
-            fixture_root = (
-                _pytest_basetemp / fixture_parts[0] if fixture_parts else _pytest_basetemp
-            )
+        with _pytest_basetemp_lock:
+            basetemp = _pytest_basetemp
+        if basetemp is not None and source_parent.is_relative_to(basetemp):
+            fixture_parts = source_parent.relative_to(basetemp).parts
+            fixture_root = basetemp / fixture_parts[0] if fixture_parts else basetemp
         if (
             project is not None
             and fixture_root is not None

@@ -108,8 +108,9 @@ def _install_typer_hook() -> None:
             spec.loader = _WrappingLoader()
             return spec
 
-    if not any(type(f).__name__ == "_TyperCacheFinder" for f in sys.meta_path):
-        sys.meta_path.insert(0, _TyperCacheFinder())
+    with _CACHE_LOCK:
+        if not any(type(f).__name__ == "_TyperCacheFinder" for f in sys.meta_path):
+            sys.meta_path.insert(0, _TyperCacheFinder())
 
 
 _install_typer_hook()

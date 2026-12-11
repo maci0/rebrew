@@ -238,12 +238,14 @@ class TestPreserveDisplacedConcurrency:
         dest.write_text("orig\n", encoding="utf-8")
         values = [f"current-{index}\n".encode() for index in range(8)]
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _preserve(value: bytes) -> None:
             try:
                 preserve_displaced(dest, value, 0o644)
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_preserve, args=(value,)) for value in values]
         for thread in threads:
@@ -270,7 +272,8 @@ class TestPreserveDisplacedConcurrency:
                     size=64,
                 )
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_record, args=(index,)) for index in range(8)]
         for thread in threads:
@@ -304,12 +307,14 @@ class TestPreserveDisplacedConcurrency:
         )
         database = tmp_path / DATABASE_FILENAME
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _snap() -> None:
             try:
                 preserve_sqlite_before_prune(database)
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_snap) for _ in range(4)]
         for thread in threads:
@@ -341,13 +346,15 @@ class TestPreserveDisplacedConcurrency:
             )
             (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
             errors: list[BaseException] = []
+            errors_lock = threading.Lock()
 
             def _backup(root: Path) -> None:
                 try:
                     for _ in range(5):
                         backup_ga_runs(root, handed_off)
                 except BaseException as exc:
-                    errors.append(exc)
+                    with errors_lock:
+                        errors.append(exc)
 
             threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
             for thread in threads:

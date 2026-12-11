@@ -2023,7 +2023,8 @@ class TestHeadersHash:
                 with digests_lock:
                     digests.extend(local)
             except BaseException as exc:
-                errors.append(exc)
+                with digests_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(16)]
         for t in threads:
@@ -2077,19 +2078,27 @@ class TestHeadersHash:
         os.utime(header, ns=(st.st_atime_ns, time.time_ns() - 10 * 10**9))
 
         reads: list[Path] = []
+        reads_lock = threading.Lock()
         real_digest = vh._headers_digest
 
         def counted_reads(entries: Any, ext: Any) -> str:
-            reads.extend(path for path, *_rest in entries)
+            paths = [path for path, *_rest in entries]
+            with reads_lock:
+                reads.extend(paths)
             return real_digest(entries, ext)
 
         monkeypatch.setattr(vh, "_headers_digest", counted_reads)
         from thread_util import join_all
 
         results: list[str] = []
-        threads = [
-            threading.Thread(target=lambda: results.append(headers_hash(cfg))) for _ in range(8)
-        ]
+        results_lock = threading.Lock()
+
+        def _hash_once() -> None:
+            digest = headers_hash(cfg)
+            with results_lock:
+                results.append(digest)
+
+        threads = [threading.Thread(target=_hash_once) for _ in range(8)]
         for thread in threads:
             thread.start()
         join_all(threads, timeout=10)

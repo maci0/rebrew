@@ -37,10 +37,13 @@ _STATE_LOCK = threading.Lock()
 
 
 def _schema() -> dict[str, Any]:
+    # Ops serve handlers call this from worker threads; publish under the
+    # state lock so a cold load cannot tear the module global mid-read.
     global _SCHEMA
-    if _SCHEMA is None:
-        _SCHEMA = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    return _SCHEMA
+    with _STATE_LOCK:
+        if _SCHEMA is None:
+            _SCHEMA = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+        return _SCHEMA
 
 
 def _is_handle(schema: Any) -> bool:
@@ -69,10 +72,10 @@ def _host_paths(value: Any, schema: Any, where: str, roots: list[str]) -> Iterat
 
 
 def _wrap_ops_module(ops: Any) -> None:
+    # Install under the state lock so a concurrent first import cannot
+    # observe ``_WRAPPED`` before ``run_parsed`` is swapped, or wrap twice
+    # and double-count host-path findings into ``_FOUND``.
     global _WRAPPED
-    if _WRAPPED:
-        return
-    _WRAPPED = True
     run_parsed = ops.run_parsed
 
     def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]:
@@ -89,7 +92,11 @@ def _wrap_ops_module(ops: Any) -> None:
                 _FOUND.extend(hits)
         return reply
 
-    ops.__dict__["run_parsed"] = _checked
+    with _STATE_LOCK:
+        if _WRAPPED:
+            return
+        ops.__dict__["run_parsed"] = _checked
+        _WRAPPED = True
 
 
 def _install_ops_hook() -> None:
@@ -122,8 +129,9 @@ def _install_ops_hook() -> None:
             spec.loader = _WrappingLoader()
             return spec
 
-    if not any(type(f).__name__ == "_OpsReplyGuardFinder" for f in sys.meta_path):
-        sys.meta_path.insert(0, _OpsReplyGuardFinder())
+    with _STATE_LOCK:
+        if not any(type(f).__name__ == "_OpsReplyGuardFinder" for f in sys.meta_path):
+            sys.meta_path.insert(0, _OpsReplyGuardFinder())
 
 
 _install_ops_hook()

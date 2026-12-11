@@ -14,22 +14,26 @@ from __future__ import annotations
 import importlib.abc
 import importlib.util
 import sys
+import threading
 from typing import Any, override
 
 _CONFIGURED = False
+#: Concurrent first imports must not each ``register_profile`` / ``load_profile``.
+_CONFIGURE_LOCK = threading.Lock()
 
 
 def _configure_hypothesis(hypothesis: Any) -> None:
     global _CONFIGURED
-    if _CONFIGURED:
-        return
-    _CONFIGURED = True
-    hypothesis.settings.register_profile(
-        "rebrew",
-        deadline=None,
-        suppress_health_check=[hypothesis.HealthCheck.too_slow],
-    )
-    hypothesis.settings.load_profile("rebrew")
+    with _CONFIGURE_LOCK:
+        if _CONFIGURED:
+            return
+        hypothesis.settings.register_profile(
+            "rebrew",
+            deadline=None,
+            suppress_health_check=[hypothesis.HealthCheck.too_slow],
+        )
+        hypothesis.settings.load_profile("rebrew")
+        _CONFIGURED = True
 
 
 def _install_hook() -> None:
@@ -62,8 +66,9 @@ def _install_hook() -> None:
             spec.loader = _ProfileLoader()
             return spec
 
-    if not any(type(f).__name__ == "_HypothesisProfileFinder" for f in sys.meta_path):
-        sys.meta_path.insert(0, _HypothesisProfileFinder())
+    with _CONFIGURE_LOCK:
+        if not any(type(f).__name__ == "_HypothesisProfileFinder" for f in sys.meta_path):
+            sys.meta_path.insert(0, _HypothesisProfileFinder())
 
 
 _install_hook()
