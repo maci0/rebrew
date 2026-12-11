@@ -1119,18 +1119,30 @@ def _function_rows_html(
         return hit
 
     def _esc_once(value: str) -> str:
+        # Memoized like ``_esc`` above via the shared *esc_cache* (one per
+        # report): names/blockers repeat across rows, so the
+        # isascii/isidentifier/isprintable probes run once per distinct
+        # value, not once per row. Pure function of *value*: same output.
+        hit = cache_get(value)
+        if hit is not None:
+            return hit
         if value.isascii() and value.isidentifier():
+            cache[value] = value
             return value
         safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
-        if (
-            "&" not in safe
-            and "<" not in safe
-            and ">" not in safe
-            and '"' not in safe
-            and "'" not in safe
-        ):
-            return safe
-        return str(html_escape(safe))
+        hit = (
+            safe
+            if (
+                "&" not in safe
+                and "<" not in safe
+                and ">" not in safe
+                and '"' not in safe
+                and "'" not in safe
+            )
+            else str(html_escape(safe))
+        )
+        cache[value] = hit
+        return hit
 
     status_get = status_classes.get
     return _ScrubbedStr(
