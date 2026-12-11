@@ -81,9 +81,9 @@ class TestLegacyEncoding:
         assert len(report["items"]) == 1
         assert report["items"][0]["file"] == "unit.c"
         diff = report["items"][0]["diff"]
-        assert "-int f(void){ char *s=\"Caf" in diff
+        assert '-int f(void){ char *s="Caf' in diff
         assert "return 0; }" in diff
-        assert "+int f(void){ char *s=\"Caf" in diff
+        assert '+int f(void){ char *s="Caf' in diff
         assert "return 1; }" in diff
         assert source.read_bytes() == before
 

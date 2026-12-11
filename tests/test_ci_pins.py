@@ -1203,14 +1203,12 @@ class TestCiPins:
         assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
-        report = next(
-            step for step in steps if step["name"] == "Report coverage timings restored"
-        )
+        report = next(step for step in steps if step["name"] == "Report coverage timings restored")
         coverage = next(
             step for step in steps if (step.get("run") or "").strip().endswith("make coverage")
         )
-        assert steps.index(restore) < steps.index(report) < steps.index(coverage) < steps.index(
-            upload
+        assert (
+            steps.index(restore) < steps.index(report) < steps.index(coverage) < steps.index(upload)
         )
         # Validated path (or empty) reaches make coverage via GITHUB_ENV from
         # the report step, not a second hashFiles existence check.
@@ -1909,6 +1907,41 @@ class TestCiPins:
         assert result.returncode == 1
         assert "basename is not 'resembl'" in result.stderr
         assert victim.read_text(encoding="utf-8") == "keep"
+
+    def test_clone_names_unwritable_parent(self, tmp_path: Path) -> None:
+        """A read-only parent must name RESEMBL_DIR reuse, not bare Permission denied.
+
+        Linked git worktrees often sit under a manager-owned parent that
+        cannot host ``../resembl``. ``mktemp`` then fails with a raw errno
+        while ``make doctor`` already knows the reuse path; the helper must
+        print the same fix.
+        """
+        parent = tmp_path / "ro-parent"
+        parent.mkdir()
+        dest = parent / "resembl"
+        parent.chmod(0o555)
+        try:
+            result = subprocess.run(
+                ["bash", str(ROOT / "tools" / "ci_clone_resembl.sh"), str(dest)],
+                env={
+                    **os.environ,
+                    "RESEMBL_REF": "v2.0.0",
+                    "RESEMBL_SHA": "a" * 40,
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
+        finally:
+            parent.chmod(0o755)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "not writable" in result.stderr
+        assert "make setup RESEMBL_DIR=" in result.stderr
+        # mktemp's errno is redirected; the named ERROR is what contributors see.
+        assert "Permission denied" not in result.stderr
 
     def test_clone_hides_token_from_git(self, tmp_path: Path) -> None:
         """git's argv and environment must not carry the GitHub token.
@@ -4899,6 +4932,10 @@ unshare() {
             assert needle in recipe, target
             assert "WARNING:" in recipe, target
             assert "tools/ci_apt_install.sh" in recipe, target
+            # Drift is a host-toolchain install, not ``make setup`` (uv sync).
+            # Pointing contributors at setup burns an afternoon on a no-op.
+            assert "align via 'make setup'" not in recipe, target
+            assert "make setup does not install" in recipe, target
             # Empty version output is a broken launcher, not drift-free:
             # the ``""`` branch must name the skip, not pass silently.
             assert "launcher present but broken" in recipe, target
@@ -4906,6 +4943,8 @@ unshare() {
         # names the broken launcher instead of passing silently.
         warn_java = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
         assert "launcher present but broken" in warn_java
+        assert "align via 'make setup'" not in warn_java
+        assert "make setup does not install" in warn_java
         # warn-cmake/warn-objdump only checked ``command -v``; a broken
         # stub passed that while the gated tests still skipped unnamed.
         for target, probe in (
@@ -6001,12 +6040,21 @@ unshare() {
         assert 't_item="$$t_path::$$t_suffix"' in recipe
         # A parametrized id containing spaces/parens (e.g. the BLOCKER
         # round-trip value "register allocation (eax/ecx swap)") must reach
-        # pytest as ONE argument: the targets travel via a newline file
-        # and positional params, never word-splitting. A bare
-        # ``for t_only in $(T)`` splits on the spaces and a string variable
-        # re-splits (or syntax-errors on "(") at the pytest line.
+        # pytest as ONE argument: T is copied into T_VAL first so make does
+        # not expand raw parentheses into the for-loop arm (which the shell
+        # would parse even when the ``::`` branch is taken). Plain path
+        # lists (``T="a.py b.py"``, no ``::``) still word-split via
+        # ``for t_only in $$T_VAL`` so ADDING_A_COMMAND.md's multi-file
+        # edit loop runs.
         assert "t_items_file" in recipe and "read -r t_only" in recipe
         assert 'pytest "$$@"' in recipe
+        assert "T_VAL='$(T)'" in recipe
+        assert '*"::"*)' in recipe
+        assert "for t_only in $$T_VAL" in recipe
+        assert recipe.index('*"::"*)') < recipe.index("for t_only in $$T_VAL")
+        assert "printf '%s\\n' \"$$T_VAL\"" in recipe
+        # Never put unquoted ``$(T)`` in the for-list: parens in a nodeid
+        # would syntax-error the recipe before the case arm is chosen.
         assert "for t_only in $(T)" not in recipe
 
     def test_test_one_fails_loud_on_zero_collected(self) -> None:
@@ -6523,7 +6571,7 @@ unshare() {
         # a tree path (dist/, src/, build/) that would fill an empty output
         # directory or overwrite the cached -O2 helper.
         for dest in re.findall(r"-o\s+(\S+)", recipe):
-            assert dest.startswith('"$$tmp/') or dest.startswith("$$tmp/"), dest
+            assert dest.startswith(('"$$tmp/', "$$tmp/")), dest
         assert "-o dist/" not in recipe and "-o src/" not in recipe
         assert "-o build/" not in recipe
         # Object compile must carry the same -Walloca/-Wstack-protector the

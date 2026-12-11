@@ -75,8 +75,18 @@ git_safe=(
 # The clone target is a child of the private staging dir: retry cleanup
 # empties the child, never the staging dir itself, so the 0700 directory
 # mktemp created (and its unpredictability) survive every attempt.
+# A linked git worktree whose parent dir is not writable (common under
+# agent worktree managers) fails mktemp with a bare "Permission denied";
+# name the layout and the RESEMBL_DIR reuse path instead.
 mkdir -p -- "$(dirname -- "${dest}")"
-staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX")"
+if ! staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
+  echo "ERROR: cannot create a staging directory under $(dirname -- "${dest}") (not writable)." >&2
+  echo "A checkout whose parent is read-only cannot run 'make clone-resembl' into ${dest}." >&2
+  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
+  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
+  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
+  exit 1
+fi
 staging="${staging_root}/checkout"
 
 git_config_tmp=""

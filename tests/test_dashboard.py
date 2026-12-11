@@ -1012,9 +1012,7 @@ class TestReload:
     def test_lazy_chunk_warms_on_first_intent(self) -> None:
         _run_script("dashboard_lazy_warm.mjs", core_only=True)
 
-    def test_lazy_chunk_sees_core_globals_across_the_import_boundary(
-        self, tmp_path: Path
-    ) -> None:
+    def test_lazy_chunk_sees_core_globals_across_the_import_boundary(self, tmp_path: Path) -> None:
         """Classic core const/let must be on globalThis for the module chunk.
 
         The usual harness concatenates core+chunk into one module, which would

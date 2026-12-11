@@ -716,9 +716,7 @@ class TestFixBlocker:
         )
         # ``startswith("NEAR_MATCHING — REGISTER")`` also passes when the
         # percent share or suggestion body is dropped from the stored line.
-        assert text == (
-            "NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs."
-        )
+        assert text == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
 
     def testblocker_text_short(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
@@ -785,9 +783,7 @@ class TestFixBlocker:
         args = writes[0]
         assert args[1] == 0x1000  # va
         assert args[2] == "blocker"
-        assert args[3] == (
-            "NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs."
-        )
+        assert args[3] == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
 
 
 class TestAllBatch:

@@ -769,7 +769,7 @@ warn-clang:
 	  case "$$clang_out" in \
 	    *"Ubuntu clang version 18."*) ;; \
 	    "") echo "SKIPPED-clang: clang launcher present but broken (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)" ;; \
-	    *) echo "WARNING: $$clang_out differs from the CI clang-18 payload (tools/ci_apt_install.sh); fixture assemblies may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	    *) echo "WARNING: $$clang_out differs from the CI clang-18 payload (tools/ci_apt_install.sh); fixture assemblies may differ — install CI's pin with 'bash tools/ci_apt_install.sh clang' on Ubuntu 24.04, or match that payload on PATH (make setup does not install host compilers)." ;; \
 	  esac; \
 	fi
 
@@ -824,7 +824,7 @@ warn-clang-format:
 	  case "$$cf_out" in \
 	    *"Ubuntu clang-format version 18."*) ;; \
 	    "") echo "SKIPPED-clang-format: clang-format launcher present but broken (C format check skipped; CI installs it)" ;; \
-	    *) echo "WARNING: $$cf_out differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); C formatting may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	    *) echo "WARNING: $$cf_out differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); C formatting may differ — install CI's pin with 'bash tools/ci_apt_install.sh clang-format' on Ubuntu 24.04, or match that payload on PATH (make setup does not install host compilers)." ;; \
 	  esac; \
 	fi ;; \
 	esac
@@ -848,7 +848,7 @@ warn-clang-tidy:
 	  case "$$ct_out" in \
 	    18.*) ;; \
 	    "") echo "SKIPPED-clang-tidy: clang-tidy launcher present but broken (C analysis check skipped; CI installs it)" ;; \
-	    *) echo "WARNING: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); C analysis may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	    *) echo "WARNING: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); C analysis may differ — install CI's pin with 'bash tools/ci_apt_install.sh clang-tidy' on Ubuntu 24.04, or match that payload on PATH (make setup does not install host compilers)." ;; \
 	  esac; \
 	fi ;; \
 	esac
@@ -867,7 +867,7 @@ warn-gcc:
 	  case "$$gcc_out" in \
 	    *"13."*) ;; \
 	    "") echo "SKIPPED-gcc: gcc launcher present but broken (C sanitizer check skipped; CI installs it)" ;; \
-	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — install CI's pin with 'bash tools/ci_apt_install.sh build-essential' on Ubuntu 24.04, or match that payload on PATH (make setup does not install host compilers)." ;; \
 	  esac; \
 	fi
 
@@ -1010,7 +1010,7 @@ warn-java:
 	  case "$$java_out" in \
 	    *'"21.'*) ;; \
 	    "") echo "WARNING: java launcher present but broken; 'make vnu' cannot run the W3C validator (the HTML tests skip without vnu)." ;; \
-	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — install CI's pin with 'bash tools/ci_apt_install.sh default-jdk' on Ubuntu 24.04, or match that payload on PATH (make setup does not install a JDK)." ;; \
 	  esac; \
 	fi
 
@@ -1364,7 +1364,16 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	    exit 1 ;; \
 	esac; \
 	t_items_file=$$(mktemp); \
-	printf '%s\n' '$(T)' > $$t_items_file.input; \
+	T_VAL='$(T)'; \
+	case "$$T_VAL" in \
+	  *"::"*) \
+	    printf '%s\n' "$$T_VAL" > $$t_items_file.input ;; \
+	  *) \
+	    : > $$t_items_file.input; \
+	    for t_only in $$T_VAL; do \
+	      printf '%s\n' "$$t_only" >> $$t_items_file.input; \
+	    done ;; \
+	esac; \
 	while IFS= read -r t_only; do [ -n "$$t_only" ] || continue; \
 	  t_path=$$(printf '%s' "$$t_only" | cut -d: -f1); \
 	  t_suffix=$$(printf '%s' "$$t_only" | sed 's/^[^:]*:://'); \
