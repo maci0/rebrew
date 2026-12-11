@@ -2141,7 +2141,7 @@ def decomp_dev_report(
             sec = info.sections.get(name)
             if sec is not None:
                 # try_parse_int: bare int() truncates a corrupt float size
-                # (12.9 -> 12) and invents 1 from a bool.
+                # (12.9 -> 12) and invents 1 from a bool into the decomp.dev totals JSON.
                 data_size += try_parse_int(getattr(sec, "size", 0) or 0) or 0
     except (ImportError, OSError, KeyError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)

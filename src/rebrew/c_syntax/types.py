@@ -52,7 +52,11 @@ _MAX_OBJECT_BYTES = 0xFFFFFFFF
 
 def _align_up(offset: int, align: int) -> int:
     # A nonpositive alignment would move the layout cursor backward or divide by zero.
-    if align <= 1:
+    # A negative offset satisfies Python's ``%`` (``-2 % 4 == 2``) and would
+    # invent a less-negative "aligned" cursor (``_align_up(-5, 4) == -4``)
+    # that later alignment tests treat as valid; leave it unchanged so the
+    # corrupt layout stays visibly unaligned.
+    if align <= 1 or offset < 0:
         return offset
     remainder = offset % align
     return offset if remainder == 0 else offset + (align - remainder)

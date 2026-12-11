@@ -180,7 +180,9 @@ def _collect_imports(binary: Path) -> dict[str, Any]:
                 # .get(..., 0): a record without iat_va must not KeyError;
                 # any raise reads as "Analyze failed", breaking the contract
                 # that one broken backend never aborts the others.
-                "iat_va": f"0x{int(rec.get('iat_va', 0)):08x}",
+                # try_parse_int: bare int() turns True into 1 and truncates
+                # 0x401000.5 onto a wrong IAT slot in the dossier JSON.
+                "iat_va": f"0x{(try_parse_int(rec.get('iat_va', 0)) or 0):08x}",
             }
             for rec in imports
         ],

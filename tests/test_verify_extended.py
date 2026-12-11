@@ -3416,3 +3416,11 @@ class TestVerifyCacheEntryTypes:
         data = VerifyCache.from_dict({"version": 2, "entries": {"0x1000": entry}})
         assert data.entries["0x1000"].match_percent == 100
         assert data.entries["0x1000"].passed is True
+
+    @pytest.mark.parametrize("version", [True, 2.9, "x", None])
+    def test_corrupt_version_does_not_look_like_schema_2(self, version: object) -> None:
+        """``int(True)``/``int(2.9)`` must not invent CACHE_VERSION from a corrupt header."""
+        from rebrew.verify.cache import CACHE_VERSION, VerifyCache
+
+        data = VerifyCache.from_dict({"version": version, "entries": {}})
+        assert data.version != CACHE_VERSION

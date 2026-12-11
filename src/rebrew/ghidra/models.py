@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+lazy from rebrew.utils import try_parse_int
+
 
 @dataclass(slots=True)
 class JsonRpcError:
@@ -24,9 +26,11 @@ class JsonRpcError:
             return cls(code=-1, message=d, data=None)
         if not isinstance(d, dict):
             return cls(code=-1, message="Unknown error format", data=None)
-        try:
-            code = int(d.get("code", -1))
-        except TypeError, ValueError, OverflowError:
+        # try_parse_int: bare int() turns True into 1 and truncates 12.9 to 12,
+        # inventing a real-looking JSON-RPC code from corrupt MCP JSON.
+        raw_code = d.get("code", -1)
+        code = try_parse_int(raw_code)
+        if code is None:
             code = -1
         return cls(
             code=code,
@@ -56,9 +60,10 @@ class JsonRpcResponse:
         err = d.get("error")
         request_id = d.get("id")
         result = d.get("result")
+        # type() rejects bool: isinstance(True, int) would keep JSON true as id 1.
         return cls(
             jsonrpc=str(d.get("jsonrpc") or "2.0"),
-            id=request_id if isinstance(request_id, (int, str)) else None,
+            id=request_id if type(request_id) is int or type(request_id) is str else None,
             result=result if isinstance(result, dict) else None,
             # Presence, not truthiness: an empty ``{}`` error is a malformed
             # error reply; ``JsonRpcError`` degrades it to -1 / "Unknown error".

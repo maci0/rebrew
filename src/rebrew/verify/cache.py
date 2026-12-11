@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     read_toml_text,
     resolved_path,
     sha256_file,
+    try_parse_int,
 )
 lazy from rebrew.verify.hash import (
     compiler_config_hash,
@@ -731,8 +732,11 @@ class VerifyCache:
         raw_entries = d.get("entries", {})
         if not isinstance(raw_entries, dict):
             raw_entries = {}
+        # try_parse_int: bare int() turns True into 1 and truncates 2.9 to 2,
+        # so a corrupt cache header would look like a current schema version.
+        version = try_parse_int(d.get("version", 0)) or 0
         return cls(
-            version=int(d.get("version", 0)),
+            version=version,
             compiler_hash=str(d.get("compiler_hash", "")),
             target=str(d.get("target", "")),
             headers_hash=str(d.get("headers_hash", "")),

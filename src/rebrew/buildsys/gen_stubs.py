@@ -70,6 +70,7 @@ lazy from rebrew.utils import (
     safe_shlex_split,
     split_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
     strip_comment_blocks,
+    try_parse_int,
 )
 
 _EPILOG = (
@@ -1675,7 +1676,11 @@ def generate_stubs(
     const_set: set[str] = set(const_symbols or ())
     special_entries: dict[str, dict[str, typing.Any]] = specials.get("specials", {})
     bss_arrays: list[list[typing.Any]] = specials.get("bss_arrays", [])
-    bss_tail: int = int(specials.get("bss_tail_size", 0) or 0)
+    # try_parse_int: bare int() turns True into a 1-byte tail and truncates
+    # 12.9 to 12 when generate_stubs is called with a raw mapping (file loads
+    # already reject those via _load_specials).
+    parsed_tail = try_parse_int(specials.get("bss_tail_size", 0) or 0)
+    bss_tail = parsed_tail if parsed_tail is not None and parsed_tail >= 0 else 0
 
     # Several linker symbols can demangle to one C name. A set has no
     # stable choice, and a dict comprehension kept whichever symbol it
