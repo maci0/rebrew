@@ -51,6 +51,25 @@ def _changelog_text() -> str:
 
 
 @cache
+def _last_tag() -> str:
+    """Newest ``v*`` tag at HEAD; tag gates spawn one ``git describe`` per call."""
+    proc = subprocess.run(
+        ["git", "describe", "--tags", "--abbrev=0"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail("expected a v* tag in CI (test job must fetch tags)")
+        pytest.skip("no v* tags in this checkout")
+    return proc.stdout.strip()
+
+
+@cache
 def _merged_v_tags() -> tuple[str, ...]:
     """``v*`` tags merged into HEAD; tag↔changelog gates share one ``git tag``."""
     proc = subprocess.run(
@@ -213,12 +232,11 @@ def _project() -> dict:
     return _pyproject_data()["project"]
 
 
-def _last_tag() -> str:
-    """The most recent tag reachable from HEAD, or skip without one."""
-    import subprocess
-
+@cache
+def _at_ref_cached(tag: str, path: str) -> str | None:
+    """``git show`` for one path at *tag*; ``None`` when the path is absent."""
     proc = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0"],
+        ["git", "show", f"{tag}:{path}"],
         cwd=ROOT,
         check=False,
         capture_output=True,
@@ -226,29 +244,18 @@ def _last_tag() -> str:
         encoding="utf-8",
         errors="replace",
     )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        if os.environ.get("GITHUB_ACTIONS"):
-            pytest.fail("expected a v* tag in CI (test job must fetch tags)")
-        pytest.skip("no v* tags in this checkout")
-    return proc.stdout.strip()
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
 
 
-def _at_ref(last_tag: str, *paths: str) -> str:
-    """The contents of the first existing ``path`` at ``last_tag``, or skip."""
-    import subprocess
-
+def _at_ref(*paths: str) -> str:
+    """The contents of the first existing ``path`` at the latest tag, or skip."""
+    last_tag = _last_tag()
     for path in paths:
-        show = subprocess.run(
-            ["git", "show", f"{last_tag}:{path}"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if show.returncode == 0:
-            return show.stdout
+        found = _at_ref_cached(last_tag, path)
+        if found is not None:
+            return found
     pytest.skip(f"cannot read {' or '.join(paths)} at {last_tag}")
 
 
@@ -495,33 +502,12 @@ class TestPackagingMetadata:
         move up under ``[Unreleased]``. A released section may not grow a
         line the tag's changelog did not have.
         """
-        import subprocess
         from collections import Counter
 
-        tag_proc = subprocess.run(
-            ["git", "describe", "--tags", "--abbrev=0"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if tag_proc.returncode != 0 or not tag_proc.stdout.strip():
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail("expected a v* tag in CI (test job must fetch tags)")
-            pytest.skip("no git tags in this checkout")
-        last_tag = tag_proc.stdout.strip()
-        show = subprocess.run(
-            ["git", "show", f"{last_tag}:CHANGELOG.md"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if show.returncode != 0:
+        tagged_versions = {t.lstrip("v") for t in _merged_v_tags()}
+        last_tag = _last_tag()
+        show_text = _at_ref_cached(last_tag, "CHANGELOG.md")
+        if show_text is None:
             pytest.skip(f"cannot read CHANGELOG.md at {last_tag}")
 
         text = _changelog_text()
@@ -529,27 +515,12 @@ class TestPackagingMetadata:
         unreleased_lines = {
             _norm_changelog_line(line) for line in unreleased.splitlines() if line.strip()
         }
-        # A post-tag "Never tagged" blockquote annotates, not a grown release
-        # note; any other line added to a tagged section fails.
-        tagged_versions = {
-            line.strip().lstrip("v")
-            for line in subprocess.run(
-                ["git", "tag", "--merged", "HEAD", "-l", "v*"],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            ).stdout.splitlines()
-            if line.strip()
-        }
         headings = [
             v
-            for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show.stdout, flags=re.M)
+            for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show_text, flags=re.M)
             if v in tagged_versions
         ]
-        tagged_sections = _changelog_sections(show.stdout)
+        tagged_sections = _changelog_sections(show_text)
         current_sections = _changelog_sections(text)
         for version in headings:
             tagged = tagged_sections.get(version)
@@ -598,36 +569,13 @@ class TestPackagingMetadata:
         dropped name needs a ``**Breaking:**`` entry naming it. Three renames
         in the 2.13.1 delta shipped with only one of them written down.
         """
-        import subprocess
-
         from rebrew import __version__
 
-        tag_proc = subprocess.run(
-            ["git", "describe", "--tags", "--abbrev=0"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if tag_proc.returncode != 0 or not tag_proc.stdout.strip():
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail("expected a v* tag in CI (test job must fetch tags)")
-            pytest.skip("no git tags in this checkout")
-        last_tag = tag_proc.stdout.strip()
-        show = subprocess.run(
-            ["git", "show", f"{last_tag}:pyproject.toml"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if show.returncode != 0:
+        last_tag = _last_tag()
+        show_text = _at_ref_cached(last_tag, "pyproject.toml")
+        if show_text is None:
             pytest.skip(f"cannot read pyproject.toml at {last_tag}")
-        tagged_scripts = tomllib.loads(show.stdout)["project"].get("scripts", {})
+        tagged_scripts = tomllib.loads(show_text)["project"].get("scripts", {})
 
         dropped = sorted(set(tagged_scripts) - set(_project().get("scripts", {})))
         if not dropped:
@@ -673,7 +621,7 @@ class TestPackagingMetadata:
         last_tag = _last_tag()
         tagged = re.search(
             r"_TOML_VERSION\s*=\s*(\d+)",
-            _at_ref(last_tag, "src/rebrew/coverage/toml.py", "src/rebrew/coverage_toml.py"),
+            _at_ref("src/rebrew/coverage/toml.py", "src/rebrew/coverage_toml.py"),
         )
         if tagged is None:
             pytest.skip(f"no _TOML_VERSION at {last_tag}")
@@ -702,7 +650,7 @@ class TestPackagingMetadata:
         last_tag = _last_tag()
         tagged = re.search(
             r"^CACHE_SCHEMA_VERSION\s*=\s*(\d+)",
-            _at_ref(last_tag, "src/rebrew/compiler/cache.py"),
+            _at_ref("src/rebrew/compiler/cache.py"),
             flags=re.M,
         )
         if tagged is None:
@@ -724,7 +672,7 @@ class TestPackagingMetadata:
     def test_raised_minimum_python_since_last_tag_is_breaking_in_unreleased(self) -> None:
         """CONTRIBUTING names a raised minimum Python as ``**Breaking:``."""
         last_tag = _last_tag()
-        tagged = tomllib.loads(_at_ref(last_tag, "pyproject.toml"))["project"]
+        tagged = tomllib.loads(_at_ref("pyproject.toml"))["project"]
         floor = _project()["requires-python"]
         if tagged.get("requires-python") == floor:
             return
@@ -750,7 +698,7 @@ class TestPackagingMetadata:
         last_tag = _last_tag()
         tagged = re.search(
             r'^DISPATCH_SCHEMA_SHA256\s*=\s*"([0-9a-f]{64})"',
-            _at_ref(last_tag, "src/rebrew/ops/core.py"),
+            _at_ref("src/rebrew/ops/core.py"),
             flags=re.M,
         )
         if tagged is None:
@@ -781,7 +729,7 @@ class TestPackagingMetadata:
         dropping its name fails ``pip install rebrew[<extra>]`` outright.
         """
         last_tag = _last_tag()
-        tagged = tomllib.loads(_at_ref(last_tag, "pyproject.toml"))["project"]
+        tagged = tomllib.loads(_at_ref("pyproject.toml"))["project"]
         dropped = sorted(set(tagged.get("optional-dependencies", {})) - set(_extras()))
         if not dropped:
             pytest.skip(f"no install extra removed since {last_tag}")
@@ -805,8 +753,8 @@ class TestPackagingMetadata:
         delta has nothing to pin.
         """
         last_tag = _last_tag()
-        schema_tagged = _at_ref(last_tag, "src/rebrew/config/schema.py")
-        project_tagged = _at_ref(last_tag, "src/rebrew/config/project.py")
+        schema_tagged = _at_ref("src/rebrew/config/schema.py")
+        project_tagged = _at_ref("src/rebrew/config/project.py")
         fell_back = (
             "using default False" in schema_tagged
             or "using 'none'" in project_tagged
@@ -2103,7 +2051,7 @@ class TestUserFacingDocPointers:
         One walk records docstring nodes before their values, which is the
         order ``ast.walk`` yields a parent and its children.
         """
-        text = path.read_text(encoding="utf-8")
+        text = _pkg_file_text(path)
         if "docs/" not in text:
             return
         tree = ast.parse(text)
@@ -2354,7 +2302,14 @@ class TestSdistManifest:
         # cannot ride into the runtime artifact.
         shipped_agents = sorted(n for n in names if n.endswith("/AGENTS.md"))
         assert shipped_agents == [], f"wheel ships contributor docs: {shipped_agents}"
-        on_disk = {f"rebrew/{p.relative_to(PKG).as_posix()}" for p in PKG.rglob("AGENTS.md")}
+        # One walk serves both the contributor-docs check and the
+        # stale-build check below; a second rglob re-stats every file.
+        on_disk_files = {
+            f"rebrew/{p.relative_to(PKG).as_posix()}"
+            for p in PKG.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+        }
+        on_disk = {name for name in on_disk_files if name.endswith("/AGENTS.md")}
         assert on_disk, "expected contributor AGENTS.md files under the package"
         # Nothing beyond the source tree may ride along.  setuptools copies
         # whatever a stale build/lib still holds into the wheel (install_lib
@@ -2363,11 +2318,6 @@ class TestSdistManifest:
         # sdist silently diverge.  ``make build`` removes build/ first; this
         # pins the same invariant for every other build entry point.
         shipped = {n for n in names if n.startswith("rebrew/")}
-        on_disk_files = {
-            f"rebrew/{p.relative_to(PKG).as_posix()}"
-            for p in PKG.rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-        }
         extra = sorted(shipped - on_disk_files)
         assert extra == [], f"wheel ships files absent from the source tree: {extra}"
         exec_wheel_files = [
