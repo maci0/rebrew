@@ -92,6 +92,10 @@ class AlignedMatcher(SequenceMatcher[str]):
     class under a lock so a single-threaded climb bench can still read
     ``AlignedMatcher.last_visits`` without racing concurrent aligners).
     Junk and ``autojunk`` fall back to difflib; the climb scorer uses neither.
+    On that fallback lane ``last_visits`` is ``len(a) + len(b)`` too — never
+    ``0`` — so a bench summing the counter cannot read fallback work as free
+    (difflib itself is quadratic in repeated tokens; the counter still
+    understates it, but it no longer hides it).
 
     The stdlib stub omits the instance attributes ``__init__`` sets, so they are
     declared here and assigned again after ``super().__init__``.
@@ -136,6 +140,13 @@ class AlignedMatcher(SequenceMatcher[str]):
         if self.matching_blocks is not None:
             return list(self.matching_blocks)
         if self.isjunk is not None or self.autojunk:
+            # Fallback lane still did the work: publish the same
+            # load-independent count (len(a)+len(b)) instead of leaving 0,
+            # which a bench summing visits would read as free.
+            visits = len(self.a) + len(self.b)
+            self.last_visits = visits
+            with _LAST_VISITS_LOCK:
+                type(self).last_visits = visits
             return list(super().get_matching_blocks())
         blocks = [
             Match(op.src_start, op.dest_start, op.src_end - op.src_start)
