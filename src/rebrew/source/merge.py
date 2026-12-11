@@ -15,6 +15,7 @@ input.  ``--dry-run`` writes nothing.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 lazy import hashlib
 lazy import json
@@ -570,6 +571,32 @@ def _rows_for_rel(
     ]
 
 
+def _stored_file_key(stored: str) -> str:
+    """Normalized identity key matching :func:`stored_file_matches`."""
+    left = stored.replace(chr(92), "/") if chr(92) in stored else stored
+    return left if left.isascii() else unicodedata.normalize("NFC", left)
+
+
+def _rows_index(
+    entries: dict[tuple[str, int], dict[str, Any]], *, functions_only: bool = False
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """Rows grouped by normalized file: one pass over the entries.
+
+    :func:`_layout_one` asked for the rows of each input file (and of the
+    prior output) by scanning the whole metadata dict every time, so a
+    merge of N files against M rows cost O(N x M).  Grouping once makes
+    each lookup O(rows in that file).
+    """
+    index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, va), entry in entries.items():
+        if functions_only and str(entry.get("kind") or "FUNCTION") not in FUNCTION_KINDS:
+            continue
+        key = _stored_file_key(str(entry.get("file") or ""))
+        if key:
+            index.setdefault(key, []).append((module, va, entry))
+    return index
+
+
 def _function_rows(
     entries: dict[tuple[str, int], dict[str, Any]], rel: str
 ) -> list[tuple[str, int, dict[str, Any]]]:
@@ -593,25 +620,44 @@ def _layout_one(
     claimed_data: dict[tuple[str, int], str],
     output_dir: Path,
     prior_output: str,
+    *,
+    function_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> tuple[_InputLayout, list[str]]:
     """Preamble, storage, and functions from one migrated input."""
     rel = identity_file(file_path, meta)
     functions = [span for span in spans if span.kind == "function"]
     stores = [span for span in spans if span.kind == "storage"]
-    file_rows = _function_rows(entries, rel)
-    file_data = _data_rows(data_entries, rel)
+    rel_key = _stored_file_key(rel)
+    prior_key = _stored_file_key(prior_output)
+    file_rows = (
+        list(function_index.get(rel_key, ()))
+        if function_index is not None
+        else _function_rows(entries, rel)
+    )
+    file_data = (
+        list(data_index.get(rel_key, ()))
+        if data_index is not None
+        else _data_rows(data_entries, rel)
+    )
     # A force rerun may retain its old inputs after rows moved to the output.
     names = {span.name for span in functions}
     data_names = {name for span in stores for name in span.names}
+    prior_rows = (
+        function_index.get(prior_key, ())
+        if function_index is not None
+        else _function_rows(entries, prior_output)
+    )
     file_rows.extend(
-        row
-        for row in _function_rows(entries, prior_output)
-        if row_labels(row[2]) & names and row not in file_rows
+        row for row in prior_rows if row_labels(row[2]) & names and row not in file_rows
+    )
+    prior_data = (
+        data_index.get(prior_key, ())
+        if data_index is not None
+        else _data_rows(data_entries, prior_output)
     )
     file_data.extend(
-        row
-        for row in _data_rows(data_entries, prior_output)
-        if row_labels(row[2]) & data_names and row not in file_data
+        row for row in prior_data if row_labels(row[2]) & data_names and row not in file_data
     )
 
     # The output is composed from spans only: unclassified text would vanish from it.
@@ -700,6 +746,9 @@ def _read_layouts(
     legacy_encodings: set[str] = set()
     out_encoding = "utf-8"
     input_eol = "\n"
+    # One grouping pass serves every input's row lookup below.
+    function_index = _rows_index(entries, functions_only=True)
+    data_index = _rows_index(data_entries)
     for file_path in input_files:
         from rebrew.config import address_comments_for_file
 
@@ -756,6 +805,8 @@ def _read_layouts(
             claimed_data,
             output_dir,
             prior_output,
+            function_index=function_index,
+            data_index=data_index,
         )
         layouts.append(layout)
         problems.extend(layout_problems)

@@ -332,13 +332,16 @@ def review_organization(
                 annotations = bindings_by_source.get(source, [])
                 settings = set()
                 bound_names = set()
+                # ``by_file`` holds lists; set() per annotation rebuilt the
+                # same set for every row of this source (O(anns x funcs)).
+                source_ids = set(by_file[source])
                 for ann in annotations:
                     if ann.kind not in FUNCTION_KINDS:
                         continue
                     candidate_ids = {
                         name if shared else f"{source.relative_to(root).as_posix()}::{name}"
                         for name in {ann.name, c_name_from_symbol(ann.symbol)}
-                    } & set(by_file[source])
+                    } & source_ids
                     identifier = next(iter(candidate_ids)) if len(candidate_ids) == 1 else ""
                     if not identifier:
                         unknown.append(
@@ -369,7 +372,7 @@ def review_organization(
                             ann.module,
                         )
                     )
-                for identifier in sorted(set(by_file[source]) - bound_names):
+                for identifier in sorted(source_ids - bound_names):
                     unknown.append(
                         {
                             "target": cfg.target_name,

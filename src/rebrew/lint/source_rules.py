@@ -1551,7 +1551,10 @@ def lint_file(
             # Occurrence counts once per distinct name: counting inside the
             # ``all`` rescanned the whole file per binding (O(bindings x size)).
             if_counts = (
-                {a.name: text.count(f"{a.name}(") for a in bindings if a.is_function}
+                {
+                    name: text.count(f"{name}(")
+                    for name in {a.name for a in bindings if a.is_function}
+                }
                 if "#if" in text
                 else {}
             )
