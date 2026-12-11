@@ -6503,9 +6503,9 @@ unshare() {
         ``tools/c_compile_cost.py`` compiles each shipped C source at
         -O0 and -O2 to a temp dir beside its checked-in copy, records
         child CPU per side, and ``--check`` blocks >25% CPU growth over
-        the copy (new and removed sources listed only). The Makefile
-        target and the CI lint job must both run it, and the tool must
-        refuse -O figures.
+        the copy (new/removed sources and a short source×mode row set
+        are refused). The Makefile target and the CI lint job must both
+        run it, and the tool must refuse -O figures.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]

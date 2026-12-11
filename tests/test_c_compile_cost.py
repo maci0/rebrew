@@ -1,8 +1,9 @@
 """c_compile_cost: each shipped C source timed against its checked-in copy in the same run.
 
 Both sides compile interleaved after an untimed compile each; each side's
-minimum CPU decides, growth past the budget blocks, unpaired sources are
-listed only; the checked-in copies are what CI checks, never rewrites.
+minimum CPU decides, growth past the budget blocks, unpaired sources and
+a short source×mode row set are refused; the checked-in copies are what
+CI checks, never rewrites.
 """
 
 from __future__ import annotations
@@ -223,9 +224,42 @@ def test_unpaired_lists_new_and_removed(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(c_compile_cost, "_ROOT", root)
     monkeypatch.setattr(c_compile_cost, "shipped_sources", lambda: shipped)
     assert c_compile_cost.unpaired(baseline) == [
-        "new: src/new.c (no baseline copy; listed, not blocked)",
-        "removed: src/old.c (baseline copy without a source; listed, not blocked)",
+        "new: src/new.c (no baseline copy; refusing unpaired check)",
+        "removed: src/old.c (baseline copy without a source; refusing unpaired check)",
     ]
+
+
+def test_expected_pairs_covers_paired_sources_and_modes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, baseline = tmp_path / "root", tmp_path / "baseline"
+    shipped = _tree(root, ["src/kept.c", "src/new.c"])
+    _tree(baseline, ["src/kept.c"])
+    monkeypatch.setattr(c_compile_cost, "_ROOT", root)
+    monkeypatch.setattr(c_compile_cost, "shipped_sources", lambda: shipped)
+    monkeypatch.setattr(c_compile_cost, "_MODES", ("-O0", "-O2"))
+    assert c_compile_cost.expected_pairs(baseline) == {
+        ("src/kept.c", "-O0"),
+        ("src/kept.c", "-O2"),
+    }
+
+
+def test_unpaired_check_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A new shipped source with no baseline copy never reaches the
+    # compared work; exiting 0 after listing it read as within budget.
+    root, baseline = tmp_path / "root", tmp_path / "baseline"
+    shipped = _tree(root, ["src/kept.c", "src/new.c"])
+    _tree(baseline, ["src/kept.c"])
+    monkeypatch.setattr(c_compile_cost, "_ROOT", root)
+    monkeypatch.setattr(c_compile_cost, "shipped_sources", lambda: shipped)
+    monkeypatch.setattr(c_compile_cost, "compare", lambda _dir: [])
+    monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+    assert c_compile_cost.main() == 2
+    captured = capsys.readouterr()
+    assert "refusing unpaired" in captured.err
+    assert "new: src/new.c" in captured.out
 
 
 def test_refresh_makes_the_directory_hold_exactly_the_shipped_sources(
@@ -251,6 +285,13 @@ class TestMain:
     ) -> int:
         monkeypatch.setattr(c_compile_cost, "compare", lambda _dir: rows)
         monkeypatch.setattr(c_compile_cost, "unpaired", lambda _dir: [])
+        # Hand-built rows name synthetic sources; pin the expected set to
+        # those pairs so the coverage refusal does not trip on the real tree.
+        monkeypatch.setattr(
+            c_compile_cost,
+            "expected_pairs",
+            lambda _dir: {(row["source"], row["mode"]) for row in rows},
+        )
         monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
         return c_compile_cost.main()
 
@@ -286,6 +327,23 @@ class TestMain:
         truncated["cpu_samples_seconds"] = [1.0] * 3
         assert self._run(monkeypatch, tmp_path, [truncated]) == 2
         assert "not the recorded" in capsys.readouterr().err
+
+    def test_short_row_set_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # One mode timed, the other expected: a short table must not read
+        # as within budget for the cases that never ran.
+        row = self._row(1.0)
+        monkeypatch.setattr(c_compile_cost, "compare", lambda _dir: [row])
+        monkeypatch.setattr(c_compile_cost, "unpaired", lambda _dir: [])
+        monkeypatch.setattr(
+            c_compile_cost,
+            "expected_pairs",
+            lambda _dir: {(row["source"], "-O0"), (row["source"], "-O2")},
+        )
+        monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(tmp_path)])
+        assert c_compile_cost.main() == 2
+        assert "fewer results than cases" in capsys.readouterr().err
 
 
 def _has_c_toolchain() -> bool:

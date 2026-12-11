@@ -14,8 +14,9 @@ object flags (fortify, stack protector, PIE, CET) from
 ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs ``-O``).
 ``--check DIR`` fails when any source's figure grows more than
 ``--max-growth`` (default 25%) over its baseline copy's; sources without a
-copy, and copies without a source, are listed, not blocked. ``--refresh DIR``
-copies the shipped sources into DIR.
+copy, copies without a source, and a row set that omits any paired
+source×mode are refused (a short or unpaired table cannot read as
+within budget). ``--refresh DIR`` copies the shipped sources into DIR.
 """
 
 from __future__ import annotations
@@ -304,13 +305,30 @@ def unpaired(baseline_dir: Path) -> list[str]:
     shipped = {_relative(source) for source in shipped_sources()}
     copies = {path.relative_to(baseline_dir).as_posix() for path in baseline_dir.rglob("*.c")}
     new = [
-        f"new: {rel} (no baseline copy; listed, not blocked)" for rel in sorted(shipped - copies)
+        f"new: {rel} (no baseline copy; refusing unpaired check)"
+        for rel in sorted(shipped - copies)
     ]
     removed = [
-        f"removed: {rel} (baseline copy without a source; listed, not blocked)"
+        f"removed: {rel} (baseline copy without a source; refusing unpaired check)"
         for rel in sorted(copies - shipped)
     ]
     return new + removed
+
+
+def expected_pairs(baseline_dir: Path) -> set[tuple[str, str]]:
+    """Every (source, mode) ``compare`` must time for *baseline_dir*.
+
+    A row set missing a mode or a paired source would let ``growth_report``
+    declare the budget met while that case never ran. The expected set is
+    every shipped source that has a baseline copy, crossed with ``_MODES``.
+    """
+    pairs: set[tuple[str, str]] = set()
+    for source in shipped_sources():
+        rel = _relative(source)
+        if (baseline_dir / rel).is_file():
+            for mode in _MODES:
+                pairs.add((rel, mode))
+    return pairs
 
 
 def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str) -> float:
@@ -436,12 +454,36 @@ def main() -> int:
     if not args.check.is_dir():
         print(f"c-compile-cost: baseline directory {args.check} is missing", file=sys.stderr)
         return 2
-    for line in unpaired(args.check):
+    gaps = unpaired(args.check)
+    for line in gaps:
         print(line)
+    if gaps:
+        # A new shipped source with no copy (or a stray copy) never reaches
+        # the compared work; listing it while exiting 0 read as within
+        # budget for every timed source and left the unpaired case ungated.
+        print(
+            "c-compile-cost: refusing unpaired sources "
+            f"({len(gaps)}); refresh the baseline copy directory "
+            "(C_COMPILE_REFRESH=1) so every shipped source is timed",
+            file=sys.stderr,
+        )
+        return 2
     rows = compare(args.check)
     if not rows:
         print(
             f"c-compile-cost: no shipped C source has a copy in {args.check}; nothing to verdict",
+            file=sys.stderr,
+        )
+        return 2
+    expected = expected_pairs(args.check)
+    got = {(row["source"], row["mode"]) for row in rows}
+    if got != expected:
+        missing = sorted(expected - got)
+        extra = sorted(got - expected)
+        print(
+            "c-compile-cost: timed row set does not cover every paired source×mode"
+            f" (missing {missing or '-'}; extra {extra or '-'});"
+            " refusing a short or misnamed report (fewer results than cases)",
             file=sys.stderr,
         )
         return 2

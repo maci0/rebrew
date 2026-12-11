@@ -1691,8 +1691,8 @@ c-fast:
 # child-rusage CPU of each side decides, and growth past MAX_GROWTH
 # (25%) over the copy blocks. Timing both sides together on one
 # compiler cancels host speed, which a stored figure could not
-# (D-engines16-1606). Sources without a copy, and copies without a
-# source, are listed only.
+# (D-engines16-1606). Sources without a copy, copies without a
+# source, and a short source×mode row set are refused.
 # `C_COMPILE_REFRESH=1` copies the shipped sources into the baseline
 # directory (commit it as its own reviewed change); CI only checks.
 # C_COMPILE_BASELINE=<dir> checks against another copy directory.

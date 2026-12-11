@@ -65,7 +65,8 @@ the lint job runs directly. It does not install `clang-format` or
   link+usage run of the unshare helper), `make c-sanitizer-check`
   (ASan/UBSan compile of every shipped C source, usage run of the helper),
   and `make c-compile-cost` (blocks >25% CPU growth of each shipped C source
-  over its same-run baseline copy). `make all` owns the three compile modes
+  over its same-run baseline copy; refuses unpaired sources and a short
+  source×mode row set). `make all` owns the three compile modes
   and the cost gate; `make check` runs only format/tidy, so a push compiles
   shipped C once per mode (lint job), not again in pre-commit.
 - Help and shell-output assertions use fixed terminal settings:

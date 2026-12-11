@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the same-run C compile-cost gate refuses unpaired sources (a shipped `.c` with no baseline copy, or a stray copy) and a timed row set that omits any paired source×mode, so a short or skipped case cannot read as within budget. Pinned in `tests/test_c_compile_cost.py::test_unpaired_check_exits_2` and `TestMain::test_short_row_set_exits_2`.
 - **Changed:** `blank_top_level_bodies` lives in `rebrew.c_syntax.parser` once; `metadata.anchors` and `lint.source_rules` call it instead of each keeping a near-copy of the brace/`#if` body blanker.
 - **Fixed:** bare-`rebrew lint` usage-error tests match the hint after console wrapping (`" ".join(output.split())`), so a narrow CliRunner width cannot fail the substring check on `rebrew lint path/to/file.c`.
 - **Perf:** the coverage dashboard Show-more step is 100 rows (was 250; matches the first page) and `.table-scroll` caps at `60vh` on every viewport, so each append touches fewer nodes and `content-visibility` has a scrollport on desktop as well as phone. Entry flight checkpoint 11090 B zstd / 9903 B br. Pinned in `tests/test_dashboard.py::TestEncodingNegotiation`.
