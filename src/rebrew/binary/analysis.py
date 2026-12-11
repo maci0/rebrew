@@ -1048,8 +1048,10 @@ def _classify_insn(
     mnemonic = insn.mnemonic
     op_reg, op_imm, op_mem = _op_constants()
     if include_indexed and info.arch in {"x86_32", "x86_64"}:
+        # Capstone's disp is signed; absolute scaled forms use a 32-bit
+        # address, so high-half VAs (0x81234567) must not stay negative.
         indexed = tuple(
-            ("indexed_mem", from_va, int(op.mem.disp))
+            ("indexed_mem", from_va, int(op.mem.disp) & 0xFFFFFFFF)
             for op in ops
             if op.type == op_mem and op.mem.base == 0 and op.mem.index != 0
         )
@@ -1085,7 +1087,9 @@ def _classify_insn(
                     # Autodata_segment is NE's one-based segment number; the
                     # flat VA space is zero-based.
                     return ((mnemonic, from_va, (data_seg - 1) << 16 | disp),)
-        # Absolute [imm16] operands: a1/a3 (mov), and generic [abs] memory ops
+        # Absolute [imm16] operands: a1/a3 (mov), and generic [abs] memory ops.
+        # Capstone may report offsets >= 0x8000 as signed negatives on some
+        # encodings; keep the low 16 bits as the segment offset.
         for op in ops:
             if (
                 op.type == op_mem
@@ -1093,14 +1097,13 @@ def _classify_insn(
                 and op.mem.index == 0
                 and op.mem.disp is not None
             ):
-                disp = int(op.mem.disp)
-                if 0 <= disp <= 0xFFFF:
-                    autodata = getattr(info, "ne_header", None)
-                    data_seg = autodata.autodata_segment if autodata is not None else 1
-                    # Convert the one-based segment number into the zero-based VA space.
-                    to_va = ((data_seg - 1) << 16) | disp
-                    kind = "mov_mem" if mnemonic == "mov" else f"{mnemonic}_mem"
-                    return ((kind, from_va, to_va),)
+                disp = int(op.mem.disp) & 0xFFFF
+                autodata = getattr(info, "ne_header", None)
+                data_seg = autodata.autodata_segment if autodata is not None else 1
+                # Convert the one-based segment number into the zero-based VA space.
+                to_va = ((data_seg - 1) << 16) | disp
+                kind = "mov_mem" if mnemonic == "mov" else f"{mnemonic}_mem"
+                return ((kind, from_va, to_va),)
         return ()
 
     # Non-x86 direct calls and unconditional branches.  The address is in
@@ -1345,7 +1348,9 @@ class _RegisterImportCalls:
                 mem = op.mem if op.type == self._op_mem else None
                 if mem is None or not (mem.base or mem.index):
                     continue
-                disp = int(mem.disp)
+                # Capstone's disp is signed; absolute table VAs in the high
+                # half arrive negative and would miss every image range.
+                disp = int(mem.disp) & 0xFFFFFFFF
                 if not _inside_ranges(self._starts, self._ends, disp):
                     continue
                 if (

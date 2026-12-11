@@ -565,3 +565,29 @@ class TestAngrFallback:
         assert [r["cases"] for r in json.loads(result.stdout)["with_dispatches"]] == [2, 4, 4]
         assert images == [cfg.target_binary]
         assert fallback_calls == [200, 300]
+
+
+class TestHighHalfTableVa:
+    """Capstone signs absolute disp >= 0x80000000; keep the unsigned VA."""
+
+    def test_text_operand_folds_subtracted_high_half(self) -> None:
+        from rebrew.binary.jump_table import dispatch_operand
+
+        # Capstone prints table 0x81234567 as ``- 0x7edcba99``.
+        assert dispatch_operand("dword ptr [edx*4 - 0x7edcba99]", 4) == ("edx", 0x81234567)
+        assert dispatch_operand("qword ptr [rax*8 - 0x7edcba99]", 8) == ("rax", 0x81234567)
+        assert dispatch_operand("dword ptr [edx*4 + 0x401000]", 4) == ("edx", 0x401000)
+        assert dispatch_operand("word ptr [bx - 0x7fff]", 2) == ("bx", 0x8001)
+
+    def test_detail_operand_keeps_unsigned_high_half(self) -> None:
+        from capstone import CS_ARCH_X86, CS_MODE_32, Cs
+
+        from rebrew.binary.jump_table import dispatch_operand_insn
+
+        # jmp dword ptr [edx*4 + 0x81234567]
+        code = bytes.fromhex("ff249567452381")
+        md = Cs(CS_ARCH_X86, CS_MODE_32)
+        md.detail = True
+        insn = next(md.disasm(code, 0x401000))
+        assert insn.operands[0].mem.disp < 0
+        assert dispatch_operand_insn(insn, 4) == ("edx", 0x81234567)
