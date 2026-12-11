@@ -516,6 +516,7 @@ jobs:
         if: matrix.python-version == '3.15.2'
         env:
           RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
+          PREVIOUS_RUN_ID_ENV: ${{ env.PREVIOUS_RUN_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -557,8 +558,10 @@ jobs:
             echo "found; shards balanced by byte size alone"
             if [ "$RESTORE_OUTCOME" = "failure" ]; then
               echo "(timings download failed; see the restore step above)"
+            elif [ "$RESTORE_OUTCOME" = "skipped" ] || [ -z "${PREVIOUS_RUN_ID_ENV:-}" ]; then
+              echo "(no previous run; timings download skipped, see resolve step)"
             else
-              echo "(first run, or the upload was lost)"
+              echo "(the upload was lost)"
             fi
             printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
           else

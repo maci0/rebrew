@@ -1525,6 +1525,11 @@ class TestCiPins:
             in report["run"]
         )
         assert "printf 'COVERAGE_TIMINGS_DIR=\\n' >> \"$GITHUB_ENV\"" in report["run"]
+        # A skipped download (no previous run) must name that reason, not
+        # read as a lost upload: outcome alone collapsed both to one line.
+        assert report["env"]["PREVIOUS_RUN_ID_ENV"] == "${{ env.PREVIOUS_RUN_ID }}"
+        assert "no previous run; timings download skipped" in report["run"]
+        assert 'RESTORE_OUTCOME" = "skipped"' in report["run"]
         assert "hashFiles('.scratch/coverage-timings" not in _ci_yml_text()
         assert "COVERAGE_TIMINGS_DIR unset" in coverage["run"]
         assert "env" not in coverage or "COVERAGE_TIMINGS_DIR" not in (coverage.get("env") or {})
