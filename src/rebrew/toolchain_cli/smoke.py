@@ -2728,6 +2728,13 @@ def masked_obj_sha256(obj: Path, mask: tuple[int, int] | list[tuple[int, int]] |
         ranges = mask if isinstance(mask, list) else [mask]
         masked = bytearray(raw)
         for start, end in ranges:
-            masked[start:end] = b"\x00" * (end - start)
+            # Zero in place only: a range past EOF (or inverted/negative) must
+            # not extend/shrink the bytearray — that would hash bytes the
+            # object never carried and could equate distinct objects.
+            if start < 0 or end < start:
+                raise ValueError(f"invalid golden mask range ({start}, {end}) for {obj}")
+            lo = min(start, len(masked))
+            hi = min(end, len(masked))
+            masked[lo:hi] = b"\x00" * (hi - lo)
         raw = bytes(masked)
     return hashlib.sha256(raw).hexdigest()

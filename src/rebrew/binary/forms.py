@@ -87,8 +87,10 @@ def main(
             report["resource_bytes"] = len(resources)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    failed = bool(report["unsupported_candidates"]) or any(
-        not form["roundtrip"] for form in report["forms"]
+    failed = (
+        not report["forms"]
+        or bool(report["unsupported_candidates"])
+        or any(not form["roundtrip"] for form in report["forms"])
     )
     if json_output:
         json_print(report)
