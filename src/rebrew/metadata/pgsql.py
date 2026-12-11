@@ -59,16 +59,26 @@ _PROJECT_CHECK = "project <> '' AND position(chr(0) IN project) = 0"
 #: unnamed column CHECKs of older tables, so upgrades find both under one name.
 _PATH_CHECK_NAME = "rebrew_metadata_documents_path_check"
 _PROJECT_CHECK_NAME = "rebrew_metadata_documents_project_check"
+#: Empty ``content`` is refused (SQLite v14 parity): every writer stores
+#: rendered TOML or ``"\n"`` for an empty document, and an empty body parses
+#: as a phantom empty store instead of a refused schema. A pre-existing
+#: table without it carried a ``typeof``-only CHECK (SQLite's ``_V13`` form
+#: -- name ``rebrew_metadata_documents_content_check`` over
+#: ``typeof(content) = 'text'``, which PostgreSQL tables never had, so
+#: :data:`_PRIOR_CONTENT_CHECKS` also admits the bare absent form below).
+_CONTENT_CHECK_NAME = "rebrew_metadata_documents_content_check"
+_CONTENT_CHECK = "content <> ''"
 _CHECKS = {
     _PROJECT_CHECK_NAME: f"CHECK ({_PROJECT_CHECK})",
     _PATH_CHECK_NAME: f"CHECK ({_PATH_CHECK})",
+    _CONTENT_CHECK_NAME: f"CHECK ({_CONTENT_CHECK})",
     "rebrew_metadata_documents_revision_check": "CHECK (revision > 0)",
     "rebrew_metadata_documents_schema_version_check": "CHECK (schema_version = 1)",
 }
 _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
     project TEXT NOT NULL CONSTRAINT {_PROJECT_CHECK_NAME} CHECK ({_PROJECT_CHECK}),
     path TEXT NOT NULL CONSTRAINT {_PATH_CHECK_NAME} CHECK ({_PATH_CHECK}),
-    content TEXT NOT NULL,
+    content TEXT NOT NULL CONSTRAINT {_CONTENT_CHECK_NAME} CHECK ({_CONTENT_CHECK}),
     revision BIGINT NOT NULL DEFAULT 1
         CONSTRAINT rebrew_metadata_documents_revision_check CHECK (revision > 0),
     schema_version INTEGER NOT NULL DEFAULT 1
@@ -180,6 +190,14 @@ _PRIOR_PATH_CHECKS = (
     ("rebrew_metadata_documents_pre_nul_path_check", _PRE_NUL_PATH_CHECK),
     ("rebrew_metadata_documents_pre_backslash_path_check", _PRE_BACKSLASH_PATH_CHECK),
 )
+#: Prior content-CHECK expression a writer may replace under
+#: ``_CONTENT_CHECK_NAME``: the ``typeof``-only form, which PostgreSQL
+#: tables never carried (those upgrade by the absent-CHECK path in
+#: ``_upgrade_schema``). Kept so a table carrying it under this name is
+#: replaced, not refused as drift.
+_PRIOR_CONTENT_CHECKS = (
+    ("rebrew_metadata_documents_pre_empty_content_check", "typeof(content) = 'text'"),
+)
 _COLUMNS_SQL = (
     "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute "
     "WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped "
@@ -237,6 +255,7 @@ class _Reference(NamedTuple):
     table: tuple[Any, ...]
     checks: dict[str, str]
     prior_path_checks: frozenset[str]
+    prior_content_checks: frozenset[str]
     indexes: dict[str, tuple[Any, ...]]
 
 
@@ -286,7 +305,7 @@ def _reference(connection: Any, dsn: str) -> _Reference:
                 connection.execute(ddl.replace(_TABLE, _REFERENCE_TABLE))
             table = _table_shape(connection, _REFERENCE_TABLE)
             indexes = _index_shapes(connection, _REFERENCE_TABLE)
-            for prior_name, prior_expr in _PRIOR_PATH_CHECKS:
+            for prior_name, prior_expr in (*_PRIOR_PATH_CHECKS, *_PRIOR_CONTENT_CHECKS):
                 connection.execute(
                     f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {prior_name} "
                     f"CHECK ({prior_expr})"
@@ -298,6 +317,9 @@ def _reference(connection: Any, dsn: str) -> _Reference:
             checks={name: str(checks[name]) for name in _CHECKS},
             prior_path_checks=frozenset(
                 str(checks[prior_name]) for prior_name, _expr in _PRIOR_PATH_CHECKS
+            ),
+            prior_content_checks=frozenset(
+                str(checks[prior_name]) for prior_name, _expr in _PRIOR_CONTENT_CHECKS
             ),
             indexes={name: indexes[name] for name, _ddl in _INDEXES},
         )
@@ -615,12 +637,13 @@ class PgsqlStore:
         validated: validation scans existing rows and fails if any violates
         it, which rolls the whole transaction back and leaves the table as it
         was (reject, never drop rows).  A prior path CHECK (v4, or the
-        trailing-segment form that still admitted NULs) is dropped and the
-        current one added under the same name in the same transaction.  A
-        CHECK under one of these names with any other definition is drift
-        this upgrade does not own, and is refused.  Missing ``DEFAULT 1``
-        values on ``revision``/``schema_version`` are restored, and the
-        indexes are ensured (see :func:`_ensure_prefix_index`).
+        trailing-segment form that still admitted NULs) or prior content
+        CHECK (the ``typeof``-only form) is dropped and the current one
+        added under the same name in the same transaction.  A CHECK under
+        one of these names with any other definition is drift this upgrade
+        does not own, and is refused.  Missing ``DEFAULT 1`` values on
+        ``revision``/``schema_version`` are restored, and the indexes are
+        ensured (see :func:`_ensure_prefix_index`).
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (_DDL_LOCK,))
         try:
@@ -636,10 +659,14 @@ class PgsqlStore:
                 str(definition).removeprefix("CHECK ")
                 for (definition,) in connection.execute(_VALID_CHECKS_SQL, (_TABLE,)).fetchall()
             }
+            priors: dict[str, frozenset[str]] = {
+                _PATH_CHECK_NAME: reference.prior_path_checks,
+                _CONTENT_CHECK_NAME: reference.prior_content_checks,
+            }
             for name, source in _CHECKS.items():
                 found = present.get(name)
                 if found is not None and found != reference.checks[name]:
-                    if name != _PATH_CHECK_NAME or found not in reference.prior_path_checks:
+                    if found not in priors.get(name, frozenset()):
                         raise MetadataStorageError("unsupported PostgreSQL metadata schema")
                     connection.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT {name}")
                     found = None

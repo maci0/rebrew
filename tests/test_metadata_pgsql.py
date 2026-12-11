@@ -16,7 +16,7 @@ import tomlkit
 
 from rebrew.config import load_config
 from rebrew.metadata.functions import get_entry, update_field
-from rebrew.metadata.pgsql import PgsqlStore
+from rebrew.metadata.pgsql import _CONTENT_CHECK_NAME, PgsqlStore
 from rebrew.metadata.sqlite import MetadataStorageError
 from rebrew.metadata.storage import backend_routes, metadata_store, metadata_write_lock
 from rebrew.metadata_transfer import migrate_metadata
@@ -703,7 +703,20 @@ _DRIFTS = [
         id="changed-check",
     ),
     pytest.param(
-        lambda t: t["checks"].update(extra=["content <> ''", True]), False, id="extra-check"
+        lambda t: t["checks"].update(extra=["content <> 'x'", True]), False, id="extra-check"
+    ),
+    # A table from before the empty-content CHECK: absent under its name is
+    # the writer's to add (SQLite v14 parity); the ``typeof``-only prior
+    # form is replaced in place, like the prior path CHECKs.
+    pytest.param(
+        lambda t, name=_CONTENT_CHECK_NAME: t["checks"].pop(name), True, id="missing-content-check"
+    ),
+    pytest.param(
+        lambda t, name=_CONTENT_CHECK_NAME: t["checks"].update(
+            {name: ["typeof(content) = 'text'", True]}
+        ),
+        True,
+        id="prior-content-check",
     ),
     pytest.param(
         lambda t: t["checks"].update({_REVISION_CHECK: ["revision > 0", False]}),
@@ -1241,8 +1254,16 @@ class TestPgsqlSchemaOnServer:
                     "VALUES ('game', 'a/..', '')",
                 )
 
-            # Two more transactions: neither rebuilds an index nor takes the
-            # lock every project in the database shares.
+            # The upgrade also added the empty-content CHECK (SQLite v14
+            # parity): pre-upgrade tables carried no content constraint.
+            with pytest.raises(psycopg.errors.CheckViolation, match="content_check"):
+                _sql(
+                    dsn,
+                    "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
+                    "VALUES ('game', 'empty.toml', '')",
+                )
+            # Steady state: neither rebuilds an index nor takes the
+            # shared-DDL lock on the next two transactions.
             before = _index_oids(dsn)
             assert index_names <= set(before)
             for note in ("second", "third"):
@@ -1265,7 +1286,7 @@ class TestPgsqlSchemaOnServer:
             # An extra CHECK.
             (
                 "ALTER TABLE public.rebrew_metadata_documents "
-                "ADD CONSTRAINT extra CHECK (content <> '')",
+                "ADD CONSTRAINT extra CHECK (content <> 'x')",
             ),
             # The primary key in the order ON CONFLICT (project, path) cannot infer.
             (
@@ -1309,11 +1330,68 @@ class TestPgsqlSchemaOnServer:
             _store(tmp_path).write({"format": 3, "note": "x"}, "test")
             assert _store(tmp_path).read("test") == {"format": 3, "note": "x"}
 
+    @pytest.mark.parametrize(
+        "prior_expr", [None, "typeof(content) = 'text'"], ids=["absent", "prior-typeof"]
+    )
+    def test_empty_content_check_upgrade(self, tmp_path: Path, prior_expr: str | None) -> None:
+        # Pre-upgrade tables carried no content CHECK (or, hypothetically,
+        # the SQLite ``typeof``-only form under the same name): a writer
+        # adds/replaces it; reads refuse the drifted form first.
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            _store(tmp_path).write({"format": 3}, "test")
+            drop = (
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "DROP CONSTRAINT rebrew_metadata_documents_content_check"
+            )
+            statements = [drop]
+            if prior_expr is not None:
+                statements.append(
+                    "ALTER TABLE public.rebrew_metadata_documents "
+                    f"ADD CONSTRAINT rebrew_metadata_documents_content_check CHECK ({prior_expr})"
+                )
+            _sql(dsn, *statements)
+            import psycopg
+
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).read("test")
+            _store(tmp_path).write({"format": 3, "note": "x"}, "test")
+            assert _store(tmp_path).read("test") == {"format": 3, "note": "x"}
+            with pytest.raises(psycopg.errors.CheckViolation, match="content_check"):
+                _sql(
+                    dsn,
+                    "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
+                    "VALUES ('game', 'empty.toml', '')",
+                )
+
+    def test_empty_content_row_blocks_upgrade_without_dropping(self, tmp_path: Path) -> None:
+        # Validation scans existing rows: an empty body left by a pre-check
+        # writer fails the upgrade and stays (reject, never drop rows).
+        import psycopg
+
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            _store(tmp_path).write({"format": 3}, "test")
+            _sql(
+                dsn,
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "DROP CONSTRAINT rebrew_metadata_documents_content_check",
+                "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
+                "VALUES ('game', 'empty.toml', '')",
+            )
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).write({"format": 3, "note": "x"}, "test")
+            with psycopg.connect(dsn) as connection:
+                rows = connection.execute(
+                    "SELECT content FROM public.rebrew_metadata_documents WHERE path = 'empty.toml'"
+                ).fetchall()
+            assert rows == [("",)]
+
     def test_wrong_index_is_rebuilt_and_correct_ones_kept(self, tmp_path: Path) -> None:
         with _fresh_database() as dsn:
             _project(tmp_path, dsn=dsn, project="game")
             _store(tmp_path).write({"format": 3}, "test")
-            # Same name, default operator class: LIKE prefix ranges cannot use it.
+            # Default operator class: LIKE prefix ranges cannot use it.
             _sql(
                 dsn,
                 "DROP INDEX public.rebrew_metadata_documents_path_prefix",
