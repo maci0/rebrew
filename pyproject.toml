@@ -718,7 +718,7 @@ dev = [
     "pre-commit>=4.7.0,<5",
     "hypothesis>=6.170.24,<7",
     "skills-ref>=0.1.1,<1",  # the pre-commit "Validate Agent Skills" hook binary
-    "pytest-xdist>=3.8.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n auto
+    "pytest-xdist>=3.8.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n CPUs+2
 ]
 # Optional Resembl scoring core for matcher.scoring.code_similarity.
 # [tool.uv.sources] resolves the sibling checkout. Keeping Resembl in a

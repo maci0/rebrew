@@ -104,14 +104,31 @@ class TestSuiteWorkers:
         assert cache.parent == tmp_path_factory.getbasetemp()
         assert not cache.exists()
 
-    def test_full_suite_injects_auto(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_full_suite_injects_two_workers_past_the_cpus(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import pytest_ansi_env
+
         _quiet(monkeypatch)
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 2)
         args = ["tests/", "-v", "--tb=short"]
         pytest_load_initial_conftests(_early(["tests/"]), None, args)
-        assert args == ["-n", "auto", "--dist", "worksteal", "tests/", "-v", "--tb=short"]
+        assert args == ["-n", "4", "--dist", "worksteal", "tests/", "-v", "--tb=short"]
 
-    def test_bare_pytest_injects_auto(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_bare_pytest_injects_workers(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import pytest_ansi_env
+
         _quiet(monkeypatch)
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 8)
+        args = ["-q"]
+        pytest_load_initial_conftests(_early([]), None, args)
+        assert args == ["-n", "10", "--dist", "worksteal", "-q"]
+
+    def test_unknown_cpu_count_falls_back_to_auto(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import pytest_ansi_env
+
+        _quiet(monkeypatch)
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 0)
         args = ["-q"]
         pytest_load_initial_conftests(_early([]), None, args)
         assert args == ["-n", "auto", "--dist", "worksteal", "-q"]

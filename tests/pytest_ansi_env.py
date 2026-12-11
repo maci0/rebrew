@@ -5,9 +5,11 @@ bare ``uv run --frozen pytest`` (documented in AGENTS.md) cannot fail when
 ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` make typer/Rich split option names and
 version digits across escape sequences.
 
-The plugin defaults full-suite pytest runs to xdist with work stealing. In
-a 32-worker comparison at equal CPU time, the load scheduler left workers
-idle near the end and took 106 seconds versus 59 with work stealing.
+The plugin defaults full-suite pytest runs to xdist with work stealing and
+two workers more than the usable CPUs. In a 32-worker comparison at equal CPU
+time, the load scheduler left workers idle near the end and took 106 seconds
+versus 59 with work stealing. The two extra workers fill the time tests spend
+waiting on children, sockets and timers.
 ``python -m slipcover`` sets ``SLIPCOVER_ENABLED``, which suppresses worker
 injection. ``make coverage`` runs serial pytest within each shard.
 
@@ -493,13 +495,17 @@ def _full_suite(early_config: Any) -> bool:
     return True
 
 
+#: Workers the full suite starts beyond the CPU count; see ``pytest_load_initial_conftests``.
+_EXTRA_WORKERS = 2
+
+
 def _cpu_count() -> int:
-    """Logical CPUs visible to this process (0 when the count is unknown)."""
-    return os.cpu_count() or 0
+    """Logical CPUs this process may run on (0 when the count is unknown)."""
+    return os.process_cpu_count() or 0
 
 
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
-    """Inject ``-n auto --dist worksteal`` for the full suite once xdist has registered ``-n``.
+    """Inject ``-n <CPUs + 2> --dist worksteal`` for the full suite once xdist has registered ``-n``.
 
     Require the xdist plugin and either no positional paths or paths that
     normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
@@ -531,5 +537,11 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
             " (worksteal injection needs at least 2 CPUs)"
         )
         return
-    # Leading, so a --dist the caller passes still wins.
-    args[:0] = ["-n", "auto", "--dist", "worksteal"]
+    # Leading, so a --dist the caller passes still wins. Two workers past the
+    # CPU count: many tests wait on child processes, sockets or timers, and
+    # with one worker per CPU the 2-CPU suite kept its cores 61% busy (785 s);
+    # four workers took 620 s and six no less. Only two extra, not a multiple:
+    # each worker collects the whole suite (~25 CPU-s), which a 32-CPU run
+    # would pay 32 more times for workers it cannot keep busy.
+    workers = str(cpus + _EXTRA_WORKERS) if cpus else "auto"
+    args[:0] = ["-n", workers, "--dist", "worksteal"]

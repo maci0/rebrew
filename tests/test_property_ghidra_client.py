@@ -376,9 +376,11 @@ class TestModelConstructors:
         assert content.type == str(payload.get("type") or "")
         assert content.text == str(payload.get("text") or "")
         # A JSON null is an absent field: null text must not decode as
-        # "None" or the string ``null``.
-        assert content.type != "None"
-        assert content.text != "None"
+        # "None" or the string ``null``. A literal "None" string keeps its text.
+        if payload.get("type") != "None":
+            assert content.type != "None"
+        if payload.get("text") != "None":
+            assert content.text != "None"
 
 
 class TestJsonRpcErrorPresence:
