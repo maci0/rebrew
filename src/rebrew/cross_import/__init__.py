@@ -148,12 +148,18 @@ def verify_import(
     *,
     cache: CacheBackend | None,
     name_to_va: dict[str, int] | None,
+    binary_info: Any | None = None,
 ) -> tuple[CompareResult, int | None]:
     """Verify *entry*, re-verifying at the body size on a merged inventory entry."""
     from rebrew.verify.cli import verify_entry
 
     return _importer.verify_import(
-        entry, cfg_dst, cache=cache, name_to_va=name_to_va, verify_entry_fn=verify_entry
+        entry,
+        cfg_dst,
+        cache=cache,
+        name_to_va=name_to_va,
+        verify_entry_fn=verify_entry,
+        binary_info=binary_info,
     )
 
 
@@ -177,6 +183,7 @@ def import_shared_function(
     cache: CacheBackend | None = None,
     name_to_va: dict[str, int] | None = None,
     require_resolved: bool = False,
+    binary_info: Any | None = None,
 ) -> dict[str, Any]:
     """Import by recording a destination row for the SHARED source file."""
     from rebrew.verify.cli import apply_status_updates, verify_entry
@@ -195,6 +202,7 @@ def import_shared_function(
         require_resolved=require_resolved,
         verify_entry_fn=verify_entry,
         apply_status_updates_fn=apply_status_updates,
+        binary_info=binary_info,
     )
 
 
@@ -211,6 +219,7 @@ def import_function(
     cache: CacheBackend | None = None,
     name_to_va: dict[str, int] | None = None,
     require_resolved: bool = False,
+    binary_info: Any | None = None,
 ) -> dict[str, Any]:
     """Import the matched source function *src_file* into the destination."""
     from rebrew.source.split import shared_preamble
@@ -231,6 +240,7 @@ def import_function(
         shared_preamble_fn=shared_preamble,
         verify_entry_fn=verify_entry,
         apply_status_updates_fn=apply_status_updates,
+        binary_info=binary_info,
     )
 
 
@@ -659,6 +669,12 @@ def main(
     # with 9- and 11-byte spans). Import the best match per source file;
     # further destination VAs need a deliberate twin.
     imported_src_files: dict[str, str] = {}
+    # One destination parse for every merged-entry retry in the loop below
+    # (``_merged_entry_body_size`` would otherwise re-enter ``load_binary``
+    # per SIZE_MISMATCH row). Loaded lazily on the first real import so an
+    # all-skipped / dry-run run pays nothing.
+    dst_binary_info: Any = None
+    dst_binary_loaded = dry_run
     non_skipped = sum(1 for r in results if not r["action"].startswith("skipped"))
     for dst_va in sorted(dest_bytes):
         # Check the budget before importing, so ``--limit 0`` imports none.
@@ -742,6 +758,12 @@ def main(
                 )
                 results.append(promo)
                 continue
+        if not dst_binary_loaded:
+            dst_binary_loaded = True
+            try:
+                dst_binary_info = load_binary(cfg.target_binary)
+            except (OSError, ValueError):
+                dst_binary_info = None
         try:
             res = (
                 import_shared_function(
@@ -756,6 +778,7 @@ def main(
                     cache=cache,
                     name_to_va=name_to_va,
                     require_resolved=require_resolved,
+                    binary_info=dst_binary_info,
                 )
                 if shared
                 else import_function(
@@ -770,6 +793,7 @@ def main(
                     cache=cache,
                     name_to_va=name_to_va,
                     require_resolved=require_resolved,
+                    binary_info=dst_binary_info,
                 )
             )
         except ValueError as exc:

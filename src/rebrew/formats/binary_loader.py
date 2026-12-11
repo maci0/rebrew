@@ -177,7 +177,9 @@ _ELF_SEGMENT_FLAG_EXEC = 1
 PADDING_BYTES: tuple[int, ...] = (0xCC, 0x90)
 #: ``rstrip`` table for the default :data:`PADDING_BYTES` so the hot
 #: ``extract_bytes_at_va`` path does not rebuild a two-byte object per call.
-_PADDING_BYTES_STRIP = bytes(PADDING_BYTES)
+#: Public: cross-import callers share the cached table (no per-VA rebuild).
+PADDING_BYTES_STRIP = bytes(PADDING_BYTES)
+_PADDING_BYTES_STRIP = PADDING_BYTES_STRIP
 
 
 def decode_binary_name(raw: str | bytes) -> str:

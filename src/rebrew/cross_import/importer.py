@@ -48,7 +48,12 @@ _FUNCTION_ALIGNMENT = 16
 
 
 def _merged_entry_body_size(
-    cfg_dst: ProjectConfig, va: int, entry_size: int, result: CompareResult
+    cfg_dst: ProjectConfig,
+    va: int,
+    entry_size: int,
+    result: CompareResult,
+    *,
+    binary_info: Any | None = None,
 ) -> int | None:
     """Compiled size when the destination inventory entry merges functions.
 
@@ -58,8 +63,16 @@ def _merged_entry_body_size(
     shorter than the entry, every byte matches (relocations masked), and the
     destination bytes up to the next :data:`_FUNCTION_ALIGNMENT` boundary are
     padding (none if already aligned); else ``None``.
+
+    Pass *binary_info* (one ``load_binary`` of the destination) whenever
+    sizing many imports of one target: the default re-enters the loader
+    per SIZE_MISMATCH row, paying stat+realpath on the parse-cache hit.
     """
-    from rebrew.formats.binary_loader import PADDING_BYTES, extract_bytes_at_va, load_binary
+    from rebrew.formats.binary_loader import (
+        PADDING_BYTES_STRIP,
+        extract_bytes_at_va,
+        load_binary,
+    )
 
     body = result.full_obj_size
     if (
@@ -73,8 +86,9 @@ def _merged_entry_body_size(
     gap = -end % _FUNCTION_ALIGNMENT
     if gap == 0:
         return body
-    tail = extract_bytes_at_va(load_binary(cfg_dst.target_binary), end, gap, trim_padding=False)
-    if tail is not None and len(tail) == gap and not tail.strip(bytes(PADDING_BYTES)):
+    info = binary_info if binary_info is not None else load_binary(cfg_dst.target_binary)
+    tail = extract_bytes_at_va(info, end, gap, trim_padding=False)
+    if tail is not None and len(tail) == gap and not tail.strip(PADDING_BYTES_STRIP):
         return body
     return None
 
@@ -86,17 +100,20 @@ def verify_import(
     cache: CacheBackend | None,
     name_to_va: dict[str, int] | None,
     verify_entry_fn: Callable[..., CompareResult] | None = None,
+    binary_info: Any | None = None,
 ) -> tuple[CompareResult, int | None]:
     """Verify *entry*, re-verifying at the body size on a merged inventory entry.
 
     Returns the result and the body size when the entry's own size was
     replaced by :func:`_merged_entry_body_size` (``None`` otherwise).  A
-    re-verify that does not match keeps the original result.
+    re-verify that does not match keeps the original result.  *binary_info*
+    is the destination's one ``load_binary`` parse, threaded by bulk
+    importers so each merged-entry retry does not re-enter the loader.
     """
     if verify_entry_fn is None:
         raise ValueError("verify_entry_fn is required")
     result = verify_entry_fn(entry, cfg_dst, cache=cache, name_to_va=name_to_va)
-    body = _merged_entry_body_size(cfg_dst, entry.va, entry.size, result)
+    body = _merged_entry_body_size(cfg_dst, entry.va, entry.size, result, binary_info=binary_info)
     if body is None:
         return result, None
     body_entry = replace(entry, size=body)
@@ -442,6 +459,7 @@ def import_shared_function(
     require_resolved: bool = False,
     verify_entry_fn: Callable[..., CompareResult] | None = None,
     apply_status_updates_fn: Callable[..., Any] | None = None,
+    binary_info: Any | None = None,
 ) -> dict[str, Any]:
     """Import by recording a destination row for the SHARED source file.
 
@@ -615,6 +633,7 @@ def import_shared_function(
                 cache=cache,
                 name_to_va=name_to_va,
                 verify_entry_fn=verify_entry_fn,
+                binary_info=binary_info,
             )
         except BaseException:
             if candidate != text:
@@ -725,6 +744,7 @@ def import_function(
     shared_preamble_fn: Callable[..., str] | None = None,
     verify_entry_fn: Callable[..., CompareResult] | None = None,
     apply_status_updates_fn: Callable[..., Any] | None = None,
+    binary_info: Any | None = None,
 ) -> dict[str, Any]:
     """Import the matched source function *src_file* into the destination.
 
@@ -966,6 +986,7 @@ def import_function(
                 cache=cache,
                 name_to_va=name_to_va,
                 verify_entry_fn=verify_entry_fn,
+                binary_info=binary_info,
             )
             if replaced is not None and not result.matched:
                 raise _FailedReplacement(result)

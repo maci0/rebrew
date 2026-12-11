@@ -218,7 +218,12 @@ def signature_for(
     when calling this for many VAs of one target so the padding strip does not
     re-enter the binary loader on every row.
     """
-    from rebrew.formats.binary_loader import PADDING_BYTES, function_extent_from_bytes, load_binary
+    from rebrew.formats.binary_loader import (
+        PADDING_BYTES,
+        PADDING_BYTES_STRIP,
+        function_extent_from_bytes,
+        load_binary,
+    )
 
     if disasm_signature_fn is None:
         raise ValueError("disasm_signature_fn is required")
@@ -232,7 +237,7 @@ def signature_for(
                     if (
                         kind == "ret"
                         and 0 < extent < len(code)
-                        and not code[extent:].strip(bytes(PADDING_BYTES))
+                        and not code[extent:].strip(PADDING_BYTES_STRIP)
                     ):
                         code = code[:extent]
         except (OSError, ValueError) as exc:
