@@ -126,8 +126,11 @@ def _file_lint_env_hash(
     from rebrew.metadata.source_provenance import SOURCE_PROVENANCE_FILENAME
 
     try:
-        fn_tok = _store_token_json((metadata_dir / "rebrew-functions.toml").resolve())
-        data_tok = _store_token_json((metadata_dir / DATA_METADATA_FILENAME).resolve())
+        # ``resolved_metadata_dir`` already spells the directory resolved; a
+        # fresh ``.resolve()`` per store re-walks every component for a name
+        # the caller holds verbatim.
+        fn_tok = _store_token_json(resolved_metadata_dir / "rebrew-functions.toml")
+        data_tok = _store_token_json(resolved_metadata_dir / DATA_METADATA_FILENAME)
     except OSError:
         return None
     project_root = getattr(cfg, "root", None)

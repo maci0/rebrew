@@ -450,6 +450,10 @@ class _PartitionScorer:
         # A cluster's score is fixed for the run (its sources and the target do
         # not change), so a candidate partition pays only for clusters it changed.
         self._cluster_scores: dict[tuple[int, ...], int] = {}
+        # Same fixed-for-the-run lifetime as the scores: assembling the TU
+        # re-reads and re-parses member files on every neighbour re-score.
+        self._cluster_texts: dict[tuple[int, ...], str | None] = {}
+        self._source_dirs: dict[int, Path] = {}
 
     def _cluster_text(self, cluster: list[int]) -> str | None:
         """Merged TU text for *cluster*, or None when no source covers it."""
@@ -534,6 +538,9 @@ class _PartitionScorer:
 
     def _real_source_dir(self, va: int) -> Path:
         """Directory holding *va*'s real source file (override resolution root)."""
+        hit = self._source_dirs.get(va)
+        if hit is not None:
+            return hit
         ann = self._annotations.get(va)
         rel = str(getattr(ann, "filepath", "") or "")
         # The metadata-supplied path starts a rebrew-libraries.toml walk-up, so
@@ -543,7 +550,9 @@ class _PartitionScorer:
         resolved = contained_path(self._source_roots, rel) if rel else None
         if resolved is None:
             resolved = Path(self._cfg.reversed_dir)
-        return resolved.parent
+        result = resolved.parent
+        self._source_dirs[va] = result
+        return result
 
     def _cluster_overrides(self, cluster: list[int]) -> tuple[str | None, str]:
         """Effective (toolchain, cflags) for one merged TU.
@@ -572,6 +581,18 @@ class _PartitionScorer:
         cflags = cflags_list[0] if cflags_list else ""
         return toolchain, cflags
 
+    def _cluster_text_cached(self, cluster: list[int]) -> str | None:
+        """``_cluster_text`` memoized per scorer: its result is fixed for the run.
+
+        Partition search re-scores neighbouring clusters sharing members,
+        and assembling the TU re-reads and re-parses each member file.
+        """
+        key = tuple(cluster)
+        # ``in`` (not truthiness): a cached ``None`` is a settled no-cover.
+        if key not in self._cluster_texts:
+            self._cluster_texts[key] = self._cluster_text(cluster)
+        return self._cluster_texts[key]
+
     def _score_cluster(self, cluster: list[int], workdir: Path) -> tuple[int, int]:
         """Score one cluster as ``(matched_bytes, compiler_invocations)``."""
         from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
@@ -595,7 +616,7 @@ class _PartitionScorer:
                 + ", ".join(f"0x{va:x}" for va in unscored)
                 + " have no annotation or a non-positive size; refusing to score the rest"
             )
-        text = self._cluster_text(cluster)
+        text = self._cluster_text_cached(cluster)
         if text is None:
             raise ValueError(
                 "merge-sweep: no source spans for cluster member(s) "

@@ -594,6 +594,38 @@ class TestPartitionScorer:
         assert len(calls) == 1
         assert matched == 20  # both members scored from the one build
 
+    def test_cluster_text_is_assembled_once_per_scorer(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """Neighbouring partitions re-score a cluster; its TU text is fixed.
+
+        A read counter proves the memo: a second scoring of the same
+        cluster must not re-read (and re-parse) its member files.
+        """
+        import rebrew.source.merge_sweep as ms
+        import rebrew.utils
+
+        cfg = _scorer_cfg(tmp_path)
+        _write_source(cfg.reversed_dir / "a.c", A, "_func_a")
+        _write_source(cfg.reversed_dir / "b.c", B, "_func_b")
+        annotations = {A: _make_ann(A, "a.c", "_func_a"), B: _make_ann(B, "b.c", "_func_b")}
+        calls: list[dict[str, Any]] = []
+        self._patch_compile(monkeypatch, calls)
+        original = rebrew.utils.read_compile_source
+        reads: list[str] = []
+
+        def counting(path: Any) -> Any:
+            reads.append(str(path))
+            return original(path)
+
+        monkeypatch.setattr(rebrew.utils, "read_compile_source", counting)
+        scorer = ms._PartitionScorer(cfg, annotations, {})
+        scorer._score_cluster([A, B], tmp_path)
+        scorer._score_cluster([A, B], tmp_path)
+        # One assembly read each member file; the re-score reuses the text.
+        assert reads.count(str(cfg.reversed_dir / "a.c")) == 1
+        assert reads.count(str(cfg.reversed_dir / "b.c")) == 1
+
     @pytest.mark.parametrize(("obj_size", "score"), [(10, 10), (12, 8), (8, 6)])
     def test_a_size_mismatch_scores_below_an_exact_match(
         self, tmp_path: Path, monkeypatch: Any, obj_size: int, score: int
