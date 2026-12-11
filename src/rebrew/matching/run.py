@@ -1100,7 +1100,8 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         console.print(ratio_bar(matched, total))
     if scored_count:
         console.print(
-            f"  Score (0 = exact): avg {summary['avg_score']:.2f}, best {summary['best_score']:.2f}"
+            f"  Score (0 = exact): avg {floor_places(summary['avg_score'], 2):.2f}, "
+            f"best {floor_places(summary['best_score'], 2):.2f}"
         )
     for rec in records:
         mark = "[green]MATCH[/green]" if rec.get("matched") else "[dim]no match[/dim]"

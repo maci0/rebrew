@@ -2475,6 +2475,17 @@ class TestFloorPlaces:
         # 10**places is built before scaling; clamp like floor_pct.
         assert floor_places(1.23456789, 1000000) == floor_places(1.23456789, 6)
 
+    def test_display_flooring_never_rounds_up_to_the_gate(self) -> None:
+        # Score tables format at 1dp/2dp but gate on the finer raw value:
+        # ``:.1f``/``:.2f`` round to nearest, so 94.999999 reads 95.0 and
+        # 0.099 reads 0.10 — at/over the gate the raw value missed.
+        # Flooring at display precision first keeps the reading on the
+        # raw value's side of the threshold.
+        assert f"{floor_places(94.999999, 1):.1f}" == "94.9"
+        assert f"{floor_places(99.99, 1):.1f}" == "99.9"
+        assert f"{floor_places(0.099, 2):.2f}" == "0.09"
+        assert f"{floor_places(0.0951, 2):.2f}" == "0.09"
+
 
 class TestReadCappedBody:
     def test_closes_response_on_declared_over_limit(self) -> None:
