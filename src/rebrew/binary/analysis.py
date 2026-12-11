@@ -554,9 +554,21 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
 
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:
     """Whether *op_str* prints a value inside the merged image ranges."""
-    if "0x" not in op_str and "0X" not in op_str:
+    i = op_str.find("0x")
+    if i < 0:
+        # No lowercase literal: the regex below would find none either
+        # (it matches only lowercase ``0x``), so the answer is False.
         return False
-    return any(_inside_ranges(starts, ends, int(h, 16)) for h in _HEX_LITERAL_RE.findall(op_str))
+    j = i + 2
+    n = len(op_str)
+    while j < n and op_str[j] in "0123456789abcdef":
+        j += 1
+    if j == i + 2 or "0x" in op_str[j:]:
+        return any(
+            _inside_ranges(starts, ends, int(h, 16)) for h in _HEX_LITERAL_RE.findall(op_str)
+        )
+    # The common case: exactly one hex literal, so no list allocation.
+    return _inside_ranges(starts, ends, int(op_str[i + 2 : j], 16))
 
 
 def _inside_ranges(starts: list[int], ends: list[int], va: int) -> bool:
