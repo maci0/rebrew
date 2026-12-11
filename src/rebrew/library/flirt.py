@@ -1062,7 +1062,14 @@ def _x86_32_fast_scan(code_data: bytes, offset: int, scan_end: int) -> tuple[int
     return scan_end - offset, pos
 
 
-def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: str = "") -> int:
+def find_func_size(
+    code_data: bytes,
+    offset: int,
+    arch: str = "x86_32",
+    endian: str = "",
+    *,
+    _cache: dict[tuple[int, str, str], int] | None = None,
+) -> int:
     """Estimate function size by disassembling to the arch's terminator.
 
     Capstone decodes from *offset* so a ``0xC3``/``0xC2`` byte that is an
@@ -1075,12 +1082,32 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
     *arch* is a rebrew arch string (``x86_32``, ``mips32``, ``arm32``, …), not
     the signature family — mis-decoding MIPS as x86 silently returns the whole
     4096-byte scan window for every function.
+
+    *_cache*, when given, memoizes sizes by ``(offset, arch, endian)`` for
+    one scan over one *code_data* buffer (the caller creates a fresh dict
+    per buffer): a stride probe re-sizes a hit at a later offset, and a
+    scan that never hits a terminator otherwise re-walks the same
+    4096-byte window at every stride step.  Do not reuse a cache across
+    different buffers.
     """
     offset = max(offset, 0)
     max_scan = min(_MAX_FUNC_SCAN, max(0, len(code_data) - offset))
     if max_scan <= 0:
         return 0
     scan_end = offset + max_scan
+    if _cache is not None:
+        hit = _cache.get((offset, arch, endian))
+        if hit is not None:
+            return hit
+    result = _find_func_size_uncached(code_data, offset, arch, endian, max_scan, scan_end)
+    if _cache is not None:
+        _cache[(offset, arch, endian)] = result
+    return result
+
+
+def _find_func_size_uncached(
+    code_data: bytes, offset: int, arch: str, endian: str, max_scan: int, scan_end: int
+) -> int:
     try:
         from rebrew.binary.analysis import capstone_handle
 
@@ -1336,6 +1363,7 @@ def matches_at(
     matches: list[dict[str, Any]] = []
     reported: list[tuple[int, frozenset[str]]] = []
     seen_vas: set[int] = set()
+    size_cache: dict[tuple[int, str, str], int] = {}
     for offset in sorted(found):
         va = base_va + offset
         # startswith avoids a per-hit bytes slice on the match filter path.
@@ -1357,7 +1385,7 @@ def matches_at(
         matches.append(
             {
                 "va": va,
-                "size": find_func_size(code_data, offset, arch, endian),
+                "size": find_func_size(code_data, offset, arch, endian, _cache=size_cache),
                 "name": names[0] if len(names) == 1 else "",
                 **unstated_marks(source),
                 **({"names": names} if len(names) > 1 else {}),
@@ -1489,6 +1517,8 @@ def main(
     ambiguous_list: list[dict[str, Any]] = []
     stride = arch_stride(native_arch or arch)
     max_ambiguous = _MAX_AMBIGUOUS
+    # One size memo per code buffer: sibling matchers probe the same offsets.
+    size_caches: dict[int, dict[tuple[int, str, str], int]] = {}
 
     # Guard: FLIRT signatures need at least _MIN_MATCH_WINDOW bytes to match.
     # Warning only: the shared JSON block below still emits
@@ -1515,6 +1545,7 @@ def main(
         report "no match" because the scan heuristic suppressed it.
         """
         nonlocal found, skipped, skipped_zero_fill, skipped_same_name
+        size_cache = size_caches.setdefault(id(code_data), {})
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             return
@@ -1533,7 +1564,9 @@ def main(
             # size, so the size gate below does not apply here.
             skipped += 1
             if show_ambiguous:
-                func_size = find_func_size(code_data, offset, native_arch, native_endian)
+                func_size = find_func_size(
+                    code_data, offset, native_arch, native_endian, _cache=size_cache
+                )
                 ambiguous_list.append(
                     {
                         "va": f"0x{va:08x}",
@@ -1548,7 +1581,7 @@ def main(
                         shown += ", ..."
                     console.print(f"[dim]~ 0x{va:08x} ({func_size:4d}B): ambiguous: {shown}[/dim]")
             return
-        func_size = find_func_size(code_data, offset, native_arch, native_endian)
+        func_size = find_func_size(code_data, offset, native_arch, native_endian, _cache=size_cache)
         if not force and func_size < min_size:
             return
         if same_name_overlap(va, names, reported):
