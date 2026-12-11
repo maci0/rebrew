@@ -12,7 +12,17 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import EXIT_MISMATCH, TargetOption, error_exit, json_print, require_config
+from rebrew.cli import (
+    EXIT_MISMATCH,
+    TargetOption,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
     iter_c_nodes,
@@ -307,11 +317,21 @@ def main(
         "--allow-unvalidated",
         help="Exit successfully with review items if there are no failures",
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum findings to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many findings before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Check new symbol uses against an actual base and current compile for each target."""
     project = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     root = project.root
     try:
         if Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve() != root.resolve():
@@ -402,15 +422,40 @@ def main(
         )
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         error_exit(str(exc), json_mode=json_output)
+    # --offset/--limit page the listing only; exit status still covers every finding.
+    total = len(items)
+    paged = items[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print({"items": items, "total": len(items)})
+        json_print(
+            {
+                "items": paged,
+                "total": total,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
     else:
-        for item in items:
+        if truncated:
+            console.print(
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
+                    hint="increase --limit or omit it for all",
+                )
+            )
+        for item in paged:
             console.print(
                 f"{item['state']} {item['file']} {item.get('symbol', '')} {item['detail']}",
                 markup=False,
             )
-        console.print(f"{len(items)} symbol and review findings")
+        console.print(f"{total} symbol and review findings")
     if any(
         item["state"] == "failed" or (item["state"] == "unvalidated" and not allow_unvalidated)
         for item in items

@@ -10,9 +10,13 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     parse_va,
     print_report,
     require_config,
+    require_non_negative,
+    truncated_notice,
 )
 lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
@@ -119,16 +123,57 @@ if __name__ == "__main__":
 
 
 def preview_extents(
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum rows to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many rows before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Preview native inventory differences backed by stored byte verdicts."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     try:
         preview = preview_verified_extents(cfg)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         error_exit(str(exc), json_mode=json_output)
+    items = preview["items"]
+    total = len(items)
+    paged = items[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print(preview)
-    else:
-        console.print(preview)
+        json_print(
+            {
+                **preview,
+                "items": paged,
+                "total": total,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
+        return
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for item in paged:
+        console.print(
+            f"{item['va']}  {item['state']}  size={item.get('size')}",
+            markup=False,
+        )
+    console.print(f"{total} extent difference(s)", markup=False)

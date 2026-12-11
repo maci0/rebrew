@@ -59,6 +59,11 @@ app = typer.Typer(
 )
 
 
+def _body_reloc_slots(body: bytes, relocs: set[int]) -> list[int]:
+    """Reloc offsets that fall inside *body*; shared by anchor and locate."""
+    return [i for i in relocs if 0 <= i < len(body)]
+
+
 def _anchor(body: bytes, relocs: set[int]) -> tuple[int, bytes] | None:
     """First reloc-free window of *body*, short bodies use a narrower one."""
     width = min(ANCHOR_BYTES, max(8, len(body)))
@@ -73,10 +78,18 @@ def _anchor(body: bytes, relocs: set[int]) -> tuple[int, bytes] | None:
 
 
 def locate_body(
-    text: bytes, body: bytes, relocs: set[int], min_fixed: int = PRESENT_MIN_FIXED
+    text: bytes,
+    body: bytes,
+    relocs: set[int],
+    min_fixed: int = PRESENT_MIN_FIXED,
+    *,
+    reloc_slots: list[int] | None = None,
 ) -> dict[str, Any] | None:
     """Best masked match of *body* in *text*: located offset and fixed-byte ratio."""
-    total = len(body) - sum(1 for i in relocs if 0 <= i < len(body))
+    # Reloc slots inside *body* once: every window hit used to re-filter the
+    # full reloc set, which paid O(|relocs|) per candidate on large objects.
+    slots = reloc_slots if reloc_slots is not None else _body_reloc_slots(body, relocs)
+    total = len(body) - len(slots)
     if total < min_fixed or len(body) < 8:
         return None
     anchor = _anchor(body, relocs)
@@ -90,7 +103,7 @@ def locate_body(
         if base >= 0 and base + len(body) <= len(text):
             window_ref = text[base : base + len(body)]
             same = sum(map(_eq, window_ref, body, strict=False)) - sum(
-                1 for i in relocs if 0 <= i < len(body) and window_ref[i] == body[i]
+                1 for i in slots if window_ref[i] == body[i]
             )
             if best is None or same > best["fixed_matched"]:
                 best = {
@@ -174,9 +187,12 @@ def audit_object(
         symbol, body, relocs = function.name, function.code, function.relocations
         if not body:
             continue
-        fixed_total = len(body) - sum(1 for i in relocs if 0 <= i < len(body))
+        # Share the in-body reloc list with locate_body so the search does
+        # not rebuild it after this gate already paid for the filter.
+        slots = _body_reloc_slots(body, relocs)
+        fixed_total = len(body) - len(slots)
         tested = fixed_total >= min_fixed and len(body) >= 8
-        best = locate_body(text, body, relocs, min_fixed) if tested else None
+        best = locate_body(text, body, relocs, min_fixed, reloc_slots=slots) if tested else None
         verdict = classify(best, tested, min_ratio, min_fixed)
         rows.append(
             {

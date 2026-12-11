@@ -173,7 +173,11 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             attr="main",
             help="Check new symbol uses against an actual base and current compile for each target.",
             panel="",
-            epilog="[bold]Examples:[/bold]\n\n  rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json",
+            epilog=(
+                "[bold]Examples:[/bold]\n\n"
+                "  rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json\n\n"
+                "  rebrew source check-symbol-rewrites --offset 20 --limit 10 --json"
+            ),
         ),
         CliComponent(
             name="check-readability",
@@ -564,7 +568,11 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             attr="preview_extents",
             help="Preview native inventory differences backed by stored byte verdicts.",
             panel="",
-            epilog="[bold]Examples:[/bold]\n\n  rebrew binary preview-extents --json",
+            epilog=(
+                "[bold]Examples:[/bold]\n\n"
+                "  rebrew binary preview-extents --json\n\n"
+                "  rebrew binary preview-extents --offset 20 --limit 10 --json"
+            ),
         ),
     ),
     "library": (

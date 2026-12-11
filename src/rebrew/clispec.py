@@ -497,6 +497,20 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "impact_bytes", "type": "integer"},
             {"name": "affected_functions", "type": "integer"},
         ]
+    elif path == "binary preview-extents":
+        # Paginated extent rows: total / count stay the unpaged size while
+        # items / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "va", "type": "string"},
+            {"name": "size", "type": ["integer", "null"]},
+            {"name": "old_size", "type": ["integer", "null"]},
+            {"name": "state", "type": "string"},
+            {"name": "add_missing", "type": "boolean"},
+            {"name": "updates", "type": "object"},
+            {"name": "retire", "type": "array", "items": {"type": "string"}},
+        ]
     elif path == "binary functions":
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
@@ -698,6 +712,19 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "string_va", "type": "integer"},
             {"name": "section", "type": "string"},
             {"name": "references", "type": "array", "items": {"type": "object"}},
+        ]
+    elif path == "source check-symbol-rewrites":
+        # Paginated findings: total / count stay the unpaged size while items /
+        # offset / limit / truncated describe the page (exit status still
+        # covers every finding).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "file", "type": "string"},
+            {"name": "state", "type": "string"},
+            {"name": "detail", "type": "string"},
+            {"name": "symbol", "type": "string"},
+            {"name": "target", "type": "string"},
         ]
     elif path == "recommend":
         # Paginated advice rows: count stays the unpaged total while
