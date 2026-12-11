@@ -905,6 +905,50 @@ class PgsqlStore:
                 ).fetchall()
         result = []
         resolved_root = resolved_path(self.root)
+        # Directory containment cache, as in ``SqliteStore.documents``: a
+        # full ``Path.resolve()`` per row is one syscall chain (and, on
+        # Windows, a drive query) per document. Resolve each distinct
+        # parent directory once; a non-symlink leaf under a contained
+        # directory stays contained without re-resolving.
+        import stat as stat_mod
+
+        dir_cache: dict[str, tuple[Path, bool]] = {"": (resolved_root, True)}
+
+        def _resolve_dir(rel: str) -> tuple[Path, bool]:
+            cached = dir_cache.get(rel)
+            if cached is not None:
+                return cached
+            parent_rel, sep, name = rel.rpartition("/")
+            parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
+            candidate = parent / name
+            if not parent_exists:
+                entry = (candidate, False)
+                dir_cache[rel] = entry
+                return entry
+            try:
+                lst = candidate.lstat()
+            except FileNotFoundError:
+                entry = (candidate, False)
+                dir_cache[rel] = entry
+                return entry
+            except OSError:
+                resolved = resolved_path(candidate)
+                if not resolved.is_relative_to(resolved_root):
+                    raise MetadataStorageError("invalid PostgreSQL metadata path") from None
+                entry = (resolved, True)
+                dir_cache[rel] = entry
+                return entry
+            if stat_mod.S_ISLNK(lst.st_mode):
+                resolved = resolved_path(candidate)
+                if not resolved.is_relative_to(resolved_root):
+                    raise MetadataStorageError("invalid PostgreSQL metadata path")
+                entry = (resolved, True)
+                dir_cache[rel] = entry
+                return entry
+            entry = (candidate, True)
+            dir_cache[rel] = entry
+            return entry
+
         for (raw_key,) in rows:
             key = str(raw_key)
             if key == ".rebrew/metadata-replication.toml":
@@ -917,8 +961,23 @@ class PgsqlStore:
                 not key
                 or any(part in ("", ".", "..") for part in key.split("/"))
                 or Path(key).is_absolute()
-                or not resolved_path(path).is_relative_to(resolved_root)
             ):
                 raise MetadataStorageError("invalid PostgreSQL metadata path")
+            parent_rel, sep, name = key.rpartition("/")
+            parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
+            if parent_exists:
+                candidate = parent / name
+                try:
+                    lst = candidate.lstat()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    if not resolved_path(candidate).is_relative_to(resolved_root):
+                        raise MetadataStorageError("invalid PostgreSQL metadata path") from None
+                else:
+                    if stat_mod.S_ISLNK(lst.st_mode) and not resolved_path(
+                        candidate
+                    ).is_relative_to(resolved_root):
+                        raise MetadataStorageError("invalid PostgreSQL metadata path")
             result.append(path)
         return tuple(result)

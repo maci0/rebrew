@@ -42,7 +42,7 @@ from rebrew.cli import (
     select_output_fields,
     untrusted_ident,
 )
-lazy from rebrew.binary.analysis import Xref, iter_strings, string_refs
+lazy from rebrew.binary.analysis import Xref, iter_strings_stream, string_refs
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import TerminalTable
@@ -103,14 +103,21 @@ def collect_strings(
     info = load_binary(binary)
     no_data_sections = section_names is None and not _data_sections(info)
 
-    strings = iter_strings(info, min_len=min_len, section_names=section_names)
-    if matcher is not None:
-        strings = [s for s in strings if matcher.search(s.text)]
-    total = len(strings)
-    if offset or limit is not None:
-        strings = strings[offset:]
-        if limit is not None:
-            strings = strings[:limit]
+    # Stream sections one at a time: filtered-out and off-page entries are
+    # counted, never retained, so a large binary's string inventory does
+    # not land in memory just to page it. ``total`` stays the unpaged
+    # filtered count the CLI reports.
+    total = 0
+    strings: list[Any] = []
+    page_end = offset + limit if limit is not None else None
+    for entry in iter_strings_stream(info, min_len=min_len, section_names=section_names):
+        if matcher is not None and not matcher.search(entry.text):
+            continue
+        index = total
+        total += 1
+        if index < offset or (page_end is not None and index >= page_end):
+            continue
+        strings.append(entry)
     refs: dict[int, list[Xref]] = {}
     if xref:
         refs = string_refs(info, strings)

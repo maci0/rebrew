@@ -421,17 +421,15 @@ def _compute_strings(
     a second full ``.text`` disassembly.
     """
     strings = _dossier_strings(info)
+    # _dossier_strings returns VA-sorted entries (iter_strings order), so
+    # filtering in place keeps the output sorted without a re-sort.
     if all_refs is not None:
         referenced = {xref.to_va for xref in all_refs if start <= xref.from_va < end}
-        return [
-            {"va": s.va, "text": s.text}
-            for s in sorted(strings, key=lambda s: s.va)
-            if s.va in referenced
-        ]
+        return [{"va": s.va, "text": s.text} for s in strings if s.va in referenced]
     refs = string_refs(info, strings)
     return [
         {"va": s.va, "text": s.text}
-        for s in sorted(strings, key=lambda s: s.va)
+        for s in strings
         if any(start <= r.from_va < end for r in refs.get(s.va, []))
     ]
 

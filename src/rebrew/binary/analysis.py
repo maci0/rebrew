@@ -1639,6 +1639,90 @@ def _scan_ascii_and_utf16_numpy(
             )
 
 
+def _section_string_entries(
+    raw: bytes, va: int, name: str, min_len: int, *, is_ne: bool
+) -> Iterator[StringEntry]:
+    """Yield one section's strings in VA order, buffering only this section.
+
+    ASCII/UTF-16/Pascal runs overlap in VA, so the per-section list is
+    stable-sorted by VA (matching :func:`iter_strings`' global order)
+    before yielding; retention is bounded by one section, not the binary.
+    """
+    # Prefer NumPy lanes on large sections; fall back to the regex
+    # scanners when the shared probe has no numpy so string inventory
+    # still matches the scalar reference (same contract as
+    # ``ne_compare`` / fingerprints / ``data.scan``).
+    buffered: list[StringEntry] = []
+    buffered_extend = buffered.extend
+    if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and (np := numpy_module()) is not None:
+        _scan_ascii_and_utf16_numpy(raw, va, name, min_len, buffered, np)
+    else:
+        buffered_extend(_scan_ascii(raw, va, name, min_len))
+        buffered_extend(_scan_utf16(raw, va, name, min_len))
+    if is_ne:
+        buffered_extend(_scan_pascal(raw, va, name, min_len))
+    # Stable sort: ASCII/UTF-16/Pascal runs overlap in VA; this matches
+    # iter_strings' global stable sort (ASCII, then UTF-16, then Pascal
+    # within the section) while retaining only one section at a time.
+    buffered.sort(key=attrgetter("va"))
+    yield from buffered
+
+
+def iter_strings_stream(
+    info: BinaryInfo,
+    min_len: int = 4,
+    section_names: list[str] | None = None,
+) -> Iterator[StringEntry]:
+    """Yield printable strings in VA order, one section at a time.
+
+    Same set and order as :func:`iter_strings`, but callers that filter or
+    page (``collect_strings``) need not retain every ``StringEntry`` for a
+    large binary: each section's entries are produced, consumed, and
+    dropped before the next section's bytes are scanned. Sections are
+    visited in VA order so the merged stream stays sorted without a
+    whole-binary sort; overlapping sections fall back to the buffered
+    :func:`iter_strings` order.
+    """
+    min_len = max(min_len, 1)
+    names: list[str]
+    if info.format == "ne":
+        data_segs = [s for s in info.ne_segments if not s.is_code]
+        names = section_names if section_names is not None else [f"SEG{s.index}" for s in data_segs]
+    else:
+        default: list[str] = [n for n in (".rdata", ".data", ".rodata") if n in info.sections]
+        names = section_names if section_names is not None else default
+
+    # Resolve (va, name) once, in VA order, dropping missing sections.
+    ordered: list[tuple[int, str, int]] = []
+    for name in names:
+        rng = section_range(info, name)
+        if rng is not None:
+            ordered.append((rng[0], name, rng[1]))
+    ordered.sort(key=lambda row: row[0])
+    is_ne = info.format == "ne"
+    # Non-overlapping sections in VA order: yield section by section, so
+    # only one section's entries (and bytes) are live at a time. Extraction
+    # stays inside the loop so a paging caller that stops early never
+    # scans later sections.
+    if not any(
+        ordered[i][0] < ordered[i - 1][0] + ordered[i - 1][2] for i in range(1, len(ordered))
+    ):
+        for va, name, size in ordered:
+            yield from _section_string_entries(
+                extract_bytes(info, va, size), va, name, min_len, is_ne=is_ne
+            )
+        return
+    # Overlapping sections (or a duplicate name): buffer per section and
+    # stable-sort the union, matching iter_strings' global order.
+    buffered: list[StringEntry] = []
+    for va, name, size in ordered:
+        buffered.extend(
+            _section_string_entries(extract_bytes(info, va, size), va, name, min_len, is_ne=is_ne)
+        )
+    buffered.sort(key=attrgetter("va"))
+    yield from buffered
+
+
 def iter_strings(
     info: BinaryInfo,
     min_len: int = 4,
@@ -1652,35 +1736,7 @@ def iter_strings(
     prefixed) strings are recognized in addition to plain ASCII runs —
     Borland Delphi stores its UI strings as Pascal strings.
     """
-    min_len = max(min_len, 1)
-    names: list[str]
-    if info.format == "ne":
-        data_segs = [s for s in info.ne_segments if not s.is_code]
-        names = section_names if section_names is not None else [f"SEG{s.index}" for s in data_segs]
-    else:
-        default: list[str] = [n for n in (".rdata", ".data", ".rodata") if n in info.sections]
-        names = section_names if section_names is not None else default
-
-    strings: list[StringEntry] = []
-    for name in names:
-        rng = section_range(info, name)
-        if rng is None:
-            continue
-        va, size = rng
-        raw = extract_bytes(info, va, size)
-        # Prefer NumPy lanes on large sections; fall back to the regex
-        # scanners when the shared probe has no numpy so string inventory
-        # still matches the scalar reference (same contract as
-        # ``ne_compare`` / fingerprints / ``data.scan``).
-        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and (np := numpy_module()) is not None:
-            _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings, np)
-        else:
-            strings.extend(_scan_ascii(raw, va, name, min_len))
-            strings.extend(_scan_utf16(raw, va, name, min_len))
-        if info.format == "ne":
-            strings.extend(_scan_pascal(raw, va, name, min_len))
-    strings.sort(key=attrgetter("va"))
-    return strings
+    return list(iter_strings_stream(info, min_len=min_len, section_names=section_names))
 
 
 def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:
