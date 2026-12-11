@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 lazy import base64
 lazy import binascii
 lazy import contextlib
@@ -38,6 +39,15 @@ lazy from rebrew.config import ConfigError, load_compile_cache_config, source_da
 lazy from rebrew.utils import atomic_write_bytes, replace_lone_surrogates
 
 log = logging.getLogger(__name__)
+
+#: Serializes the ``redirect_stdout``/``redirect_stderr`` capture in
+#: :func:`run_cached_cl`. Those context managers swap process-global
+#: ``sys.stdout``/``sys.stderr``, so two concurrent cached compiles in one
+#: process (parallel driver threads) restore each other's streams: one
+#: compile's diagnostics land in the other's buffer (and get cached under
+#: the wrong key) or leak to the real console. Same hazard as
+#: ``rebrew.utils.warnings_filters_locked``.
+_STDIO_CAPTURE_LOCK = threading.RLock()
 
 
 class _CachedObjectRecord(msgspec.Struct, forbid_unknown_fields=True):
@@ -280,12 +290,17 @@ def run_cached_cl(
         before_data = output.read_bytes() if before is not None else None
     except OSError:
         return run(image)
-    try:
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            rc = run(image)
-    finally:
-        sys.stdout.write(stdout.getvalue())
-        sys.stderr.write(stderr.getvalue())
+    # The lock covers the flush writes too: releasing it at redirect exit
+    # would let a peer's capture install itself as ``sys.stdout`` before
+    # this thread's ``finally`` writes, landing this compile's output in
+    # the peer's buffer.
+    with _STDIO_CAPTURE_LOCK:
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = run(image)
+        finally:
+            sys.stdout.write(stdout.getvalue())
+            sys.stderr.write(stderr.getvalue())
     if rc == 0:
         try:
             after = output.stat()

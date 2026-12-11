@@ -699,12 +699,19 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
             yield src_file, strip_comment_blocks(text)
             continue
         key = (src_str, st.st_mtime_ns, st.st_size, st.st_ino)
+        hit_text: str | None = None
         with memo_lock:
             hit = memo.get(key)
             if hit is not None:
                 memo.move_to_end(key)
-                yield src_file, hit[1]
-                continue
+                hit_text = hit[1]
+        if hit_text is not None:
+            # Yield outside the lock: suspending inside ``with memo_lock``
+            # held ``_STRIPPED_SOURCE_LOCK`` across the consumer's whole
+            # per-file parse, stalling concurrent walks and self-deadlocking
+            # a consumer that re-entered the memo on this thread.
+            yield src_file, hit_text
+            continue
         try:
             raw_bytes = src_file.read_bytes()
         except OSError:

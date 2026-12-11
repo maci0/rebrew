@@ -17,6 +17,7 @@ above; every other command is mounted here as a subcommand.
 from __future__ import annotations
 
 import logging
+import threading
 lazy import contextlib
 lazy import io
 lazy from pathlib import Path
@@ -38,6 +39,13 @@ lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.config import ProjectConfig
 
 log = logging.getLogger(__name__)
+
+#: Serializes ``push``'s ``redirect_stderr`` sink. That context manager swaps
+#: process-global ``sys.stderr``, so two concurrent pushes in one process
+#: (concurrent ops dispatch) restore each other's streams and a committed
+#: line can escape into another command's ``--json`` stderr. Same hazard as
+#: ``rebrew.utils.warnings_filters_locked``.
+_STDERR_SINK_LOCK = threading.RLock()
 
 
 def _require_declib(json_mode: bool) -> None:
@@ -131,7 +139,7 @@ def push(
     # the ``--json`` stream pure (warnings still ride in the JSON payload).
     sink = contextlib.redirect_stderr(io.StringIO()) if json_output else contextlib.nullcontext()
     try:
-        with sink:
+        with _STDERR_SINK_LOCK, sink:
             result = export.export_state(
                 cfg,
                 state_dir,
