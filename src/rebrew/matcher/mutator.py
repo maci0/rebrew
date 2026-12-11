@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from functools import lru_cache
 from typing import Any, Literal, overload
 lazy import math
 lazy import random
@@ -360,6 +359,21 @@ ALL_MUTATIONS = _merge_entry_point_mutations()
 #: (``rng.choices`` raises on length mismatch).
 _MUTATIONS_LOCK = threading.Lock()
 
+#: Last ``(weights snapshot, cumulative weights)`` under ``_MUTATIONS_LOCK``.
+#: One slot suffices: the GA passes one weights dict for a whole run, and
+#: the snapshot is its items in dict order (rebuilds no sort per lookup).
+#: Cleared when :data:`ALL_MUTATIONS` is rebound.
+_WEIGHT_MEMO: tuple[tuple[Any, ...], tuple[float, ...] | None] | None = None
+_WEIGHT_MEMO_POPULATION: list[Callable[..., str | None]] | None = None
+
+
+def _clear_weight_memo() -> None:
+    """Drop the weight memo under :data:`_MUTATIONS_LOCK` (tests/refresh)."""
+    global _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
+    with _MUTATIONS_LOCK:
+        _WEIGHT_MEMO = None
+        _WEIGHT_MEMO_POPULATION = None
+
 
 def export_bindings(names: list[str]) -> dict[str, Any]:
     """Snapshot of the named bindings under the mutations lock.
@@ -378,14 +392,15 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
 
     Long-lived GA runs can pick up mutation plugins installed after startup
     without a restart."""
-    global ALL_MUTATIONS
+    global ALL_MUTATIONS, _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
     import sys
 
     merged = _merge_entry_point_mutations()
     with _MUTATIONS_LOCK:
         ALL_MUTATIONS = merged
         # The weight memo is positional over ALL_MUTATIONS.
-        _mutation_weight_list.cache_clear()
+        _WEIGHT_MEMO = None
+        _WEIGHT_MEMO_POPULATION = None
         # ``rebrew.matcher.__getattr__`` / ``_load_mutator_exports`` cache this
         # list on the package; leave it pointing at the new snapshot so a
         # concurrent ``from rebrew.matcher import ALL_MUTATIONS`` cannot keep
@@ -420,30 +435,79 @@ __all__ = [
 __all__ += [m.__name__ for m in _BUILTIN_MUTATIONS]
 
 
-@lru_cache(maxsize=64)
-def _mutation_weight_list(weights_items: tuple[tuple[str, float], ...]) -> tuple[float, ...] | None:
+def _weights_key(mutation_weights: dict[str, float]) -> tuple[tuple[Any, ...], ...]:
+    """Snapshot of *mutation_weights* for the one-slot memo, in dict order.
+
+    Plain ``tuple(items)`` (no sort): the GA reuses one dict, so this is the
+    looked-up key. NaN still hits when the same float object is reused
+    (tuple equality has an identity shortcut); a fresh NaN object misses
+    and recomputes identical weights — a lost hit, never a wrong result.
+    """
+    return tuple(mutation_weights.items())
+
+
+def _cum_weights_locked(
+    mutation_weights: dict[str, float], population: list[Callable[..., str | None]]
+) -> tuple[float, ...] | None:
+    """Cumulative weights for *population*, memoized one slot under the lock.
+
+    Caller holds :data:`_MUTATIONS_LOCK` and passes the
+    :data:`ALL_MUTATIONS` snapshot it read under the same lock, so the
+    positional result can never describe another population.
+    """
+    global _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
+    key = _weights_key(mutation_weights)
+    memo = _WEIGHT_MEMO
+    # Identity (plus length) on the population list: refresh rebinds a fresh
+    # list, so a rebound population misses even for identical weights.
+    if (
+        memo is not None
+        and memo[0] == key
+        and population is _WEIGHT_MEMO_POPULATION
+        and len(population) == len(_WEIGHT_MEMO_POPULATION)
+    ):
+        return memo[1]
+    result = _mutation_weight_list(key, population)
+    _WEIGHT_MEMO = (key, result)
+    _WEIGHT_MEMO_POPULATION = population
+    return result
+
+
+def _mutation_weight_list(
+    weights_key: tuple[tuple[Any, ...], ...],
+    population: list[Callable[..., str | None]] | None = None,
+) -> tuple[float, ...] | None:
     """Flatten a mutation-weight mapping into cumulative weights for ``rng.choices``.
 
-    Cached: the GA passes the same ``mutation_weights`` dict for every
-    ``mutate_code`` call, and rebuilding + accumulating the per-mutation
-    weight list on every attempt was pure O(M) overhead in the per-generation
-    mutation loop.  Returns ``None`` when no weight is positive (caller then
-    falls back to uniform ``rng.choice``).
+    Cached by the caller (:func:`mutate_code`): the GA passes the same
+    ``mutation_weights`` dict for every call, and rebuilding + accumulating
+    the per-mutation weight list on every attempt was pure O(M) overhead in
+    the per-generation mutation loop.  Returns ``None`` when no weight is
+    positive (caller then falls back to uniform ``rng.choice``).
     Positional over ``ALL_MUTATIONS``: call under :data:`_MUTATIONS_LOCK`.
     """
     import itertools
 
-    mapping = dict(weights_items)
+    if population is None:
+        population = ALL_MUTATIONS
+    mapping = dict(weights_key)
     # ``rng.choices`` rejects a non-finite total; negative weights poison the
     # cumulative walk. NaN/inf/negative weights read as 0.0 (never drawn),
     # like the all-zero fallback below.
     weights = [
         w if _finite_positive_weight(w) else 0.0
-        for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in ALL_MUTATIONS)
+        for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in population)
     ]
     if not any(w > 0 for w in weights):
         return None
     return tuple(itertools.accumulate(weights))
+
+
+# Test-reset seam: existing tests invalidated the old ``lru_cache`` via
+# ``_mutation_weight_list.cache_clear()``; keep that spelling pointing at
+# :func:`_clear_weight_memo` (production clears under the lock in
+# :func:`refresh_mutations`). Not a general cache API.
+_mutation_weight_list.cache_clear = _clear_weight_memo  # ty: ignore[missing-attribute]
 
 
 def _finite_positive_weight(value: float) -> bool:
@@ -509,7 +573,7 @@ def mutate_code(
         with _MUTATIONS_LOCK:
             population = ALL_MUTATIONS
             if mutation_weights:
-                cum_weights = _mutation_weight_list(tuple(sorted(mutation_weights.items())))
+                cum_weights = _cum_weights_locked(mutation_weights, population)
 
         for _ in range(MUTATION_ATTEMPTS):
             if cum_weights:
