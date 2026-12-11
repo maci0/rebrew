@@ -961,6 +961,8 @@ include = [
     "tests/test_resource.py",
     "tests/test_rename_identifier.py",
     "tests/test_security_scan.py",
+    "tests/test_security_snapshot.py",
+    "tests/test_snapshot_mutations.py",
     "tests/test_skill_commands_validate.py",
     "tests/test_sync_decomp_flags.py",
     "tests/route_help.py",

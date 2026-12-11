@@ -134,6 +134,8 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_resource.py",
         "test_rename_identifier.py",
         "test_security_scan.py",
+        "test_security_snapshot.py",
+        "test_snapshot_mutations.py",
         "test_skill_commands_validate.py",
         "test_skills_extended.py",
         "test_skills_sync.py",
