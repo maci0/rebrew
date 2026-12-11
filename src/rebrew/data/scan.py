@@ -1611,6 +1611,10 @@ def find_dispatch_tables(
     # pointer names the only range that can hold it.
     code_ranges.sort()
     code_starts = [lo for lo, _ in code_ranges]
+    # No code extent: every slot fails the in-range test.  Return before the
+    # numpy path indexes an empty ``ends_arr`` (scalar short-circuits; lanes do not).
+    if not code_ranges:
+        return []
 
     # The image header's own byte order wins; an unknown one falls back to the
     # arch default, so a big-endian target is not read little-endian.
@@ -1666,13 +1670,21 @@ def find_dispatch_tables(
 
         hit_pairs: list[tuple[int, int]] = []
         n_slots = len(sec_bytes) // ptr_size
+        # Prefer numpy lanes on large sections; fall back to the scalar walk when
+        # the import fails so intake still matches the scalar reference.
+        use_numpy = False
         if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8):
-            import numpy as np
-
+            try:
+                import numpy as np
+            except ImportError:
+                pass
+            else:
+                use_numpy = True
+        if use_numpy:
             np_dtype = f"{byte_order}u{ptr_size}"
             chunk_slots = 4_000_000
             single_range = len(code_ranges) == 1
-            c_lo, c_hi = code_ranges[0] if code_ranges else (0, 0)
+            c_lo, c_hi = code_ranges[0]
             starts_arr = np.array(code_starts, dtype=np.uint64)
             ends_arr = np.array([e for _, e in code_ranges], dtype=np.uint64)
 
