@@ -102,11 +102,6 @@ _AUTH_MAX_PEERS = 4096
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 
-#: Largest finite sample that still converts to integer ns: past it
-#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
-#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
-_MAX_LATENCY_MS = 1e302
-
 
 def _finite_count(value: Any) -> int:
     """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises.
@@ -561,16 +556,10 @@ class OpsServer(ThreadingHTTPServer):
         unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
         if unmeasured:
             elapsed_ms = 0.0
-        # A finite sample past float-max ns still counts (buckets/max
-        # keep it), but ``round(elapsed_ms * 1e6)`` would overflow to inf
-        # and raise; saturate only the integer-ns contribution.
-        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
         # Accumulate in integer nanoseconds: a float running sum drifts
         # (each add rounds) on a long-lived server; integer ns sums
-        # exactly and the snapshot converts to float ms once. Round, not
-        # truncate: ``int(1.005 * 1e6)`` is 1004999, shaving 1ns off such
-        # samples.
-        elapsed_ns = round(elapsed_for_ns * 1_000_000)
+        # exactly and the snapshot converts to float ms once.
+        elapsed_ns = telemetry.latency_ns_from_ms(elapsed_ms)
         with self._metrics_lock:
             self._request_count += 1
             if unmeasured:

@@ -105,6 +105,8 @@ def _display_config_value(key: str, value: Any) -> Any:
 
 def _url_config_label(key: str, parts: list[str]) -> str | None:
     """Return a validate_http_url label when *key* is a known HTTP URL field."""
+    if not parts:
+        return None
     leaf = parts[-1]
     if leaf == "recompile_url":
         return key

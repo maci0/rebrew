@@ -1361,7 +1361,7 @@ def _is_last_statement_of_function(node: ts.Node) -> bool:
     if body.parent is None or body.parent.type != "function_definition":
         return False
     statements = [c for c in body.named_children if c.type != "comment"]
-    return statements[-1].start_byte == node.start_byte
+    return bool(statements) and statements[-1].start_byte == node.start_byte
 
 
 def _early_exit_return(b_source: bytes, ref_byte: int) -> bytes:

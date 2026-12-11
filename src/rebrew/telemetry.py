@@ -69,6 +69,21 @@ _ZERO_SPAN = "0" * 16
 
 type Attribute = str | int | float | bool
 
+#: Largest finite latency (ms) that still converts to integer ns: past it
+#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
+#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
+MAX_LATENCY_MS = 1e302
+
+
+def latency_ns_from_ms(elapsed_ms: float) -> int:
+    """Integer ns for one finite sample, saturating past float-max ns.
+
+    Round, not truncate: ``int(1.005 * 1e6)`` is 1004999, shaving 1ns.
+    Callers keep the finite sample itself for buckets/max; only the
+    integer-ns contribution saturates at :data:`MAX_LATENCY_MS`.
+    """
+    return round(min(elapsed_ms, MAX_LATENCY_MS) * 1_000_000)
+
 
 def latency_ms_from_ns(ns: float) -> float:
     """Convert a latency sum to milliseconds, clamping corrupt totals to a finite value."""

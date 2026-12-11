@@ -1819,7 +1819,7 @@ def find_dispatch_tables(
         last_ptr_i: int | None = None
 
         def _flush_run(sec_name: str = sec_name) -> None:
-            nonlocal current_entries, current_start_va, last_ptr_i
+            nonlocal current_entries, current_start_va
             if len(current_entries) >= min_entries:
                 tables.append(
                     DispatchTable(
@@ -1829,7 +1829,6 @@ def find_dispatch_tables(
                     )
                 )
             current_entries = []
-            last_ptr_i = None
             current_start_va = 0
 
         hit_pairs: list[tuple[int, int]] = []

@@ -454,7 +454,8 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # cache) is still a hit and must not fall through to another parse.
     if hit is not _VERIFY_CACHE_MEMO_MISS:
         cached = hit
-        assert cached is None or isinstance(cached, dict)
+        if cached is not None:
+            assert isinstance(cached, dict)
         return clone_plain(cached) if isolate and cached is not None else cached
     raw = _read_verify_json(cache_path, st, content_hash)
     if raw is None:

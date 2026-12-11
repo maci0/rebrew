@@ -352,10 +352,6 @@ _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
-#: Largest finite sample that still converts to integer ns: past it
-#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
-#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
-_MAX_LATENCY_MS = 1e302
 
 #: Request latency histogram bounds (ms), as in the ops server: mean and max
 #: alone hide a p95 degradation behind one outlier.
@@ -2375,12 +2371,9 @@ class _Handler(BaseHTTPRequestHandler):
             unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
             if unmeasured:
                 elapsed_ms = 0.0
-        # Saturate only the integer-ns contribution past float-max ns;
-        # buckets/max keep the finite sample itself.
-        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
-        # Integer ns (float sums drift), converted at snapshot. Round, not
-        # truncate: ``int(1.005 * 1e6)`` is 1004999.
-        elapsed_ns = round(elapsed_for_ns * 1_000_000)
+        # Integer ns (float sums drift), converted at snapshot; saturates
+        # past float-max ns while buckets/max keep the finite sample.
+        elapsed_ns = telemetry.latency_ns_from_ms(elapsed_ms)
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)
