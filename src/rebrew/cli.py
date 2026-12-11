@@ -490,6 +490,46 @@ def _invocation_value_names(ctx: TyperContext | None) -> set[str]:
         return set(_invocation_value_options)
 
 
+_OUTPUT_FORMAT_CHOICES = frozenset({"auto", "text", "json"})
+
+
+def _only_global_tokens(args: list[str]) -> bool:
+    """True when *args* holds only global flags (values included), no command.
+
+    ``--help``/``--version`` still count: a bare group plus eager flags falls
+    through to click's normal eager handling once ``--help`` is appended, and
+    ``--version`` keeps winning exactly as the root does.
+    """
+    value_flags = {"--output", "-o"}
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token in value_flags:
+            index += 2
+        elif (
+            token
+            in (
+                "--verbose",
+                "-v",
+                "--quiet",
+                "-q",
+                "--no-color",
+                "--no-input",
+                "--help",
+                "-h",
+                "--version",
+                "-V",
+            )
+            or token.startswith("--output=")
+            or (token.startswith("-o") and len(token) > 2 and not token.startswith("--"))
+            or (len(token) >= 2 and token[0] == "-" and all(ch == "v" for ch in token[1:]))
+        ):
+            index += 1
+        else:
+            return False
+    return True
+
+
 def _argv_format_choice(
     argv: list[str] | None = None, *, ctx: TyperContext | None = None
 ) -> str | None:
@@ -1540,7 +1580,21 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             _invocation_value_options = frozenset(_value_option_names(ctx))
         capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
+            # Only a group scans for the root --output: at a leaf, ``-o`` is
+            # the command's own path option, and the root prefix was already
+            # validated by the root's eager callback.
+            if getattr(cmd, "commands", None):
+                VersionedGroup._reject_bad_root_output(args, ctx)
             args = _help_args(cmd, args, ctx)
+            # A bare group mirrors the bare root: help on stdout, exit 0 --
+            # unless JSON was requested, which keeps the usage envelope.
+            if (
+                getattr(cmd, "commands", None)
+                and _only_global_tokens(list(args))
+                and not _json_requested(list(args), ctx=ctx)
+                and VersionedGroup._root_format(ctx) != "json"
+            ):
+                args = [*args, "--help"]
         try:
             return original_parse_for_output(ctx, args)
         except BadOptionUsage as exc:
@@ -1721,7 +1775,71 @@ class VersionedGroup(TyperGroup):
     exist.  Hooking ``get_command`` covers them the moment click resolves one,
     which is also what makes ``rebrew diff --version`` work next to the
     group-level ``rebrew --version``.
+
+    A bare group (``rebrew source``, ``rebrew -o json``) mirrors the bare
+    root: its help on stdout, exit 0 -- except that an explicit JSON request
+    (``-o json`` at the root, or a bare ``--json`` here) keeps the one-line
+    ``usage`` envelope on stderr, exit 2, so ``-o json`` never renders text.
+    An invalid root ``--output`` value stays a usage error even beside
+    ``--help``/``--version``: e.g. ``rebrew -o bogus --help`` exits 2 rather
+    than printing help for a format that will never be honored. The scan
+    still sees values only where the root option takes them (root prefix
+    before the command word, skipping values of known value options) so a
+    command's own ``-o <path>`` is never mistaken for the root format.
     """
+
+    @override
+    def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
+        if not ctx.resilient_parsing:
+            self._reject_bad_root_output(args, ctx)
+            if not args or (
+                _only_global_tokens(args)
+                and not self._json_requested_here(ctx, args)
+                and self._root_format(ctx) != "json"
+            ):
+                args = [*args, "--help"]
+        return super().parse_args(ctx, args)
+
+    @staticmethod
+    def _reject_bad_root_output(args: list[str], ctx: TyperContext) -> None:
+        """Raise a usage error for an invalid root-prefix ``--output`` value."""
+        value_options = _invocation_value_names(ctx)
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg in ("--output", "-o"):
+                value = args[index + 1] if index + 1 < len(args) else None
+                if value is not None and value not in _OUTPUT_FORMAT_CHOICES:
+                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+                index += 2
+                continue
+            if arg.startswith("--output="):
+                if arg.removeprefix("--output=") not in _OUTPUT_FORMAT_CHOICES:
+                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+            elif arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--"):
+                if arg[2:].removeprefix("=") not in _OUTPUT_FORMAT_CHOICES:
+                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+            elif arg in value_options:
+                index += 2
+                continue
+            elif arg == "--" or not arg.startswith("-"):
+                break
+            index += 1
+
+    @classmethod
+    def _root_format(cls, ctx: TyperContext) -> str | None:
+        root_ctx = ctx
+        while root_ctx.parent is not None:
+            root_ctx = root_ctx.parent
+        choice = _argv_format_choice(ctx=root_ctx)
+        if choice is not None:
+            return choice
+        param = (root_ctx.params or {}).get("output_format")
+        return param if isinstance(param, str) else None
+
+    @staticmethod
+    def _json_requested_here(ctx: TyperContext, args: list[str]) -> bool:
+        return _json_requested(list(args), ctx=ctx)
 
     @override
     def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:  # ty: ignore[lost-keyword-for-regular-parameter] -- click override; positional name matches BaseCommand

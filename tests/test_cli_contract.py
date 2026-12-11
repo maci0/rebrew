@@ -644,8 +644,12 @@ class TestGroupHelpEpilog:
 
 
 class TestGroupWithoutSubcommand:
-    def test_group_without_subcommand_is_usage_error_on_stderr(self) -> None:
-        """A bare group invocation exits 2 with nothing on stdout, like any usage error."""
+    def test_group_without_subcommand_is_help_on_stdout(self) -> None:
+        """A bare group mirrors the bare root: help on stdout, exit 0.
+
+        An explicit JSON request keeps the usage envelope instead:
+        ``-o json <group>`` exits 2 with one ``usage`` object on stderr.
+        """
         from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
@@ -658,9 +662,29 @@ class TestGroupWithoutSubcommand:
             if app is None or app.registered_callback is not None:
                 continue  # a group callback may run a default action
             result = fresh_runner().invoke(fresh_command(umbrella), [comp.name])
-            if result.exit_code != 2 or result.stdout:
-                bad.append((comp.name, result.exit_code, result.stdout[:80]))
-        assert not bad, f"bare group must exit 2 with empty stdout: {bad}"
+            if result.exit_code != 0 or "Usage:" not in result.stdout or result.stderr:
+                bad.append((comp.name, result.exit_code, result.stderr[:80]))
+            json_result = fresh_runner().invoke(fresh_command(umbrella), ["-o", "json", comp.name])
+            if json_result.exit_code != 2 or json_result.stdout:
+                bad.append(
+                    (f"{comp.name} (-o json)", json_result.exit_code, json_result.stdout[:80])
+                )
+        assert not bad, f"bare group must print help to stdout with exit 0: {bad}"
+
+    def test_invalid_root_output_rejected_beside_help(self) -> None:
+        """``-o bogus --help`` is a usage error, never help for a bogus format."""
+        from typer_command_cache import fresh_command, fresh_runner
+
+        from rebrew.app.main import app as umbrella
+
+        for args in (
+            ["-o", "bogus", "--help"],
+            ["--output=bogus", "--help"],
+            ["-o", "bogus", "status"],
+        ):
+            result = fresh_runner().invoke(fresh_command(umbrella), list(args))
+            assert result.exit_code == 2, args
+            assert not result.stdout, args
 
 
 class TestRowCountOptions:
