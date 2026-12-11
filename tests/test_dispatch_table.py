@@ -515,14 +515,16 @@ class TestDispatchTableNumpyLanes:
         rng = random.Random(41)
         segments = [
             NeSegment(
-                index=i, file_offset=0, length=0x100, flags=0, min_allocation=0x100,
+                index=i,
+                file_offset=0,
+                length=0x100,
+                flags=0,
+                min_allocation=0x100,
                 is_code=True,
             )
             for i in (1, 2)
         ]
-        segments.append(
-            NeSegment(index=3, file_offset=0, length=0, flags=1, min_allocation=0)
-        )
+        segments.append(NeSegment(index=3, file_offset=0, length=0, flags=1, min_allocation=0))
         code_ranges = [(s.base_va, s.base_va + 0x100) for s in segments[:-1]]
         # (offset, segment) far pointers: range edges, just past the end,
         # segment 0 (rejected), and a segment naming no code range.
@@ -570,9 +572,7 @@ class TestDispatchTableNumpyLanes:
                 want.append((i * 4, rebased))
 
         def _scan() -> list[tuple[int, int]]:
-            tables = find_dispatch_tables(
-                data, sections, {}, min_entries=1, ptr_size=4, info=info
-            )
+            tables = find_dispatch_tables(data, sections, {}, min_entries=1, ptr_size=4, info=info)
             return self._flat(tables, data_va, 4)
 
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
