@@ -320,7 +320,14 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     # ranking it easier than a fresh function. Non-finite reads as 0.0
     # (max/min with NaN is order-dependent). Compare before isfinite so a
     # huge int clamps instead of overflowing.
-    if isinstance(match_pct, float) and not math.isfinite(match_pct):
+    if type(match_pct) is float:
+        if not math.isfinite(match_pct) or match_pct <= 0:
+            match_pct = 0.0
+        elif match_pct >= 100:
+            match_pct = 100.0
+    elif type(match_pct) is int:
+        match_pct = 0.0 if match_pct <= 0 else 100.0 if match_pct >= 100 else float(match_pct)
+    elif isinstance(match_pct, float) and not math.isfinite(match_pct):
         match_pct = 0.0
     else:
         try:

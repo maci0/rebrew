@@ -32,7 +32,7 @@ lazy from rebrew.utils import console, truncate_text, try_parse_int
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
-    INFRASTRUCTURE_STATUSES,
+    INFRASTRUCTURE_OR_MISSING_SIZE,
     MATCHED_STATUSES,
     effective_status,
 )
@@ -191,6 +191,11 @@ def collect_active_functions(
     name_by_va_get = name_by_va.get
     items_append = items.append
     has_padded = bool(padded)
+    # Inline the common caller-boost path: ``caller_count`` +
+    # ``caller_boost_for_count`` were two function calls per item on the
+    # 19k-item todo pass. Only a plain positive int count hits the fast
+    # path; every other shape keeps the full helpers' semantics.
+    caller_get = caller_counts_map.get if caller_counts_map else None
     reloc_desc = (
         "RELOC — identical only with relocations masked; the toolchain output itself still differs"
     )
@@ -314,7 +319,7 @@ def collect_active_functions(
 
         v_match = v_entry.match_percent if v_entry else None
         v_delta = v_entry.delta if v_entry else None
-        unmeasured = v_status in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
+        unmeasured = v_status in INFRASTRUCTURE_OR_MISSING_SIZE
         if unmeasured:
             # Failed runs carry default metrics, not a byte comparison.
             v_delta = None
@@ -431,11 +436,24 @@ def collect_active_functions(
             # resolve_source_arg from the project root.
             cmd = f"rebrew diff 0x{va:08x}"
 
-        callers = caller_count(name, caller_counts_map)
+        # Fast path only for plain int counts (the ``caller_counts`` census
+        # shape); bool/float/str counts keep the full helpers' coercion.
+        if caller_get is not None:
+            _c1 = caller_get(name, 0)
+            _c2 = caller_get("_" + name, 0)
+            if type(_c1) is int and type(_c2) is int:
+                callers = _c1 + _c2
+                boost = 15.0 if callers >= 3 else 5.0 * callers if callers > 0 else 0.0
+            else:
+                callers = caller_count(name, caller_counts_map)
+                boost = caller_boost_for_count(callers)
+        else:
+            callers = 0
+            boost = 0.0
         items.append(
             TodoItem(
                 category=category,
-                roi_score=score + caller_boost_for_count(callers),
+                roi_score=score + boost,
                 va=va,
                 name=name,
                 size=size,

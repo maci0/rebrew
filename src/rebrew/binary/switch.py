@@ -315,9 +315,29 @@ def _read_table(
     fmt_char = {2: "H", 4: "I", 8: "Q"}.get(entry_width, "I")
     unpack_entry = struct.Struct(f"{order}{fmt_char}").unpack_from
 
-    # Hoist section extents once per table: _va_in_image rescanned every
-    # section for every entry (up to MAX_TABLE_ENTRIES entries per table).
-    extents = [(s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values()]
+    # Sorted extents + prefix-max ends, built once per table: a linear
+    # ``any(...)`` scan per entry was O(sections) per target. Same walk
+    # back over overlaps as ``binary_model.section_at_va``.
+    from bisect import bisect_right
+
+    ordered = sorted((s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values())
+    extent_starts = [lo for lo, _hi in ordered]
+    extent_ends = [hi for _lo, hi in ordered]
+    prefix_max_ends: list[int] = []
+    _running_max = 0
+    for _hi in extent_ends:
+        _running_max = max(_running_max, _hi)
+        prefix_max_ends.append(_running_max)
+
+    def _in_image(target: int) -> bool:
+        at = bisect_right(extent_starts, target) - 1
+        while at >= 0:
+            if target >= prefix_max_ends[at]:
+                return False
+            if target < extent_ends[at]:
+                return True
+            at -= 1
+        return False
 
     entries: list[tuple[int, int]] = []
     for i in range(count):
@@ -327,7 +347,7 @@ def _read_table(
         target = unpack_entry(raw, off)[0]
         # A bounded table can contain an unused slot, as in the MSVC byte-tail
         # dispatch whose slot 0 overlaps the preceding jump.
-        if not any(lo <= target < hi for lo, hi in extents):
+        if not _in_image(target):
             if bounds is not None:
                 continue
             break
