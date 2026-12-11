@@ -477,7 +477,26 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     known_files = _known_test_files(root)
     # A record naming a file this run never handed out is stale or another
     # run's; it must not cover an expected file by coincidence. Fail.
-    expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
+    # Resolve each expected path once up front; per-testcase ``Path.resolve``
+    # was a syscall for every junit row whose classname path spelling differed.
+    expected_set: set[Path] = set()
+    for path in expected:
+        as_path = Path(path)
+        expected_set.add(as_path)
+        with contextlib.suppress(OSError):
+            expected_set.add(as_path.resolve())
+    path_resolve_cache: dict[Path, Path | None] = {}
+
+    def _cached_resolve(path: Path) -> Path | None:
+        if path in path_resolve_cache:
+            return path_resolve_cache[path]
+        try:
+            resolved: Path | None = path.resolve()
+        except OSError:
+            resolved = None
+        path_resolve_cache[path] = resolved
+        return resolved
+
     for record in _shard_records(out_dir):
         try:
             tree = ET.parse(record)
@@ -502,11 +521,15 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             else:
                 path = _resolve_classname(root, classname, known_files=known_files)
                 resolved_cache[classname] = path
-            if path is not None and path not in expected_set and path.resolve() not in expected_set:
-                problems.append(
-                    f"{record.name}: testcase {classname}::{name} ran from"
-                    f" {path.relative_to(root)}, which this run never handed out"
-                )
+            if path is not None and path not in expected_set:
+                resolved = _cached_resolve(path)
+                if resolved is None or resolved not in expected_set:
+                    problems.append(
+                        f"{record.name}: testcase {classname}::{name} ran from"
+                        f" {path.relative_to(root)}, which this run never handed out"
+                    )
+                else:
+                    covered.add(path)
             elif path is not None:
                 covered.add(path)
     for path in expected:

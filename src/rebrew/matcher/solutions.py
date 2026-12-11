@@ -189,10 +189,11 @@ def _ensure_runs_dir(project_root: Path) -> Path:
 
 
 #: Field names of :class:`SolutionEntry`, built once at import.  Loading a
-#: long ``ga_runs.jsonl`` filters every win record through this set; a lock
-#: around that membership on every line paid for a memo that never changes
-#: after the class is defined.  ``None`` is only restored by tests that force
-#: a rebuild; the lock below covers that rare publish, not the hot path.
+#: long ``ga_runs.jsonl`` filters every win record through this set.
+#: ``None`` is only restored by tests that force a rebuild.  Every read takes
+#: the lock (same shape as :func:`rebrew.utils.numpy_module`): an unlocked
+#: warm-path load after a test-cleared republish can observe the frozenset
+#: reference before its body is visible under free-threading.
 _SOLUTION_ENTRY_FIELDS: frozenset[str] | None = frozenset(
     f.name for f in dataclasses.fields(SolutionEntry)
 )
@@ -206,15 +207,13 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
     types) — a malformed record must not break seeding for the whole batch.
     """
     global _SOLUTION_ENTRY_FIELDS
-    known = _SOLUTION_ENTRY_FIELDS
-    if known is None:
-        # Test-cleared memo (or a free-threaded first publish): rebuild under
-        # the lock so the frozenset is visible before the next unlocked read.
-        with _SOLUTION_ENTRY_FIELDS_LOCK:
-            known = _SOLUTION_ENTRY_FIELDS
-            if known is None:
-                known = frozenset(f.name for f in dataclasses.fields(SolutionEntry))
-                _SOLUTION_ENTRY_FIELDS = known
+    # No unlocked warm path: the lock release that publishes is the barrier
+    # every reader needs after a test-forced rebuild (or first publish).
+    with _SOLUTION_ENTRY_FIELDS_LOCK:
+        known = _SOLUTION_ENTRY_FIELDS
+        if known is None:
+            known = frozenset(f.name for f in dataclasses.fields(SolutionEntry))
+            _SOLUTION_ENTRY_FIELDS = known
     try:
         entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
     except TypeError:

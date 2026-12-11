@@ -425,11 +425,17 @@ _PACKAGE_FP_LOCK = threading.Lock()
 _PACKAGE_FP_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...] | None, float] = (None, 0.0)
 
 
-#: Memo for :func:`_compare_logic_hash`, guarded by the package-source stat
-#: fingerprint.  Lock-guarded: ``verify -j N`` computes cache identity from
-#: worker threads.
+#: Memo for :func:`_compare_logic_hash`, keyed by package-source stat
+#: fingerprint. Lock-guarded: ``verify -j N`` computes cache identity from
+#: worker threads. One entry per fingerprint so a slow walk hashing an older
+#: tree cannot clobber a peer's newer digest, and an editable-install edit
+#: can still publish its own entry (a single-slot memo that refused to
+#: overwrite a different key stayed stuck on the first fingerprint forever).
 _COMPARE_LOGIC_MEMO_LOCK = threading.Lock()
-_COMPARE_LOGIC_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...], str] | None = None
+_COMPARE_LOGIC_MEMO_MAX = 4
+_COMPARE_LOGIC_MEMO: (
+    OrderedDict[tuple[tuple[str, int, int, int, int, str], ...], str] | None
+) = OrderedDict()
 
 
 def _logic_hash_cache_path() -> Path:
@@ -469,27 +475,39 @@ def _write_disk_logic_hash(fp_key: str, digest: str) -> None:
         return
 
 
+def _compare_logic_memo() -> OrderedDict[tuple[tuple[str, int, int, int, int, str], ...], str]:
+    """The live compare-logic memo; recreate when tests clear it to ``None``."""
+    global _COMPARE_LOGIC_MEMO
+
+    memo = _COMPARE_LOGIC_MEMO
+    if isinstance(memo, OrderedDict):
+        return memo
+    memo = OrderedDict()
+    _COMPARE_LOGIC_MEMO = memo
+    return memo
+
+
 def _publish_compare_logic(
     fingerprint: tuple[tuple[str, int, int, int, int, str], ...], digest: str
 ) -> str:
-    """Publish *digest* for *fingerprint*, or keep a peer's different memo.
+    """Publish *digest* for *fingerprint*, or keep a peer's matching entry.
 
     Hashing the package can outlive a peer that already published a newer
-    fingerprint (an editable-install edit under ``verify -j``). Unconditionally
-    storing would clobber that peer's entry with an older tree's digest and
-    keep serving it until the package-stat TTL expires. Same discipline as
-    :func:`_package_source_fingerprint`: never overwrite a different peer key;
-    still return *digest* so this caller answers for the fingerprint it hashed.
+    fingerprint (an editable-install edit under ``verify -j``). Entries are
+    keyed by fingerprint so a slow walk cannot clobber a different tree's
+    digest; still return *digest* so this caller answers for the fingerprint
+    it hashed even when a peer's equal key wins.
     """
-    global _COMPARE_LOGIC_MEMO
-
     with _COMPARE_LOGIC_MEMO_LOCK:
-        memo = _COMPARE_LOGIC_MEMO
-        if memo is not None and memo[0] == fingerprint:
-            return memo[1]
-        if memo is not None and memo[0] != fingerprint:
-            return digest
-        _COMPARE_LOGIC_MEMO = (fingerprint, digest)
+        memo = _compare_logic_memo()
+        hit = memo.get(fingerprint)
+        if hit is not None:
+            memo.move_to_end(fingerprint)
+            return hit
+        memo[fingerprint] = digest
+        memo.move_to_end(fingerprint)
+        while len(memo) > _COMPARE_LOGIC_MEMO_MAX:
+            memo.popitem(last=False)
         return digest
 
 
@@ -505,9 +523,11 @@ def _compare_logic_hash() -> str:
     """
     fingerprint = _package_source_fingerprint()
     with _COMPARE_LOGIC_MEMO_LOCK:
-        memo = _COMPARE_LOGIC_MEMO
-        if memo is not None and memo[0] == fingerprint:
-            return memo[1]
+        memo = _compare_logic_memo()
+        hit = memo.get(fingerprint)
+        if hit is not None:
+            memo.move_to_end(fingerprint)
+            return hit
 
     fp_key = hashlib.sha256(repr(fingerprint).encode("utf-8", errors="surrogateescape")).hexdigest()
     disk_digest = _read_disk_logic_hash(fp_key)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from difflib import Match, SequenceMatcher
 from typing import Any, Protocol, override
 lazy from collections.abc import Callable, Sequence
@@ -15,6 +16,9 @@ lazy from rebrew.config import ProjectConfig
 
 _ADDRESS_RE = re.compile(r"0x[0-9a-f]{6,}")
 _SHORT_ADDEND_RE = re.compile(r"\[0x[0-9a-f]{1,5}\]")
+#: Serializes the class-level ``AlignedMatcher.last_visits`` mirror so
+#: concurrent aligners (verify ``-j``, climb workers) do not tear the publish.
+_LAST_VISITS_LOCK = threading.Lock()
 
 
 class _DisasmInsn(Protocol):
@@ -84,8 +88,10 @@ class AlignedMatcher(SequenceMatcher[str]):
     bit-parallel time, feeding its ``equal`` runs into ``SequenceMatcher`` so
     ``get_opcodes()`` / ``ratio()`` / ``quick_ratio()`` keep the standard
     interface.  ``last_visits`` records ``len(a) + len(b)`` as the
-    load-independent work count.  Junk and ``autojunk`` fall back to difflib;
-    the climb scorer uses neither.
+    load-independent work count on the instance (and mirrors it onto the
+    class under a lock so a single-threaded climb bench can still read
+    ``AlignedMatcher.last_visits`` without racing concurrent aligners).
+    Junk and ``autojunk`` fall back to difflib; the climb scorer uses neither.
 
     The stdlib stub omits the instance attributes ``__init__`` sets, so they are
     declared here and assigned again after ``super().__init__``.
@@ -117,6 +123,7 @@ class AlignedMatcher(SequenceMatcher[str]):
         self.isjunk = isjunk
         self.autojunk = autojunk
         self.matching_blocks = None
+        self.last_visits = 0
 
     @override
     def get_matching_blocks(self) -> list[Match]:
@@ -132,7 +139,13 @@ class AlignedMatcher(SequenceMatcher[str]):
         ]
         blocks.append(Match(len(self.a), len(self.b), 0))
         self.matching_blocks = blocks
-        type(self).last_visits = len(self.a) + len(self.b)
+        visits = len(self.a) + len(self.b)
+        self.last_visits = visits
+        # Class mirror is a process-wide "last aligner" counter for the climb
+        # bench; serialize so concurrent ``-j N`` workers do not tear the int
+        # publish under free-threading.
+        with _LAST_VISITS_LOCK:
+            type(self).last_visits = visits
         return blocks
 
 

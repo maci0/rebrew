@@ -1913,9 +1913,9 @@ _BH_CACHE_OWNER_REF: Any = None
 _BH_CACHE_ROWS: dict[int, list[dict[str, Any]]] = {}
 _BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
 #: Guards the lazy status set below: lint / match / verify workers call
-#: :func:`_bh_fast_valid` concurrently, and an unlocked check-then-store
-#: races under free-threaded builds (two frozensets published). Same
-#: discipline as :data:`rebrew.metadata.functions._ALL_VERIF_STATUSES_LOCK`.
+#: :func:`_bh_fast_valid` concurrently. Publish and warm-path load share this
+#: lock so free-threaded readers acquire the same barrier the publisher
+#: released (same discipline as :data:`rebrew.metadata.functions._ALL_VERIF_STATUSES_LOCK`).
 _BH_ALL_VERIF_STATUSES_LOCK = threading.Lock()
 
 
@@ -1932,15 +1932,16 @@ def _bh_fast_valid(raw_hist: Any) -> bool:
     global _BH_ALL_VERIF_STATUSES
     if type(raw_hist) is not list:
         return False
-    all_statuses = _BH_ALL_VERIF_STATUSES
-    if all_statuses is None:
-        with _BH_ALL_VERIF_STATUSES_LOCK:
-            if _BH_ALL_VERIF_STATUSES is None:
-                from rebrew.metadata.data import DATA_STATUSES
-                from rebrew.workspace.status import KNOWN_STATUSES
+    # Publish and load under the lock: an unlocked warm-path load can
+    # observe the frozenset reference before its body is visible under
+    # free-threading (same barrier rule as BinaryInfo.data).
+    with _BH_ALL_VERIF_STATUSES_LOCK:
+        if _BH_ALL_VERIF_STATUSES is None:
+            from rebrew.metadata.data import DATA_STATUSES
+            from rebrew.workspace.status import KNOWN_STATUSES
 
-                _BH_ALL_VERIF_STATUSES = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
-            all_statuses = _BH_ALL_VERIF_STATUSES
+            _BH_ALL_VERIF_STATUSES = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
+        all_statuses = _BH_ALL_VERIF_STATUSES
     utc_match = _BH_UTC_RE.match
     hex64_match = _BH_HEX64_RE.match
     for ev in raw_hist:

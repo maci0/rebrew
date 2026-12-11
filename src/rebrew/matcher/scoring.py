@@ -1216,16 +1216,24 @@ if __debug__:
                 ({0: "a", 16: "b"}, {0: 2, 16: 8}),
                 ([-1, 28], None),  # negative dropped; 28 clips
             )
-            prev_checked = utils_mod._NUMPY_CHECKED
-            prev_mod = utils_mod._NUMPY_MOD
+            # Pair writes go through ``_NUMPY_PROBE_LOCK`` so a concurrent
+            # ``numpy_module`` reader cannot observe CHECKED before MOD (or
+            # the reverse restore). Do not hold the lock across scoring: that
+            # path takes ``_register_mask_insns_lock`` first, and inverting
+            # the order deadlocks with the hot score path.
+            with utils_mod._NUMPY_PROBE_LOCK:
+                prev_checked = utils_mod._NUMPY_CHECKED
+                prev_mod = utils_mod._NUMPY_MOD
             try:
                 for offsets, widths in mask_cases:
-                    utils_mod._NUMPY_CHECKED = True
-                    utils_mod._NUMPY_MOD = np_mod
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_CHECKED = True
+                        utils_mod._NUMPY_MOD = np_mod
                     numpy_score = score_candidate(
                         target, bytes(cand), offsets, reloc_widths=widths
                     )
-                    utils_mod._NUMPY_MOD = None
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_MOD = None
                     scalar_score = score_candidate(
                         target, bytes(cand), offsets, reloc_widths=widths
                     )
@@ -1236,8 +1244,9 @@ if __debug__:
                             f"numpy={numpy_score!r} scalar={scalar_score!r}"
                         )
             finally:
-                utils_mod._NUMPY_CHECKED = prev_checked
-                utils_mod._NUMPY_MOD = prev_mod
+                with utils_mod._NUMPY_PROBE_LOCK:
+                    utils_mod._NUMPY_CHECKED = prev_checked
+                    utils_mod._NUMPY_MOD = prev_mod
 
     _check_score_fast_paths_match_full()
 

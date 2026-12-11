@@ -244,6 +244,15 @@ def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
                 if _COFF_MEMO.get(path_str) is entry:
                     del _COFF_MEMO[path_str]
             return None
+    # Promote only when the memo still holds the snapshot we validated (or an
+    # identical peer republish). Without this, a hot path under ``-j N`` never
+    # refreshes LRU order and the eight-slot memo thrash-evicts live objects,
+    # forcing re-parses that race compiler rewrites of the same path.
+    with _COFF_MEMO_LOCK:
+        peer = _COFF_MEMO.get(path_str)
+        if peer is entry or (peer is not None and peer.stat_key == entry.stat_key):
+            _COFF_MEMO.move_to_end(path_str)
+            return peer
     return entry
 
 
