@@ -19,6 +19,7 @@ lazy from rebrew.metadata.storage import (
 )
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    fsync_path,
     path_identity,
     resolved_path,
     sha256_file,
@@ -49,30 +50,6 @@ def _unlink_one_name(
         name.unlink(missing_ok=True)
         if survivor_mode is not None:
             os.chmod(survivor, survivor_mode)
-
-
-def _fsync_dir_best_effort(directory: Path) -> None:
-    """Best-effort ``fsync`` of a directory after a hard link is published.
-
-    ``publish`` fsyncs the file before linking it into place, but the
-    directory entry itself is not durable until the parent directory is
-    synced: a power loss after ``publish`` returns could lose the entry
-    while the coordinated metadata transaction that references the new
-    source has already committed.  Mounts that refuse directory fsync
-    (some overlays, Windows) must not fail an otherwise complete
-    publish, so errors are suppressed — same discipline as
-    ``rebrew.utils.fsync_path``.
-    """
-    try:
-        fd = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
 
 
 def path_identity_digest(path: Path) -> str:
@@ -182,7 +159,9 @@ class CoordinatedStage(dict[Path, Path]):
             else:
                 os.link(temp, path)
                 temp.unlink(missing_ok=True)
-            _fsync_dir_best_effort(path.parent)
+            # The directory entry is not durable until the parent is synced;
+            # a loss here would drop a source the transaction references.
+            fsync_path(path.parent)
             stat = path.lstat()
             self.published[path] = (
                 stat.st_dev,

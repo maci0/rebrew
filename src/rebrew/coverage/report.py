@@ -360,9 +360,7 @@ def _css_selectors(css: str) -> set[str]:
         pos = close_at
 
 
-def _require_stylesheet_covers(
-    source: str, variant: str, dropped: tuple[str, ...], *, markers: bool = False
-) -> None:
+def _require_stylesheet_covers(source: str, variant: str, dropped: tuple[str, ...]) -> None:
     """Fail the build when a stylesheet variant silently loses a rule.
 
     Each variant may drop only its classified prefixes. Any other lost
@@ -376,10 +374,8 @@ def _require_stylesheet_covers(
         if selector in keep:
             continue
         # Comma alternatives are checked separately: ``td.mono,code`` loses
-        # ``td.mono`` (prefix ``td.``) and keeps ``code``. Markers likewise.
-        if selector.startswith(dropped) or (
-            markers and any(marker in selector for marker in _GRAPH_ONLY_CSS_MARKERS)
-        ):
+        # ``td.mono`` (prefix ``td.``) and keeps ``code``.
+        if selector.startswith(dropped):
             continue
         lost.append(selector)
     if lost:
@@ -1426,7 +1422,6 @@ def _paginate_rows(
     stem: str,
     noun: str,
     target: str,
-    active: str,
     title: str,
     rows: Sequence[tuple[int, str] | tuple[int, str, str]],
     row_template: str,
@@ -1469,7 +1464,7 @@ def _paginate_rows(
         pages.append(
             (
                 _paged_href(stem, page_num),
-                _page(page_title, target, active, body, imports_only=True),
+                _page(page_title, target, "imports.html", body, imports_only=True),
             )
         )
     return pages
@@ -1551,7 +1546,6 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             stem="import-stubs",
             noun="import stubs",
             target=target,
-            active="imports.html",
             title="Import stubs",
             rows=stub_rows,
             row_template="stub_rows.html.j2",
@@ -1598,7 +1592,6 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         stem="imports",
         noun="imported APIs",
         target=target,
-        active="imports.html",
         title="Imports",
         rows=import_rows,
         row_template="import_rows.html.j2",

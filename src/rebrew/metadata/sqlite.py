@@ -33,6 +33,7 @@ lazy from rebrew.metadata.locking import file_transaction, project_transaction
 lazy from rebrew.utils import (
     clone_plain,
     file_bytes_equal,
+    fsync_path,
     load_tomllib,
     resolved_path,
     unlink_readonly,
@@ -4387,16 +4388,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     location.chmod(0o444)
                     raise
             published = True
-            # Directory fsync is best-effort (as utils.fsync_path): Windows
-            # cannot open a directory O_RDONLY, and the replace already
-            # published, so failing here would roll back a good restore.
-
-            with contextlib.suppress(OSError):
-                dir_fd = os.open(location.parent, os.O_RDONLY)
-                try:
-                    os.fsync(dir_fd)
-                finally:
-                    os.close(dir_fd)
+            # Directory fsync is best-effort: Windows cannot open a
+            # directory O_RDONLY, and the replace already published, so
+            # failing here would roll back a good restore.
+            fsync_path(location.parent)
         except BaseException as original_error:
             with contextlib.suppress(OSError):
                 unlink_readonly(tmp, missing_ok=True)
