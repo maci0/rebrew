@@ -802,6 +802,34 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
     )
 
 
+def clear_scan_caches(*, cold: bool = False) -> None:
+    """Drop this process's name-cover and role-fact scan caches.
+
+    ``cold=True`` also deletes their on-disk JSON caches under each cached
+    metadata dir, so the next scan re-derives names/roles instead of
+    decoding a warm cache file. A benchmark claiming a cold scan must pass
+    it; the in-memory clear alone still hits the disk JSON.
+    """
+    dirs: list[Path] = []
+    if cold:
+        with _NAME_COVER_CACHE_LOCK:
+            dirs += [
+                rec["dir"] for rec in _NAME_COVER_CACHE.values() if isinstance(rec.get("dir"), Path)
+            ]
+        with _ROLE_FACT_CACHE_LOCK:
+            dirs += [
+                rec["dir"] for rec in _ROLE_FACT_CACHE.values() if isinstance(rec.get("dir"), Path)
+            ]
+        dirs = list(dict.fromkeys(dirs))
+    with _NAME_COVER_CACHE_LOCK:
+        _NAME_COVER_CACHE.clear()
+    with _ROLE_FACT_CACHE_LOCK:
+        _ROLE_FACT_CACHE.clear()
+    for metadata_dir in dirs:
+        for filename in ("name-map-cover.json", "data-scan-roles.json"):
+            (metadata_dir / ".rebrew" / filename).unlink(missing_ok=True)
+
+
 # Bump when the recorded fact shape or the parser inputs change.
 _ROLE_FACT_VERSION = 3
 # Bounded: one entry holds per-file parse facts for every source under one

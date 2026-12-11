@@ -250,13 +250,34 @@ def pop_metadata_doc_cache(
 
 def clear_metadata_doc_cache(
     cache: MetadataDocCache,
+    *,
+    cold: bool = False,
 ) -> None:
-    """Clear a metadata-doc cache under the shared lock."""
+    """Clear a metadata-doc cache under the shared lock.
+
+    ``cold=True`` additionally retires this process's written-sidecar
+    records and deletes the on-disk sidecars beside ``cache``'s stores, so
+    the next read re-parses the TOML instead of decoding the JSON sidecar
+    a prior read wrote. Benchmarks and tests that claim a cold read must
+    use it: the plain clear leaves a warm sidecar that turns every timed
+    unit into a sidecar decode, passing a TOML-parse regression unseen.
+    """
     global _METADATA_DOC_PUBLISH_SEQ
+    paths = list(cache) if cold else []
+    if cold:
+        paths += [p for p in _SLIM_DOC_CACHE if p not in cache]
+    sidecars: list[Path] = []
     with _METADATA_DOC_CACHE_LOCK:
         cache.clear()
         _SLIM_DOC_CACHE.clear()
         _METADATA_DOC_PUBLISH_SEQ += 1
+        if cold:
+            for path in paths:
+                for sidecar in (_doc_cache_file(path), _slim_doc_cache_file(path)):
+                    _WRITTEN_DOC_CACHES.pop(sidecar, None)
+                    sidecars.append(sidecar)
+    for sidecar in sidecars:
+        sidecar.unlink(missing_ok=True)
 
 
 def copy_file_index(

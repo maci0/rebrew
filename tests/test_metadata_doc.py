@@ -53,6 +53,39 @@ class TestParsedDocumentCache:
         # A corrupt disk cache can reuse the separately fingerprinted raw input.
         assert parses == 2
 
+    def test_cold_clear_retires_sidecar_so_next_load_reparses(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``cold=True`` deletes the sidecar; the plain clear leaves it warm."""
+        import rebrew.metadata.files as document
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        store = tmp_path / "rebrew-functions.toml"
+        store.write_text(
+            'format = 3\n["GAME.0x00001000"]\nname = "f"\nkind = "FUNCTION"\n',
+            encoding="utf-8",
+        )
+        parses = 0
+        real = document._load_member
+
+        def counting(path: Path, raw: bytes | None = None) -> dict[str, Any]:
+            nonlocal parses
+            parses += 1
+            return real(path, raw)
+
+        monkeypatch.setattr(document, "_load_member", counting)
+        load_metadata(tmp_path, deepcopy=False)
+        sidecar = tmp_path / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.json"
+        assert sidecar.exists()
+        clear_metadata_cache()
+        load_metadata(tmp_path, deepcopy=False)
+        assert parses == 1  # plain clear: sidecar decode, no TOML parse
+        document.clear_parsed_members()
+        clear_metadata_cache(cold=True)
+        assert not sidecar.exists()
+        load_metadata(tmp_path, deepcopy=False)
+        assert parses == 2  # cold clear: TOML re-parsed
+
     def test_sidecar_from_older_rows_is_ignored(self, tmp_path: Path) -> None:
         """A sidecar without the current row version must not be served."""
         import json

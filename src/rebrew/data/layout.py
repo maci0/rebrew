@@ -285,6 +285,20 @@ def _obj_table(
     return parsed
 
 
+def clear_layout_caches() -> None:
+    """Drop every process-local layout memo (object tables and type sizes).
+
+    A benchmark claiming a cold layout pass must call this; clearing only
+    ``estimate_type_size`` still hits the object-table and pattern memos.
+    """
+    with _OBJ_TABLE_LOCK:
+        _OBJ_TABLE_CACHE.clear()
+    for fn in (_owner_pat, _known_type_size, _infer_x86_32_type_size, estimate_type_size):
+        clear = getattr(fn, "cache_clear", None)
+        if clear is not None:
+            clear()
+
+
 def obj_section_symbols(obj: Path, *sections: str) -> tuple[dict[str, int], dict[str, set[str]]]:
     """``({section: size}, {section: symbols})`` of one object file.
 

@@ -83,9 +83,13 @@ _DATA_FILE_INDEX_LOCK = threading.Lock()
 _DATA_FILE_INDEX_MAX = 4
 
 
-def clear_data_cache() -> None:
-    """Drop the cached parse and file index; next loads re-read the store."""
-    clear_metadata_doc_cache(_data_metadata_cache)
+def clear_data_cache(*, cold: bool = False) -> None:
+    """Drop the cached parse and file index; next loads re-read the store.
+
+    ``cold=True`` also deletes the on-disk parsed-document sidecars (see
+    :func:`rebrew.metadata.functions.clear_metadata_cache`).
+    """
+    clear_metadata_doc_cache(_data_metadata_cache, cold=cold)
     with _DATA_FILE_INDEX_LOCK:
         _DATA_FILE_INDEX.clear()
         _DATA_FILE_INDEX_OWNER.clear()

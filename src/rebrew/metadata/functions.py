@@ -89,13 +89,16 @@ logger = logging.getLogger(__name__)
 _metadata_cache: MetadataDocCache = {}
 
 
-def clear_metadata_cache() -> None:
+def clear_metadata_cache(*, cold: bool = False) -> None:
     """Clear the in-memory metadata cache.
 
     Call between top-level CLI commands if running multiple in-process,
     or after writing metadata to ensure subsequent reads see fresh data.
+    ``cold=True`` also deletes the on-disk parsed-document sidecars, so the
+    next read re-parses the TOML; a benchmark claiming a cold load must pass
+    it, else it times the sidecar decode a warm read wrote.
     """
-    clear_metadata_doc_cache(_metadata_cache)
+    clear_metadata_doc_cache(_metadata_cache, cold=cold)
 
 
 # ---------------------------------------------------------------------------
