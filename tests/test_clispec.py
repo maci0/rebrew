@@ -295,6 +295,40 @@ def test_schema_unknown_path_still_fails(
     assert "no command matches" in result.stderr
 
 
+def test_help_help_shows_root_help(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _invoke(["help", "help"], tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--", "status"], ["-o", "json", "--", "status"], ["--"], ["-o", "json", "--"]],
+)
+def test_leading_double_dash_is_a_usage_error(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(argv, tmp_path, monkeypatch)
+    assert result.exit_code == 2, result.output
+    assert not result.stdout
+    assert "Unexpected argument '--'" in result.stderr
+
+
+@pytest.mark.parametrize("argv", [["skeleton", "--json"], ["binary", "switches", "--json"]])
+def test_missing_selector_is_a_usage_error(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "test"\n\n[targets.test]\nbinary = "dummy.bin"\nreversed_dir = "src"\n',
+        encoding="utf-8",
+    )
+    result = _invoke(argv, tmp_path, monkeypatch)
+    assert result.exit_code == 2, result.output
+    assert not result.stdout
+    error = json.loads(result.stderr.splitlines()[-1])["error"]
+    assert error["kind"] == "usage"
+
+
 def test_root_help_mentions_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _invoke(["--help"], tmp_path, monkeypatch)
     assert result.exit_code == 0

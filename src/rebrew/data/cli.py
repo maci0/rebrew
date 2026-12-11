@@ -731,7 +731,8 @@ def execute_data(
         )
 
         if json_output:
-            json_print([t.to_dict() for t in tables])
+            items = [t.to_dict() for t in tables]
+            json_print({"items": items, "total": len(items)})
         else:
             console.print()
             render_dispatch(console, tables)

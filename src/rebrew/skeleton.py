@@ -1873,6 +1873,7 @@ def main(
         error_exit(
             "Specify a function VA (for example, rebrew skeleton 0x10003da0) or use --batch N.",
             json_mode=json_output,
+            kind="usage",
         )
 
     va_int = parse_va(va_str, json_mode=json_output)

@@ -112,16 +112,26 @@ def _get_root_group_cls() -> type[Any]:
                         # stdout, exit 0, in every format; ``-o json`` alone must not
                         # make it a Missing-command error envelope.
                         args = [*args, "--help"]
+                    elif _before_command(args) == "--":
+                        raise UsageError(
+                            "Unexpected argument '--'. Root options go before the command; use -- only after a command that takes trailing arguments.",
+                            ctx,
+                        )
                     elif (index := _root_command_index(args)) is not None and args[index] == "help":
                         route = args[index + 1 :]
                         if route and route[-1] in ("--help", "-h"):
                             route = route[:-1]
-                        command: TyperGroup | TyperCommand | None = self
-                        for name in route:
-                            command = getattr(command, "commands", {}).get(name)
-                            if command is None or command.hidden:
-                                raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
-                        args = [*route, "--help"]
+                        # `rebrew help help` asks for help on the help verb
+                        # itself: show root help, which documents the syntax.
+                        if route == ["help"]:
+                            args = ["--help"]
+                        else:
+                            command: TyperGroup | TyperCommand | None = self
+                            for name in route:
+                                command = getattr(command, "commands", {}).get(name)
+                                if command is None or command.hidden:
+                                    raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
+                            args = [*route, "--help"]
                 return super().parse_args(ctx, args)
 
         _ROOT_GROUP_CLS = _RootGroup
@@ -412,6 +422,23 @@ _ATTACHED_OUTPUT_OPTIONS = frozenset(
 def _is_verbose_flag(token: str) -> bool:
     """True for ``-v``, ``-vv``, etc."""
     return len(token) >= 2 and token[0] == "-" and all(ch == "v" for ch in token[1:])
+
+
+def _before_command(args: list[str]) -> str | None:
+    """First token that is not a root option: ``--``, a command, or None.
+
+    Mirrors ``_root_command_index`` scanning so a ``--`` after root options
+    (``rebrew -o json -- status``) is caught, not only a leading ``--``.
+    """
+    tokens = iter(args)
+    for token in tokens:
+        if token in _ROOT_VALUE_OPTIONS:
+            next(tokens, None)
+        elif _inline_root_option(token):
+            continue
+        else:
+            return token
+    return None
 
 
 def _inline_root_option(token: str) -> bool:

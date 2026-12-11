@@ -434,6 +434,7 @@ def main(
         error_exit(
             "Specify a function VA (e.g. rebrew binary switches 0x10311e0) or --all to scan every function.",
             json_mode=json_output,
+            kind="usage",
         )
     va_int = parse_va(va, json_mode=json_output)
     if not cfg.target_binary.exists():
