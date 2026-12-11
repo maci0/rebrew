@@ -1208,9 +1208,7 @@ def postlink_rewritten_checker(
         # spans agree; otherwise the conservative answer is "not rewritten".
         if cache.get("layout_differs"):
             return False
-        return bool(
-            raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
-        )
+        return raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
 
     return rewritten
 

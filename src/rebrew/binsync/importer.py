@@ -1679,7 +1679,7 @@ def _declares_body(node: Any, specifier: str) -> bool:
         node = node.child_by_field_name("type")
         if node is None:
             return False
-    return bool(node.type == specifier and node.child_by_field_name("body") is not None)
+    return node.type == specifier and node.child_by_field_name("body") is not None
 
 
 def _top_level_names(node: Any, raw: bytes) -> set[str]:
@@ -1732,9 +1732,9 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
         )
     kind = _definition_kind(entry)
     if kind == "enum":
-        return bool(_declares_body(node, "enum_specifier"))
+        return _declares_body(node, "enum_specifier")
     if kind == "typedef":
-        return bool(node.type == "type_definition")
+        return node.type == "type_definition"
     return False
 
 

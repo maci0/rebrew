@@ -617,7 +617,11 @@ def load_data(
                     continue
                 existing[va] = _row_from_raw(rel_name, module, entry)
                 covered_vas[va] = rel_name
-                if not target_key or module == module_name or preset_module_key(module or "") == target_key:
+                if (
+                    not target_key
+                    or module == module_name
+                    or preset_module_key(module or "") == target_key
+                ):
                     source_vas_add(va)
 
         if unindexed:

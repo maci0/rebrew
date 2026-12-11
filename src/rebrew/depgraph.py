@@ -477,7 +477,10 @@ def build_graph(
                 else:
                     lbucket.append((module, va, entry))
             if (same_roots or not is_lib) and (
-                not target_key or not module or module == target or preset_module_key(module) == target_key
+                not target_key
+                or not module
+                or module == target
+                or preset_module_key(module) == target_key
             ):
                 bucket = file_index.get(norm)
                 if bucket is None:

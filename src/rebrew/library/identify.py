@@ -160,7 +160,7 @@ class LibCandidate:
     @property
     def writable(self) -> bool:
         """One name and one library, from evidence that may be written as a library entry."""
-        return bool(self.name) and bool(self.module) and not self.signature_file
+        return bool(self.name and self.module) and not self.signature_file
 
     def as_dict(self) -> dict[str, Any]:
         """The CLI and dispatch report row for this candidate.

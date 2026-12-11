@@ -410,7 +410,7 @@ def pin_metadata_stores(stores: list[MetadataStore]) -> Generator[None]:
 
 def metadata_stores_pinned() -> bool:
     """Return whether the current context has any pinned metadata stores."""
-    return bool(_PINNED_STORES.get())
+    return _PINNED_STORES.get() is not None
 
 
 @contextlib.contextmanager
