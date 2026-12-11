@@ -151,29 +151,27 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
         listed[candidate] = digest
     if not manifest.pristine.is_dir():
         raise VendorError(f"{manifest.pristine}: pristine directory is missing")
-    walked: list[Path] = []
-    for path in manifest.pristine.rglob("*"):
-        _inside_walked(root, path)
-        walked.append(path)
-    # NFC comparison key -> actual on-disk path: a name walked off a
+    # One walk: NFC comparison key -> actual on-disk path (only files), so
+    # the digest check and the stray-file check share it instead of
+    # re-stat-ing every walked path in each. A name walked off a
     # normalization-insensitive volume arrives NFD while the checksum
     # line is NFC; opening the NFC spelling is not required to find it
     # (Linux), so compare normalized and open the walked path.
-    on_disk = {Path(unicodedata.normalize("NFC", str(p))): p for p in walked}
+    on_disk: dict[Path, Path] = {}
+    for path in manifest.pristine.rglob("*"):
+        _inside_walked(root, path)
+        if path.is_file():
+            on_disk[Path(unicodedata.normalize("NFC", str(path)))] = path
     errors = [
         f"{path.relative_to(root)}: sha256 differs from {manifest.checksums.relative_to(root)}"
         for path, digest in listed.items()
         if path.is_relative_to(manifest.pristine)
-        and (
-            (actual := on_disk.get(path)) is None
-            or not actual.is_file()
-            or sha256_file(actual) != digest
-        )
+        and ((actual := on_disk.get(path)) is None or sha256_file(actual) != digest)
     ]
     errors += [
         f"{path.relative_to(root)}: not in {manifest.checksums.relative_to(root)}"
-        for path in sorted(walked)
-        if path.is_file() and Path(unicodedata.normalize("NFC", str(path))) not in listed
+        for path in sorted(on_disk.values())
+        if Path(unicodedata.normalize("NFC", str(path))) not in listed
     ]
     errors += [
         f"{manifest.name}: {name} is not a pinned pristine file"
@@ -226,12 +224,14 @@ def stage(manifest: Manifest, stage_root: Path) -> Path:
             raise VendorError(f"{patch.name} could not be run: {exc}") from exc
         if result.returncode != 0:
             raise VendorError(f"{patch.name} does not apply:\n{result.stdout}{result.stderr}")
-    produced = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
-    if produced != set(manifest.files):
-        raise VendorError(f"{manifest.name}: patches must produce exactly the listed files")
     resolved_target = target.resolve()
+    produced: set[str] = set()
     for path in target.rglob("*"):
         _inside_walked(resolved_target, path)
+        if path.is_file():
+            produced.add(path.relative_to(target).as_posix())
+    if produced != set(manifest.files):
+        raise VendorError(f"{manifest.name}: patches must produce exactly the listed files")
 
     return target
 
@@ -242,11 +242,12 @@ def output_files(manifest: Manifest) -> set[str]:
         raise VendorError(f"{manifest.output}: output must be a directory")
     if not manifest.output.is_dir():
         return set()
-    walked: list[Path] = []
+    present: set[str] = set()
     for path in manifest.output.rglob("*"):
         _inside_walked(manifest.root, path)
-        walked.append(path)
-    return {p.relative_to(manifest.output).as_posix() for p in walked if p.is_file()}
+        if path.is_file():
+            present.add(path.relative_to(manifest.output).as_posix())
+    return present
 
 
 def check(manifest: Manifest, staged: Path) -> None:
