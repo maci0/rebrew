@@ -102,9 +102,33 @@ _JSON_TYPES = {
 
 
 def _freeze_schema(value: Any) -> Any:
-    """Immutable twin of a decoded schema: mapping proxies and tuples."""
+    """Immutable twin of a decoded schema: mapping proxies and tuples.
+
+    Raises :class:`_ReplySchemaError` when a schema node uses a keyword
+    outside ``_SCHEMA_KEYWORDS``: the published schema is checked once, at
+    load, so :func:`_validate` can trust every frozen (mappingproxy) node
+    instead of re-deriving ``schema.keys() - _SCHEMA_KEYWORDS`` for every
+    node of every reply (a 10k-row reply revisits a handful of schema nodes
+    10k times). Plain dicts reaching ``_validate`` (tests) keep the per-node
+    check. Only schema positions are checked: a ``properties`` value keys
+    member names, and ``enum`` entries are data, so neither is a keyword set.
+    """
     if isinstance(value, dict):
-        return types.MappingProxyType({k: _freeze_schema(v) for k, v in value.items()})
+        if value.keys() - _SCHEMA_KEYWORDS:
+            raise _ReplySchemaError("$: unsupported or forbidden schema")
+        frozen: dict[str, Any] = {}
+        for k, v in value.items():
+            if k == "properties" and isinstance(v, dict):
+                frozen[k] = types.MappingProxyType(
+                    {name: _freeze_schema(sub) for name, sub in v.items()}
+                )
+            elif k == "enum":
+                frozen[k] = v
+            elif k == "oneOf" and isinstance(v, list):
+                frozen[k] = tuple(_freeze_schema(item) for item in v)
+            else:
+                frozen[k] = _freeze_schema(v)
+        return types.MappingProxyType(frozen)
     if isinstance(value, list):
         return tuple(_freeze_schema(item) for item in value)
     return value
@@ -130,7 +154,13 @@ def reply_schema_error(name: str, reply: bytes) -> str | None:
 def _validate(schema: Any, value: Any, where: str) -> None:
     if schema is True:
         return
-    if schema is False or schema.keys() - _SCHEMA_KEYWORDS:
+    # Frozen nodes (mappingproxy) were keyword-checked at load; plain dicts
+    # (tests, tools) are checked here. ``type(...) is`` keeps the hot path to
+    # one type comparison instead of a set difference per node.
+    if schema is False or (
+        type(schema) is not types.MappingProxyType
+        and not (isinstance(schema, dict) and not (schema.keys() - _SCHEMA_KEYWORDS))
+    ):
         raise _ReplySchemaError(f"{where}: unsupported or forbidden schema")
     if "type" in schema:
         kinds = schema["type"]

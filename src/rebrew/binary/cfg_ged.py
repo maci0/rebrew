@@ -549,11 +549,14 @@ def _decode_around(md: Any, code: bytes, va: int, skip: list[tuple[int, int]]) -
     undecodable byte.
     """
     insns: list[Decoded] = []
+    append = insns.extend
     pos = 0
-    for start, end in [*skip, (len(code), len(code))]:
+    for start, end in skip:
         if start > pos:
-            insns.extend(decode(md, code[pos:start], va + pos))
+            append(decode(md, code[pos:start], va + pos))
         pos = max(pos, end)
+    if len(code) > pos:
+        append(decode(md, code[pos:], va + pos))
     return insns
 
 

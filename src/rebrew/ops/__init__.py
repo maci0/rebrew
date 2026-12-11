@@ -646,11 +646,14 @@ def _has_lone_surrogate(value: Any) -> bool:
     """
     # Iterative: a body nested past the recursion limit (refused by
     # parse_request below, not here) must not blow the stack in the guard.
+    # Per string, delegate to has_lone_surrogate (C utf-8 scan) instead of a
+    # per-character Python loop: requests/replies with many strings pay one
+    # Python comparison per character otherwise.
     stack: list[Any] = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+            if has_lone_surrogate(item):
                 return True
         elif isinstance(item, dict):
             stack.extend(item.keys())
