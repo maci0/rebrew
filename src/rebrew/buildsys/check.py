@@ -29,7 +29,7 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import is_racy_stat, read_json_text, run_process_group
+lazy from rebrew.utils import is_racy_stat, read_json_text, resolved_path, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -404,10 +404,13 @@ def _build_cmake_source_groups(
                 continue
             if artifact is not None:
                 artifacts = target_doc.get("artifacts")
+                # ``resolved_path`` is the bounded-memo resolve: the raw
+                # ``Path.resolve()`` re-walked the filesystem per artifact
+                # per target document on every cold parse.
                 if not isinstance(artifacts, list) or not any(
                     isinstance(item, dict)
                     and isinstance(item.get("path"), str)
-                    and (build_dir / item["path"]).resolve() == artifact
+                    and resolved_path(build_dir / item["path"]) == artifact
                     for item in artifacts
                 ):
                     continue
@@ -818,7 +821,7 @@ def per_file_pin(
     An absent pin is ``(None, "")``. An unreadable legacy build tree can
     raise ``OSError``.
     """
-    identity, model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
+    identity, model = _cmake_source_groups(build_dir, resolved_path(artifact) if artifact else None)
     if model is not None and model[1]:
         root, groups = model
         key = _exact_in_index(

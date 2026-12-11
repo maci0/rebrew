@@ -67,7 +67,7 @@ lazy import math
 lazy import os
 lazy import stat
 lazy import unicodedata
-lazy from collections.abc import Callable, Generator, Iterator, Sequence
+lazy from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 lazy from pathlib import Path
 
 import diskcache
@@ -2219,9 +2219,19 @@ def _scan_include_closure_impl(
         msvc_parents: tuple[Path, ...] = (),
     ) -> bool:
         """Scan the directives and report whether there was an include to search for."""
+        return _scan_specs(_iter_include_specs(text), base_dir, current, parents, msvc_parents)
+
+    def _scan_specs(
+        specs: Iterable[tuple[str, str]],
+        base_dir: Path | None,
+        current: Path | None = None,
+        parents: tuple[Path, ...] = (),
+        msvc_parents: tuple[Path, ...] = (),
+    ) -> bool:
+        """Scan pre-lexed directives; see :func:`_scan`."""
         nonlocal fallback, consistent
         has_includes = False
-        for kind, name in _iter_include_specs(text):
+        for kind, name in specs:
             has_includes = True
             if kind == "nonliteral" or not name:
                 fallback = True
@@ -2455,15 +2465,32 @@ def _scan_include_closure_impl(
                 # parent cannot alias back (identities is None and alias_parent set)
                 # never resolves; resolving unconditionally here broke that saving.
                 resolved_lexical_parent: Path | None = None
+                # One pass over the header: materialize its specs once so the
+                # ambiguity probe and ``_scan`` below share one lexical scan.
+                # Re-iterating above rescanned (mask + scan) every >256K header
+                # a second time; memo hits only saved the small ones.
+                header_specs: tuple[tuple[str, str], ...] | None = (
+                    tuple(_iter_include_specs(header_text))
+                    if identities is not None
+                    else None
+                )
                 if (
                     identities is not None
+                    and header_specs is not None
                     and (resolved_lexical_parent := lexical_parent.resolve()) != found.parent
-                    and any(
-                        kind in {"quote", "next"} for kind, _ in _iter_include_specs(header_text)
-                    )
+                    and any(kind in {"quote", "next"} for kind, _ in header_specs)
                 ):
                     raise ValueError(f"{spelled_path}: ambiguous symlinked include parent")
-                if _scan(header_text, lexical_parent, found, next_parents, next_msvc_parents) and (
+                scanned = _scan_specs(
+                    header_specs
+                    if header_specs is not None
+                    else tuple(_iter_include_specs(header_text)),
+                    lexical_parent,
+                    found,
+                    next_parents,
+                    next_msvc_parents,
+                )
+                if scanned and (
                     (resolved_lexical_parent or lexical_parent.resolve()) != found.parent
                     if alias_parent is None
                     else alias_parent and _include_path(alias_parent) != found.parent
