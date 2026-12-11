@@ -531,11 +531,11 @@ def global_name_and_type(
         # resolve, even though the per-file bindings were already cached —
         # O(entries x tree). Cache the discovered list itself under a
         # sentinel key no Path can equal, so repeat misses reuse one walk.
-        sentinel = _SOURCE_LIST_SENTINEL
-        cached_paths = cache.get(sentinel)  # type: ignore[arg-type]
+        source_list_sentinel = _SOURCE_LIST_SENTINEL
+        cached_paths = cache.get(source_list_sentinel)  # type: ignore[arg-type]
         if cached_paths is None:
             cached_paths = iter_sources(Path(directory), cfg)
-            cache[sentinel] = cached_paths  # type: ignore[assignment]
+            cache[source_list_sentinel] = cached_paths  # type: ignore[assignment]
         paths = cached_paths
     else:
         paths = iter_sources(Path(directory), cfg)

@@ -5218,7 +5218,7 @@ class TestCiPins:
         assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
         assert "WARNING: rustup" in helper
         assert "ERROR: rustup" in helper
-        assert 'GITHUB_ACTIONS:-}' in helper and '"true"' in helper
+        assert "GITHUB_ACTIONS:-}" in helper and '"true"' in helper
 
     def test_generated_cmake_toolchain_refuses_an_unmanaged_rebrew(self) -> None:
         """The generated toolchain refuses a PATH `rebrew` that is not a file.

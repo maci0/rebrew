@@ -411,9 +411,7 @@ def _unpack(archive: Path, into: Path) -> int:
         joined_bytes = len(parts) - 1
         part_too_long = False
         for part in parts:
-            part_bytes = (
-                len(part) if part.isascii() else len(part.encode(errors="surrogateescape"))
-            )
+            part_bytes = len(part) if part.isascii() else len(part.encode(errors="surrogateescape"))
             joined_bytes += part_bytes
             part_too_long = part_too_long or part_bytes > ARCHIVE_MAX_NAME_PART_BYTES
         if part_too_long or joined_bytes > ARCHIVE_MAX_NAME_BYTES:

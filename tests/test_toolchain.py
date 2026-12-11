@@ -1989,9 +1989,7 @@ class TestToolchainSources:
             url="https://codeload.github.com/cc65/cc65/tar.gz/refs/tags/V2.19",
             sha256=hashlib.sha256(payload).hexdigest(),
         )
-        monkeypatch.setattr(
-            toolchain_data, "manifest_sources", lambda: {"cc65-2.19-c64": pin}
-        )
+        monkeypatch.setattr(toolchain_data, "manifest_sources", lambda: {"cc65-2.19-c64": pin})
         monkeypatch.setattr(
             "rebrew.toolchain_cli.vendor.download_pinned_url",
             lambda _url, dest, **_k: Path(dest).write_bytes(payload),
