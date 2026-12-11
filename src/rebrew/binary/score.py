@@ -17,6 +17,7 @@ Usage:
 
 from __future__ import annotations
 
+lazy from bisect import bisect_left
 lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any
@@ -210,16 +211,48 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         else:
             interval_counts.append((0, 0, (b - a) - reference[a:b].count(0)))
 
+    # Prefix sums over the ordered edges turn each window sum into two
+    # index lookups instead of a scan over every interval: counts are
+    # additive over disjoint ranges, and every clipped window edge is
+    # itself an element of ``ordered``, so [lo, hi) aligns exactly.
+    prefix_same = [0]
+    prefix_info_same = [0]
+    prefix_info_comp = [0]
+    for s, i, c in interval_counts:
+        prefix_same.append(prefix_same[-1] + s)
+        prefix_info_same.append(prefix_info_same[-1] + i)
+        prefix_info_comp.append(prefix_info_comp[-1] + c)
+
     def _sum_window(start: int, end: int) -> tuple[int, int, int, int]:
         lo = min(max(start, 0), file_stop)
         hi = min(max(end, 0), file_stop)
+        if hi <= lo:
+            return 0, 0, 0, 0
+        # Aligned windows (every score() caller: edges were split at the
+        # window bounds) resolve by bisect + prefix difference. A window
+        # ending inside an interval keeps the original whole-interval
+        # inclusion test, which the prefix form cannot express.
+        lo_i = bisect_left(ordered, lo)
+        hi_i = bisect_left(ordered, hi)
+        if (
+            lo_i < len(ordered)
+            and ordered[lo_i] == lo
+            and hi_i < len(ordered)
+            and ordered[hi_i] == hi
+        ):
+            return (
+                prefix_same[hi_i] - prefix_same[lo_i],
+                prefix_info_same[hi_i] - prefix_info_same[lo_i],
+                prefix_info_comp[hi_i] - prefix_info_comp[lo_i],
+                hi - lo,
+            )
         same = info_same = info_comp = 0
         for (a, b), (s, i, c) in zip(pairwise(ordered), interval_counts, strict=True):
             if a >= lo and b <= hi:
                 same += s
                 info_same += i
                 info_comp += c
-        return same, info_same, info_comp, max(0, hi - lo)
+        return same, info_same, info_comp, hi - lo
 
     sections: dict[str, dict[str, int]] = {}
     total = 0
