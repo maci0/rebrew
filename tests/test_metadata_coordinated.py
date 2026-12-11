@@ -342,7 +342,10 @@ def test_unknown_backend_refused_before_staging(
         coordinated_transaction(tmp_path, [source], expected_inputs={}),
     ):
         pytest.fail("unknown backend was accepted")
-    assert source.exists()
+    # Refusal happens before any staging: source untouched, no staged
+    # siblings left behind (a late refusal would leave .rebrew-stage-*).
+    assert source.read_text() == "int x;\n"
+    assert not list(tmp_path.glob(".rebrew-stage-*"))
 
 
 @pytest.mark.parametrize("backend", ["toml", "sqlite"])

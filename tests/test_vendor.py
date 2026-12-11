@@ -170,6 +170,13 @@ class TestVendor:
             patches=(),
         )
         verify_pristine(tmp_path, manifest)
+        # Negative twin: the name match must not skip digest verification.
+        # A corrupted digest for the same NFD file is still rejected;
+        # without this, a verify_pristine that normalized names but
+        # silently accepted any digest would pass the check above.
+        checksums.write_bytes(b"\xef\xbb\xbf" + f"{'0' * 64}  lib-1/{nfc}\n".encode())
+        with pytest.raises(VendorError, match="sha256 differs"):
+            verify_pristine(tmp_path, manifest)
 
     def test_duplicate_checksum(self, tmp_path: Path) -> None:
         manifest = _tree(tmp_path)

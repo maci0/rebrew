@@ -140,13 +140,20 @@ class TestShowCandidateSizeOverride:
             pattern = b"\x55\x8b\xec"
             return (pattern * (sz // len(pattern) + 1))[:sz]
 
+        loaded: list[Any] = []
+
+        def _fake_load_binary(path: Any) -> dict[str, Any]:
+            loaded.append(path)
+            return {"path": path}
+
         monkeypatch.setattr(ex, "_setup_candidates", _fake_setup)
-        monkeypatch.setattr(ex, "load_binary", lambda *_a: MagicMock())
+        monkeypatch.setattr(ex, "load_binary", _fake_load_binary)
         monkeypatch.setattr(ex, "extract_bytes_at_va", _fake_extract)
         monkeypatch.setattr(ex, "disasm_bytes", lambda code, v, cfg=None: "nop")
 
         ex.show_candidate(va=va, size=size)
         assert captured and captured[0] == catalog  # untouched input list
+        assert loaded == [cfg.target_binary]
         return extracted, cfg.bin_dir
 
     def test_size_override_replaces_catalog_size(

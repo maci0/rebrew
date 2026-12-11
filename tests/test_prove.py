@@ -1424,7 +1424,7 @@ class TestProveEquivalenceBytes:
         b = bytes.fromhex("B8 06 00 00 00 C3")
         proven, msg = prove_equivalence(a, b, {}, "int f(void)", timeout=30)
         assert not proven
-        assert "EAX" in msg or "differs" in msg
+        assert "EAX=5 vs 6" in msg, msg
 
     def test_equivalent_register_trick(self) -> None:
         """xor eax,eax;inc eax;ret vs mov eax,1;ret."""
