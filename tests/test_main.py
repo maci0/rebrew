@@ -174,14 +174,11 @@ class TestUmbrellaCli:
         [
             [],
             ["-v"],
-            ["-o", "json"],
             ["-o", "text"],
             ["-q"],
             ["-vq"],
             ["-qv"],
             ["-qq"],
-            ["-vo", "json"],
-            ["-vojson"],
         ],
     )
     def test_only_global_options_shows_root_help(self, args: list[str]) -> None:
@@ -189,6 +186,22 @@ class TestUmbrellaCli:
         assert r.exit_code == 0
         assert r.stderr == ""
         assert r.stdout == runner.invoke(app, ["--help"]).stdout
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["-o", "json"],
+            ["-vo", "json"],
+            ["-vojson"],
+        ],
+    )
+    def test_only_global_options_json_is_missing_command(self, args: list[str]) -> None:
+        """``-o json`` alone mirrors a bare group: usage envelope, exit 2."""
+        r = runner.invoke(app, args)
+        assert r.exit_code == 2
+        assert r.stdout == ""
+        assert '"kind":"usage"' in r.stderr
+        assert "Missing command" in r.stderr
 
     def test_invalid_output_format_without_command_is_usage_error(self) -> None:
         r = runner.invoke(app, ["-o", "yaml"])

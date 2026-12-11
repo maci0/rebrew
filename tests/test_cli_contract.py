@@ -681,6 +681,31 @@ class TestGroupWithoutSubcommand:
                 )
         assert not bad, f"bare group must print help to stdout with exit 0: {bad}"
 
+    def test_bare_root_without_subcommand(self) -> None:
+        """Bare root mirrors a bare group in every format.
+
+        ``-o json`` alone (no ``--help`` token) is a missing command:
+        one ``usage`` envelope on stderr, exit 2, no text help on stdout.
+        Explicit ``--help`` still prints text help in JSON mode.
+        """
+        from typer_command_cache import cached_command, fresh_runner
+
+        from rebrew.app.main import app as umbrella
+
+        runner = fresh_runner()
+        root = cached_command(umbrella)
+        json_result = runner.invoke(root, ["-o", "json"])
+        assert json_result.exit_code == 2
+        assert not json_result.stdout
+        assert '"kind":"usage"' in json_result.stderr
+        assert "Missing command" in json_result.stderr
+        help_result = runner.invoke(root, ["-o", "json", "--help"])
+        assert help_result.exit_code == 0
+        assert "Usage:" in help_result.stdout
+        bare_result = runner.invoke(root, [])
+        assert bare_result.exit_code == 0
+        assert "Usage:" in bare_result.stdout
+
     def test_invalid_root_output_rejected_beside_help(self) -> None:
         """``-o bogus --help`` is a usage error, never help for a bogus format."""
         from typer_command_cache import cached_command, fresh_runner

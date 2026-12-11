@@ -49,6 +49,7 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
+    _argv_format_choice,
     attached_output_value,
     bundled_short,
     capture_invocation_args,
@@ -88,6 +89,25 @@ def _get_stdout_console() -> Any:
         return _STDOUT_CONSOLE
 
 
+def _root_help_requested(argv: list[str]) -> bool:
+    """Whether *argv* asks for help: ``--help``/``-h`` or a bundled short with ``h``.
+
+    Bundles stop at ``o`` (its value follows), so only tokens made solely
+    of root boolean shorts count, mirroring :func:`_asks_only_version`.
+    """
+    for token in argv:
+        if token in ("--help", "-h"):
+            return True
+        if (
+            token.startswith("-")
+            and not token.startswith("--")
+            and "h" in token[1:]
+            and all(ch in "vqhV" for ch in token[1:])
+        ):
+            return True
+    return False
+
+
 def _get_root_group_cls() -> type[Any]:
     """Build ``_RootGroup`` on first use so importing ``app.main`` avoids ``rebrew.cli``."""
     global _ROOT_GROUP_CLS
@@ -107,11 +127,33 @@ def _get_root_group_cls() -> type[Any]:
                     # appended flag becomes its value (``must be auto...``).
                     _bare_root_missing_value(args)
                     _validate_root_output(args, ctx)
-                    if not args or (_root_command_index(args) is None and _only_root_options(args)):
+                    if not args or (
+                        _root_command_index(args) is None
+                        and _only_root_options(args)
+                        and not _root_help_requested(list(args))
+                        and _argv_format_choice(args) != "json"
+                    ):
                         # Bare root (``rebrew`` or only global options): help on
-                        # stdout, exit 0, in every format; ``-o json`` alone must not
-                        # make it a Missing-command error envelope.
+                        # stdout, exit 0 -- except an explicit JSON request
+                        # with no ``--help`` token, which mirrors a bare group:
+                        # one ``usage`` envelope on stderr, exit 2, so ``-o
+                        # json`` never renders text. Explicit ``--help`` still
+                        # prints text help in every format.
                         args = [*args, "--help"]
+                    elif (
+                        _root_command_index(args) is None
+                        and _only_root_options(args)
+                        and not _root_help_requested(list(args))
+                        and not _asks_only_version(list(args))
+                        and _argv_format_choice(args) == "json"
+                    ):
+                        # Report it here, not via click's missing-command
+                        # path: ``super().parse_args`` would re-append
+                        # ``--help`` from a ``sys.argv`` scan that misses
+                        # in-process invocations. ``UsageError`` renders
+                        # the one-line JSON envelope, exit 2, exactly as
+                        # a bare group does.
+                        raise UsageError("Missing command.", ctx)
                     elif _before_command(args) == "--":
                         raise UsageError(
                             "Unexpected argument '--'. Root options go before the command; use -- only after a command that takes trailing arguments.",
@@ -639,9 +681,16 @@ def _asks_only_root_help(argv: list[str]) -> bool:
     display only the root options and the command summary table. Mounting
     lightweight metadata-only stubs from ``cli_components()`` renders the
     identical help page without importing ~147 built-in command modules.
+
+    An explicit JSON request with no ``--help`` token is not root help: it
+    falls through to the full umbrella so the bare root reports the JSON
+    ``usage`` envelope (exit 2), mirroring a bare group. Explicit
+    ``--help``/``-h`` still renders text help in every format.
     """
     if not argv:
         return True
+    if not _root_help_requested(list(argv)) and _argv_format_choice(list(argv)) == "json":
+        return False
     asked = False
     tokens = iter(argv)
     for token in tokens:
