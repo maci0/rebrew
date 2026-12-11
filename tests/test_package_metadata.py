@@ -929,9 +929,7 @@ class TestCollectedTestFiles:
         }
         assert scripts, "no dashboard interaction scripts found"
         driver = (tests_dir / "test_dashboard.py").read_text(encoding="utf-8")
-        driven = {
-            name for name in re.findall(r"_run_script\(\s*[\"'](dashboard_\w+\.mjs)[\"']", driver)
-        }
+        driven = set(re.findall(r"_run_script\(\s*[\"'](dashboard_\w+\.mjs)[\"']", driver))
         assert scripts == driven, (
             "dashboard interaction scripts differ from the _run_script calls in "
             f"test_dashboard.py (undriven scripts: {sorted(scripts - driven)}; "
