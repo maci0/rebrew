@@ -63,11 +63,32 @@ _FLAG_SENSITIVE_MNEMONIC = 0.8
 # ``rebrew.formats.binary_loader.capstone_handle`` (also used by other
 # per-function disassembly sites) skips reconstruction without a second,
 # unbounded per-layer table.
+#
+# ``get_cs`` is called several times per scored candidate (normalizer,
+# mnemonics, register mask), so its repeat-lookup cost matters: the local
+# import alone re-resolved the lazy module attribute on every call. Keep a
+# per-thread handle cache here keyed on the same (arch, mode, detail) triple
+# ``capstone_handle`` uses (its ``skipdata`` is always False on this path, so
+# it is not part of the key); a miss delegates to ``capstone_handle``, which
+# owns construction and its own bound, so this layer holds at most the
+# distinct triples this thread actually asked for.
+_cs_tls = threading.local()
+
+
 def get_cs(cs_arch: int, cs_mode: int, *, detail: bool = False) -> capstone.Cs:
     """Return a per-thread cached Capstone disassembler instance."""
-    from rebrew.formats.binary_loader import capstone_handle
+    cache = getattr(_cs_tls, "cache", None)
+    if cache is None:
+        cache = {}
+        _cs_tls.cache = cache
+    key = (cs_arch, cs_mode, detail)
+    md = cache.get(key)
+    if md is None:
+        from rebrew.formats.binary_loader import capstone_handle
 
-    return capstone_handle(cs_arch, cs_mode, detail=detail)
+        md = capstone_handle(cs_arch, cs_mode, detail=detail)
+        cache[key] = md
+    return md
 
 
 # ---------------------------------------------------------------------------
