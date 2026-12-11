@@ -6073,8 +6073,6 @@ unshare() {
         skipped it, so a flag a skill documents and the CLI no longer accepts
         passed every gate. Only pytest may be stage-gated away.
         """
-        import yaml
-
         text = _pre_commit_config_text()
         hook = text.split("- id: validate-skill-commands\n", 1)[1]
         hook = hook.split("\n      - id:", 1)[0]
@@ -6089,7 +6087,7 @@ unshare() {
             r"RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS=\"--remap-path-prefix=\$PWD=\.\" RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
             hook,
         )
-        config = yaml.safe_load(text)
+        config = _pre_commit_config()
         validator = next(
             h
             for repo in config["repos"]
@@ -8817,7 +8815,7 @@ class TestToolchainSync:
         sync's sdist objects carried 1980 while `make build` normalized
         to the tree stamp, under one uv cache key.
         """
-        text = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        text = _ci_uv_sync_text()
         assert "stat -c %Y pyproject.toml" in text
         assert "stat -f %m pyproject.toml" in text
         assert "git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml" in text

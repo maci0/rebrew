@@ -36,6 +36,13 @@ PKG = ROOT / "src" / "rebrew"
 CHANGELOG = ROOT / "CHANGELOG.md"
 BREAKING_PREFIX = "**Breaking:**"
 
+
+@cache
+def _dashboard_source() -> str:
+    """Shipped ``coverage/dashboard.py`` body; route gates re-read it."""
+    return (PKG / "coverage" / "dashboard.py").read_text(encoding="utf-8")
+
+
 #: Shortest symbol name worth matching against a note: a one-letter name
 #: would match any prose.
 _MIN_LEAF = 4
@@ -774,7 +781,7 @@ class TestDashboardRoutes:
         assert dashboard_routes("_PATHS = ['/api/targets']\n") is None
 
     def test_the_shipped_table_reads(self) -> None:
-        source = (PKG / "coverage" / "dashboard.py").read_text(encoding="utf-8")
+        source = _dashboard_source()
         routes = dashboard_routes(source)
         assert routes is not None
         # The removal gate above skips when nothing was dropped, so check the
@@ -788,7 +795,7 @@ class TestDashboardRoutes:
         old = routes_at_ref(_last_tag(), cwd=ROOT)
         if old is None:
             pytest.skip(f"cannot read {_last_tag()} from this checkout")
-        current = dashboard_routes((PKG / "coverage" / "dashboard.py").read_text(encoding="utf-8"))
+        current = dashboard_routes(_dashboard_source())
         if current is None:
             pytest.fail("the route table is no longer spelled as literals")
         removed = sorted(old - current)

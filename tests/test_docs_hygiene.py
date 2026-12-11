@@ -647,6 +647,12 @@ def _architecture_drawio() -> str:
     return (ROOT / "docs" / "architecture.drawio").read_text(encoding="utf-8")
 
 
+@cache
+def _coverage_doc() -> str:
+    """``COVERAGE_DOCUMENT.md`` body; cell-state gate reads it once."""
+    return (ROOT / "docs" / "COVERAGE_DOCUMENT.md").read_text(encoding="utf-8")
+
+
 def test_every_adr_has_lifecycle_fields() -> None:
     """Every ADR carries a Status from the convention and a dated header.
 
@@ -1203,7 +1209,7 @@ class TestCellStateMarks:
     def test_documented_marks_are_the_status_marks(self) -> None:
         from rebrew.status_style import STATUS_HEX
 
-        doc = (ROOT / "docs" / "COVERAGE_DOCUMENT.md").read_text(encoding="utf-8")
+        doc = _coverage_doc()
         # The cell-state table only: the schema tables above it share its shape.
         table = doc[doc.index("#### Cell States") : doc.index("`other_count` is a catch-all")]
         rows = {m["state"]: m["mark"] for m in self._TABLE_RE.finditer(table)}

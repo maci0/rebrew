@@ -6181,6 +6181,22 @@ def _spec() -> dict:
     return yaml.safe_load(_SPEC.read_text(encoding="utf-8"))
 
 
+@cache
+def _dashboard_source() -> str:
+    """``coverage/dashboard.py`` body; the error-code gate reads it once."""
+    from rebrew.coverage import dashboard
+
+    return Path(dashboard.__file__).read_text(encoding="utf-8")
+
+
+@cache
+def _coverage_doc() -> str:
+    """``COVERAGE_DOCUMENT.md`` body; endpoint-table gates re-read it."""
+    return (Path(__file__).resolve().parents[1] / "docs" / "COVERAGE_DOCUMENT.md").read_text(
+        encoding="utf-8"
+    )
+
+
 class TestOpenApiSpec:
     """The published contract is checked against the code, not trusted."""
 
@@ -6318,7 +6334,7 @@ class TestOpenApiSpec:
         from rebrew.coverage import dashboard
 
         from_http = set(dashboard._HTTP_ERROR_CODES.values()) | {"request_error", "server_busy"}
-        source = Path(dashboard.__file__).read_text(encoding="utf-8")
+        source = _dashboard_source()
         # Codes passed as the code argument to _error(...), plus the
         # http.server fallback table above. A bare ``"<code>"`` literal
         # elsewhere (a comment, the info description) does not count.
@@ -6444,9 +6460,7 @@ new_status = "EXACT"
         """
         from rebrew.coverage.dashboard import served_totals
 
-        doc = (Path(__file__).resolve().parents[1] / "docs" / "COVERAGE_DOCUMENT.md").read_text(
-            encoding="utf-8"
-        )
+        doc = _coverage_doc()
         row = next(
             line for line in doc.splitlines() if line.startswith("| `GET`, `HEAD` | `/api/health`")
         )
@@ -7022,7 +7036,7 @@ size = 16
 @cache
 def _coverage_note_block() -> str:
     """The block-quoted note under the endpoint table in ``COVERAGE_DOCUMENT.md``."""
-    lines = (_DOCS / "COVERAGE_DOCUMENT.md").read_text(encoding="utf-8").splitlines()
+    lines = _coverage_doc().splitlines()
     table = next(i for i, line in enumerate(lines) if line.startswith("| `GET`, `HEAD` | `/"))
     start = next(i for i in range(table, len(lines)) if lines[i].startswith(">"))
     block = []
