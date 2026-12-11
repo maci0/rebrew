@@ -173,6 +173,9 @@ _ELF_SEGMENT_FLAG_EXEC = 1
 # MSVC linker alignment padding (INT3, NOP); shared by catalog, matcher and
 # binary loader so trimming agrees.
 PADDING_BYTES: tuple[int, ...] = (0xCC, 0x90)
+#: ``rstrip`` table for the default :data:`PADDING_BYTES` so the hot
+#: ``extract_bytes_at_va`` path does not rebuild a two-byte object per call.
+_PADDING_BYTES_STRIP = bytes(PADDING_BYTES)
 
 
 def decode_binary_name(raw: str | bytes) -> str:
@@ -1095,8 +1098,10 @@ def extract_bytes_at_va(
         # va_to_file_offset's containment.
         if trim_padding:
             # Same tail strip as sections.trim_trailing_padding. The byte
-            # loop was 16 ms for 8000 tails.
-            return data.rstrip(bytes(padding_bytes))
+            # loop was 16 ms for 8000 tails. Reuse the module strip table
+            # for the default ints so each call does not allocate one.
+            strip = _PADDING_BYTES_STRIP if padding_bytes is PADDING_BYTES else bytes(padding_bytes)
+            return data.rstrip(strip)
         return data
     return None
 

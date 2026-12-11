@@ -75,6 +75,7 @@ lazy import time
 lazy import traceback
 lazy import unicodedata
 lazy import weakref
+lazy from collections import deque
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 lazy from compression import zstd
 lazy from email.utils import formatdate
@@ -1060,40 +1061,63 @@ class Dashboard:
             wanted_va = _va_query(q)
             folded_names = _folded_history_names(snapshot)
             folded_status = _folded_history_status(snapshot)
-            rows = tuple(
-                row
-                for index, row in enumerate(all_rows)
-                if _folded_match(
+            # Newest-first paging needs the trailing match window. Bound the
+            # buffer to ``offset+limit`` (and the row count) so a filtered
+            # query does not materialize every match before slicing.
+            keep = offset + limit
+            window: deque[Mapping[str, Any]] | None = (
+                deque(maxlen=min(keep, len(all_rows)) if all_rows else 0) if keep > 0 else None
+            )
+            total = 0
+            for index, row in enumerate(all_rows):
+                va = _history_va(row)
+                if not _folded_match(
                     needle,
                     wanted_va,
-                    va := _history_va(row),
+                    va,
                     folded_names.get(va, ""),
                     folded_status[index],
-                )
-            )
+                ):
+                    continue
+                total += 1
+                if window is not None:
+                    window.append(row)
+            # Newest-first ``offset``/``limit`` map onto an oldest-first window
+            # of the trailing matches (same transform as the unfiltered slice).
+            start, stop, _ = slice(offset, offset + limit).indices(total)
+            lo, hi = total - stop, total - start
+            if window is not None and window:
+                base = total - len(window)
+                page: Sequence[Mapping[str, Any]] = list(window)[lo - base : hi - base]
+            else:
+                page = ()
         else:
-            rows = all_rows
-        # Map the newest-first page to its window in the oldest-first snapshot.
-        start, stop, _ = slice(offset, offset + limit).indices(len(rows))
-        page = rows[len(rows) - stop : len(rows) - start]
-        return _table_envelope(
-            target,
-            "history",
-            _HISTORY_COLS,
-            [
+            total = len(all_rows)
+            # Map the newest-first page to its window in the oldest-first snapshot.
+            start, stop, _ = slice(offset, offset + limit).indices(total)
+            page = all_rows[total - stop : total - start]
+        rows_out: list[list[Any]] = []
+        for row in reversed(page):
+            va = _history_va(row)
+            # A VA with no current function row (removed) keeps name ''.
+            fn = by_va.get(va)
+            rows_out.append(
                 [
-                    f"0x{_history_va(row):08x}",
-                    # A VA with no current function row (removed) keeps name ''.
-                    (by_va[_history_va(row)].name if _history_va(row) in by_va else ""),
+                    f"0x{va:08x}",
+                    fn.name if fn is not None else "",
                     # old_status/new_status are absent for a VA's first transition;
                     # sent as "" like other text columns, so clients never null-check.
                     _history_text(row.get("old_status")),
                     _history_text(row.get("new_status")),
                     _history_text(row.get("changed_at")),
                 ]
-                for row in reversed(page)
-            ],
-            total=len(rows),
+            )
+        return _table_envelope(
+            target,
+            "history",
+            _HISTORY_COLS,
+            rows_out,
+            total=total,
             limit=limit,
             offset=offset,
         )

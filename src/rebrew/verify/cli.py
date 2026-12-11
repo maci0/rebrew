@@ -1339,8 +1339,10 @@ def main(
                 _rs, _bs = _rb.sections.get(_sname), _bb.sections.get(_sname)
                 if _rs is None or _bs is None or _rs.raw_size != _bs.raw_size:
                     continue
-                _r = bytes(_rb.data[_rs.file_offset : _rs.file_offset + _rs.raw_size])
-                _b = bytes(_bb.data[_bs.file_offset : _bs.file_offset + _bs.raw_size])
+                # Slice compare: ``bytes(slice)`` would copy each section again
+                # after the slice already materializes the window.
+                _r = _rb.data[_rs.file_offset : _rs.file_offset + _rs.raw_size]
+                _b = _bb.data[_bs.file_offset : _bs.file_offset + _bs.raw_size]
                 if _r == _b and _rs.raw_size:
                     _dsec = _sname
                     break
