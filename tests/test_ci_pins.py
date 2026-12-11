@@ -5044,6 +5044,16 @@ class TestCiPins:
         # biome/vnu): a never-hit cache must not read as a silent no-op.
         assert 'echo "REUSED-bun:' in helper
         assert 'echo "INSTALLED-bun:' in helper
+        # The bun cache key must hash both pin copies: a Makefile-only
+        # BUN_VERSION bump (the helper unchanged) kept the old exact key
+        # and served the previous binary as an exact hit under the new
+        # pin name, so dashboard tests ran the old bun while the tree
+        # claimed the new one (same posture as the biome cache).
+        bun_cache = _ci_yml_text().split("- name: Cache bun", 1)[1].split("- name:", 1)[0]
+        assert "hashFiles('tools/ci_install_bun.sh', 'Makefile')" in bun_cache, (
+            "bun cache key must hash the Makefile BUN_VERSION copy beside the helper"
+        )
+        assert "bun-${{ runner.os }}-" in bun_cache
 
     def test_m2c_end_to_end_runs_in_ci_test_job(self) -> None:
         """``test_m2c_end_to_end`` skipif-gates on the m2c group; CI must install it.
@@ -6514,11 +6524,16 @@ unshare() {
         # shell file under the edited rules in the same commit, so a
         # tightening that flags a tools/*.sh fails here, not only in CI.
         rules_hook = text.split("- id: shellcheck-rules\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(\.shellcheckrc|Makefile)$" in rules_hook, (
-            "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there)"
-            " and Makefile (warn-shellcheck's SKIPPED lines live there, so a"
-            " Makefile-only edit to them must re-run this re-judgement locally)"
+        assert r"files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$" in rules_hook, (
+            "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there),"
+            " Makefile (warn-shellcheck's SKIPPED lines live there, so a"
+            " Makefile-only edit to them must re-run this re-judgement locally), and"
+            " every tracked tools/*.sh (consumed under the rc, so their edits must"
+            " re-judge the set, not only the staged file)"
         )
+        rules_files = re.search(r"(?m)^\s+files: (.+)$", rules_hook).group(1)  # type: ignore[union-attr]
+        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh"):
+            assert re.match(rules_files, consumer), consumer
         assert "pass_filenames: false" in rules_hook, (
             "shellcheck-rules hook must ignore staged filenames and re-judge the tracked shell set"
         )
@@ -6533,11 +6548,15 @@ unshare() {
         # vanish) or a dropped enable reaches the tree: the gate must
         # say it weakened, not pass quietly.
         rc_hook = text.split("- id: shellcheckrc\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(\.shellcheckrc|Makefile)$" in rc_hook, (
-            "shellcheckrc hook files must name .shellcheckrc (enable=all lives there)"
-            " and Makefile (warn-shellcheck's SKIPPED lines live there, so a"
-            " Makefile-only edit to them must re-run this pin locally)"
+        assert r"files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$" in rc_hook, (
+            "shellcheckrc hook files must name .shellcheckrc (enable=all lives there),"
+            " Makefile (warn-shellcheck's SKIPPED lines live there, so a"
+            " Makefile-only edit to them must re-run this pin locally), and"
+            " every tracked tools/*.sh (consumed under the rc)"
         )
+        rc_files = re.search(r"(?m)^\s+files: (.+)$", rc_hook).group(1)  # type: ignore[union-attr]
+        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh"):
+            assert re.match(rc_files, consumer), consumer
         assert "pass_filenames: false" in rc_hook and ".shellcheckrc || true" in rc_hook, (
             "shellcheckrc hook must read the fixed .shellcheckrc, not $@,"
             " or a Makefile trigger would grep the Makefile as directives"
@@ -6800,11 +6819,19 @@ unshare() {
         # yamllint-config hook names the file and runs yamllint with it as
         # config; this pin fails if the pattern or the -c run drops out.
         yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml)$" in yml_hook, (
-            "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
-            " Makefile (make check's SKIPPED-yaml scanners read the recipes there), and"
-            " .pre-commit-config.yaml (this hook lints it plus the whole tree)"
+        yml_files_pat = (
+            r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml"
+            r"|\.github/(workflows/[^/]+\.y(a)?ml|actions/[^/]+/action\.y(a)?ml))$"
         )
+        assert yml_files_pat in yml_hook, (
+            "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
+            " Makefile (make check's SKIPPED-yaml scanners read the recipes there),"
+            " .pre-commit-config.yaml (this hook lints it plus the whole tree), and"
+            " workflow/action YAML (this hook tree-lints them with -c .yamllint.yml)"
+        )
+        yml_files = re.search(r"(?m)^\s+files: (.+)$", yml_hook).group(1)  # type: ignore[union-attr]
+        for wf in (".github/workflows/ci.yml", ".github/actions/uv-env/action.yml"):
+            assert re.match(yml_files, wf), wf
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
         )
