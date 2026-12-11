@@ -735,10 +735,12 @@ class _OtherSourceCache:
     consistent spelling per file; bounded by entry count and total chars,
     LRU-evicted) and validated by ``(mtime_ns, size, ino)`` on every look-up
     — one ``stat`` replaces a read+decode, and an edit landing mid-scan
-    (mtime/size change) is re-read, as before.  Parses are built lazily only
-    for a file containing the queried name and dropped with their text.
-    ``_code_counts`` inside a parse already answers every name from one
-    token scan.
+    (mtime/size change) is re-read, as before.  A rewrite between the
+    opening stat and the decode is served for that call but never memoized
+    under the new identity (catalog inventory fingerprint-then-read rule).
+    Parses are built lazily only for a file containing the queried name
+    and dropped with their text.  ``_code_counts`` inside a parse already
+    answers every name from one token scan.
     """
 
     _MAX_ENTRIES = 512
@@ -767,17 +769,31 @@ class _OtherSourceCache:
         """Cached text for *path*, re-read when its stat key changed."""
         key = path
         with self._lock:
+            before = self._stat_key(path)
             entry = self._entries.get(key)
-            if entry is not None and entry.stat_key == self._stat_key(path):
+            if entry is not None and entry.stat_key == before:
                 del self._entries[key]
                 self._entries[key] = entry
                 return entry.text
             if entry is not None:
                 self._chars -= len(entry.text)
                 del self._entries[key]
-            text, _enc = read_source_text(path)
-            if len(text) <= self._MAX_CHARS:
-                self._entries[key] = _OtherEntry(text, stat_key=self._stat_key(path))
+        # Decode outside the lock so one large other does not stall every
+        # peer path, and so a peer can publish this revision while we read.
+        text, _enc = read_source_text(path)
+        with self._lock:
+            after = self._stat_key(path)
+            entry = self._entries.get(key)
+            if entry is not None and entry.stat_key == after:
+                del self._entries[key]
+                self._entries[key] = entry
+                return entry.text
+            # Fingerprint-then-read: a rewrite between the opening stat and
+            # the decode must not publish (stale_bytes, new_stat).  Match
+            # catalog inventory caches: serve this call, never memoize the
+            # mismatch.
+            if before is not None and before == after and len(text) <= self._MAX_CHARS:
+                self._entries[key] = _OtherEntry(text, stat_key=after)
                 self._chars += len(text)
                 while len(self._entries) > self._MAX_ENTRIES or self._chars > self._MAX_CHARS:
                     old_key, old_entry = next(iter(self._entries.items()))
