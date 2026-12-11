@@ -278,9 +278,10 @@ def _parse_eh_frame(
     u64 = struct.Struct(order + "Q").unpack_from
     encodings: dict[int, int] = {}
     extents: list[tuple[int, int]] = []
+    data_len = len(data)
     pos = 0
     try:
-        while pos + 4 <= len(data):
+        while pos + 4 <= data_len:
             (length,) = u32(data, pos)
             if length == 0:
                 break
@@ -289,7 +290,7 @@ def _parse_eh_frame(
                 (length,) = u64(data, body)
                 body, id_unpack, id_size = body + 8, u64, 8
             end = body + length
-            if end > len(data):
+            if end > data_len:
                 break
             (cie_id,) = id_unpack(data, body)
             fields = body + id_size

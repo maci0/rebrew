@@ -826,6 +826,7 @@ def cfg_similarity(
     n_t = len(tb)
     n_c = len(cb)
     sizes_t = [s for _, s, _ in tb]
+    order_t = sorted(range(n_t), key=lambda i: -sizes_t[i])
     total_weights = sum(sizes_t)
     match_map: dict[int, int] = {}
     score_weight = 0.0
@@ -839,7 +840,7 @@ def cfg_similarity(
         t_hists = _block_hists(tb)
         c_hists = _block_hists(cb)
         used_c = [False] * n_c
-        for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
+        for ti in order_t:
             th, tn = t_hists[ti]
             if not tn:
                 continue
@@ -921,7 +922,7 @@ def cfg_similarity(
         avail = np.ones(n_c, dtype=np.float64)
         row = np.empty(n_c, dtype=np.float64)
         # Order target blocks by size (largest first) for a stable greedy.
-        for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
+        for ti in order_t:
             np.multiply(sim_mat[ti], avail, out=row)
             best_c = int(row.argmax())
             best_score = float(row[best_c])

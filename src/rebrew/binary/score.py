@@ -80,10 +80,10 @@ def _count_window_xor(
         # ``to_bytes`` zero scans. Counts are the same triple by definition:
         # every byte matches, informative matches are the nonzero bytes.
         if ref_b == bul_b:
-            nonzero = width - ref_b.count(0)
+            zeros = ref_b.count(0)
             same += width
-            both_zero += ref_b.count(0)
-            informative_compared += nonzero
+            both_zero += zeros
+            informative_compared += width - zeros
             continue
         ref_i = int.from_bytes(ref_b, "little")
         bul_i = int.from_bytes(bul_b, "little")
