@@ -38,113 +38,121 @@ from types import MappingProxyType
 #: Semantic name -> value for the shared chrome. Published as a mapping
 #: proxy: dashboard/report threads read these tables concurrently, so a
 #: mutable dict would let one caller's write corrupt another's render.
-TOKENS = MappingProxyType({
-    # text
-    "ink": "#2a201a",
-    "muted": "#3b322b",
-    "faint": "#544940",
-    "nav": "#cdc6bd",
-    "note-ink": "#9a3412",
-    # surfaces
-    "surface": "#fff",
-    "sunken": "#f7f4ef",
-    "hover": "#faf8f4",
-    "pressed": "#efeae2",
-    # Busy veil under white loading text: .65 is the lightest alpha whose
-    # composite over the lightest ground beneath it (surface white) still
-    # clears 4.5:1 for that text (WCAG 1.4.3); .55 measured 3.7:1.
-    "veil": "rgba(42,32,26,.65)",
-    "note-bg": "#fff7ed",
-    # lines
-    "line": "#767676",
-    "line-hi": "#444",
-    # interaction
-    "accent": "#005fcc",
-    "accent-hi": "#003e85",
-    "accent-soft": "#9dc4f5",
-    "ring": "rgba(0,95,204,.25)",
-    # mark
-    "mark": "#7ee0a3",
-    # type
-    # Body prose in a real sans stack; addresses, symbols and the ``0x``
-    # mark in mono.
-    "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-    # Display uses the mono stack so the title band's heading matches its
-    # ``0x`` mark. Body stays sans; tables stay mono.
-    "display": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-    "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-    # One scale, ratio 1.5625 above the 16px body step, for display
-    # (25/18.75) and text (15/14/13).
-    "size-title": "1.5625rem",
-    "size-value": "0.9375rem",
-    "size-heading": "1.171875rem",
-    "size-note": "0.9375rem",
-    "size-cell": "0.875rem",
-    "size-caption": "0.8125rem",
-    "size-code": "0.8125rem",
-    # Negative track on display sizes, positive on the 13px caption/label
-    # step, 1.5 body leading for address-dense tables.
-    "track-display": "-0.02em",
-    "track-label": "0.04em",
-    "leading-body": "1.5",
-    # shape
-    "radius": "2px",
-})
+TOKENS = MappingProxyType(
+    {
+        # text
+        "ink": "#2a201a",
+        "muted": "#3b322b",
+        "faint": "#544940",
+        "nav": "#cdc6bd",
+        "note-ink": "#9a3412",
+        # surfaces
+        "surface": "#fff",
+        "sunken": "#f7f4ef",
+        "hover": "#faf8f4",
+        "pressed": "#efeae2",
+        # Busy veil under white loading text: .65 is the lightest alpha whose
+        # composite over the lightest ground beneath it (surface white) still
+        # clears 4.5:1 for that text (WCAG 1.4.3); .55 measured 3.7:1.
+        "veil": "rgba(42,32,26,.65)",
+        "note-bg": "#fff7ed",
+        # lines
+        "line": "#767676",
+        "line-hi": "#444",
+        # interaction
+        "accent": "#005fcc",
+        "accent-hi": "#003e85",
+        "accent-soft": "#9dc4f5",
+        "ring": "rgba(0,95,204,.25)",
+        # mark
+        "mark": "#7ee0a3",
+        # type
+        # Body prose in a real sans stack; addresses, symbols and the ``0x``
+        # mark in mono.
+        "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        # Display uses the mono stack so the title band's heading matches its
+        # ``0x`` mark. Body stays sans; tables stay mono.
+        "display": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+        "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+        # One scale, ratio 1.5625 above the 16px body step, for display
+        # (25/18.75) and text (15/14/13).
+        "size-title": "1.5625rem",
+        "size-value": "0.9375rem",
+        "size-heading": "1.171875rem",
+        "size-note": "0.9375rem",
+        "size-cell": "0.875rem",
+        "size-caption": "0.8125rem",
+        "size-code": "0.8125rem",
+        # Negative track on display sizes, positive on the 13px caption/label
+        # step, 1.5 body leading for address-dense tables.
+        "track-display": "-0.02em",
+        "track-label": "0.04em",
+        "leading-body": "1.5",
+        # shape
+        "radius": "2px",
+    }
+)
 
 #: Status palette (relumea-brand): LIGHT mirrors web word tokens; TERMINAL balances black/white grounds. Keep verdicts, origin, activity, warnings semantically separate.
-LIGHT = MappingProxyType({
-    "exact": "#0f7a42",
-    "reloc": "#00686e",
-    "proven": "#265937",
-    "library": "#943a77",
-    "thunk": "#5b3fa8",
-    "near": "#445b99",
-    "warn": "#8a5a00",
-    "stub": "#5f6673",
-    # Neutral ladder tail: parked, then unset. Steps of one grey family,
-    # lighter than ``stub`` in order (tests/test_theme ladder gate).
-    "skip": "#616873",
-    "unknown": "#636a73",
-    "live": "#0b5c8a",
-    "fail": "#a32318",
-    # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
-    # the function map's legend lists it apart from "Compile error".
-    "size": "#5a0220",
-})
+LIGHT = MappingProxyType(
+    {
+        "exact": "#0f7a42",
+        "reloc": "#00686e",
+        "proven": "#265937",
+        "library": "#943a77",
+        "thunk": "#5b3fa8",
+        "near": "#445b99",
+        "warn": "#8a5a00",
+        "stub": "#5f6673",
+        # Neutral ladder tail: parked, then unset. Steps of one grey family,
+        # lighter than ``stub`` in order (tests/test_theme ladder gate).
+        "skip": "#616873",
+        "unknown": "#636a73",
+        "live": "#0b5c8a",
+        "fail": "#a32318",
+        # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
+        # the function map's legend lists it apart from "Compile error".
+        "size": "#5a0220",
+    }
+)
 
-TERMINAL = MappingProxyType({
-    "exact": "#1e864f",
-    "reloc": "#02828b",
-    "proven": "#547f67",
-    "library": "#a65d89",
-    "thunk": "#7c68be",
-    "near": "#6173ac",
-    "stub": "#717581",
-    "skip": "#71767f",
-    "unknown": "#74767a",
-    "live": "#397ba8",
-    "fail": "#bf544c",
-    "size": "#e6036c",
-    "warn": "#9a6d20",
-})
+TERMINAL = MappingProxyType(
+    {
+        "exact": "#1e864f",
+        "reloc": "#02828b",
+        "proven": "#547f67",
+        "library": "#a65d89",
+        "thunk": "#7c68be",
+        "near": "#6173ac",
+        "stub": "#717581",
+        "skip": "#71767f",
+        "unknown": "#74767a",
+        "live": "#397ba8",
+        "fail": "#bf544c",
+        "size": "#e6036c",
+        "warn": "#9a6d20",
+    }
+)
 
-RICH_STYLES = MappingProxyType({
-    "green": TERMINAL["exact"],
-    "cyan": TERMINAL["live"],
-    "blue": TERMINAL["near"],
-    "magenta": TERMINAL["thunk"],
-    "yellow": TERMINAL["warn"],
-    "red": TERMINAL["fail"],
-    "bold green": f"bold {TERMINAL['exact']}",
-    "green bold": f"bold {TERMINAL['exact']}",
-    "bold cyan": f"bold {TERMINAL['live']}",
-    "bold blue": f"bold {TERMINAL['near']}",
-    "bold magenta": f"bold {TERMINAL['thunk']}",
-    "bold yellow": f"bold {TERMINAL['warn']}",
-    "yellow bold": f"bold {TERMINAL['warn']}",
-    "bold red": f"bold {TERMINAL['fail']}",
-    "red bold": f"bold {TERMINAL['fail']}",
-})
+RICH_STYLES = MappingProxyType(
+    {
+        "green": TERMINAL["exact"],
+        "cyan": TERMINAL["live"],
+        "blue": TERMINAL["near"],
+        "magenta": TERMINAL["thunk"],
+        "yellow": TERMINAL["warn"],
+        "red": TERMINAL["fail"],
+        "bold green": f"bold {TERMINAL['exact']}",
+        "green bold": f"bold {TERMINAL['exact']}",
+        "bold cyan": f"bold {TERMINAL['live']}",
+        "bold blue": f"bold {TERMINAL['near']}",
+        "bold magenta": f"bold {TERMINAL['thunk']}",
+        "bold yellow": f"bold {TERMINAL['warn']}",
+        "yellow bold": f"bold {TERMINAL['warn']}",
+        "bold red": f"bold {TERMINAL['fail']}",
+        "red bold": f"bold {TERMINAL['fail']}",
+    }
+)
 
 #: The rebrew mark: the mascot's ``0x`` mug, in phosphor green on the harness
 #: leather (the ``ink`` token, so the tab and the page cannot drift apart).

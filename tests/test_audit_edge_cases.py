@@ -15,9 +15,9 @@ from rebrew.compare.coff_reloc import smart_reloc_compare
 
 class TestSmartRelocCompareEdgeCases:
     def test_both_empty(self) -> None:
-        """Empty inputs are a vacuous match: zero length, zero mismatches."""
+        """No bytes compared means no match."""
         matched, count, total, valid, invalid = smart_reloc_compare(b"", b"")
-        assert matched is True
+        assert matched is False
         assert count == 0
         assert total == 0
         assert valid == []

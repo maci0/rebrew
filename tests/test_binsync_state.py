@@ -518,7 +518,9 @@ class TestNegativeSizesReadAsSizeless:
         )
         structs = load_binsync_structs(state_dir)
         assert structs["S"]["size"] == 0
-        assert structs["S"]["fields"]["a"]["size"] == 0
+        fields = structs["S"]["fields"]
+        assert isinstance(fields, dict)
+        assert fields["a"]["size"] == 0
 
 
 class TestNormalizeStackVars:

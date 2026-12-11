@@ -466,6 +466,7 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
     same way as ``ne_compare`` / ``merged_span_bytes``; when the probe is empty
     the chunked big-int XOR fallback keeps the same count.
     """
+
     # Only byte-format contiguous buffers may take the lanes below: a
     # strided memoryview raises BufferError in frombuffer/from_bytes, and
     # a non-byte-format one counts elements while the lanes count bytes.
@@ -480,11 +481,7 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
             # supports frombuffer/from_bytes as bytes; leave untouched.
             return buf
         view = buf if isinstance(buf, memoryview) else memoryview(buf)
-        if (
-            view.format not in (None, "B", "b", "c")
-            or not view.contiguous
-            or view.ndim != 1
-        ):
+        if view.format not in (None, "B", "b", "c") or not view.contiguous or view.ndim != 1:
             return view.tobytes()
         return view
 

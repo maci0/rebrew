@@ -705,7 +705,7 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
         for r in valid:
             masked.update(range(r, min(r + widths.get(r, 4), n)))
         count = sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
-        return count == n and len(obj) == len(tgt), count
+        return n > 0 and count == n and len(obj) == len(tgt), count
 
     rng = random.Random(3)
     for _ in range(300):

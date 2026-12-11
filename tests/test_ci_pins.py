@@ -8581,9 +8581,7 @@ class TestToolchainSync:
         the same reason; the nightly must carry it too.
         """
         sync = _sync_yml()
-        checkout = next(
-            step for step in sync["jobs"]["check-updates"]["steps"] if "uses" in step
-        )
+        checkout = next(step for step in sync["jobs"]["check-updates"]["steps"] if "uses" in step)
         assert checkout["with"]["fetch-depth"] == 0, checkout
 
 
