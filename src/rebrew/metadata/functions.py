@@ -2071,17 +2071,20 @@ def as_metadata_int(value: Any) -> int:
     """Coerce *value* to int for ``size`` / ``blocker_delta`` / VA keys.
 
     Accepts plain ``int`` (not ``bool``), decimal/hex strings, and finite
-    integral floats (``12.0``).  Non-integral floats (``12.9``) and
-    non-finite values are rejected: bare ``int()`` would truncate toward
-    zero or raise ``OverflowError`` on ``±inf``, inventing a wrong size
-    or address, or crashing a merge that only catches ``ValueError``.
+    integral floats (``12.0``).  Non-integral floats (``12.9``), non-finite
+    values, and integral floats past ``2**53`` are rejected: bare ``int()``
+    would truncate toward zero or raise ``OverflowError`` on ``±inf``,
+    inventing a wrong size or address, or crashing a merge that only
+    catches ``ValueError``; past ``2**53`` a float cannot name every
+    integer, so ``int(float(2**60 + 1))`` invents ``2**60`` — a VA or
+    size nobody wrote (same guard as ``utils.try_parse_int``).
     """
     if isinstance(value, bool):
         raise ValueError(f"expected int, got {value!r}")
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
+        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
             raise ValueError(f"expected int, got {value!r}")
         return int(value)
     if isinstance(value, str):

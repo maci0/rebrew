@@ -1824,6 +1824,20 @@ class TestIdentityFileValidator:
             )
 
 
+class TestAsMetadataInt:
+    def test_rejects_float_past_exact_int_range(self) -> None:
+        from rebrew.metadata.functions import as_metadata_int
+
+        # Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60,
+        # so accepting it would store a VA/size nobody wrote.
+        assert as_metadata_int(float(2**53)) == 2**53
+        assert as_metadata_int(2**60 + 1) == 2**60 + 1
+        with pytest.raises(ValueError, match="expected int"):
+            as_metadata_int(float(2**53 + 2))
+        with pytest.raises(ValueError, match="expected int"):
+            as_metadata_int(float(2**60 + 1))
+
+
 class TestProvenanceValidation:
     def test_origins_follow_current_sync_rules_and_validate_every_entry(
         self, monkeypatch: pytest.MonkeyPatch

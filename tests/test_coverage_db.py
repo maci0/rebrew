@@ -64,6 +64,12 @@ class TestClampNonnegInt:
         assert clamp_nonneg_int(12.0) == 12
         assert clamp_nonneg_int(0.0) == 0
 
+    def test_rejects_float_past_exact_int_range(self) -> None:
+        """Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60."""
+        assert clamp_nonneg_int(float(2**53)) == 2**53
+        assert clamp_nonneg_int(float(2**53 + 2)) is None
+        assert clamp_nonneg_int(float(2**60 + 1)) is None
+
     def test_clamps_negative(self) -> None:
         assert clamp_nonneg_int(-3) == 0
         assert clamp_nonneg_int(-4.0) == 0

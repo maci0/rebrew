@@ -692,8 +692,8 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "prototype":
         return normalize_prototype(str(value or ""))
     if field == "size":
-        # as_metadata_int accepts floats past 2**53 (every such float is
-        # "integral" but may have already lost low bits) and negative sizes.
+        # as_metadata_int rejects floats past 2**53 and non-integral floats;
+        # this tighter 1e15 bound stays as the sync-side byte-count ceiling.
         # A negative size synced into metadata shrinks layout; a float past
         # the mantissa bound is not an exact byte count.
         if value in (None, ""):

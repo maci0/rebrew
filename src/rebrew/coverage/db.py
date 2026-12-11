@@ -71,16 +71,19 @@ def _coerce_int(value: Any) -> int | None:
     Rejected: ``bool`` (``True`` would land as ``1``); non-finite floats
     (``int(inf)`` raises, and ``max(0, min(1, nan))`` → ``1`` invents a delta);
     non-integral floats (``int()`` truncates ``12.9`` to ``12``, ``-1.5`` to
-    ``0`` after clamping); values outside signed 64-bit; underscore and
-    non-ASCII digit strings (``int()`` reads ``1_0`` as ten), matching
-    :func:`rebrew.utils.parse_int_literal` so a string has one meaning.
+    ``0`` after clamping); integral floats past ``2**53`` (a float cannot
+    name every integer there, so ``int(float(2**60 + 1))`` invents
+    ``2**60`` — same guard as ``utils.try_parse_int``); values outside
+    signed 64-bit; underscore and non-ASCII digit strings (``int()`` reads
+    ``1_0`` as ten), matching :func:`rebrew.utils.parse_int_literal` so a
+    string has one meaning.
     """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
         parsed = value
     elif isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
+        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
             return None
         parsed = int(value)
     elif isinstance(value, str):
