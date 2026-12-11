@@ -562,6 +562,19 @@ def find_similar(
     compared structurally.  Returns the top *top* results (excluding the query
     itself), each as ``{va, size, name, score}``.
     """
+    # ``score >= NaN`` is always False, so a NaN cut silently reported no
+    # similar functions instead of asking for a real threshold. Scores live
+    # in [0, 100]; finiteness is the load-bearing half (inf/negative cuts
+    # only rename the outcome), out-of-range finite cuts stay accepted.
+    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)):
+        raise ValueError(f"min_score must be a finite number, got {min_score!r}")
+    try:
+        _finite = math.isfinite(min_score)
+    except OverflowError:
+        _finite = False
+    if not _finite:
+        raise ValueError(f"min_score must be a finite number, got {min_score!r}")
+
     from rebrew.catalog import build_function_registry, cached_function_list
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
