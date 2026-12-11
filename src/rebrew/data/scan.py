@@ -97,6 +97,16 @@ class GlobalEntry:
     conflict: bool = False  # True if files declare this name with different types
     _declared: set[str] = field(default_factory=set, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        """Align the O(1) membership set with ``declared_in`` after construction.
+
+        Callers (and tests) may pass ``declared_in=[...]`` without ``_declared``.
+        Membership probes use ``_declared``; an empty set there would treat every
+        constructed declarer as absent and skip associations the list still shows.
+        """
+        if self.declared_in:
+            self._declared = set(self.declared_in)
+
     def declare(self, fname: str) -> None:
         """Record *fname* as a declarer, once, in first-seen order.
 

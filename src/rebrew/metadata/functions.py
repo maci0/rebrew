@@ -1028,9 +1028,11 @@ def load_status_history(directory: Path | str | Any, module: str) -> list[dict[s
         if owner != module:
             continue
         # Most rows have no history; skip the empty merge (validate+dedup+sort)
-        # that used to run once per function in the module.
+        # that used to run once per function in the module. Only None/[] are
+        # empty: other falsy non-lists must still reach _merge_status_history
+        # so corrupt stores raise instead of vanishing.
         history = entry.get("status_history")
-        if not history:
+        if history is None or history == []:
             continue
         for event in _merge_status_history(history, []):
             rows.append({"va": va, **event})
