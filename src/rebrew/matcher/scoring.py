@@ -1503,7 +1503,13 @@ def diff_functions(
     if (
         reloc_offsets is not None
         and norm_target == norm_cand
-        and [(a, s) for a, s, *_ in target_insns] != [(a, s) for a, s, *_ in cand_insns]
+        and (
+            len(target_insns) != len(cand_insns)
+            or any(
+                (a, s) != (ca, cs)
+                for (a, s, *_), (ca, cs, *_) in zip(target_insns, cand_insns, strict=True)
+            )
+        )
     ):
         cand_insns = []
         for addr, size, _mnem, _op, _raw in target_insns:

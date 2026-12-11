@@ -135,18 +135,16 @@ def _masked_key(
     return raw[:1] + b"\x00" * (len(raw) - 1)
 
 
-def first_fault(
+def _insn_row(raw: bytes, mnemonic: str, op: str) -> dict[str, Any]:
+    return {"mnemonic": mnemonic, "op_str": op, "size": len(raw)}
+
+
+def _first_fault_via_maps(
     ref_insns: list[tuple[int, bytes, str, str]],
     obj_insns: list[tuple[int, bytes, str, str]],
-    relocated: Collection[int] = frozenset(),
+    relocated: Collection[int],
 ) -> dict[str, Any] | None:
-    """First instruction that disagrees, aligned by address.
-
-    The fault is the first instruction whose mnemonic or key differs. The key
-    blanks a branch target, and both sides blank the bytes at the object's
-    *relocated* offsets, where the reference holds the linked value. Both sides
-    are walked in address order and paired while their offsets match.
-    """
+    """Dict+sort reference: last insn wins on a duplicate offset; unsorted OK."""
 
     def unrelocated(off: int, key: bytes) -> bytes:
         if not relocated:
@@ -162,21 +160,180 @@ def first_fault(
             return {
                 "ref_off": off if ref is not None else None,
                 "obj_off": off if obj is not None else None,
-                "reference": None
-                if ref is None
-                else {"mnemonic": ref[1], "op_str": ref[2], "size": len(ref[0])},
-                "object": None
-                if obj is None
-                else {"mnemonic": obj[1], "op_str": obj[2], "size": len(obj[0])},
+                "reference": None if ref is None else _insn_row(*ref),
+                "object": None if obj is None else _insn_row(*obj),
             }
         if ref[0] != obj[0] and unrelocated(off, ref[0]) != unrelocated(off, obj[0]):
             return {
                 "ref_off": off,
                 "obj_off": off,
-                "reference": {"mnemonic": ref[1], "op_str": ref[2], "size": len(ref[0])},
-                "object": {"mnemonic": obj[1], "op_str": obj[2], "size": len(obj[0])},
+                "reference": _insn_row(*ref),
+                "object": _insn_row(*obj),
             }
     return None
+
+
+def _first_fault_merge(
+    ref_insns: list[tuple[int, bytes, str, str]],
+    obj_insns: list[tuple[int, bytes, str, str]],
+    relocated: Collection[int],
+) -> tuple[dict[str, Any] | None, bool]:
+    """Two-pointer merge for strictly increasing offset streams (hot path).
+
+    Returns ``(fault, True)`` when both streams stayed unique-ascending, or
+    ``(None, False)`` when a duplicate/descending offset forces the maps path.
+    """
+
+    def unrelocated(off: int, key: bytes) -> bytes:
+        if not relocated:
+            return key
+        return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
+
+    i = j = 0
+    n_ref = len(ref_insns)
+    n_obj = len(obj_insns)
+    prev_ref = prev_obj = -1
+    while i < n_ref or j < n_obj:
+        if i < n_ref and (j >= n_obj or ref_insns[i][0] < obj_insns[j][0]):
+            off, raw, mnemonic, op = ref_insns[i]
+            if off <= prev_ref:
+                return None, False
+            return (
+                {
+                    "ref_off": off,
+                    "obj_off": None,
+                    "reference": _insn_row(raw, mnemonic, op),
+                    "object": None,
+                },
+                True,
+            )
+        if j < n_obj and (i >= n_ref or obj_insns[j][0] < ref_insns[i][0]):
+            off, raw, mnemonic, op = obj_insns[j]
+            if off <= prev_obj:
+                return None, False
+            return (
+                {
+                    "ref_off": None,
+                    "obj_off": off,
+                    "reference": None,
+                    "object": _insn_row(raw, mnemonic, op),
+                },
+                True,
+            )
+        roff, rraw, rm, rop = ref_insns[i]
+        ooff, oraw, om, oop = obj_insns[j]
+        if roff <= prev_ref or ooff <= prev_obj:
+            return None, False
+        prev_ref = roff
+        prev_obj = ooff
+        if rm != om:
+            return (
+                {
+                    "ref_off": roff,
+                    "obj_off": roff,
+                    "reference": _insn_row(rraw, rm, rop),
+                    "object": _insn_row(oraw, om, oop),
+                },
+                True,
+            )
+        if rraw != oraw and unrelocated(roff, rraw) != unrelocated(roff, oraw):
+            return (
+                {
+                    "ref_off": roff,
+                    "obj_off": roff,
+                    "reference": _insn_row(rraw, rm, rop),
+                    "object": _insn_row(oraw, om, oop),
+                },
+                True,
+            )
+        i += 1
+        j += 1
+    return None, True
+
+
+def first_fault(
+    ref_insns: list[tuple[int, bytes, str, str]],
+    obj_insns: list[tuple[int, bytes, str, str]],
+    relocated: Collection[int] = frozenset(),
+    *,
+    _via_maps: bool = False,
+) -> dict[str, Any] | None:
+    """First instruction that disagrees, aligned by address.
+
+    The fault is the first instruction whose mnemonic or key differs. The key
+    blanks a branch target, and both sides blank the bytes at the object's
+    *relocated* offsets, where the reference holds the linked value. Both sides
+    are walked in address order and paired while their offsets match.
+
+    The hot path merges two strictly increasing streams (``_key_seq`` order)
+    in linear time. Duplicate or unsorted offsets fall back to a dict+sort
+    walk that keeps the historical last-wins rule. ``_via_maps`` forces that
+    reference so a caller can prove the merge keeps the same verdict.
+    """
+    if _via_maps:
+        return _first_fault_via_maps(ref_insns, obj_insns, relocated)
+    fault, ok = _first_fault_merge(ref_insns, obj_insns, relocated)
+    if ok:
+        return fault
+    return _first_fault_via_maps(ref_insns, obj_insns, relocated)
+
+
+if __debug__:
+
+    def _check_first_fault_merge_matches_maps() -> None:
+        cases: tuple[
+            tuple[
+                list[tuple[int, bytes, str, str]],
+                list[tuple[int, bytes, str, str]],
+                Collection[int],
+            ],
+            ...,
+        ] = (
+            ([], [], frozenset()),
+            ([(0, b"\xc3", "ret", "")], [(0, b"\xc3", "ret", "")], frozenset()),
+            (
+                [(0, b"\x90", "nop", ""), (1, b"\x40", "inc", "eax")],
+                [(0, b"\x90", "nop", ""), (1, b"\x48", "dec", "eax")],
+                frozenset(),
+            ),
+            (
+                [(0, b"\x90", "nop", ""), (4, b"\xc3", "ret", "")],
+                [(0, b"\x90", "nop", "")],
+                frozenset(),
+            ),
+            (
+                [(0, b"\x90", "nop", "")],
+                [(0, b"\x90", "nop", ""), (4, b"\xc3", "ret", "")],
+                frozenset(),
+            ),
+            (
+                [(0, b"\xe8\x00\x00\x00\x00", "call", "0")],
+                [(0, b"\xe8\x11\x22\x33\x44", "call", "0")],
+                frozenset({1, 2, 3, 4}),
+            ),
+            (
+                [(0, b"\xb8\x00\x00\x00\x00", "mov", "eax, 0")],
+                [(0, b"\xb8\x01\x00\x00\x00", "mov", "eax, 1")],
+                frozenset(),
+            ),
+            # Duplicate offsets force the maps fallback (last-wins).
+            (
+                [(0, b"\x90", "nop", ""), (0, b"\x40", "inc", "eax")],
+                [(0, b"\x90", "nop", ""), (0, b"\x48", "dec", "eax")],
+                frozenset(),
+            ),
+        )
+        for ref, obj, relocated in cases:
+            fast = first_fault(ref, obj, relocated)
+            slow = first_fault(ref, obj, relocated, _via_maps=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"first_fault merge diverged from maps reference "
+                    f"for ref={ref!r} obj={obj!r} relocated={relocated!r}: "
+                    f"fast={fast!r} slow={slow!r}"
+                )
+
+    _check_first_fault_merge_matches_maps()
 
 
 def trace_gaps(
