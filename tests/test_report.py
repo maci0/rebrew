@@ -1720,6 +1720,75 @@ def test_report_write_pool_matches_one_worker_bytes(
         assert not banded[name].startswith(b"STALE-NOISE-"), name
 
 
+def test_collect_bound_sources_banded_matches_one_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Banded inventory binding must equal the one-thread list, file for file.
+
+    ``_collect_bound_sources`` shards at >=256 sources when more than one CPU
+    is available. A dropped, duplicated or reordered chunk invents or drops
+    anchor bindings on the coverage report. An odd size (257) spans empty
+    tail slots across 4 bands; the banded run must open a pool (else it
+    compares the one-thread path with itself). Dropping the first serial
+    file is a planted fault the compare must reject.
+    """
+    import concurrent.futures
+    import threading
+
+    from rebrew.coverage import report as report_mod
+
+    sources: list[Path] = []
+    for i in range(257):
+        path = tmp_path / f"f{i:03d}.c"
+        path.write_text(
+            f"/* ADDRESS: SERVER 0x{0x10000000 + i * 0x10:08x} */\n"
+            f"int f{i}(void) {{ return {i}; }}\n",
+            encoding="utf-8",
+        )
+        sources.append(path)
+
+    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 1)
+    serial = report_mod._collect_bound_sources(
+        sources,
+        target=None,
+        metadata_dir=None,
+        project_root=tmp_path,
+        function_entries=None,
+    )
+
+    pool_workers: list[int] = []
+    worker_threads: set[int] = set()
+    lock = threading.Lock()
+
+    class _RecordingPool(concurrent.futures.ThreadPoolExecutor):
+        def __init__(self, max_workers: int = 1, **kw: Any) -> None:
+            pool_workers.append(max_workers)
+            super().__init__(max_workers=max_workers, **kw)
+
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+            def _wrap(*a: Any, **k: Any) -> Any:
+                with lock:
+                    worker_threads.add(threading.get_ident())
+                return fn(*a, **k)
+
+            return super().submit(_wrap, *args, **kwargs)
+
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 4)
+    banded = report_mod._collect_bound_sources(
+        sources,
+        target=None,
+        metadata_dir=None,
+        project_root=tmp_path,
+        function_entries=None,
+    )
+    assert pool_workers == [4], "banded path did not open a 4-worker pool"
+    assert worker_threads - {threading.get_ident()}, "banded path used no worker threads"
+    assert [path for path, _ in banded] == [path for path, _ in serial] == sources
+    assert [annos for _, annos in banded] == [annos for _, annos in serial]
+    assert [annos for _, annos in banded] != [annos for _, annos in serial[1:]]
+
+
 def test_report_write_pool_caps_workers_at_available_cpus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

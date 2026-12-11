@@ -23,6 +23,7 @@ from bin_util import (
 
 from rebrew.binary.analysis import (
     Insn,
+    StringEntry,
     Xref,
     data_references,
     disasm_insns,
@@ -521,6 +522,123 @@ class TestIterStrings:
         info = load_binary(path)
         # Probe has only .text; default sections (data-ish) do not include it.
         assert iter_strings(info, min_len=4) == []
+
+
+class TestNumpyStringScanLanes:
+    """At/above 16 KiB ``iter_strings`` takes NumPy lanes; below it, regex.
+
+    ASCII and UTF-16LE runs (both parities) must agree entry-for-entry with
+    the scalar scanners: a lane drift invents or drops strings in
+    ``rebrew binary strings``, the dashboard, and coverage reports.
+    """
+
+    @staticmethod
+    def _entry_key(entry: StringEntry) -> tuple[int, str, int, str, str]:
+        return (entry.va, entry.kind, entry.size, entry.text, entry.section)
+
+    @staticmethod
+    def _scalar(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:
+        from rebrew.binary.analysis import _scan_ascii, _scan_utf16
+
+        return sorted(
+            [*_scan_ascii(raw, va, section, min_len), *_scan_utf16(raw, va, section, min_len)],
+            key=TestNumpyStringScanLanes._entry_key,
+        )
+
+    @staticmethod
+    def _numpy(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:
+        from rebrew.binary.analysis import _scan_ascii_and_utf16_numpy
+
+        out: list[StringEntry] = []
+        _scan_ascii_and_utf16_numpy(raw, va, section, min_len, out)
+        return sorted(out, key=TestNumpyStringScanLanes._entry_key)
+
+    def test_lanes_match_scalar_on_random_and_edge_buffers(self) -> None:
+        """NumPy lanes equal the regex scanners on random bytes and edges.
+
+        Covers empty/short buffers, the 16 KiB threshold and a short tail,
+        mixed ASCII and odd-aligned UTF-16LE runs, min_len 1/4/5, and a
+        planted mid-run break so a run-boundary off-by-one fails here.
+        """
+        import random
+
+        from rebrew.binary.analysis import _NUMPY_STRING_SCAN_MIN_BYTES
+
+        rng = random.Random(19)
+        sizes = (
+            0,
+            1,
+            3,
+            15,
+            16,
+            17,
+            64,
+            257,
+            _NUMPY_STRING_SCAN_MIN_BYTES - 1,
+            _NUMPY_STRING_SCAN_MIN_BYTES,
+            _NUMPY_STRING_SCAN_MIN_BYTES + 1,
+            _NUMPY_STRING_SCAN_MIN_BYTES + 7,
+        )
+        edges = [
+            b"",
+            b"A",
+            b"ABCD",
+            b"A\x00B\x00C\x00D\x00",
+            b"\x00" + b"A\x00B\x00C\x00D\x00",
+            b"Hello World\x00" + b"A\x00B\x00C\x00D\x00E\x00",
+            b"\x20\x00" * 10 + b"\x19\x00" + b"\x20\x00" * 10,
+            b"\xff" * 100 + b"ABCDEFGH" + b"\x00" * 100,
+            bytes(range(256)) * 64,
+        ]
+        for min_len in (1, 4, 5):
+            for raw in edges:
+                assert self._numpy(raw, 0x4000, ".data", min_len) == self._scalar(
+                    raw, 0x4000, ".data", min_len
+                ), (min_len, len(raw))
+            for n in sizes:
+                for _ in range(3 if n < 1024 else 1):
+                    raw = bytearray(rng.randbytes(n) if n else b"")
+                    if n >= 20:
+                        for start in range(0, n, max(n // 4, 1)):
+                            run = (
+                                b"HelloWorld"
+                                if rng.random() < 0.5
+                                else "WideStr".encode("utf-16le")
+                            )
+                            end = min(start + len(run), n)
+                            raw[start:end] = run[: end - start]
+                    buf = bytes(raw)
+                    assert self._numpy(buf, 0x1000, ".rdata", min_len) == self._scalar(
+                        buf, 0x1000, ".rdata", min_len
+                    ), (min_len, n)
+
+    def test_iter_strings_numpy_path_matches_scalar(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forcing the NumPy gate on a PE section keeps the scalar entry list.
+
+        ``iter_strings`` switches at ``_NUMPY_STRING_SCAN_MIN_BYTES``; lowering
+        the gate forces lanes on a small section so a path-only drift (ascii
+        then utf16 append order, section name, VA rebase) fails here while
+        the helper-level compare stays green.
+        """
+        import rebrew.binary.analysis as analysis
+
+        code = (
+            b"\x00\x00Hello World\x00Game Boys\x00\x00"
+            b"W\x00i\x00d\x00e\x00\x00\x00"
+            b"A\x00B\x00C\x00D\x00E\x00\xc3"
+        )
+        path = tmp_path / "lanes.exe"
+        path.write_bytes(make_pe(code))
+        info = load_binary(path)
+        monkeypatch.setattr(analysis, "_NUMPY_STRING_SCAN_MIN_BYTES", 1 << 30)
+        scalar = iter_strings(info, min_len=4, section_names=[".text"])
+        monkeypatch.setattr(analysis, "_NUMPY_STRING_SCAN_MIN_BYTES", 1)
+        vector = iter_strings(info, min_len=4, section_names=[".text"])
+        assert [self._entry_key(e) for e in vector] == [self._entry_key(e) for e in scalar]
+        assert any(e.kind == "ascii" and e.text == "Hello World" for e in vector)
+        assert any(e.kind == "utf16" and e.text == "Wide" for e in vector)
 
 
 class TestStringRefs:
