@@ -150,6 +150,29 @@ def pytest_unconfigure() -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _stamp_junit_build_mode(request: pytest.FixtureRequest) -> None:
+    """Stamp this process's junit record with its build mode.
+
+    ``make test``'s ``junit-test.xml`` and the coverage shards'
+    ``junit-<n>.xml`` feed ``coverage_shards.recorded_weights`` in a
+    later (standard-mode) process, where unstamped or ``-O`` times must
+    not balance shards. A session fixture runs after every plugin's
+    ``pytest_configure`` has created the junitxml sink (an ``addopts``
+    plugin's own configure runs before junitxml's), and the sink is the
+    same one junitxml's ``record_testsuite_property`` fixture wraps.
+    See :data:`tools.coverage_shards.TIMING_BUILD_MODE`.
+    """
+    junitxml = request.config.pluginmanager.getplugin("junitxml")
+    xml_key = getattr(junitxml, "xml_key", None) if junitxml is not None else None
+    xml = request.config.stash.get(xml_key, None) if xml_key is not None else None
+    if xml is not None:
+        import sys
+
+        build_mode = "optimized" if sys.flags.optimize else "standard"
+        xml.add_global_property("build_mode", build_mode)
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _isolated_signatures(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Give unit tests and their subprocesses an empty shared signature checkout."""
     with pytest.MonkeyPatch.context() as patch:

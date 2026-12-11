@@ -76,6 +76,15 @@ MERGE_TIMEOUT_S = 600
 #: (named on stderr, size fallback).
 TIMING_MAX_AGE_S = 14 * 24 * 60 * 60
 
+#: Interpreter build mode a timing record must name to balance shards.
+#: ``-O`` strips asserts repo-wide, so its per-test times cannot stand in
+#: for the shipped (standard) interpreter that ``make coverage`` shards
+#: run. ``pytest_ansi_env`` stamps it as a junit testsuite property on
+#: every record; a record with any other value (or none) is dropped like
+#: a stale one. ``coverage_shards`` itself refuses ``-O``, so this
+#: process always balances in standard mode.
+TIMING_BUILD_MODE = "standard"
+
 
 def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
     """``proc.wait(timeout=...)``; test stand-ins without the kwarg wait bare."""
@@ -443,6 +452,25 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             print(
                 f"coverage_shards.py: stale {record.name}: "
                 f"{age_s / 86400:.1f}d old (limit {TIMING_MAX_AGE_S / 86400:.0f}d);"
+                " ignored, its files fall back to the median load",
+                file=sys.stderr,
+            )
+            continue
+        # Mode from the record's testsuite properties: a record timed
+        # under -O (or before stamping existed) cannot balance standard
+        # shards, so drop it like a stale one instead of mixing modes.
+        record_mode: str | None = None
+        for suite in tree.iter("testsuite"):
+            for prop in suite.iter("property"):
+                if prop.get("name") == "build_mode":
+                    record_mode = prop.get("value")
+                    break
+            if record_mode is not None:
+                break
+        if record_mode != TIMING_BUILD_MODE:
+            print(
+                f"coverage_shards.py: {record.name} timed in build_mode"
+                f" {record_mode!r}, not {TIMING_BUILD_MODE!r};"
                 " ignored, its files fall back to the median load",
                 file=sys.stderr,
             )

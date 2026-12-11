@@ -8,6 +8,7 @@ runs it once per session through :func:`session_cache.build_once`.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,14 @@ def collect_only(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str | in
     """``{"returncode", "stdout", "stderr"}`` of ``pytest tests --collect-only -q -rs``."""
 
     def _collect(_directory: Path) -> dict[str, str | int]:
+        # Pin standard mode: an ambient PYTHONOPTIMIZE=1 would otherwise
+        # optimize the child too, stripping asserts/__debug__ from what
+        # --collect-only imports while still listing tests. The parent
+        # process refuses -O runs before any test executes, but this
+        # helper must name the suite's mode itself so its listing is
+        # always the shipped-mode inventory, matching coverage_shards'
+        # shard/merge pins.
+        env = {**os.environ, "PYTHONOPTIMIZE": "0"}
         result = subprocess.run(
             [
                 sys.executable,
@@ -39,6 +48,7 @@ def collect_only(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str | in
                 "no:slipcover",
             ],
             cwd=_ROOT,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",

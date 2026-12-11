@@ -339,7 +339,7 @@ def test_recorded_weights_sum_junit_times_per_file(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "tests" / "test_beta.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        '<?xml version="1.0"?><testsuites><testsuite>'
+        '<?xml version="1.0"?><testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.test_alpha" name="test_a" time="1.5"/>'
         '<testcase classname="tests.test_alpha" name="test_b" time="0.5"/>'
         '<testcase classname="tests.test_beta" name="test_c" time="2"/>'
@@ -360,7 +360,7 @@ def test_recorded_weights_resolve_nested_and_class_classnames(tmp_path: Path) ->
     (tmp_path / "tests" / "test_top.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "tests" / "sub" / "test_nested.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        '<?xml version="1.0"?><testsuites><testsuite>'
+        '<?xml version="1.0"?><testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.sub.test_nested.TestNested" name="test_a" time="2.5"/>'
         '<testcase classname="tests.sub.test_nested" name="test_b" time="0.5"/>'
         '<testcase classname="tests.test_top.TestTop" name="test_c" time="1"/>'
@@ -384,7 +384,7 @@ def test_recorded_weights_name_dropped_cases(
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        "<testsuites><testsuite>"
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.test_alpha" name="test_a" time="3"/>'
         '<testcase classname="tests.test_deleted" name="test_b" time="9"/>'
         '<testcase classname="tests.test_alpha" name="test_c" time="bogus"/>'
@@ -407,7 +407,7 @@ def test_recorded_weights_drop_missing_or_empty_time(
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "tests" / "test_beta.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        "<testsuites><testsuite>"
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.test_alpha" name="test_a"/>'
         '<testcase classname="tests.test_beta" name="test_b" time=""/>'
         '<testcase classname="tests.test_alpha" name="test_c" time="2"/>'
@@ -437,7 +437,7 @@ def test_recorded_weights_drop_nonfinite_and_negative_times(
     (tmp_path / "tests").mkdir(exist_ok=True)
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        "<testsuites><testsuite>"
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.test_alpha" name="test_a" time="nan"/>'
         '<testcase classname="tests.test_alpha" name="test_b" time="inf"/>'
         '<testcase classname="tests.test_alpha" name="test_c" time="-1"/>'
@@ -466,7 +466,7 @@ def test_recorded_weights_ignore_stale_record(
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     stale = tmp_path / "junit-0.xml"
     stale.write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
         'name="test_a" time="600"/></testsuite></testsuites>',
         encoding="utf-8",
     )
@@ -477,7 +477,7 @@ def test_recorded_weights_ignore_stale_record(
     assert "stale junit-0.xml" in capsys.readouterr().err
     # A fresh record beside it still balances.
     (tmp_path / "junit-1.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
         'name="test_a" time="3"/></testsuite></testsuites>',
         encoding="utf-8",
     )
@@ -507,7 +507,7 @@ def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text("not xml", encoding="utf-8")
     (tmp_path / "junit-1.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
         'name="test_a" time="3"/></testsuite></testsuites>',
         encoding="utf-8",
     )
@@ -515,12 +515,41 @@ def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
 
 
+def test_recorded_weights_drop_wrong_mode_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A record timed under -O (or before junit records were stamped)
+    # cannot balance standard shards: its times are dropped like a stale
+    # record's, and a stamped standard record beside it still counts.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="optimized"/></properties>'
+        '<testcase classname="tests.test_alpha" name="test_a" time="600"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    (tmp_path / "junit-1.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        'name="test_b" time="600"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    (tmp_path / "junit-2.xml").write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
+        '<testcase classname="tests.test_alpha" name="test_c" time="3"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    assert recorded_weights(tmp_path, tmp_path) == {tmp_path / "tests" / "test_alpha.py": 3.0}
+    err = capsys.readouterr().err
+    assert "junit-0.xml timed in build_mode 'optimized'" in err
+    assert "junit-1.xml timed in build_mode None" in err
+
+
 def test_junit_problems_name_uncovered_file(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     for name in ("test_alpha.py", "test_beta.py"):
         (tmp_path / "tests" / name).write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
@@ -534,7 +563,8 @@ def test_junit_problems_name_duplicate_across_shards(tmp_path: Path) -> None:
     case = '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
     for index in range(2):
         (tmp_path / f"junit-{index}.xml").write_text(
-            f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+            f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{case}</testsuite></testsuites>',
+            encoding="utf-8",
         )
     problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
     assert any("duplicate testcase tests.test_alpha::test_a" in p for p in problems)
@@ -548,7 +578,8 @@ def test_junit_problems_name_duplicate_within_one_record(tmp_path: Path) -> None
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
     (tmp_path / "junit-0.xml").write_text(
-        f"<testsuites><testsuite>{case}{case}</testsuite></testsuites>", encoding="utf-8"
+        f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{case}{case}</testsuite></testsuites>',
+        encoding="utf-8",
     )
     problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
     assert any("duplicate testcase tests.test_alpha::test_a" in p for p in problems)
@@ -558,7 +589,7 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
@@ -572,12 +603,12 @@ def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:
     for name in ("test_alpha.py", "test_beta.py"):
         (tmp_path / "tests" / name).write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
     (tmp_path / "junit-1.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_beta" name="test_b" time="1"/>'
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_beta" name="test_b" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
@@ -592,7 +623,8 @@ def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="9"/>'
     (tmp_path / "junit-test-one.xml").write_text(
-        f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+        f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{case}</testsuite></testsuites>',
+        encoding="utf-8",
     )
     files = [tmp_path / "tests" / "test_alpha.py"]
     assert shards._shard_records(tmp_path) == []
@@ -611,7 +643,8 @@ def test_make_test_record_balances_but_never_proves(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="4"/>'
     (tmp_path / "junit-test.xml").write_text(
-        f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+        f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{case}</testsuite></testsuites>',
+        encoding="utf-8",
     )
     files = [tmp_path / "tests" / "test_alpha.py"]
     assert shards._shard_records(tmp_path) == []
@@ -635,7 +668,7 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
     timings = root / "prev"
     timings.mkdir()
     record = (
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
         'name="test_a" time="3"/></testsuite></testsuites>'
     )
     (timings / "junit-0.xml").write_text(record, encoding="utf-8")
@@ -681,7 +714,7 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
     def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
         junit = next(arg for arg in command if arg.startswith("--junitxml="))
         Path(junit.split("=", 1)[1]).write_text(
-            '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+            '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
             '<testcase classname="tests.test_beta" name="test_b" time="1"/></testsuite></testsuites>',
             encoding="utf-8",
         )
@@ -716,7 +749,7 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     prev = root / "prev"
     prev.mkdir()
     (prev / "junit-0.xml").write_text(
-        "<testsuites><testsuite>"
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
         '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
@@ -724,7 +757,7 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     out_dir = root / "build" / "coverage"
     out_dir.mkdir(parents=True)
     stale = (
-        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
         'name="test_a" time="3"/></testsuite></testsuites>'
     )
     (out_dir / "junit-0.xml").write_text(stale, encoding="utf-8")
@@ -1080,7 +1113,7 @@ def test_shards_and_merge_pin_standard_mode(
         seen.append(kwargs["env"])
         junit = next(arg for arg in command if arg.startswith("--junitxml="))
         Path(junit.split("=", 1)[1]).write_text(
-            "<testsuites><testsuite>"
+            '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
             '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
             "</testsuite></testsuites>",
             encoding="utf-8",
@@ -1160,7 +1193,7 @@ def test_main_prints_shards_in_completion_order_with_own_elapsed(
             for arg in ran
         )
         Path(junit.split("=", 1)[1]).write_text(
-            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
+            f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{cases}</testsuite></testsuites>',
             encoding="utf-8",
         )
         proc = _Proc(index)
@@ -1229,7 +1262,7 @@ def test_main_names_missing_balancing_times(
             if any(arg.endswith(name) for arg in command)
         )
         Path(junit.split("=", 1)[1]).write_text(
-            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
+            f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{cases}</testsuite></testsuites>',
             encoding="utf-8",
         )
         return _Proc()
@@ -1319,7 +1352,7 @@ def test_main_names_shard_floor_from_recorded_times(
             if any(arg.endswith(name) for arg in command)
         )
         Path(junit.split("=", 1)[1]).write_text(
-            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
+            f'<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>{cases}</testsuite></testsuites>',
             encoding="utf-8",
         )
         return _Proc()

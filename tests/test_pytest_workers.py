@@ -369,6 +369,41 @@ class TestMissingExtrasWarning:
         )
 
 
+def test_junit_records_carry_build_mode(tmp_path: Path) -> None:
+    """Every junit record names its build mode for later shard balancing.
+
+    ``coverage_shards.recorded_weights`` runs in a later standard-mode
+    process over records this suite wrote; unstamped or ``-O`` times
+    must not balance those shards. The session stamp in
+    ``pytest_ansi_env`` is what puts ``build_mode`` on the testsuite.
+    """
+    test_file = tmp_path / "test_stamp.py"
+    test_file.write_text("def test_nothing() -> None:\n    pass\n", encoding="utf-8")
+    record = tmp_path / "junit.xml"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-c",
+            str(_ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(_ROOT),
+            f"--junitxml={record}",
+            str(test_file),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=_CHILD_HANG_BOUND_SECONDS,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '<property name="build_mode" value="standard" />' in record.read_text(encoding="utf-8")
+
+
 def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
     """A pytest run under the suite's plugins leaves nanobind nothing to report at exit.
 
