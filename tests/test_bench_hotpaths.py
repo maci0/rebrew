@@ -423,6 +423,57 @@ class TestMeasurement:
         with pytest.raises(RuntimeError, match="too few timed samples"):
             bench.measure(lambda: None, repeat=2)
 
+    def test_measure_refuses_unawaited_thread_work(self) -> None:
+        # Work handed to a detached thread burning past the clock read
+        # lands in no sample: the handoff timed ~6x under the same burn
+        # inline and ``compare_verdict`` credited a speedup over work
+        # neither side's clocks saw finish. Refuse the rate instead.
+        import threading
+        import time
+
+        def burn() -> int:
+            end = time.process_time() + 0.05
+            total = 0
+            while time.process_time() < end:
+                total += 1
+            return total
+
+        detached: list[threading.Thread] = []
+
+        def handoff() -> int:
+            worker = threading.Thread(target=burn, daemon=True)
+            worker.start()
+            detached.append(worker)
+            return 42
+
+        with pytest.raises(RuntimeError, match="running unawaited"):
+            bench.measure(handoff, repeat=3)
+        for worker in detached:
+            worker.join(timeout=5)
+
+    def test_measure_counts_joined_thread_pool_work(self) -> None:
+        # The refusal targets unawaited handoff only: a pool joined
+        # inside the timed call is counted by ``process_time_ns`` (it
+        # sums every thread) and must still measure. Refusing it would
+        # ban every threaded form from verdicts outright.
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        def burn(seconds: float) -> int:
+            end = time.process_time() + seconds
+            total = 0
+            while time.process_time() < end:
+                total += 1
+            return total
+
+        def pooled() -> list[int]:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(burn, [0.02, 0.02]))
+
+        result = bench.measure(pooled, repeat=3)
+        assert result["cpu_seconds"] > 0.01
+        assert len(result["cpu_samples"]) == 3
+
     def test_native_thread_env_pinned_at_import(self) -> None:
         # Reports claim ``native_threads: 1``; the env vars must hold that
         # value from import, before any workload imports numpy. Set only in

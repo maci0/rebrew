@@ -512,6 +512,41 @@ class TestMatcherBenchmarkWindow:
                 }
             )
 
+    def test_measure_refuses_unawaited_thread_work(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A run returning while its worker still burns past the clock
+        # read hands the burn to no sample (see bench_hotpaths.measure).
+        import threading
+        import time
+
+        detached: list[threading.Thread] = []
+
+        def run_handoff() -> Any:
+            def burn() -> None:
+                end = time.process_time() + 0.05
+                while time.process_time() < end:
+                    pass
+
+            worker = threading.Thread(target=burn, daemon=True)
+            worker.start()
+            detached.append(worker)
+            return {"v": [1, 2, 3]}
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        with pytest.raises(RuntimeError, match="running unawaited"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run_handoff,
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+        for worker in detached:
+            worker.join(timeout=5)
+
     def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Per-run verify must refuse a timed run returning an emptied result.
         calls = {"n": 0}

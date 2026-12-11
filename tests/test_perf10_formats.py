@@ -42,6 +42,31 @@ def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> Non
         bench._measure(lambda: None, 1)
 
 
+def test_measure_refuses_unawaited_thread_work() -> None:
+    # A timed call returning with a detached worker still burning hands
+    # the burn past the clock read (see bench_hotpaths.measure).
+    import threading
+    import time
+
+    detached: list[threading.Thread] = []
+
+    def handoff() -> int:
+        def burn() -> None:
+            end = time.process_time() + 0.05
+            while time.process_time() < end:
+                pass
+
+        worker = threading.Thread(target=burn, daemon=True)
+        worker.start()
+        detached.append(worker)
+        return 42
+
+    with pytest.raises(RuntimeError, match="running unawaited"):
+        bench._measure(handoff, 1)
+    for worker in detached:
+        worker.join(timeout=5)
+
+
 def _stub_row(
     workload: str,
     *,

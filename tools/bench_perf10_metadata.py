@@ -23,6 +23,7 @@ beside it. Imports and fixture generation are untimed.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 lazy import argparse
 lazy import hashlib
@@ -49,6 +50,7 @@ from tools.bench_hotpaths import (
     MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
+    _refuse_unawaited_threads,
     _self_cpu_ns,
     check_timed_medians,
     clock_label,
@@ -115,6 +117,9 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
     with _GcFrozen():
         before()
         kept[0] = fn()
+        # Baseline after warm-up (see ``bench_hotpaths.measure``):
+        # growth across a timed sample is work handed past the clock.
+        thread_baseline = threading.active_count()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -127,6 +132,7 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+            _refuse_unawaited_threads(thread_baseline)
     del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``: cumulative deltas attribute

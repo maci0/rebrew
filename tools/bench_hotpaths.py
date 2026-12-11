@@ -900,6 +900,29 @@ class _GcFrozen:
             gc.enable()
 
 
+def _refuse_unawaited_threads(baseline: int) -> None:
+    """Refuse a timed sample that returned with extra threads running.
+
+    ``process_time_ns`` sums CPU across threads, so work on threads
+    *joined inside* the window is counted and may verdict (a pool shut
+    down before return leaves the count at baseline). Work handed to a
+    thread still alive at the clock read is not awaited before the
+    clocks stop: its CPU lands outside every sample, so a detached
+    burn reads as a speedup over the same burn inline. Callers take
+    *baseline* after their warm-up call, so pools the warm-up
+    legitimately primed (BLAS workers, a shared executor) are not
+    growth. A thread finishing microseconds after the read escapes
+    the check and costed almost nothing unawaited.
+    """
+    live = threading.active_count()
+    if live > baseline:
+        raise RuntimeError(
+            f"timed work left {live - baseline} thread(s) running unawaited"
+            f" ({baseline} -> {live}); refusing a rate over work handed off"
+            " past the clock read — join worker threads inside the timed call"
+        )
+
+
 def measure(
     fn: Callable[[], Any],
     repeat: int = 7,
@@ -929,6 +952,14 @@ def measure(
     kept: list[Any] = [None]
     with _GcFrozen():
         kept[0] = fn()
+        # Baseline after warm-up: threads the warm-up primed (BLAS
+        # workers, a shared pool) are not growth. Growth across a timed
+        # sample means ``fn`` returned with threads still running:
+        # work handed to them past the clock read (detached thread,
+        # fire-and-forget future) is in no sample, so the rate would
+        # credit the handoff as a speedup over doing the work inline.
+        # Joined pools shut down before return leave the count flat.
+        thread_baseline = threading.active_count()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -942,6 +973,7 @@ def measure(
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+            _refuse_unawaited_threads(thread_baseline)
     del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative

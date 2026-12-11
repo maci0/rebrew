@@ -19,6 +19,7 @@ decode memo is cleared before every run, so each parses from bytes.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 lazy import argparse
 lazy import hashlib
@@ -45,6 +46,7 @@ from tools.bench_hotpaths import (
     MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
+    _refuse_unawaited_threads,
     _self_cpu_ns,
     check_timed_medians,
     clock_label,
@@ -261,6 +263,9 @@ def _measure(
     kept: list[Any] = [None]
     with _GcFrozen():
         kept[0] = fn()
+        # Baseline after the prime call (see ``bench_hotpaths.measure``):
+        # growth across an inner run is work handed past the clock.
+        thread_baseline = threading.active_count()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -278,6 +283,7 @@ def _measure(
                 sample_cpu += (_self_cpu_ns() - c0) / 1e9
                 sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
+                _refuse_unawaited_threads(thread_baseline)
             cpu.append(sample_cpu)
             child_cpu.append(sample_child)
             wall.append(sample_wall)
