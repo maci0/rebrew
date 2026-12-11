@@ -232,14 +232,19 @@ def pick_match(
     return first_caps(rng.choice(matches)[1])
 
 
-def assign_zero_targets(b_source: bytes, tree: ts.Tree) -> list[tuple[dict[str, ts.Node], bytes]]:
+def assign_zero_targets(
+    b_source: bytes, tree: ts.Tree, *, may_match: bool | None = None
+) -> list[tuple[dict[str, ts.Node], bytes]]:
     """``var = 0`` matches paired with their ``var`` text, ready to rewrite.
 
     Skips an assignment that is a for-loop initializer, and any ``var`` that
     is a member access or subscript (``a.b``, ``a->b``, ``a[i]``), so only
-    plain identifiers are returned.
+    plain identifiers are returned. *may_match* lets a caller that already
+    ran the gate pass its verdict instead of rescanning *b_source*.
     """
-    if not QUERY_ASSIGN_ZERO.may_match(b_source):
+    if may_match is None:
+        may_match = QUERY_ASSIGN_ZERO.may_match(b_source)
+    if not may_match:
         return []
     targets: list[tuple[dict[str, ts.Node], bytes]] = []
     for m in query_cursor(QUERY_ASSIGN_ZERO).matches(tree.root_node):
@@ -271,7 +276,7 @@ def toggle_zero_assignment(
     tree = parse_c_ast(b_source)
     candidates: list[tuple[dict[str, ts.Node], bytes, str]] = []
     if can_forward:
-        for caps, var in assign_zero_targets(b_source, tree):
+        for caps, var in assign_zero_targets(b_source, tree, may_match=True):
             candidates.append((caps, forward_fn(var), "expr"))
     if can_reverse:
         cursor = query_cursor(reverse_query)

@@ -1009,6 +1009,7 @@ def scan_references(
     target_hex = (
         f"0x{target_va:x}" if (target_va is not None and not slots and md_lite is not None) else ""
     )
+    is_x86_64 = info.arch == "x86_64"
     xrefs: list[Xref] = []
     for name in names:
         rng = section_range(info, name)
@@ -1044,7 +1045,7 @@ def scan_references(
                             if include_indexed
                             else (
                                 _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
-                                if info.arch == "x86_64"
+                                if is_x86_64
                                 else _classify_x86_32_lite(address, mnemonic, op_str)
                             )
                         )
@@ -1069,7 +1070,7 @@ def scan_references(
                         if not include_indexed:
                             lite_refs = (
                                 _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
-                                if info.arch == "x86_64"
+                                if is_x86_64
                                 else _classify_x86_32_lite(address, mnemonic, op_str)
                             )
                             if lite_refs is not None:
