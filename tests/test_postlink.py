@@ -502,6 +502,73 @@ class TestImportsFixer:
                 fault[base : base + text_raw_size]
             )
 
+    def test_layout_lane_operands_and_calls_match_scalar_oracle(self) -> None:
+        """The >=4096-byte lane's operands/calls maps equal the scalar scan.
+
+        ``extract_layout``'s large-text lane (direct ``import numpy``,
+        aligned-word operand scan plus ``E8``/``E9`` call scan) feeds
+        ``_fix_data`` rewrites and ``map_coverage`` counts, and its output
+        is exact maps, not a rounded score.  The oracle test above
+        exercises the lane only through ``_fix_imports`` rewrites, which
+        read import slots -- never ``meta.operands``/``meta.calls`` -- so
+        a lane that drops an unaligned operand, invents one from a
+        range-edge word, or shifts a call site past the short batch
+        stays green there.  Compare both maps entry for entry against a
+        byte-by-byte scalar scan over random text at lane-edge sizes
+        (4096, odd tails, 8192) with planted operands at every alignment
+        and calls at both scan edges; require non-empty maps on both
+        sides so the compare cannot pass on two empty lanes.
+        """
+        import random
+
+        from rebrew.buildsys.layout_meta import extract_layout
+
+        for text_raw_size in (4096, 4097, 4103, 8192):
+            for seed in (3, 17):
+                rng = random.Random(seed * 1000 + text_raw_size)
+                code = bytearray(rng.randrange(256) for _ in range(text_raw_size))
+                ref0 = make_full_pe(code=bytes(code), text_raw_size=text_raw_size)
+                meta0 = extract_layout(ref0, "ref.dll")
+                secs = {s.name: s for s in meta0.sections}
+                rdata_va = secs[".rdata"].va
+                data_va = secs[".data"].va
+                # Operands at every alignment, both ranges, mid-text.
+                for align, base_va in ((0, rdata_va), (1, data_va), (2, rdata_va), (3, data_va)):
+                    struct.pack_into(
+                        "<I", code, 1000 + align, _IMAGE_BASE + base_va + 16
+                    )
+                # Calls at the first scannable offset and just inside the
+                # tail edge (rel32 must fit: last site is len-6).
+                code[2] = 0xE9
+                code[text_raw_size - 6] = 0xE8
+                ref = make_full_pe(code=bytes(code), text_raw_size=text_raw_size)
+                meta = extract_layout(ref, "ref.dll")
+                secs = {s.name: s for s in meta.sections}
+                text_sec = secs[".text"]
+                tb = ref[text_sec.raw_ptr : text_sec.raw_ptr + text_sec.raw]
+                lo_r, hi_r = secs[".rdata"].va, secs[".rdata"].va + secs[".rdata"].vs
+                lo_d, hi_d = secs[".data"].va, secs[".data"].va + secs[".data"].vs
+                want_ops: dict[int, int] = {}
+                for i in range(len(tb) - 3):
+                    v = struct.unpack_from("<I", tb, i)[0]
+                    rva = v - meta.image_base
+                    if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
+                        want_ops[i] = v
+                want_calls: dict[int, tuple[int, int, int, int]] = {}
+                for i in range(3, len(tb) - 5):
+                    if tb[i - 1] in (0xE8, 0xE9):
+                        want_calls[i] = (
+                            struct.unpack_from("<I", tb, i)[0],
+                            int.from_bytes(tb[i - 3 : i - 1], "big"),
+                            int.from_bytes(tb[i + 4 : i + 6], "big"),
+                            tb[i - 1],
+                        )
+                assert want_ops and want_calls, (text_raw_size, seed)
+                assert meta.operands == want_ops, (text_raw_size, seed)
+                assert meta.calls == want_calls, (text_raw_size, seed)
+                # Planted fault: dropping one call must fail the compare.
+                assert {k: v for k, v in meta.calls.items() if k != 3} != want_calls
+
 
 class TestDataFixer:
     IMPORTS: ClassVar[list[tuple[str, list[str]]]] = []
