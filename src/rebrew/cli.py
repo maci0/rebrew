@@ -837,7 +837,10 @@ def _configure_rich_utils() -> None:
         if not getattr(original_rich, "_rebrew_hook", False):
 
             def rich_show(self: Any) -> None:
-                if json_mode_active(getattr(self, "ctx", None)) or _help_unknown_is_json_invocation():
+                if (
+                    json_mode_active(getattr(self, "ctx", None))
+                    or _help_unknown_is_json_invocation()
+                ):
                     click_mod = sys.modules.get("click.exceptions")
                     click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
                     is_usage = isinstance(self, _TyperUsageError) or (

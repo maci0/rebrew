@@ -92,6 +92,7 @@ lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_c
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    available_cpus,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -100,10 +101,8 @@ lazy from rebrew.utils import (
     try_parse_int,
 )
 
-# Aliased: tests patch ``_available_cpus`` to cap the write pool.
-# NOTE: keep the private-name import local to this module; do not surface it.
-lazy from rebrew.utils import available_cpus as _real_available_cpus
-
+# Aliased above as ``available_cpus``; the private ``_available_cpus`` wrapper
+# below is what tests patch to cap the write/binding pools.
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
 # ---------------------------------------------------------------------------
@@ -123,7 +122,7 @@ _TABLE_PAGE_SIZE = 250
 
 def _available_cpus() -> int:
     """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
-    return _real_available_cpus()
+    return available_cpus()
 
 
 def _total_pages(total: int) -> int:
