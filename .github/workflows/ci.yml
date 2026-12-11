@@ -493,6 +493,13 @@ jobs:
           run-id: ${{ env.PREVIOUS_RUN_ID }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Report coverage timings restored
+        # Own the COVERAGE_TIMINGS_DIR decision here: a separate
+        # hashFiles() on the next step only asked "any matching path?",
+        # so an empty or testcase-less junit that this step refuses could
+        # still look like a hit there, and a miss there while this step
+        # printed RESTORED left the restore unused. Write the validated
+        # path (or empty) to GITHUB_ENV so make coverage reuses only what
+        # passed the checks below.
         if: matrix.python-version == '3.15.2'
         env:
           RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
@@ -518,10 +525,12 @@ jobs:
             if [ -n "$bad" ]; then
               echo "ERROR: restored coverage timings $bad hold no testcase;" >&2
               echo "an unreadable or empty record must not read as balanced shards." >&2
+              printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
               exit 1
             fi
             echo "RESTORED-coverage-timings: previous per-test timings"
             echo "found; shards balanced by recorded durations"
+            printf 'COVERAGE_TIMINGS_DIR=.scratch/coverage-timings\n' >> "$GITHUB_ENV"
           else
             echo "SKIPPED-coverage-timings: no previous per-test timings"
             echo "found; shards balanced by byte size alone"
@@ -530,20 +539,23 @@ jobs:
             else
               echo "(first run, or the upload was lost)"
             fi
+            printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
           fi
       - name: Run tests under the coverage floor
         # Same suite as `make test`, plus the COV_FLOOR fail-under gate
-        # (AGENTS.md: coverage ratchets). The restored timings, when
-        # present, balance the shards; without them the run balances by
-        # byte size and this run's upload seeds the next one.
+        # (AGENTS.md: coverage ratchets). COVERAGE_TIMINGS_DIR comes from
+        # the report step's GITHUB_ENV (validated junit records only);
+        # unset/empty balances by byte size and this run's upload seeds
+        # the next one.
         if: matrix.python-version == '3.15.2'
-        env:
-          COVERAGE_TIMINGS_DIR: >-
-            ${{ hashFiles('.scratch/coverage-timings/junit-*.xml') != ''
-            && '.scratch/coverage-timings' || '' }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ -n "${COVERAGE_TIMINGS_DIR:-}" ]; then
+            echo "COVERAGE_TIMINGS_DIR=${COVERAGE_TIMINGS_DIR} (shards balanced by restored durations)"
+          else
+            echo "COVERAGE_TIMINGS_DIR unset (shards balanced by byte size alone)"
+          fi
           make coverage
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test

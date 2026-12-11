@@ -1133,13 +1133,16 @@ class TestCiPins:
         (99-159 s shards in the tool's own history): no previous run sits
         beside build/coverage to read, and the records died as a mere
         archive. The restore step downloads the fixed-name artifact into
-        a scratch dir before `make coverage`, which passes it through
-        COVERAGE_TIMINGS_DIR only when junit records actually landed;
-        ``warn`` on the first-ever run (nothing uploaded yet) keeps that
-        a size-balanced run instead of a failed job. The upload keeps the
-        same fixed name so the download matches a previous run, and the
-        restored dir stays out of build/coverage, whose shard-* clear
-        would otherwise race the records being read.
+        a scratch dir before `make coverage`; the report step validates
+        every junit record and writes ``COVERAGE_TIMINGS_DIR`` to
+        ``GITHUB_ENV`` only when they hold testcases (empty/unreadable
+        refuse; first-ever run writes empty and names the skip). A
+        separate ``hashFiles`` existence check must not own that decision:
+        it cannot see the testcase requirement this report already
+        enforces. The upload keeps the same fixed name so the download
+        matches a previous run, and the restored dir stays out of
+        build/coverage, whose shard-* clear would otherwise race the
+        records being read.
         """
         import yaml
 
@@ -1195,15 +1198,25 @@ class TestCiPins:
         assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
+        report = next(
+            step for step in steps if step["name"] == "Report coverage timings restored"
+        )
         coverage = next(
             step for step in steps if (step.get("run") or "").strip().endswith("make coverage")
         )
-        assert steps.index(restore) < steps.index(coverage) < steps.index(upload)
-        assert ".scratch/coverage-timings" in coverage["env"]["COVERAGE_TIMINGS_DIR"]
-        assert (
-            "hashFiles('.scratch/coverage-timings/junit-*.xml')"
-            in coverage["env"]["COVERAGE_TIMINGS_DIR"]
+        assert steps.index(restore) < steps.index(report) < steps.index(coverage) < steps.index(
+            upload
         )
+        # Validated path (or empty) reaches make coverage via GITHUB_ENV from
+        # the report step, not a second hashFiles existence check.
+        assert (
+            "printf 'COVERAGE_TIMINGS_DIR=.scratch/coverage-timings\\n' >> \"$GITHUB_ENV\""
+            in report["run"]
+        )
+        assert "printf 'COVERAGE_TIMINGS_DIR=\\n' >> \"$GITHUB_ENV\"" in report["run"]
+        assert "hashFiles('.scratch/coverage-timings" not in CI_YML.read_text(encoding="utf-8")
+        assert "COVERAGE_TIMINGS_DIR unset" in coverage["run"]
+        assert "env" not in coverage or "COVERAGE_TIMINGS_DIR" not in (coverage.get("env") or {})
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert "COVERAGE_TIMINGS_DIR ?=" in makefile
         assert "--timings-dir $(COVERAGE_TIMINGS_DIR)" in makefile
