@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 lazy import filecmp
 lazy import shutil
@@ -121,7 +121,6 @@ class IntakeResult:
     version_hint: str
     function_count: int
     documented: int
-    errors: list[str] = field(default_factory=list)
 
 
 def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
@@ -1044,7 +1043,6 @@ def main(
         version_hint=hint,
         function_count=len(funcs),
         documented=documented,
-        errors=[],
     )
 
     if json_output:

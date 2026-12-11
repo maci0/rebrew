@@ -4,9 +4,8 @@ from __future__ import annotations
 
 lazy import contextlib
 
-#: Signed 64-bit VA bounds, matching the coverage normalizer clamp.
+#: Signed 64-bit VA ceiling, matching the coverage normalizer clamp.
 VA_MAX = (1 << 63) - 1
-VA_MIN = -(1 << 63)
 
 _HEX_DIGITS = "abcdef"
 
@@ -49,6 +48,6 @@ def parse_va_candidates(raw: str) -> list[int]:
             continue
         with contextlib.suppress(ValueError):
             parsed = int(raw, base)
-            if VA_MIN <= parsed <= VA_MAX and parsed not in candidates:
+            if -(1 << 63) <= parsed <= VA_MAX and parsed not in candidates:
                 candidates.append(parsed)
     return candidates

@@ -179,7 +179,6 @@ PADDING_BYTES: tuple[int, ...] = (0xCC, 0x90)
 #: ``extract_bytes_at_va`` path does not rebuild a two-byte object per call.
 #: Public: cross-import callers share the cached table (no per-VA rebuild).
 PADDING_BYTES_STRIP = bytes(PADDING_BYTES)
-_PADDING_BYTES_STRIP = PADDING_BYTES_STRIP
 
 
 def decode_binary_name(raw: str | bytes) -> str:
@@ -1187,7 +1186,7 @@ def extract_bytes_at_va(
             # Same tail strip as sections.trim_trailing_padding. The byte
             # loop was 16 ms for 8000 tails. Reuse the module strip table
             # for the default ints so each call does not allocate one.
-            strip = _PADDING_BYTES_STRIP if padding_bytes is PADDING_BYTES else bytes(padding_bytes)
+            strip = PADDING_BYTES_STRIP if padding_bytes is PADDING_BYTES else bytes(padding_bytes)
             return data.rstrip(strip)
         return data
     return None
