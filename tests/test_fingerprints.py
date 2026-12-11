@@ -695,6 +695,35 @@ class TestUnparseablePE:
         assert bundle["tlsh"] is None
         assert bundle["ssdeep"] is None
 
+    def test_optional_backend_probe_is_single_flight_under_threads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Concurrent per-request probes share one find_spec/import per module."""
+        import threading
+
+        import rebrew.binary.fingerprints as fingerprints_mod
+
+        probes: list[str] = []
+        probes_lock = threading.Lock()
+
+        def _counting_find_spec(name: str, package: str | None = None) -> None:
+            with probes_lock:
+                probes.append(name)
+
+        monkeypatch.setattr(fingerprints_mod.importlib.util, "find_spec", _counting_find_spec)
+        monkeypatch.delitem(
+            fingerprints_mod._OPTIONAL_BACKEND_CACHE, "tlsh_probe_xyz", raising=False
+        )
+        threads = [
+            threading.Thread(target=fingerprints_mod._optional_backend, args=("tlsh_probe_xyz",))
+            for _ in range(16)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert probes == ["tlsh_probe_xyz"]
+
     def test_cli_exits_error_with_cause(self, corrupt: Path) -> None:
         result = runner.invoke(
             rebrew.app.main.app, ["binary", "fingerprints", str(corrupt), "--json"]

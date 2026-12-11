@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 lazy import hashlib
 lazy import importlib
 lazy import importlib.util
@@ -520,6 +521,7 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
 #: Bounded by the two callers shipped here; a plugin caller naming many
 #: modules would grow it per distinct name only.
 _OPTIONAL_BACKEND_CACHE: dict[str, Any] = {}
+_OPTIONAL_BACKEND_LOCK = threading.Lock()
 _OPTIONAL_BACKEND_MISSING: Any = object()
 
 
@@ -536,18 +538,25 @@ def _optional_backend(module: str) -> Any | None:
     loaded = sys.modules.get(module, _OPTIONAL_BACKEND_MISSING)
     if loaded is not _OPTIONAL_BACKEND_MISSING:
         return loaded if loaded is not None else None
-    cached = _OPTIONAL_BACKEND_CACHE.get(module, _OPTIONAL_BACKEND_MISSING)
-    if cached is not _OPTIONAL_BACKEND_MISSING:
-        return cached
-    try:
-        if importlib.util.find_spec(module) is None:
+    # Hold the lock across the probe so concurrent per-request callers
+    # (ops fingerprints handler threads) share one find_spec/import per
+    # module instead of racing the check-then-store on the shared cache.
+    with _OPTIONAL_BACKEND_LOCK:
+        loaded = sys.modules.get(module, _OPTIONAL_BACKEND_MISSING)
+        if loaded is not _OPTIONAL_BACKEND_MISSING:
+            return loaded if loaded is not None else None
+        cached = _OPTIONAL_BACKEND_CACHE.get(module, _OPTIONAL_BACKEND_MISSING)
+        if cached is not _OPTIONAL_BACKEND_MISSING:
+            return cached
+        try:
+            if importlib.util.find_spec(module) is None:
+                resolved = None
+            else:
+                resolved = importlib.import_module(module)
+        except ImportError, ValueError:
             resolved = None
-        else:
-            resolved = importlib.import_module(module)
-    except ImportError, ValueError:
-        resolved = None
-    _OPTIONAL_BACKEND_CACHE[module] = resolved
-    return resolved
+        _OPTIONAL_BACKEND_CACHE[module] = resolved
+        return resolved
 
 
 def _fuzzy_hashes(path: Path) -> dict[str, str | None]:
