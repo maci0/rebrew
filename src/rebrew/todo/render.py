@@ -220,7 +220,7 @@ def render_todo_panel(
     skipped = f", skipped {offset}" if offset else ""
     target_console.print(f"  Showing {len(display_items)} of {len(all_items)} items{skipped}")
     target_console.print(
-        "  Ranked by affected bytes; setup first, linked-match audits last. "
+        "  Ranked by affected bytes; setup first, documented work last. "
         "Impact is scope, not a promised coverage gain."
     )
     target_console.print(

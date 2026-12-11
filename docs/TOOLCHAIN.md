@@ -23,7 +23,7 @@ consent. An authenticated HTTPS service takes `REBREW_RECOMPILE_API_KEY` from
 the environment, sent as a bearer credential to the service and its same-origin
 artifact endpoint. Inside Kubernetes the service may be plain HTTP: set
 `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to that one host (ending in `.svc` or
-`.svc.cluster.local`, e.g. `recompile.recompile.svc.cluster.local`); rebrew sends
+`.svc.cluster.local`, for example `recompile.recompile.svc.cluster.local`); rebrew sends
 the key over HTTP only when the URL host equals it exactly and refuses any other
 HTTP URL. The compensating control is the cluster NetworkPolicy: rebrew's pods
 must reach that service and nothing else, or the key travels readable in clear text.
@@ -405,7 +405,7 @@ profile = "mingw-16.2.0"
 command = ""             # image-backed: the image IS the compiler
 includes = ""            # mingw ships its own headers inside the image
 libs = ""
-cflags = "-O2"   # add target-specific tuning by hand, e.g. -march=pentium4
+cflags = "-O2"   # add target-specific tuning by hand, for example -march=pentium4
 base_cflags = ""         # -c is added by rebrew for posix-style profiles
 ```
 
@@ -416,7 +416,7 @@ profile gets). The pipeline uses `-I/-c/-o` flag style, and the image
 wine) compiles. `mingw-14.2.0` selects `rebrew/mingw:14.2.0-win32`.
 
 **Caveat: codegen-version sensitivity:** byte-exact matching needs the author's
-*exact* GCC version. Modern GCC (e.g. 16.x) differs from 4.x–7.x in argument
+*exact* GCC version. Modern GCC (for example 16.x) differs from 4.x–7.x in argument
 passing (accumulate-outgoing-args), stack probing (chkstk convention), and
 scheduling, so old MinGW binaries usually match only *structurally*. Use the
 `rebrew diff` structural ratio, keep the semantic reconstruction, and record the
@@ -581,7 +581,7 @@ style per profile). Notes on the families documented here:
 - `borland-5.5`: Borland C++ 5.5 free command-line tools under wine, image
   `rebrew/borland:5.5-win32`; bcc32 OMF objects parse via objconv; vendored
   from archive.org `BorlandC55`.
-- `borland-3.1`: Turbo C++ 3.1 (the classic DOS-game compiler, e.g. id
+- `borland-3.1`: Turbo C++ 3.1 (the classic DOS-game compiler, for example id
   Software's early titles), 16-bit DOS under DOSBox in image
   `rebrew/borland:3.1-win16`; TCC.EXE's Borland 16-bit OMF parses via
   `rebrew.formats.omf16`; vendored from archive.org `turboc3.1_202112`;
@@ -609,7 +609,7 @@ K&R form of the smoke source (`kr.c`).
 checker compares it with the live head via the GitHub API (no download): the
 branch's for a `refs/heads/<branch>` URL, the default branch's (`HEAD`) for a
 commit URL (every codeload pin's form from recompile-toolchains 1.18.0 on). A
-changed upstream (e.g. a preservation fix) reports `DRIFTED`. `rebrew
+changed upstream (for example a preservation fix) reports `DRIFTED`. `rebrew
 toolchain update` downloads that head's archive (`tar.gz/<commit>`) to report
 the new pin. A `Last-CI-build` release tag is re-downloaded and re-hashed.
 Every other pin (dated Open Watcom snapshots, decomp.me / archive.org
@@ -717,7 +717,7 @@ docker** (no host files):
 
 - **Base** (`base/` in the recompile-toolchains checkout, `rebrew/base:1.0`)
   pins the debian digest, so apt resolves the same snapshot every build.
-- **Downloads are SHA-256-verified** (e.g. the `msvc-6.0` tarball, the dated
+- **Downloads are SHA-256-verified** (for example the `msvc-6.0` tarball, the dated
   Open Watcom snapshots above, the Borland InstallShield payload); a changed
   source fails the build.
 - **The six 16-bit `archaic-toolchains` profiles** (msvc-1.0/1.5/1.52,
@@ -794,7 +794,7 @@ also reports whether the configured profile can byte-match (`--json`
 machine-readable). Layers, best-first:
 
 1. **Detect It Easy** (`diec -j --heuristicscan`): strongest signatures for
-   MSVC (per-version, e.g. `12.00.9782` = MSVC 6.0), Borland/Delphi, linkers.
+   MSVC (per-version, for example `12.00.9782` = MSVC 6.0), Borland/Delphi, linkers.
    Used when `diec` is on PATH or vendored at `tools/diec/diec` with its
    bundled libraries in `tools/diec/lib/`. Supported: Detect It Easy 4.0
    (release `4.0.0`, https://github.com/horsicq/DIE-engine/releases/tag/4.0.0;
@@ -806,7 +806,7 @@ machine-readable). Layers, best-first:
 3. **PE metadata** (Rich header / linker version / CRT imports): the strongest
    **per-version** MSVC fingerprint, no external tool. LINK.EXE's Rich header
    records the compiler front/back-end build; with the optional-header linker
-   version it pins the exact compiler (e.g. linker 6.0 + C1 9782 =
+   version it pins the exact compiler (for example linker 6.0 + C1 9782 =
    `12.00.9782` = `msvc-6.0-sp6`; VC 6.0 SPs are distinct C1 builds: 8168 RTM,
    8447 SP3, 8966 SP5, 9782 SP6). VC 2.0-4.2 linkers write no Rich header; the
    linker version alone names the version (2.50 -> VC 2.0, 3.0 -> 4.0, 3.10 ->
@@ -814,7 +814,7 @@ machine-readable). Layers, best-first:
    import (msvcp60/70/71/80/90/100) is a secondary binder. Runs after PDB (a
    PDB-reported family wins) but before codegen heuristics (version-exact
    beats a family guess). The detector suggests the **version-exact** profile
-   (`suggested_profiles`, e.g. `msvc-6.0-sp6`), and `profile_matches_detection`
+   (`suggested_profiles`, for example `msvc-6.0-sp6`), and `profile_matches_detection`
    flags a configured profile that cannot byte-match (different MSVC version =
    different codegen) before the first compile. A withdrawn exact profile
    falls back to the linker era, as for an unknown build. C1 30729 (VC 2008
@@ -827,7 +827,7 @@ machine-readable). Layers, best-first:
    the build's optimization level: `/O2` (load-first `mov eax,[esp+4]; push
    eax` + `add esp,N`) vs `/O1` (push-[mem] `push dword [esp+4]` + `pop
    ecx`), or `mixed` when both appear (per-file /O overrides, common in MS
-   products, e.g. Win2K's mspaint). The wrong level silently breaks
+   products, for example Win2K's mspaint). The wrong level silently breaks
    byte-matching at every wrapper call site. Feeds `rebrew binary analyze`
    (Optimization line), `rebrew init` (seeds compiler cflags), and a `rebrew
    doctor` "Optimization level" check that warns on mismatch and points mixed
@@ -857,7 +857,7 @@ machine-readable). Layers, best-first:
 
 ### Per-Function Toolchain Override
 
-A target built with **mixed** MSVC versions (e.g. the Europa 1400 server:
+A target built with **mixed** MSVC versions (for example the Europa 1400 server:
 mostly 6.0, scattered 4.2/5.0-compiled files) cannot be byte-matched by one
 compiler. `rebrew test`/`verify`/`diff`/`match` honor a per-function
 toolchain:
@@ -892,8 +892,8 @@ constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 The alignment check fails when the detected family has no compatible profile
 (Delphi: document blockers) and passes with a warning for families that may only match
 structurally (Zig under `mingw-16.2.0`). It is **arch-aware**: a 16-bit
-NE/DOS binary (e.g. Windows 3.x games) accepts only profiles with registry
-`bits = 16` (e.g. `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
+NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry
+`bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
 wcc386 is 32-bit). `msvc-6.0` on an NE project passes the family check but
 would silently yield `COMPILE_ERROR` for every function; the arch check
 catches it with a fix hint ("switch to msvc-1.52 / borland-3.1 / borland-2.0
@@ -945,7 +945,7 @@ Extension points completing a plugin toolchain's integration:
 - **`rebrew.toolchain_detectors`**: detection-family alignment. Zero-arg
   callable returning `dict[family, list[profile]]`; `rebrew doctor`'s family
   check and `rebrew init --guess-compiler` then accept the profile for that
-  family (e.g. an MSVC-derivative plugin declaring `{"msvc": ["mytc"]}`). A
+  family (for example an MSVC-derivative plugin declaring `{"msvc": ["mytc"]}`). A
   family the packaged table marks un-matchable becomes matchable once a
   plugin declares profiles for it.
 - **`rebrew.binary_detectors`**: novel compiler families. A callable `(path)
@@ -958,7 +958,7 @@ Extension points completing a plugin toolchain's integration:
   callable returning `dict[name, {toolchain, cflags}]`; `library = "<name>"`
   in a `rebrew-libraries.toml` fills missing fields from it.
 - **`rebrew.msvc_versions`**: version-exact MSVC matching. Zero-arg callable
-  returning `dict["build:<n>" | "linker:<M>.<m>", list[profile]]` (e.g.
+  returning `dict["build:<n>" | "linker:<M>.<m>", list[profile]]` (for example
   `{"build:8168": ["mytc"]}`); the profiles join `suggested_profiles` for
   that build/linker era, so doctor's "different compiler build" check accepts
   an MSVC-derivative plugin for its exact build (union per key: a build
@@ -1045,7 +1045,7 @@ same tarball), a config/init/detect profile, and a smoke-gate golden.
 by default, overridable via `REBREW_TOOLCHAINS_DIR`. A missing checkout errors
 with `git clone https://github.com/maci0/recompile-toolchains ../recompile-toolchains`;
 a git checkout not at the vendored release tag `v<TOOLCHAINS_RELEASE>` is
-refused until checked out there. Any tool (e.g. a `recompile`-style
+refused until checked out there. Any tool (for example a `recompile`-style
 compiler-as-a-service) can build or pull these images without rebrew.
 
 | Profile | Version | CL.EXE | Compiler | Source | Runtime |
@@ -1150,7 +1150,7 @@ The archives have flat paths; the base profile's vendored tree is
 `recompile-toolchains/msvc/6.0-win32/source/VC98/`.
 
 - msvc-6.0-sp3-win32/6.6: `Bin/CL.EXE`, `Include/`, **no `Lib/`** (compile-only; link with
-  a full toolchain's Lib, e.g. the master's).
+  a full toolchain's Lib, for example the master's).
 - msvc-7.0-win32: `Bin/cl.exe` (lowercase!), `Include/`, `MFC/`, **no `Lib/`**.
 
 Get the base image with `rebrew toolchain pull msvc-6.0` or `rebrew toolchain

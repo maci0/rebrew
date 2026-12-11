@@ -777,7 +777,7 @@ missing tail) keep it, reported as `kept: true`.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SEED_C` | str | required | Source file, symbol name, or VA (hex) |
-| `--mismatches-only` / `-m` | flag | `False` | Show only structural diff (**) lines |
+| `--mismatches-only` / `-m` | flag | `False` | Show only structural (**) and invalid-relocation (XX) lines |
 | `--register-aware` / `-r` | flag | `False` | Normalize register encodings and mark differences as RR |
 | `--fix-blocker` | flag | `False` | Record BLOCKER metadata from the diff; required with --dry-run |
 | `--format` / `-f` | terminal / csv | `terminal` | Output format: terminal, csv (mutually exclusive with --json) |
@@ -960,8 +960,9 @@ health. Unavailable byte measurements are omitted or null, never zero.
 
 Actions rank by affected byte extent, descending; estimated effort
 (`roi_score`) breaks ties, so small deltas and small functions never outrank
-larger unresolved work for looking easier. Setup comes first; linked-match
-audits follow unfinished work. `Impact` / JSON `impact_bytes` is affected
+larger unresolved work for looking easier. Setup comes first, then unfinished
+work, then linked-match audits (`exact-only`, `postlink-mangled`), then
+documented work. `Impact` / JSON `impact_bytes` is affected
 scope, not expected newly matched bytes or effort. Unknown extents contribute
 zero. Code and data keep separate coverage denominators.
 

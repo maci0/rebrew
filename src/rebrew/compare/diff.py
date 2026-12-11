@@ -652,7 +652,10 @@ app = typer.Typer(
 def main(
     seed_c: str = typer.Argument(..., metavar="source", help=SOURCE_HELP),
     mismatches_only: bool = typer.Option(
-        False, "--mismatches-only", "-m", help="Show only structural diff (**) lines"
+        False,
+        "--mismatches-only",
+        "-m",
+        help="Show only structural (**) and invalid-relocation (XX) lines",
     ),
     register_aware: bool = typer.Option(
         False,

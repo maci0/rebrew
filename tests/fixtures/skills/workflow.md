@@ -62,7 +62,7 @@ rebrew similarity function 0x10001000 --json        # Find structurally similar 
 ```
 
 **Default to `rebrew todo --json`.** Each item has a ready `command`: run it.
-Rank by affected bytes, then effort; setup first, linked-match audits last.
+Rank by affected bytes, then effort; setup first, documented work last.
 Shared-TU compile failures collapse to one action (`affected_functions`); `impact_bytes` is scope, not promised gain. JSON shares `status --json` accounting.
 Keep file agreement, accounted `.text`, and stored data verdicts separate;
 function source counts do not measure matched bytes.
