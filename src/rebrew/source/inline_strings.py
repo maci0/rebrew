@@ -1116,12 +1116,24 @@ def inline_raw_addresses(
                 uses[va] += 1
 
     image = load_binary(cfg.target_binary)
-    owned = sorted(
-        # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
-        (va, va + (try_parse_int(row.get("size") or 1) or 1))
-        for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
-        if module_visible_to_target(module, cfg) and row.get("storage_kind") != "span"
-    )
+    # Missing size defaults to 1 (unknown extent, refuse the VA). A real
+    # size of 0 must stay empty: ``row.get("size") or 1`` invented a 1-byte
+    # claim and hid strings that start at that VA. Negative/non-integral
+    # sizes claim nothing (corrupt row), not a forged one-byte span.
+    # try_parse_int: bare int() truncates a hand-edited float (12.9 -> 12).
+    owned_ranges: list[tuple[int, int]] = []
+    for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+        if not module_visible_to_target(module, cfg) or row.get("storage_kind") == "span":
+            continue
+        parsed = try_parse_int(row.get("size"))
+        if parsed is None:
+            extent = 1
+        elif parsed < 0:
+            continue
+        else:
+            extent = parsed
+        owned_ranges.append((va, va + extent))
+    owned = sorted(owned_ranges)
     owned_starts = [start for start, _ in owned]
     # Prefix max end: va (with all starts <= va at indices <= i) is owned iff
     # some interval ending past va starts at or before va, i.e. pref[i] > va.

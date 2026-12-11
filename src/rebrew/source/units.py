@@ -181,7 +181,14 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
         if row.get("file") and row.get("name"):
             key = (str(row["file"]), str(row["name"]))
             bindings.setdefault(key, []).append({"module": target_module_name, "va": va})
-    functions = {int(f["va"]): dict(f) for f in cached_function_list(cfg)}
+    # try_parse_int: bare int() truncates a float VA (12.9 -> 12) and
+    # invents VA 1 from a bool if a corrupt inventory ever reaches here.
+    functions: dict[int, dict[str, Any]] = {}
+    for f in cached_function_list(cfg):
+        parsed_va = try_parse_int(f.get("va"))
+        if parsed_va is None or parsed_va < 0:
+            continue
+        functions[parsed_va] = dict(f)
     for (target_module_name, va), row in rows.items():
         if target_module_name != module:
             continue

@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
+    parse_c_integer_literal,
     resolved_path,
     run_process_group,
 )
@@ -485,7 +486,19 @@ def _enum_values(ast: dict[str, Any]) -> dict[str, str]:
             if not initializer:
                 previous = previous + 1 if previous is not None else None
             elif initializer[0].get("kind") == "ConstantExpr":
-                previous = int(initializer[0]["value"])
+                # Clang may spell the evaluated constant with a C suffix
+                # (``1U``) or hex form; bare int() raises and aborts the
+                # whole dead-cast fingerprint for that translation unit.
+                raw = initializer[0].get("value")
+                try:
+                    if type(raw) is str:
+                        previous = parse_c_integer_literal(raw)
+                    elif type(raw) is int:
+                        previous = raw
+                    else:
+                        previous = None
+                except (TypeError, ValueError):
+                    previous = None
             else:
                 previous = None
             if previous is not None:

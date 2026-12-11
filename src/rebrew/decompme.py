@@ -774,7 +774,17 @@ def record_upload(
             entries[digest] = {"slug": slug, "claim_token": claim_token, "api": api, "at": str(now)}
             fresh = {k: v for k, v in entries.items() if _is_recent(v, now)}
             if len(fresh) > _UPLOADS_MAX_ENTRIES:
-                ordered = sorted(fresh.items(), key=lambda kv: float(kv[1].get("at", 0) or 0))
+                def _at_key(kv: tuple[str, dict[str, str]]) -> float:
+                    raw = kv[1].get("at", 0)
+                    if isinstance(raw, bool):
+                        return float("-inf")
+                    try:
+                        stamp = float(raw or 0)
+                    except (TypeError, ValueError):
+                        return float("-inf")
+                    return stamp if math.isfinite(stamp) else float("-inf")
+
+                ordered = sorted(fresh.items(), key=_at_key)
                 fresh = dict(ordered[-_UPLOADS_MAX_ENTRIES:])
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(
@@ -793,9 +803,14 @@ _UPLOADS_CLOCK_SKEW_TOLERANCE_S = 24 * 3600.0
 
 
 def _is_recent(entry: dict[str, str], now: float) -> bool:
+    raw_at = entry.get("at", 0)
+    # bool is a float() success (True -> 1.0) and would age a stamp to the
+    # epoch; non-numeric containers raise TypeError, not ValueError.
+    if isinstance(raw_at, bool):
+        return False
     try:
-        at = float(entry.get("at", 0) or 0)
-    except ValueError:
+        at = float(raw_at or 0)
+    except (TypeError, ValueError):
         return False
     if not math.isfinite(at) or not math.isfinite(now):
         return False
