@@ -115,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -259,6 +259,20 @@ _ROOT_INDEX_DDL = (
     "ON metadata_documents(path) WHERE instr(path, '/') = 0"
 )
 _ROOT_INDEX_NAME = "metadata_documents_path_root"
+#: Partial index for the digest backfill probe
+#: (``_backfill_content_sha256``): ``content_sha256 IS NULL`` is no range on
+#: any index, so every schema rebuild scanned every row and read each
+#: ``content`` overflow page to find the few digest-less rows. Schema v10
+#: adds only this over v9 (same table DDL): v9 upgrades by ``CREATE INDEX``
+#: in the writer transaction (``_upgrade_v9_schema``), like the v6→v7 root
+#: index. The index keys ``id`` (rowid) so the probe is covering for
+#: ``SELECT id, content`` lookups of the matched rows only; the empty
+#: steady state costs one tiny index over zero entries.
+_NULL_SHA_INDEX_DDL = (
+    "CREATE INDEX metadata_documents_sha256_null "
+    "ON metadata_documents(id) WHERE content_sha256 IS NULL"
+)
+_NULL_SHA_INDEX_NAME = "metadata_documents_sha256_null"
 _NAMED_DIGESTS_SQL = {
     17: (
         "SELECT path, content_sha256 FROM metadata_documents "
@@ -300,6 +314,7 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
         ("table", "metadata_documents"),
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
         ("index", _ROOT_INDEX_NAME),
+        ("index", _NULL_SHA_INDEX_NAME),
         ("index", "sqlite_autoindex_metadata_documents_1"),
         ("trigger", _SHA256_TRIGGER_NAME),
     }
@@ -330,10 +345,12 @@ def _indexes_match(connection: sqlite3.Connection, expected: dict[str, str]) -> 
     return all(indexes.get(name) == ddl for name, ddl in expected.items())
 
 
-def _expected_indexes(*, with_root: bool) -> dict[str, str]:
+def _expected_indexes(*, with_root: bool, with_null_sha: bool = False) -> dict[str, str]:
     expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
     if with_root:
         expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
+    if with_null_sha:
+        expected[_NULL_SHA_INDEX_NAME] = _NULL_SHA_INDEX_DDL
     return expected
 
 
@@ -389,7 +406,10 @@ def _check_database_schema(
             trigger_ddl = " ".join(str(sql).split())
     if table_ddl != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    if not all(indexes.get(name) == ddl for name, ddl in _expected_indexes(with_root=True).items()):
+    if not all(
+        indexes.get(name) == ddl
+        for name, ddl in _expected_indexes(with_root=True, with_null_sha=True).items()
+    ):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     if trigger_ddl != _SHA256_TRIGGER_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -454,6 +474,7 @@ def _finalize_schema(connection: sqlite3.Connection, *, include_indexes: bool = 
         for ddl in _INDEX_DDLS:
             connection.execute(ddl)
     connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_NULL_SHA_INDEX_DDL)
     connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
@@ -592,9 +613,11 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
         to_ddl=_EXPECTED_DDL,
         backup_table="metadata_documents_v7",
     )
-    _backfill_content_sha256(connection)
+    # Indexes first so the backfill probe rides the partial NULL index
+    # instead of scanning every row's ``content`` overflow pages.
     _finalize_schema(connection)
     _reject_extra_schema_objects(connection, location, 7)
+    _backfill_content_sha256(connection)
 
 
 def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -606,7 +629,7 @@ def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
     """
     if not _table_ddl_matches(connection, _V8_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
-    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_v9_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
     if not _indexes_match(connection, _expected_indexes(with_root=True)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
@@ -618,9 +641,31 @@ def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
         to_ddl=_EXPECTED_DDL,
         backup_table="metadata_documents_v8",
     )
-    _backfill_content_sha256(connection)
     _finalize_schema(connection)
     _reject_extra_schema_objects(connection, location, 8)
+    _backfill_content_sha256(connection)
+
+
+def _allowed_v9_objects() -> set[tuple[str, str]]:
+    """Schema objects of a v9 database (current set minus the v10 NULL-sha index)."""
+    return _allowed_schema_objects() - {("index", _NULL_SHA_INDEX_NAME)}
+
+
+def _upgrade_v9_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Add the NULL-``content_sha256`` partial index to a schema-v9 database.
+
+    Same table DDL as v10; only the partial index served to
+    ``_backfill_content_sha256`` is missing. Runs inside the caller's
+    ``BEGIN IMMEDIATE`` transaction, like the v6→v7 root-index step.
+    """
+    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 9")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_v9_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 9")
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 9")
+    connection.execute(_NULL_SHA_INDEX_DDL)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
@@ -656,7 +701,11 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
     elif version == 7:
         _upgrade_v7_schema(connection, location)
     elif version == 8:
+        # _upgrade_v8_schema finalizes straight to the current schema
+        # (NULL-sha index included); no separate v9 step remains.
         _upgrade_v8_schema(connection, location)
+    elif version == 9:
+        _upgrade_v9_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -738,7 +787,18 @@ def _is_upgradable_v8(location: Path) -> bool:
         location,
         8,
         _V8_DDL,
-        allowed=_allowed_schema_objects(),
+        allowed=_allowed_v9_objects(),
+        with_root=True,
+    )
+
+
+def _is_upgradable_v9(location: Path) -> bool:
+    """Whether *location* is a schema-v9 database eligible for the v10 index."""
+    return _has_upgradable_schema(
+        location,
+        9,
+        _EXPECTED_DDL,
+        allowed=_allowed_v9_objects(),
         with_root=True,
     )
 
@@ -939,6 +999,7 @@ class SqliteStore:
                     or _is_upgradable_v6(self.location)
                     or _is_upgradable_v7(self.location)
                     or _is_upgradable_v8(self.location)
+                    or _is_upgradable_v9(self.location)
                 ):
                     raise
                 with self.transaction():
