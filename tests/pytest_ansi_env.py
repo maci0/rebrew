@@ -555,7 +555,7 @@ def _cpu_count() -> int:
 
 
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
-    """Inject ``-n <CPUs + 2> --dist worksteal`` for the full suite once xdist has registered ``-n``.
+    """Inject ``-n <CPUs + 2> --dist worksteal --output-sync=target`` for the full suite once xdist has registered ``-n``.
 
     Require the xdist plugin and either no positional paths or paths that
     normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
@@ -594,4 +594,8 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     # each worker collects the whole suite (~25 CPU-s), which a 32-CPU run
     # would pay 32 more times for workers it cannot keep busy.
     workers = str(cpus + _EXTRA_WORKERS) if cpus else "auto"
-    args[:0] = ["-n", workers, "--dist", "worksteal"]
+    # Leading, so a --dist/--output-sync the caller passes still wins.
+    # output-sync=target keeps one worker's output together: without it
+    # parallel workers interleave teardown/failure lines and the excerpt
+    # points at whichever worker ended last, not the failed test.
+    args[:0] = ["-n", workers, "--dist", "worksteal", "--output-sync=target"]

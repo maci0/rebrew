@@ -2110,7 +2110,7 @@ class TestCiPins:
         assert '>> "$GITHUB_PATH"' in ci
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
         cache = ci.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
-        assert "hashFiles('tools/ci_install_biome.sh', 'biome.json')" in cache
+        assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
         # Same fallback-prefix rule as the vnu cache above.
         assert "biome-${{ runner.os }}-" in cache
         assert "runner.arch" not in cache
@@ -5159,6 +5159,53 @@ class TestCiPins:
         # warn-* treats them as present-but-broken and skips, so a
         # presence-only probe here let make all skip its gates silently.
         assert "$$tool --version" in recipe and "cc --version" in recipe
+
+    def test_make_all_fails_on_clang_version_drift(self, tmp_path: Path) -> None:
+        """Present-but-drifted clang-format/tidy must fail the parity gate.
+
+        ``ensure-local-gates`` probes presence, but a present clang 19
+        passes it and then only draws a WARNING from warn-clang-format /
+        warn-clang-tidy while `make all` claims CI parity with CI's
+        clang-18 payload (tools/ci_apt_install.sh). The parity gate must
+        fail naming the drifted binary, like it fails on absence.
+        """
+        text = _makefile_text()
+        recipe = text.split("\nensure-local-gates:\n", 1)[1].split("\n\n", 1)[0]
+        assert "Ubuntu clang-format version 18." in recipe
+        assert "LLVM version" in recipe and "18.*" in recipe
+        assert "ci_apt_install.sh clang-format" in recipe
+        assert "ci_apt_install.sh clang-tidy" in recipe
+        # gcc drift stays warn-only upstream (warn-gcc), so the parity
+        # gate must not hard-fail on a gcc version string it never pinned.
+        assert "gcc_out" not in recipe
+        # Regression: stub launchers reporting non-18 versions fail, and
+        # the error names the drifted tool (no silent green parity).
+        stub = tmp_path / "bin"
+        stub.mkdir()
+        for name in ("clang-format", "clang-tidy"):
+            script = stub / name
+            script.write_text('#!/bin/sh\necho "clang version 19.1.0"\n', encoding="utf-8")
+            script.chmod(0o755)
+        for name in ("gcc", "biome", "shellcheck", "yamllint", "cc"):
+            script = stub / name
+            script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            script.chmod(0o755)
+        pkg_config = stub / "pkg-config"
+        pkg_config.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        pkg_config.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+        make_bin = shutil.which("make") or "/usr/bin/make"
+        result = subprocess.run(
+            [make_bin, "--no-print-directory", "ensure-local-gates"],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert "clang-format" in (result.stdout + result.stderr)
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
 

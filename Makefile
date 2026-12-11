@@ -2654,6 +2654,10 @@ all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-
 # `all` is the parity gate (unlike `make check`/`test-one`, which keep
 # warn-and-skip for a partial loop), so it fails naming every missing
 # tool and its install; hooks that self-skip (`make check`) stay soft.
+# A present clang-format/tidy at a non-CI version is the same silent
+# non-parity with exit 0: warn-clang-format/warn-clang-tidy only warn on
+# drift, so the parity gate fails on drift too (gcc drift stays warn-only:
+# its check is a compile, and other majors only change sanitizer notes).
 ensure-local-gates:
 	@set -eu; \
 	missing=""; \
@@ -2673,7 +2677,17 @@ ensure-local-gates:
 	  echo "Install: apt install clang-format clang-tidy build-essential pkg-config libjson-c-dev / pacman -S clang gcc pkgconf json-c / dnf install clang-tools-extra gcc pkgconfig json-c-devel, and 'make biome' for biome; then re-run." >&2; \
 	  echo "For a partial loop without the C gates use 'make lint' / 'make test-one T=<node>'." >&2; \
 	  exit 1; \
-	fi
+	fi; \
+	cf_out=$$(clang-format --version 2>/dev/null | head -n 1); \
+	case "$$cf_out" in \
+	  *"Ubuntu clang-format version 18."*) ;; \
+	  *) echo "ERROR: clang-format '$$cf_out' differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); 'make all'/'make pr-check' claim CI parity, so install CI's pin with 'bash tools/ci_apt_install.sh clang-format' on Ubuntu 24.04, or match that payload on PATH." >&2; exit 1 ;; \
+	esac; \
+	ct_out=$$(clang-tidy --version 2>/dev/null | sed -n 's/.*LLVM version //p' | head -n 1); \
+	case "$$ct_out" in \
+	  18.*) ;; \
+	  *) echo "ERROR: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); 'make all'/'make pr-check' claim CI parity, so install CI's pin with 'bash tools/ci_apt_install.sh clang-tidy' on Ubuntu 24.04, or match that payload on PATH." >&2; exit 1 ;; \
+	esac
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,

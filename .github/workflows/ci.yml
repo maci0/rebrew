@@ -889,11 +889,14 @@ jobs:
         # missed it would serve a linter the step never checked.  biome.json
         # is in the key too: it pins the schema version the binary must
         # match (Makefile BIOME_VERSION checks it), so a schema bump alone
-        # must miss the cache instead of serving the old binary.
+        # must miss the cache instead of serving the old binary.  Makefile
+        # carries a second BIOME_VERSION copy (test_ci_pins enforces it
+        # equals the helper pin), so a Makefile-only bump must miss too,
+        # not exactly-hit the old binary under the new pin name.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rebrew/biome
-          key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json') }}
+          key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile') }}
           # Fall back to the newest prior entry (same posture as vnu above):
           # the install step re-verifies version + sha256 and replaces a
           # mismatched binary, so a stale restore is a check, not a trust.
