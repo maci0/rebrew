@@ -39,6 +39,16 @@ PACKAGE_ROOT = ROOT / "src" / "rebrew"
 #: ``Externals (the only ... one may import): `a`, `b.sub`, and `c`.``
 _EXTERNALS_RE = re.compile(r"^Externals \(the only [^\n]*?\): (.+)$", re.M)
 
+#: CLI reference heading: ``## `rebrew foo``` or ``### `rebrew foo bar```.
+_CLI_HEADING_RE = re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.M)
+#: Option-table header row in a CLI.md command section.
+_CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.M)
+#: Long-option tokens inside a documented table cell.
+_LONG_OPTION_RE = re.compile(r"--[a-z0-9-]+")
+#: Word chars for route-boundary checks without compiling per route.
+_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+_WORD_OR_HYPHEN = _WORD_CHARS | frozenset("-")
+
 #: Rule files loaded into an agent session on every visit: the repo's own, each
 #: subpackage's, and the template ``rebrew init`` renders into a user project.
 #: The template is the one that drifts furthest from the CLI, because nothing
@@ -141,6 +151,27 @@ def test_every_cli_command_documented() -> None:
     )
 
 
+def _cli_route_documented(reference: str, route: str) -> bool:
+    """True when ``rebrew <route>`` appears as a whole token in ``reference``.
+
+    Matches the former ``\\brebrew <route>(?![\\w-])`` scan without compiling a
+    fresh regex for every runtime route.
+    """
+
+    needle = f"rebrew {route}"
+    start = 0
+    while True:
+        index = reference.find(needle, start)
+        if index < 0:
+            return False
+        before_ok = index == 0 or reference[index - 1] not in _WORD_CHARS
+        end = index + len(needle)
+        after_ok = end >= len(reference) or reference[end] not in _WORD_OR_HYPHEN
+        if before_ok and after_ok:
+            return True
+        start = index + 1
+
+
 def test_every_nested_cli_route_is_documented() -> None:
     """New domain operations cannot silently escape the reference's coverage."""
     import typer
@@ -160,10 +191,7 @@ def test_every_nested_cli_route_is_documented() -> None:
     while pending:
         path, command = pending.pop()
         route = " ".join(path)
-        # A match starts at an occurrence of the literal; search from the first.
-        first = reference.find(f"rebrew {route}")
-        pattern = re.compile(r"\brebrew " + re.escape(route) + r"(?![\w-])")
-        if first == -1 or not pattern.search(reference, first):
+        if not _cli_route_documented(reference, route):
             missing.append(route)
         if isinstance(command, TyperGroup):
             for name, child in command.commands.items():
@@ -181,9 +209,10 @@ def test_every_cli_option_documented() -> None:
 
     root = typer.main.get_command(app)
     reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
-    headings = list(re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.M).finditer(reference))
+    headings = list(_CLI_HEADING_RE.finditer(reference))
     global_options = {"--help", "--version", "--verbose", "--quiet"}
     problems: list[str] = []
+    arg_name_res: dict[str, re.Pattern[str]] = {}
     for index, heading in enumerate(headings):
         end = headings[index + 1].start() if index + 1 < len(headings) else len(reference)
         section = reference[heading.end() : end]
@@ -197,7 +226,7 @@ def test_every_cli_option_documented() -> None:
             for param in command.params:
                 actual.update(getattr(param, "opts", ()))
                 actual.update(getattr(param, "secondary_opts", ()))
-            table = re.search(r"^\| Argument or option \|.*$", section, re.M)
+            table = _CLI_OPTION_TABLE_RE.search(section)
             if table is None:
                 missing = sorted(
                     flag for flag in actual if flag.startswith("--") and flag not in global_options
@@ -214,7 +243,7 @@ def test_every_cli_option_documented() -> None:
                 if not first_cell.startswith("`"):
                     continue
                 documented_labels.append(first_cell)
-                documented.update(re.findall(r"--[a-z0-9-]+", first_cell))
+                documented.update(_LONG_OPTION_RE.findall(first_cell))
             missing = sorted(
                 flag
                 for flag in actual - documented
@@ -224,12 +253,13 @@ def test_every_cli_option_documented() -> None:
             labels = "\n".join(documented_labels)
             for param in command.params:
                 name = getattr(param, "name", "")
-                if (
-                    name
-                    and not getattr(param, "opts", None)
-                    and not re.search(rf"\b{re.escape(name)}\b", labels, re.I)
-                ):
-                    problems.append(f"{heading.group(1)}: argument {name} not documented")
+                if name and not getattr(param, "opts", None):
+                    pattern = arg_name_res.get(name)
+                    if pattern is None:
+                        pattern = re.compile(rf"\b{re.escape(name)}\b", re.I)
+                        arg_name_res[name] = pattern
+                    if not pattern.search(labels):
+                        problems.append(f"{heading.group(1)}: argument {name} not documented")
             if missing or extra:
                 problems.append(f"{heading.group(1)}: missing={missing}, unknown={extra}")
     assert not problems, "CLI option tables drifted:\n" + "\n".join(problems)

@@ -35,22 +35,23 @@ SRC = SourceFixture(
 )
 
 
-def _token_re() -> re.Pattern[str]:
-    return re.compile(r"\bs_[A-Za-z0-9_]+_([0-9a-fA-F]{6,8})\b")
+#: Token shape shared by every call site that asks ``inline_string_uses`` /
+#: ``define_remaining_strings`` for a match; compile once, not per call.
+_TOKEN_RE = re.compile(r"\bs_[A-Za-z0-9_]+_([0-9a-fA-F]{6,8})\b")
 
 
 class TestInlineUses:
     def test_inlines_string(self, tmp_path: Path) -> None:
         f = tmp_path / "a.c"
         write_source(f, SRC, encoding="utf-8")
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 1
         assert 'return "hello"[0];' in f.read_text()
 
     def test_dry_run(self, tmp_path: Path) -> None:
         f = tmp_path / "a.c"
         write_source(f, SRC, encoding="utf-8")
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=True)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=True)
         assert n == 1
         assert "s_foo_10027000" in f.read_text()
 
@@ -62,7 +63,7 @@ class TestInlineUses:
             encoding="utf-8",
             metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
         )
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 0  # asm + extern only, nothing inlinable
         assert "s_foo_10027000" in f.read_text()
 
@@ -76,7 +77,7 @@ class TestInlineUses:
             encoding="utf-8",
             metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
         )
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 0
         assert "s_foo_10027000" in f.read_text()
 
@@ -90,7 +91,7 @@ class TestInlineUses:
             encoding="utf-8",
             metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
         )
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 1
         text = f.read_text()
         assert '"http://x"' in text  # the literal is untouched
@@ -99,7 +100,7 @@ class TestInlineUses:
     def test_unknown_addr_skipped(self, tmp_path: Path) -> None:
         f = tmp_path / "a.c"
         f.write_text(SRC.replace("10027000", "10028000"), encoding="utf-8")
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 0
 
 
@@ -123,7 +124,7 @@ class TestDefineRemaining:
             encoding="utf-8",
             metadata_fields={"TEST.0x2000": {"kind": "FUNCTION"}},
         )
-        n = define_remaining_strings([a, b], b"hi\x00", 0x10027000, _token_re(), dry_run=False)
+        n = define_remaining_strings([a, b], b"hi\x00", 0x10027000, _TOKEN_RE, dry_run=False)
         assert n == 1
         assert 'char s_msg_10027000[3] = "hi";' in b.read_text()
         assert "char s_msg_10027000[3]" not in a.read_text()
@@ -138,7 +139,7 @@ class TestDefineRemaining:
                 "extern char s_msg_10027000[];\nint x = s_msg_10027000[0];\n",
                 encoding="utf-8",
             )
-        assert define_remaining_strings(files, b"hi\0", 0x10027000, _token_re(), False) == 1
+        assert define_remaining_strings(files, b"hi\0", 0x10027000, _TOKEN_RE, False) == 1
         assert 'char s_msg_10027000[3] = "hi";' in files[1].read_text()
         assert "extern char" in files[2].read_text()
 
@@ -226,7 +227,7 @@ class TestEncodingSafety:
                 {"TEST.0x1000": {"kind": "FUNCTION"}},
             ).encode("latin-1")
         )
-        n = inline_string_uses(f, b"hello\x00", 0x10027000, _token_re(), {}, dry_run=False)
+        n = inline_string_uses(f, b"hello\x00", 0x10027000, _TOKEN_RE, {}, dry_run=False)
         assert n == 1
         raw = f.read_bytes()
         assert b"\xa9" in raw
@@ -248,7 +249,7 @@ class TestEncodingSafety:
                 [f],
                 b"hi\x00",
                 0x10027000,
-                re.compile(r"\bs_[A-Za-z0-9_]+_([0-9a-fA-F]{6,8})\b"),
+                _TOKEN_RE,
                 dry_run=False,
             )
             == 1
@@ -271,7 +272,7 @@ class TestEncodingSafety:
             [f],
             b"hi\x00",
             0x10027000,
-            re.compile(r"\bs_[A-Za-z0-9_]+_([0-9a-fA-F]{6,8})\b"),
+            _TOKEN_RE,
             dry_run=False,
         )
         assert not f.read_bytes().endswith(b"\n")

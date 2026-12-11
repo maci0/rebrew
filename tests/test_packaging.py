@@ -1989,11 +1989,12 @@ class TestPackagedDataFiles:
         Installed entry point wrappers provide shebangs; in-package shebangs
         trigger distro package linter warnings (non-executable-script).
         """
-        shebang_files = [
-            p.relative_to(PKG).as_posix()
-            for p in PKG.rglob("*.py")
-            if p.read_text(encoding="utf-8").startswith("#!")
-        ]
+        shebang_files: list[str] = []
+        for path in PKG.rglob("*.py"):
+            # Only the first two bytes decide a shebang; skip reading the body.
+            with path.open("rb") as handle:
+                if handle.read(2) == b"#!":
+                    shebang_files.append(path.relative_to(PKG).as_posix())
         assert shebang_files == [], f"library modules have shebangs: {shebang_files}"
 
 
