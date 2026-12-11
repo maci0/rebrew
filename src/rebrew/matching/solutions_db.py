@@ -8,6 +8,7 @@ run log (``.rebrew/ga_runs.jsonl``).  Queries only read the log;
 
 from __future__ import annotations
 
+lazy import math
 lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
@@ -80,8 +81,16 @@ def _collect_best(cfg: Any) -> list[dict[str, Any]]:
         cur = best.get(key)
         score = rec.get("score")
         # The log is hand-editable JSON: only a number ranks, anything else
-        # reads as an unscored run.
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
+        # reads as an unscored run. Non-finite and deeply negative values
+        # (``-1e308``, ``NaN``) would stick as "best" forever because
+        # ``finite <= nan`` is false and no real GA fitness is below -100
+        # (same floor :class:`~rebrew.matcher.core.GACheckpoint` uses).
+        if (
+            isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or (isinstance(score, float) and not math.isfinite(score))
+            or score < -100.0
+        ):
             score = None
         if cur is None or (
             score is not None and (cur.get("score") is None or score <= cur["score"])

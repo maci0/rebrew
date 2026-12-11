@@ -17,6 +17,10 @@ lazy from rebrew.c_syntax.parser import walk_tree
 
 _PACK_RE = re.compile(r"\s*#\s*pragma\s+pack\s*\(([^)]*)\)")
 _LABEL_RE = re.compile(r"[A-Za-z_]\w*")
+#: MSVC packing widths. ``0`` is the documented alias of empty ``pack()``
+#: (default alignment); omitting it left ``#pragma pack(0)`` as a no-op so a
+#: prior ``pack(1)`` kept mis-aligning every later struct.
+_PACK_WIDTHS: dict[str, int] = {"0": 8, "1": 1, "2": 2, "4": 4, "8": 8, "16": 16}
 
 _PRIMITIVE_SIZES: dict[str, int] = {
     "char": 1,
@@ -345,8 +349,8 @@ def _packing_after(text: str, current: int, stack: list[tuple[str, int]]) -> int
     label = ""
     number = None
     for arg in args:
-        if arg in {"1", "2", "4", "8", "16"} and number is None:
-            number = int(arg)
+        if arg in _PACK_WIDTHS and number is None:
+            number = _PACK_WIDTHS[arg]
         elif operation and not label and _LABEL_RE.fullmatch(arg):
             label = arg
         else:

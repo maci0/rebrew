@@ -64,7 +64,16 @@ class ProgressReporter:
 
     def report(self, done: int, total: int) -> None:
         """Write ``done`` of ``total``; a count with no total, or one too soon after the last, is skipped."""
-        if self.fd is None or total < 1:
+        # Mirror :func:`_count`: bool is not a count, and a done outside
+        # ``[0, total]`` is dropped by the parent — including a final
+        # ``done == total + 1`` overshoot that would otherwise never land.
+        if (
+            self.fd is None
+            or type(total) is not int
+            or type(done) is not int
+            or total < 1
+            or not 0 <= done <= total
+        ):
             return
         now = time.monotonic()
         if done < total and self._last is not None and now - self._last < WRITE_INTERVAL_SECONDS:
