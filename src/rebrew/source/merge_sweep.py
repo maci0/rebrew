@@ -43,7 +43,7 @@ lazy from rebrew.catalog import (
     cached_function_list,
 )
 lazy from rebrew.compare.coff_reloc import build_name_to_va
-lazy from rebrew.compiler.overrides import resolve_compile_overrides
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_many, extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
@@ -559,7 +559,7 @@ class _PartitionScorer:
             ann = self._annotations.get(va)
             if ann is None:
                 continue
-            toolchain, cflags = resolve_compile_overrides(
+            toolchain, cflags = resolve_compile_overrides_cached(
                 self._cfg,
                 self._real_source_dir(va),
                 getattr(ann, "toolchain", ""),

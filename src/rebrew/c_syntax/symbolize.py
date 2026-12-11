@@ -360,7 +360,7 @@ def symbolize_code(
         parse_c_source,
     )
     from rebrew.compiler.compile import preprocess_source
-    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.compiler.overrides import resolve_compile_overrides_cached
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_imports
     from rebrew.metadata.functions import load_metadata
@@ -381,7 +381,7 @@ def symbolize_code(
         source, target_name=module, metadata_dir=cfg.metadata_dir, project_root=cfg.root
     )
     contexts = {
-        resolve_compile_overrides(cfg, source.parent, row.toolchain, row.cflags, module)
+        resolve_compile_overrides_cached(cfg, source.parent, row.toolchain, row.cflags, module)
         for row in bindings
         if row.is_function
     }

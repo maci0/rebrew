@@ -518,8 +518,19 @@ def manage_orphans(
 ) -> None:
     """List orphaned metadata blocks (VA with no source binding); prune=True deletes them."""
     cfg = require_config(target=target, json_mode=json_output)
+    # Load each store once, non-slim: find_orphans only needs identity
+    # fields, but orphan_dicts needs status_history/binding_history for
+    # history_count, which the slim projection omits. Sharing one full
+    # snapshot avoids a second store read/parse per list/prune.
+    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.functions import load_metadata
+
+    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     try:
-        fn_orphans, data_orphans = find_orphans(cfg)
+        fn_orphans, data_orphans = find_orphans(
+            cfg, fn_entries=fn_entries, data_entries=data_entries
+        )
     except OrphanInventoryError as exc:
         error_exit(str(exc), json_mode=json_output)
     total = len(fn_orphans) + len(data_orphans)
@@ -535,7 +546,9 @@ def manage_orphans(
         else None
     )
 
-    orphans = orphan_dicts(cfg, fn_orphans, data_orphans)
+    orphans = orphan_dicts(
+        cfg, fn_orphans, data_orphans, fn_entries=fn_entries, data_entries=data_entries
+    )
     if not prune:
         paged = orphans[offset:]
         if limit is not None:

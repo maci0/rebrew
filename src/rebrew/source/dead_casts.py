@@ -26,7 +26,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.compiler.compile import effective_compile_flags
 lazy from rebrew.compiler.image_headers import ImageHeaders
-lazy from rebrew.compiler.overrides import resolve_compile_overrides
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.metadata.bindings import function_rows_for_file
 lazy from rebrew.metadata.functions import load_metadata
@@ -828,11 +828,11 @@ def _plan(
             if owner == module
         ]
         overrides = {
-            resolve_compile_overrides(
+            resolve_compile_overrides_cached(
                 cfg, source.parent, row.get("toolchain"), row.get("cflags"), module
             )
             for row in rows
-        } or {resolve_compile_overrides(cfg, source.parent, None, None, module)}
+        } or {resolve_compile_overrides_cached(cfg, source.parent, None, None, module)}
         for toolchain, cflags in overrides:
             profile = toolchain or cfg.compiler_profile
             if not profile.startswith(("msvc-", "mingw-", "clang-", "gcc-")):

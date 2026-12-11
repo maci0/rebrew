@@ -201,9 +201,9 @@ def _collect_splice_set(
             # nearest rebrew-libraries.toml → module cflags preset → project
             # cflags → "/O2 /Gd" (the manual chain here skipped the preset and
             # the default, so round-trip compiled different bytes than verify).
-            from rebrew.compiler.overrides import resolve_compile_overrides
+            from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
-            toolchain, resolved_cflags = resolve_compile_overrides(
+            toolchain, resolved_cflags = resolve_compile_overrides_cached(
                 cfg,
                 path.parent,
                 getattr(ann, "toolchain", "") or str(md.get("toolchain") or ""),

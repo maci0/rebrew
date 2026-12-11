@@ -32,7 +32,7 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.compiler.compile import compile_to_obj, preprocess_source
-lazy from rebrew.compiler.overrides import resolve_compile_overrides
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import load_data_metadata
@@ -141,9 +141,11 @@ def _build_view(
 ]:
     module = target_module(cfg) or ""
     contexts = {
-        resolve_compile_overrides(cfg, path.parent, row.get("toolchain"), row.get("cflags"), module)
+        resolve_compile_overrides_cached(
+            cfg, path.parent, row.get("toolchain"), row.get("cflags"), module
+        )
         for row in rows.values()
-    } or {resolve_compile_overrides(cfg, path.parent, None, None, module)}
+    } or {resolve_compile_overrides_cached(cfg, path.parent, None, None, module)}
     if len(contexts) != 1:
         raise ValueError("file has multiple compiler contexts")
     toolchain, flags = contexts.pop()
