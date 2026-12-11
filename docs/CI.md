@@ -77,7 +77,7 @@ the lint job runs directly. It does not install `clang-format` or
   output, and the pytest plugin does the same for `uv run --frozen pytest`.
   The CLI contract job checks help without a project binary or MSVC image.
 - The package job runs `make build` and `make verify-dist` to produce and
-  check the wheel, sdist, and `rebrew.buildinfo`. `make build-repro` rebuilds
+  check the wheel, sdist, and `dist/rebrew.buildinfo`. `make build-repro` rebuilds
   from a Git archive under a different path, umask, locale, and timezone,
   excluding the source-commit and source-dirty entries (the archive lacks Git
   metadata).
