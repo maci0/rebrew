@@ -375,7 +375,8 @@ def collect_str(
             # only via an explicit non-DATA ADDRESS anchor for this target; skip
             # files without one so we do not load rebrew-data.toml or parse them.
             custom_syntax = bool(getattr(cfg, "address_comments", None))
-            anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
+            from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE, parse_address_anchors
+
             anchored_unindexed: list[Path] = []
             unindexed_info: dict[Path, tuple[str, str, str]] = {}
             for src_str, parent_str, res_src_str in unindexed:
@@ -390,11 +391,10 @@ def collect_str(
                         (mod_s := m.group(1).decode("utf-8", errors="replace"))
                         == target_module_name
                         or preset_module_key(mod_s) == target_key
-                        for m in anchor_bytes_re.finditer(raw)
+                        for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
                 from rebrew.config import address_comments_for_file
-                from rebrew.metadata.anchors import parse_address_anchors
 
                 src = Path(src_str)
                 try:

@@ -46,17 +46,10 @@ lazy from rebrew.metadata.data import load_data_metadata, module_visible_in_scop
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
 lazy from rebrew.utils import TerminalTable, atomic_write_text, floor_pct, untrusted_ident
-lazy from rebrew.workspace import is_placeholder_name
+lazy from rebrew.workspace import is_data_address_name, is_placeholder_name
 
 #: ``char gap_XXXXXXXX[N];`` rows in a generated padding file.
 _GAP_DECL_RE = re.compile(r"char gap_([0-9a-fA-F]{8})\[(\d+)\];")
-
-# Address-based data names in addition to the shared placeholder vocabulary.
-_DATA_ADDRESS_NAME = re.compile(
-    r"_?(?:(?:g|gv|s|gap|g_gap|g_data|jump_table|byte|word|dword|qword|oword|off|unk|flt|dbl|"
-    r"(?:PTR_)*(?:PTR|DAT|DATA|UNK|LAB|FUN))_[0-9A-Fa-f]{4,16}"
-    r"|(?:P|Pad|Data)[0-9A-Fa-f]{4}(?:_L[0-9A-Fa-f]{4})?|PadData[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4})"
-)
 
 app = typer.Typer(
     help="Inspect global data, edit metadata, and generate declarations and layout repairs.",
@@ -909,7 +902,7 @@ def data_status(
     visible_cache: dict[str, bool] = {}
     visible_get = visible_cache.get
     is_placeholder = is_placeholder_name
-    addr_fullmatch = _DATA_ADDRESS_NAME.fullmatch
+    is_addr_name = is_data_address_name
     meaningful = generated = unnamed = 0
     for (module, va), fields in rows.items():
         visible = visible_get(module)
@@ -924,7 +917,7 @@ def data_status(
         name = name.strip()
         if not name:
             unnamed += 1
-        elif is_placeholder(name) or addr_fullmatch(name):
+        elif is_placeholder(name) or is_addr_name(name):
             generated += 1
         else:
             meaningful += 1

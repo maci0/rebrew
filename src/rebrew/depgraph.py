@@ -555,7 +555,8 @@ def build_graph(
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))
-            anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
+            from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE
+
             anchored_unindexed: list[Path] = []
             for cfile in unindexed:
                 try:
@@ -568,7 +569,7 @@ def build_graph(
                     if target_key and not any(
                         (mod_s := m.group(1).decode("utf-8", errors="replace")) == target
                         or _mod_key(mod_s) == target_key
-                        for m in anchor_bytes_re.finditer(raw)
+                        for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
                 anchored_unindexed.append(cfile)

@@ -515,6 +515,17 @@ _SAFE_IDENT_FILE_RE = re.compile(
 _WIN_RESERVED_RE = re.compile(
     r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
 )
+_UTC_SAFE_STAMP_RE = re.compile(
+    r"\A\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+    r"|02-(?:0[1-9]|1\d|2[0-8]))"
+    r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z"
+)
+_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_SAFE_IDENT_FILE_MATCH = _SAFE_IDENT_FILE_RE.match
+_WIN_RESERVED_SEARCH = _WIN_RESERVED_RE.search
+_UTC_SAFE_STAMP_MATCH = _UTC_SAFE_STAMP_RE.match
+_HEX64_MATCH = _HEX64_RE.match
 
 
 def _lint_store_cache_path(path: Path) -> Path:
@@ -667,19 +678,10 @@ def check_W031_metadata_store(
     )
     from rebrew.metadata.source_schema import validate_source_metadata
 
-    _utc_safe_stamp_match = re.compile(
-        r"\A\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
-        r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
-        r"|02-(?:0[1-9]|1\d|2[0-8]))"
-        r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z"
-    ).match
-    _hex64_match = re.compile(r"\A[0-9a-f]{64}\Z").match
-    _safe_ident_file_match = re.compile(
-        r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
-    ).match
-    _win_reserved_re = re.compile(
-        r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
-    )
+    _utc_safe_stamp_match = _UTC_SAFE_STAMP_MATCH
+    _hex64_match = _HEX64_MATCH
+    _safe_ident_file_match = _SAFE_IDENT_FILE_MATCH
+    _win_reserved_search = _WIN_RESERVED_SEARCH
 
     _safe_file_seen: set[str] = set()
 
@@ -690,7 +692,7 @@ def check_W031_metadata_store(
             len(v) <= 240
             and ".." not in v
             and _safe_ident_file_match(v) is not None
-            and _win_reserved_re.search(v) is None
+            and _win_reserved_search(v) is None
         ):
             _safe_file_seen.add(v)
             return True

@@ -18,12 +18,18 @@ lazy from rebrew.workspace.config import (
     targets_table,
     walk_up_to_root,
 )
-lazy from rebrew.workspace.names import PLACEHOLDER_NAME_PATTERN, is_placeholder_name
+lazy from rebrew.workspace.names import (
+    DATA_ADDRESS_NAME_PATTERN,
+    PLACEHOLDER_NAME_PATTERN,
+    is_data_address_name,
+    is_placeholder_name,
+)
 lazy from rebrew.workspace.status import EARNED_STATUSES, KNOWN_STATUSES, MATCHED_STATUSES
 lazy from rebrew.workspace.va import VA_MAX, parse_va_candidates
 
 __all__ = [
     "CONFIG_NAME",
+    "DATA_ADDRESS_NAME_PATTERN",
     "DEFAULT_REVERSED_ROOT",
     "EARNED_STATUSES",
     "KNOWN_STATUSES",
@@ -34,6 +40,7 @@ __all__ = [
     "WorkspaceNotFound",
     "default_target",
     "find_root",
+    "is_data_address_name",
     "is_placeholder_name",
     "parse_va_candidates",
     "project_table",

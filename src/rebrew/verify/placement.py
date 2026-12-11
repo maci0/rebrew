@@ -85,7 +85,14 @@ def data_shift_scores(
             ref_b = reference[: width - delta]
             cand_b = built[delta : delta + len(ref_b)]
         limit = min(len(ref_b), len(cand_b))
-        scores.append({"shift": delta, "matches": sum(ref_b[i] == cand_b[i] for i in range(limit))})
+        if limit == 0:
+            matches = 0
+        else:
+            # Same word-XOR count as ``status.collect.compare_file_bytes``: one
+            # Python loop over bytes is the slow path under 256 B.
+            xor = int.from_bytes(ref_b[:limit], "little") ^ int.from_bytes(cand_b[:limit], "little")
+            matches = xor.to_bytes(limit, "little").count(0)
+        scores.append({"shift": delta, "matches": matches})
     return scores
 
 

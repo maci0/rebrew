@@ -41,7 +41,22 @@ PLACEHOLDER_NAME_PATTERN = (
 
 _PLACEHOLDER_NAME_RE = re.compile(PLACEHOLDER_NAME_PATTERN)
 
+#: Address-shaped data labels beyond :data:`PLACEHOLDER_NAME_PATTERN` (gap_/
+#: PadData_/PTR_DAT_… forms). Shared by ``rebrew data status`` and the
+#: zero-Typer fast path so both compile the pattern once.
+DATA_ADDRESS_NAME_PATTERN = (
+    r"_?(?:(?:g|gv|s|gap|g_gap|g_data|jump_table|byte|word|dword|qword|oword|off|unk|flt|dbl|"
+    r"(?:PTR_)*(?:PTR|DAT|DATA|UNK|LAB|FUN))_[0-9A-Fa-f]{4,16}"
+    r"|(?:P|Pad|Data)[0-9A-Fa-f]{4}(?:_L[0-9A-Fa-f]{4})?|PadData[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4})"
+)
+_DATA_ADDRESS_NAME_RE = re.compile(DATA_ADDRESS_NAME_PATTERN)
+
 
 def is_placeholder_name(name: str) -> bool:
     """True when *name* is empty or a generated label (:data:`PLACEHOLDER_NAME_PATTERN`)."""
     return _PLACEHOLDER_NAME_RE.fullmatch(name) is not None
+
+
+def is_data_address_name(name: str) -> bool:
+    """True when *name* is an address-shaped data label (:data:`DATA_ADDRESS_NAME_PATTERN`)."""
+    return _DATA_ADDRESS_NAME_RE.fullmatch(name) is not None

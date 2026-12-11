@@ -36,6 +36,12 @@ lazy from rebrew.utils import split_source_lines
 
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
 
+#: Default ``ADDRESS: MODULE 0xVA`` byte scan (module capture). Shared by
+#: unindexed-source filters so each status/depgraph/cmake pass compiles once.
+ADDRESS_BYTES_MODULE_RE = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
+#: Same pattern with a VA capture for orphan live-set scans.
+ADDRESS_BYTES_MODULE_VA_RE = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX]([0-9a-fA-F]+)")
+
 
 @functools.lru_cache(maxsize=16)
 def _anchor_pattern(regex: str) -> re.Pattern[str]:

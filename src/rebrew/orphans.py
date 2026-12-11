@@ -342,11 +342,8 @@ def find_orphans(
     data_remaining = data_candidates - data_live
     any_remaining = fn_remaining | data_remaining
     if any_remaining:
-        import re
+        from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_VA_RE, parse_address_anchors
 
-        from rebrew.metadata.anchors import parse_address_anchors
-
-        anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX]([0-9a-fA-F]+)")
         custom_syntax = bool(getattr(cfg, "address_comments", None))
         remaining_by_va: dict[int, set[str]] = {}
         for mod, va in any_remaining:
@@ -361,7 +358,7 @@ def find_orphans(
                 if b"ADDRESS:" not in raw:
                     continue
                 hit = False
-                for match in anchor_bytes_re.finditer(raw):
+                for match in ADDRESS_BYTES_MODULE_VA_RE.finditer(raw):
                     va_val = int(match.group(2), 16)
                     mods = remaining_by_va.get(va_val)
                     if mods is not None:

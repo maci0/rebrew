@@ -1117,8 +1117,6 @@ def _fast_json_print(data: dict[str, Any]) -> None:
 
 def _fast_data_status_json(target: str | None) -> bool:
     """Run ``rebrew data status --json`` without importing ``typer`` or ``rebrew.cli``."""
-    import re
-
     cfg_mod = _import_mod("rebrew.config")
     try:
         cfg = cfg_mod.load_config(target=target)
@@ -1155,12 +1153,8 @@ def _fast_data_status_json(target: str | None) -> bool:
     scope = data_mod.target_scope(cfg)
     module_visible_in_scope = data_mod.module_visible_in_scope
     is_placeholder = _load_cmd_main("rebrew.workspace", "is_placeholder_name")
+    is_addr_name = _load_cmd_main("rebrew.workspace", "is_data_address_name")
     floor_pct = _load_cmd_main("rebrew.utils", "floor_pct")
-    addr_fullmatch = re.compile(
-        r"_?(?:(?:g|gv|s|gap|g_gap|g_data|jump_table|byte|word|dword|qword|oword|off|unk|flt|dbl|"
-        r"(?:PTR_)*(?:PTR|DAT|DATA|UNK|LAB|FUN))_[0-9A-Fa-f]{4,16}"
-        r"|(?:P|Pad|Data)[0-9A-Fa-f]{4}(?:_L[0-9A-Fa-f]{4})?|PadData[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4})"
-    ).fullmatch
     visible_cache: dict[str, bool] = {}
     visible_get = visible_cache.get
     meaningful = generated = unnamed = 0
@@ -1177,7 +1171,7 @@ def _fast_data_status_json(target: str | None) -> bool:
         name = name.strip()
         if not name:
             unnamed += 1
-        elif is_placeholder(name) or addr_fullmatch(name):
+        elif is_placeholder(name) or is_addr_name(name):
             generated += 1
         else:
             meaningful += 1
