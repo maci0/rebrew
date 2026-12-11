@@ -154,9 +154,11 @@ def audit_text(
     first by |delta|, then missing, then OK.
     """
     rows: list[dict[str, Any]] = []
+    n_ok = n_bad = n_missing = 0
     for name, exp in sorted(expected.items(), key=lambda kv: kv[1]):
         act = actual.get(name)
         if act is None:
+            n_missing += 1
             rows.append(
                 {
                     "symbol": name,
@@ -166,19 +168,28 @@ def audit_text(
                     "delta": None,
                 }
             )
-        else:
+        elif act == exp:
+            n_ok += 1
             rows.append(
                 {
                     "symbol": name,
-                    "status": "OK" if act == exp else "MISPLACED",
+                    "status": "OK",
+                    "expected": f"0x{exp:x}",
+                    "actual": f"0x{act:x}",
+                    "delta": 0,
+                }
+            )
+        else:
+            n_bad += 1
+            rows.append(
+                {
+                    "symbol": name,
+                    "status": "MISPLACED",
                     "expected": f"0x{exp:x}",
                     "actual": f"0x{act:x}",
                     "delta": act - exp,
                 }
             )
-    n_ok = sum(1 for r in rows if r["status"] == "OK")
-    n_bad = sum(1 for r in rows if r["status"] == "MISPLACED")
-    n_missing = sum(1 for r in rows if r["status"] == "MISSING")
     order = {"MISPLACED": 0, "MISSING": 1, "OK": 2}
     rows.sort(
         key=lambda r: (

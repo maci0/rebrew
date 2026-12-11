@@ -128,26 +128,35 @@ class SiteReport:
     unlinked: list[str]
 
 
-def missing_relocations(
-    cfg: Any, source: Path, built: Path, link_map: Path, *, unique: bool = False
-) -> SiteReport:
-    """Reference-relocated operands the raw link lacks in *source*'s functions.
+@dataclass(slots=True)
+class RelocationImages:
+    """Binary/map state shared across :func:`missing_relocations` for one build.
 
-    A function counts when its row names *source* and the map places its
-    symbol in *source*'s object. Fixups are compared by offset from each
-    function's start, so a build whose layout drifted is compared correctly.
+    ``findings`` and other multi-file callers load this once per target so each
+    source does not re-read the link map and both PE images.
     """
+
+    symbols: list[Any]
+    rows: list[DataRow]
+    row_starts: list[int]
+    row_ends_prefix_max: list[int]
+    reference: Any
+    ref_spans: list[tuple[int, int]]
+    got_spans: list[tuple[int, int]]
+    ref_starts: list[int]
+    got_starts: list[int]
+    widths: dict[int, int]
+
+
+def relocation_images(
+    cfg: Any, built: Path, link_map: Path, *, unique: bool = False
+) -> RelocationImages:
+    """Load the link map and PE images once for many per-source relocation scans."""
     from rebrew.data.ownership import decode_link_map, parse_link_map
-    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+    from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.relocations import relocation_spans
 
     symbols = parse_link_map(decode_link_map(link_map.read_bytes()), image=built)
-    objects = object_names(source)
-    built_functions = {
-        sym.name: sym.va
-        for sym in symbols
-        if sym.is_function and fold_ident(PureWindowsPath(sym.object).name) in objects
-    }
     rows = defined_data_rows(
         cfg, {sym.name for sym in symbols if not sym.is_function}, unique=unique
     )
@@ -163,9 +172,64 @@ def missing_relocations(
     reference = load_binary(Path(cfg.target_binary))
     ref_spans = relocation_spans(reference)
     got_spans = relocation_spans(load_binary(built))
-    ref_starts = [address for address, _ in ref_spans]
-    got_starts = [address for address, _ in got_spans]
-    widths = dict(ref_spans)
+    return RelocationImages(
+        symbols=symbols,
+        rows=rows,
+        row_starts=row_starts,
+        row_ends_prefix_max=row_ends_prefix_max,
+        reference=reference,
+        ref_spans=ref_spans,
+        got_spans=got_spans,
+        ref_starts=[address for address, _ in ref_spans],
+        got_starts=[address for address, _ in got_spans],
+        widths=dict(ref_spans),
+    )
+
+
+def missing_relocations(
+    cfg: Any,
+    source: Path,
+    built: Path,
+    link_map: Path,
+    *,
+    unique: bool = False,
+    images: RelocationImages | None = None,
+    image_cache: dict[tuple[str, str, bool], RelocationImages] | None = None,
+) -> SiteReport:
+    """Reference-relocated operands the raw link lacks in *source*'s functions.
+
+    A function counts when its row names *source* and the map places its
+    symbol in *source*'s object. Fixups are compared by offset from each
+    function's start, so a build whose layout drifted is compared correctly.
+
+    Pass *images* from :func:`relocation_images`, or an *image_cache* dict that
+    this function fills, when scanning many sources against the same build;
+    otherwise the map and PE images load here.
+    """
+    from rebrew.formats.binary_loader import extract_bytes_at_va
+
+    if images is None and image_cache is not None:
+        key = (str(built), str(link_map), unique)
+        images = image_cache.get(key)
+        if images is None:
+            images = relocation_images(cfg, built, link_map, unique=unique)
+            image_cache[key] = images
+    cache = images if images is not None else relocation_images(cfg, built, link_map, unique=unique)
+    objects = object_names(source)
+    built_functions = {
+        sym.name: sym.va
+        for sym in cache.symbols
+        if sym.is_function and fold_ident(PureWindowsPath(sym.object).name) in objects
+    }
+    rows = cache.rows
+    row_starts = cache.row_starts
+    row_ends_prefix_max = cache.row_ends_prefix_max
+    reference = cache.reference
+    ref_spans = cache.ref_spans
+    got_spans = cache.got_spans
+    ref_starts = cache.ref_starts
+    got_starts = cache.got_starts
+    widths = cache.widths
 
     report = SiteReport({}, [], [])
     claimed: set[tuple[str, int]] = set()

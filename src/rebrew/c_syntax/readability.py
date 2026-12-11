@@ -19,6 +19,32 @@ lazy from rebrew.source.contracts import audit_contracts
 lazy from rebrew.utils import git_text, resolved_path
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+#: ``diff --git a/<path> b/<path>`` header; path may contain spaces (backtracking).
+_DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/(.*)$", re.MULTILINE)
+#: Cap pathspecs per ``git diff`` so a large dirty tree stays under ARG_MAX.
+_DIFF_PATH_CHUNK = 256
+
+
+def _added_lines_by_path(patch: str) -> dict[str, set[int]]:
+    """Map each ``b/`` path in a unified diff to its added line numbers."""
+    by_path: dict[str, set[int]] = {}
+    if not patch:
+        return by_path
+    # Split on headers without a lookbehind: the first chunk may already start
+    # with ``diff --git``, and later chunks lose that prefix from the split.
+    parts = patch.split("\ndiff --git ")
+    for index, part in enumerate(parts):
+        block = part if index == 0 else f"diff --git {part}"
+        header, _, body = block.partition("\n")
+        match = _DIFF_GIT_RE.match(header)
+        if match is None:
+            continue
+        name = match.group(2)
+        lines = by_path.setdefault(name, set())
+        for start, count in _HUNK_RE.findall(body):
+            first = int(start)
+            lines.update(range(first, first + int(count or "1")))
+    return by_path
 
 
 def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
@@ -33,13 +59,22 @@ def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
     )
     untracked = set(git_text(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
     result: dict[Path, set[int] | None] = {}
+    tracked: list[str] = []
     for name in sorted(changed | untracked):
+        if not name:
+            continue
         path = root / name
         if path.suffix.lower() != ".c" or not path.is_file() or resolved_path(path) != path:
             continue
         if name in untracked:
             result[path] = None
             continue
+        tracked.append(name)
+    # One ``git diff`` per chunk of tracked files: a process per file was an
+    # N+1 on the dirty tree (each spawn re-reads the index and packs).
+    added: dict[str, set[int]] = {}
+    for start in range(0, len(tracked), _DIFF_PATH_CHUNK):
+        chunk = tracked[start : start + _DIFF_PATH_CHUNK]
         patch = git_text(
             root,
             "diff",
@@ -49,14 +84,32 @@ def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
             "--unified=0",
             revision,
             "--",
-            name,
+            *chunk,
         )
-        lines: set[int] = set()
-        for start, count in _HUNK_RE.findall(patch):
-            first = int(start)
-            lines.update(range(first, first + int(count or "1")))
+        added.update(_added_lines_by_path(patch))
+    for name in tracked:
+        if name in added:
+            lines = added[name]
+        else:
+            # Quoted or unusual ``diff --git`` headers can miss the batch map;
+            # fall back once so those paths keep the prior per-file behavior.
+            patch = git_text(
+                root,
+                "diff",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--unified=0",
+                revision,
+                "--",
+                name,
+            )
+            lines = set()
+            for hunk_start, count in _HUNK_RE.findall(patch):
+                first = int(hunk_start)
+                lines.update(range(first, first + int(count or "1")))
         if lines:
-            result[path] = lines
+            result[root / name] = lines
     return result
 
 
@@ -113,6 +166,9 @@ def findings(
     root = resolved_path(configs[0].root)
     items = []
     unavailable = []
+    # One map+PE load per build for the whole dirty set: each file used to
+    # re-read the same link map and both images inside missing_relocations.
+    image_cache: dict[tuple[str, str, bool], Any] = {}
     for path, selected in lines.items():
         file = str(path)
         targets = [cfg for cfg in configs if file in reports[cfg.target_name]["source_units"]]
@@ -179,7 +235,12 @@ def findings(
                 continue
             try:
                 report = missing_relocations(
-                    cfg, path, built, built.with_suffix(".map"), unique=True
+                    cfg,
+                    path,
+                    built,
+                    built.with_suffix(".map"),
+                    unique=True,
+                    image_cache=image_cache,
                 )
             except (OSError, ValueError, NotImplementedError) as exc:
                 unavailable.append(
