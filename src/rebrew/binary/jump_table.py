@@ -121,16 +121,28 @@ def dispatch_operand_insn(insn: Any, entry_width: int) -> tuple[str | None, int]
 
 
 def _insn_operands(insn: Any) -> list[Any] | None:
-    """``insn.operands`` or ``None`` when Capstone detail operands are unreadable."""
+    """``insn.operands`` or ``None`` when Capstone detail operands are unreadable.
+
+    ``disasm_lite`` instructions raise ``CsError`` on ``.operands`` (detail
+    off); the text fallbacks consume those, so probing them per window
+    instruction was pure overhead (a logged exception per probe). The
+    ``CS_ERR_DETAIL`` code (10) is the detail-off carrier and returns
+    ``None`` silently; any other failure keeps the debug log.
+    """
     try:
-        return list(insn.operands)
-    except Exception:
+        ops = insn.operands
+    except Exception as exc:
+        if getattr(exc, "code", None) == 10:
+            return None
         logging.getLogger(__name__).debug(
             "capstone operands unreadable for insn at %s; dispatch unrecognized",
             getattr(insn, "address", "?"),
             exc_info=True,
         )
         return None
+    if ops is None:
+        return None
+    return list(ops)
 
 
 def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
