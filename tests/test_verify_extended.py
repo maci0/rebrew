@@ -1256,9 +1256,13 @@ class TestVerifyCli:
             lambda entry, config, *a, **kw: reached.append(entry.va) or _ok_result(),
         )
         result = CliRunner().invoke(app, ["--json"])
+        # The gate must both reach compile and finish cleanly: a crash after
+        # ``verify_entry`` still leaves ``reached`` non-empty and the skip
+        # strings absent.
+        assert result.exit_code == 0, result.output
         assert "future work" not in result.output
         assert "skipped" not in result.output
-        assert reached, result.output
+        assert reached == [0x1000], result.output
 
     def test_failed_exits_mismatch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.verify.cli import app
