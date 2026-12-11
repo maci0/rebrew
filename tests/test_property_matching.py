@@ -126,9 +126,9 @@ def reloc_offsets(draw: st.DrawFn, max_len: int) -> list[int]:
 
 class TestIdenticalBytes:
     @given(st.binary(max_size=64))
-    def test_vacuous_empty_match(self, data: bytes) -> None:  # type: ignore[misc]
+    def test_identical_inputs_match_only_when_nonempty(self, data: bytes) -> None:  # type: ignore[misc]
         matched, count, total, valid, invalid = smart_reloc_compare(data, data, None)
-        assert matched is True
+        assert matched is bool(data)
         assert count == len(data)
         assert total == len(data)
         assert valid == []

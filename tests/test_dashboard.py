@@ -3468,10 +3468,10 @@ class TestServerTiming:
             dashboard.response_etag = real_etag  # type: ignore[method-assign]
         assert float(timing.removeprefix("route;dur=")) == pytest.approx(75.0)
 
-    def test_route_duration_clamps_backwards_clock(
+    def test_route_duration_omits_backwards_clock(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A backwards perf_counter step must not emit negative/NaN dur."""
+        """A backwards clock cannot provide a measured route duration."""
         import rebrew.coverage.dashboard as dashboard_module
 
         ticks = iter([10.0, 9.0])
@@ -3480,8 +3480,7 @@ class TestServerTiming:
             "perf_counter",
             lambda: next(ticks, 9.0),
         )
-        timing = self._headers(dashboard, "/api/targets")["Server-Timing"]
-        assert timing == "route;dur=0.0"
+        assert "Server-Timing" not in self._headers(dashboard, "/api/targets")
 
 
 class TestHostValidation:
