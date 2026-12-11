@@ -1405,8 +1405,11 @@ def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None,
         count = refs_full = "n/a"
     elif len(xrefs) > _REFS_CELL_COUNT:
         count = str(len(xrefs))
-        refs_full = ", ".join(f"0x{x.from_va:08x}" for x in xrefs)
-        first = ", ".join(f"0x{x.from_va:08x}" for x in xrefs[:_REFS_CELL_COUNT])
+        # One pass builds the full list; the short cell is its first
+        # _REFS_CELL_COUNT entries, not a second join over the same xrefs.
+        refs = [f"0x{x.from_va:08x}" for x in xrefs]
+        refs_full = ", ".join(refs)
+        first = ", ".join(refs[:_REFS_CELL_COUNT])
         refs_short = f"{first} (+{len(xrefs) - _REFS_CELL_COUNT} more)"
     else:
         count = str(len(xrefs))

@@ -600,13 +600,20 @@ def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
     return entry
 
 
-def omf_symbols(obj_path: str | Path) -> list[str]:
+def omf_symbols(obj_path: str | Path, *, data: bytes | None = None) -> list[str]:
     """Public and named code symbols of an OMF object, in record order.
+
+    *data* is the object's bytes when the caller already read them (the
+    matcher reads the magic prefix to dispatch formats); passing it avoids
+    a second read, as in :func:`parse_obj_omf16`.
 
     Raises :class:`Omf16Error` when the object has no decodable code records.
     """
     path = Path(obj_path)
-    mod = _get_memo_entry(path, path.read_bytes()).mod
+    if data is None:
+        data = path.read_bytes()
+    mod = _get_memo_entry(path, data).mod
+    # ``mod.publics`` is a dict: membership is O(1), so this stays linear.
     return [*mod.publics, *(name for name in mod.names if name not in mod.publics)]
 
 

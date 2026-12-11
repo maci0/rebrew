@@ -53,7 +53,6 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_lock,
     floor_pct,
-    load_tomllib,
     toml_safe,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -612,14 +611,23 @@ def previous_measurements(previous: dict[str, Any]) -> dict[int, tuple[Any, ...]
 
 
 def _load_toml_file(path: Path) -> dict[str, Any]:
-    """Parse TOML *path* via ``rtoml`` with ``tomllib`` error and BOM parity."""
+    """Parse TOML *path* via ``rtoml`` with ``tomllib`` error and BOM parity.
+
+    Both fallbacks parse the text already read here instead of re-opening
+    the file through :func:`load_tomllib`: a BOM snapshot or a document
+    ``rtoml`` rejects (``tomllib`` produces the error) paid a second full
+    read for bytes this function already holds.  ``tomllib.loads`` on the
+    stripped text matches ``load_tomllib`` (utf-8-sig read): no BOM, no
+    cached clone — callers validate into frozen snapshots and the writer's
+    raw dict is never mutated downstream.
+    """
     text = path.read_text(encoding="utf-8")
     if text.startswith("\ufeff"):
-        return load_tomllib(path)
+        return tomllib.loads(text[1:])
     try:
         return rtoml.loads(text)
     except rtoml.TomlParsingError:
-        return load_tomllib(path)
+        return tomllib.loads(text)
 
 
 def _read_previous(path: Path) -> dict[str, Any]:
