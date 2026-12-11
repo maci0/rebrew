@@ -31,8 +31,12 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
     require_source_arg,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.config import ProjectConfig
@@ -50,6 +54,8 @@ app = typer.Typer(
         "  rebrew diagnose config src/f.c --json\n\n"
         "  # Trace a specific target's resolution\n"
         "  rebrew diagnose config src/f.c -t mygame\n\n"
+        "  # Page a directory of sources\n"
+        "  rebrew diagnose config src/ --offset 20 --limit 10 --json\n\n"
         "[dim]The trace names every step in order: per-function TOOLCHAIN/CFLAGS, the nearest rebrew-libraries.toml, the matching per-module cflags_presets, then project defaults and fallbacks.[/dim]"
     ),
 )
@@ -219,11 +225,23 @@ def main(
     source_arg: str = typer.Argument(
         ..., metavar="source", help="Source file, directory, symbol name, or hex VA (0x…)"
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum sources to diagnose (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many sources before diagnosing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Print the toolchain+flags resolution chain for one or more functions."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    # option_default first: a direct callback call leaks OptionInfo for an
+    # omitted --limit, and ``is not None`` would coerce it to 0 and diagnose
+    # no sources.
+    limit = option_default(limit, None)
+    limit_val = (
+        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
+    )
     p = Path(source_arg)
     if p.is_dir():
         sources = sorted(iter_sources(p, cfg))
@@ -232,10 +250,35 @@ def main(
     else:
         resolved = require_source_arg(cfg, source_arg, json_mode=json_output)
         sources = [resolved]
-    results = [diagnose_source(cfg, src) for src in sources]
+    total = len(sources)
+    paged = sources[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
+    # Diagnose only the page: a directory walk can name thousands of sources,
+    # and each one re-reads bindings and library overrides.
+    results = [diagnose_source(cfg, src) for src in paged]
     if json_output:
-        json_print({"sources": results})
+        json_print(
+            {
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "sources": results,
+            }
+        )
         return
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
     for entry in results:
         _print_trace(entry)
 

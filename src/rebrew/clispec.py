@@ -754,6 +754,16 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "evidence", "type": "array", "items": {"type": "string"}},
             {"name": "applyable", "type": "boolean"},
         ]
+    elif path == "diagnose config":
+        # Paginated source traces: count stays the unpaged source total while
+        # sources / offset / limit / truncated describe the page (a directory
+        # argument can name thousands of TUs).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "source", "type": "string"},
+            {"name": "functions", "type": "array", "items": {"type": "object"}},
+        ]
     elif path == "binary switches":
         # Paginated --all hit list: count stays the unpaged total while
         # with_dispatches / offset / limit / truncated describe the page.

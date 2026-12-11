@@ -1263,14 +1263,42 @@ def main(
 
     src_dir = source_dir if source_dir is not None else cfg.reversed_dir
     # Shared sources carry string tokens too; an explicit --source-dir scans
-    # only that directory.
-    if source_dir is None:
+    # only that directory.  ``--named`` also needs every header in those
+    # trees, so keep each walk and filter .c / .h from it instead of walking
+    # again for headers.
+    dir_trees: dict[Path, list[Path]] = {}
+    shared_dir: Path | None = None
+    if named:
+        from rebrew.source.discovery import scan_files as scan_tree
+
+        dirs: list[Path] = []
+        if src_dir.is_dir():
+            dirs.append(src_dir)
+        if source_dir is None:
+            shared_dir = getattr(cfg, "shared_dir", None)
+            if shared_dir is not None:
+                try:
+                    is_same = resolved_path(shared_dir) == resolved_path(src_dir)
+                except OSError:
+                    is_same = False
+                if not is_same and shared_dir.is_dir():
+                    dirs.append(shared_dir)
+        for directory in dirs:
+            dir_trees[directory] = scan_tree(directory)
+        scanned: list[Path] = []
+        seen: set[Path] = set()
+        for directory, tree in dir_trees.items():
+            for path in files_with_ext(directory, {".c"}, scanned=tree):
+                key = resolved_path(path)
+                if key not in seen:
+                    seen.add(key)
+                    scanned.append(path)
+    elif source_dir is None:
         from rebrew.data.layout import scan_files
 
         shared_dir = getattr(cfg, "shared_dir", None)
         scanned = scan_files(src_dir, shared_dir)
     else:
-        shared_dir = None
         # files_with_ext folds suffix case/NFD; rglob("*.c") misses GAME.C
         # on case-sensitive filesystems.
         scanned = files_with_ext(src_dir, {".c"})
@@ -1297,9 +1325,8 @@ def main(
         # Every source and header in the scanned trees can reference a name,
         # whatever --files selects for rewriting.
         others = list(scanned)
-        for d in (src_dir, shared_dir):
-            if d is not None and d.is_dir():
-                others.extend(files_with_ext(d, {".h"}))
+        for directory, tree in dir_trees.items():
+            others.extend(files_with_ext(directory, {".h"}, scanned=tree))
         _run_named(cfg, targets, others, token_prefix, dry_run, json_output)
         return
 

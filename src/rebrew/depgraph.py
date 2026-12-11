@@ -31,6 +31,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     require_config,
     require_non_negative,
 )
@@ -1112,6 +1113,7 @@ _EPILOG = (
     "  rebrew source graph --focus _my_func --depth 2\n\n"
     "  rebrew source graph --output graph.md  # Write output to file\n\n"
     "  rebrew source graph --cu-map  # Compilation unit boundary map\n\n"
+    "  rebrew source graph --cu-map --offset 20 --limit 10 --json\n\n"
     "  # Fold dispatch-table edges into the graph\n"
     "  rebrew source graph --include-dispatch\n\n"
     "  # Require ≥5 entries per table\n"
@@ -1175,6 +1177,14 @@ def main(
         help="Output file (default: stdout); excludes --cu-map",
         metavar="<path>",
     ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Maximum --cu-map clusters to list (0 = none; omitted = unlimited)",
+    ),
+    offset: int = typer.Option(
+        0, "--offset", help="Skip this many --cu-map clusters before listing"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1191,6 +1201,19 @@ def main(
     # range(-1) walks zero rounds, so a negative depth prints the focus node
     # alone under exit 0 and reads as "nothing calls it".
     depth = require_non_negative(depth, "--depth", json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    # option_default first: a direct callback call leaks OptionInfo for an
+    # omitted --limit, and ``is not None`` would coerce it to 0.
+    limit = option_default(limit, None)
+    limit_val = (
+        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
+    )
+    if (limit is not None or offset_val) and not cu_map:
+        error_exit(
+            "--offset / --limit apply only with --cu-map",
+            json_mode=json_output,
+            kind="usage",
+        )
 
     if cu_map:
         from rebrew.cu_map_cli import report_cu_map
@@ -1201,7 +1224,15 @@ def main(
                 "report prints to stdout; redirect it instead)",
                 json_mode=json_output,
             )
-        report_cu_map(cfg, json_output=json_output)
+        # Default --cu-map keeps the two-arg call so older callers/mocks that
+        # only accept (cfg, json_output=) still bind; a non-default page passes
+        # the paging kwargs.
+        if offset_val or limit_val is not None:
+            report_cu_map(
+                cfg, json_output=json_output, offset=offset_val, limit=limit_val
+            )
+        else:
+            report_cu_map(cfg, json_output=json_output)
         return
 
     reversed_dir = cfg.reversed_dir
