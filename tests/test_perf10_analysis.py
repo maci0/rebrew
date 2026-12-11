@@ -42,11 +42,14 @@ def test_main_refuses_current_row_with_unrecomputable_median(
     # inconclusive (exit 0) hiding a CPU regression, unlike the baseline
     # side which validate_compare_baseline refuses. Refuse whole.
     def fake() -> dict[str, Any]:
+        # Child samples stay present and zero so this asserts the median
+        # recompute refusal, not a missing child-clock field.
         return {
             "cpu_median_seconds": 0.01,
             "cpu_samples": [10.0, 10.0, 10.0],
             "wall_median_seconds": 0.01,
             "wall_samples": [10.0, 10.0, 10.0],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
             "output_sha256": bench.EXPECTED_DIGEST["depgraph_build"],
         }
 

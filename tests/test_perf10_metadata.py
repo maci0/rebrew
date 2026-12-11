@@ -48,11 +48,14 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 ) -> None:
     def fake(digest: str) -> Any:
         def _fake() -> dict[str, Any]:
+            # Child samples stay present and zero so this asserts the
+            # median recompute refusal, not a missing child-clock field.
             return {
                 "cpu_seconds_median": 0.01,
                 "cpu_samples": [10.0, 10.0, 10.0],
                 "wall_seconds_median": 0.01,
                 "wall_samples": [10.0, 10.0, 10.0],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
                 "output_sha256": digest,
             }
 
@@ -87,6 +90,7 @@ def test_main_refuses_unpinned_current_output(
                 "cpu_samples": [0.9, 1.0, 1.1],
                 "wall_seconds_median": 1.0,
                 "wall_samples": [0.9, 1.0, 1.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
                 "output_sha256": digest,
             }
 

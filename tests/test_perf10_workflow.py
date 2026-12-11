@@ -39,11 +39,14 @@ def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fake() -> dict[str, Any]:
+        # Child samples stay present and zero so this asserts the median
+        # recompute refusal, not a missing child-clock field.
         return {
             "cpu_median_seconds": 0.01,
             "cpu_samples": [10.0, 10.0, 10.0],
             "wall_median_seconds": 0.01,
             "wall_samples": [10.0, 10.0, 10.0],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
             "output_sha256": bench.EXPECTED["todo_rank"]["digest"],
         }
 

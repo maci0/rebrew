@@ -136,3 +136,18 @@ def test_locate_body_ratio_floors_below_threshold() -> None:
     assert best["fixed_total"] == total
     assert best["fixed_matched"] == 25499
     assert best["ratio"] == 0.8499
+
+
+def test_locate_body_skips_anchor_windows_that_cover_relocs() -> None:
+    # Indexed reloc probes must keep the same windows as a linear scan:
+    # a reloc in every 4-byte step intersects every 24-byte anchor window
+    # and must refuse the body, while relocs confined to the first window
+    # must still match through a later reloc-free window.
+    from rebrew.library.presence import locate_body
+
+    body = bytes((i % 200) + 1 for i in range(64))
+    text = b"\xcc" * 32 + body + b"\xcc" * 32
+    assert locate_body(text, body, set(range(0, 64, 4)), min_fixed=16) is None
+    best = locate_body(text, body, set(range(24)), min_fixed=16)
+    assert best is not None
+    assert best["offset"] == 32

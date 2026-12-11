@@ -34,9 +34,12 @@ def test_main_refuses_current_row_with_unrecomputable_median(
     name = next(iter(matcher_bench.EXPECTED_DIGEST))
 
     def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        # Child samples stay present and zero so this asserts the median
+        # recompute refusal, not a missing child-clock field.
         return {
             "cpu_ns": {"median": 1, "samples": [10, 10, 10]},
             "wall_ns": {"median": 1, "samples": [10, 10, 10]},
+            "child_cpu_ns": {"median": 0, "samples": [0, 0, 0]},
             "output_sha256": matcher_bench.EXPECTED_DIGEST[name],
         }
 
@@ -56,6 +59,36 @@ def test_main_refuses_current_row_with_unrecomputable_median(
         matcher_bench.main(["--json"])
     assert exc.value.code == 2
     assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_refuses_duplicate_workload_names(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A repeated name overwrites the earlier row: fewer results than
+    # cases would emit a short report a gate reads as a pass.
+    name = next(iter(matcher_bench.EXPECTED_DIGEST))
+    digest = matcher_bench.EXPECTED_DIGEST[name]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": [0.9e9, 1e9, 1.1e9]},
+            "wall_ns": {"median": 1_000_000_000, "samples": [0.9e9, 1e9, 1.1e9]},
+            "child_cpu_ns": {"median": 0, "samples": [0, 0, 0]},
+            "output_sha256": digest,
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        (lambda: {"name": name}, lambda: {"name": name}),
+    )
+    monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {name: digest})
+    monkeypatch.setattr(matcher_bench, "WORKLOAD_NAMES", (name,))
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    with pytest.raises(SystemExit) as exc:
+        matcher_bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "duplicate workload name" in capsys.readouterr().err
 
 
 def test_main_compare_exits_nonzero_on_planted_slowdown(

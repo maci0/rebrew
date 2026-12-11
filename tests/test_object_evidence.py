@@ -101,6 +101,43 @@ class TestLiteralEvidence:
         assert function.relocs[0].symbol == "??_C@_03HASH@abc?$AA@"
 
     @pytest.mark.parametrize(
+        ("pool_reloc", "error"),
+        [
+            # DIR32 covering [address, address+4) overlaps literal [8, 12).
+            (8, "unresolved relocations"),
+            (11, "unresolved relocations"),
+            # address == b (12) and address == a-4 (4) sit outside the
+            # half-open overlap; a planted miss must keep the payload.
+            (12, ""),
+            (4, ""),
+        ],
+    )
+    def test_literal_payload_reloc_overlap_is_recorded(
+        self, pool_reloc: int, error: str
+    ) -> None:
+        # Indexed reloc probes must keep the same overlap as a linear
+        # scan: a planted DIR32 inside the literal extent fails the
+        # payload, and one that only touches the boundary stays clean.
+        name = "??_C@_03HASH@abc?$AA@"
+        value = b"abc\0"
+        code = b"\xb8" + struct.pack("<I", 0) + b"\xc3\xcc\xcc"
+        raw = make_coff_obj(
+            code + value,
+            relocs=[(1, 6, name), (pool_reloc, 6, name)],
+            func_symbol="_helper",
+            section_symbols=[(name, 8)],
+            extra_funcs=[("_boundary", 8)],
+        )
+        function = object_function(raw, "_helper", 8)
+        lit = function.literals[0]
+        if error:
+            assert error in lit.error
+            assert lit.value == b""
+        else:
+            assert lit.error == ""
+            assert lit.value == value
+
+    @pytest.mark.parametrize(
         ("name", "size"),
         [
             ("??_C@_03HASH@abc", 4),
