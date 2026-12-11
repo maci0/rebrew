@@ -440,7 +440,11 @@ def iter_data_symbols(
 
 
 _SCOPE_LOCK = threading.Lock()
-_scope_memo: tuple[tuple[str, str, tuple[str, ...]], str, frozenset[str]] | None = None
+#: Bounded scope memo: alternating configs (multi-target status/lint) evicted
+#: each other's single slot on every row. Entries are evicted oldest-first
+#: at the cap; the key is every derivation input, so a mutated config misses.
+_SCOPE_MEMOS_MAX = 8
+_scope_memos: dict[tuple[str, str, tuple[str, ...]], tuple[str, frozenset[str]]] = {}
 
 
 def _target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
@@ -448,14 +452,12 @@ def _target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
 
     Both are config-constant for the process, but this predicate runs once per
     data row, so the derivation (including the ``target_modules`` set build) is
-    memoised against the last config seen.  A single slot bounds the memory.
-    The memo key is every input to the derivation, not ``id(cfg)``: mutating
-    one field in place (a second target bound to the same namespace object)
-    must not keep serving the pre-edit scope.  ``target_module`` reads both
-    ``module`` and ``target_name``, and ``_target_scope`` reads
-    ``target_modules``.
+    memoised per config key. The memo key is every input to the derivation,
+    not ``id(cfg)``: mutating one field in place (a second target bound to
+    the same namespace object) must not keep serving the pre-edit scope.
+    ``target_module`` reads both ``module`` and ``target_name``, and
+    ``_target_scope`` reads ``target_modules``.
     """
-    global _scope_memo
     from rebrew.config import target_module
 
     modules = tuple(getattr(cfg, "target_modules", None) or ())
@@ -465,13 +467,18 @@ def _target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
         modules,
     )
     with _SCOPE_LOCK:
-        memo = _scope_memo
-        if memo is not None and memo[0] == key:
-            return memo[1], memo[2]
+        memo = _scope_memos.get(key)
+        if memo is not None:
+            return memo
     active = preset_module_key(target_module(cfg))
     others = frozenset(preset_module_key(m) for m in modules)
     with _SCOPE_LOCK:
-        _scope_memo = (key, active, others)
+        existing = _scope_memos.get(key)
+        if existing is not None:
+            return existing
+        if len(_scope_memos) >= _SCOPE_MEMOS_MAX:
+            _scope_memos.pop(next(iter(_scope_memos)), None)
+        _scope_memos[key] = (active, others)
     return active, others
 
 
