@@ -9,7 +9,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
-from collect_inventory import collect_only
+from collect_inventory import start_collect_only
 
 import tools.coverage_shards as shards
 from tools.coverage_shards import (
@@ -1025,11 +1025,14 @@ def test_pytest_collection_contains_every_declared_test(
     # ``python_files`` rule, ``collect_ignore`` entry, broken import) fails
     # by name rather than exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
+    # Overlap the collect subprocess with the AST scan below: both spend
+    # seconds on the same tree, and neither needs the other's result.
+    collecting = start_collect_only(tmp_path_factory)
     files = discover_test_files(root / "tests")
     declared: set[str] = set()
     for path in files:
         declared |= _collectable_declared_tests(path)
-    output = collect_only(tmp_path_factory)
+    output = collecting.finish()
     stdout, stderr = str(output["stdout"]), str(output["stderr"])
     assert declared, "no collectable declared tests found"
     assert output["returncode"] == 0, stdout[-2000:] + stderr[-2000:]

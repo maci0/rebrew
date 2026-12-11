@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from session_cache import build_once
@@ -60,3 +61,39 @@ def collect_only(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str | in
 
     _, output = build_once(tmp_path_factory, "pytest-collect-only", _collect)
     return output
+
+
+class CollectRun:
+    """A :func:`collect_only` run on a thread, overlapped with caller work.
+
+    The collecting subprocess spends its seconds importing every test
+    module; the audits meanwhile parse the same tree again. Running the
+    collect in the background lets the two overlap instead of paying
+    both back to back. :meth:`finish` joins and re-raises its failure.
+    """
+
+    def __init__(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+        self._result: dict[str, str | int] | None = None
+        self._error: BaseException | None = None
+
+        def _run() -> None:
+            try:
+                self._result = collect_only(tmp_path_factory)
+            except BaseException as error:  # re-raised by finish()
+                self._error = error
+
+        self._thread = threading.Thread(target=_run, name="collect-only", daemon=True)
+        self._thread.start()
+
+    def finish(self) -> dict[str, str | int]:
+        """The collect output, waiting for the background run."""
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+        assert self._result is not None
+        return self._result
+
+
+def start_collect_only(tmp_path_factory: pytest.TempPathFactory) -> CollectRun:
+    """Start :func:`collect_only` now; :meth:`CollectRun.finish` collects it."""
+    return CollectRun(tmp_path_factory)

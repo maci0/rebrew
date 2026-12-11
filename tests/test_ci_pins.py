@@ -9639,6 +9639,9 @@ class TestBenchBuildModeGate:
     _RUSTFLAGS_ASSIGN = re.compile(
         r"\b(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)"
     )
+    _CARGO_BARE_ASSIGN = re.compile(
+        r"^(?:export\s+)?(?:CARGO_PROFILE_[A-Z_]+|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*="
+    )
     _SET_ALLEXPORT = _SET_ALLEXPORT_RE
     _SET_NOALLEXPORT = _SET_NOALLEXPORT_RE
     _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
@@ -9911,8 +9914,9 @@ class TestBenchBuildModeGate:
             # same line (``set -a; PYTHONOPTIMIZE=1`` exports; the bare
             # assignment before ``set -a`` does not).
             for _seg in _SEGMENTS_RE.split(line):
-                _ton = self._SET_ALLEXPORT.search(_seg)
-                _toff = self._SET_NOALLEXPORT.search(_seg)
+                # Both shapes name ``set``; skip their searches without it.
+                _ton = self._SET_ALLEXPORT.search(_seg) if "set" in _seg else None
+                _toff = self._SET_NOALLEXPORT.search(_seg) if "set" in _seg else None
                 if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
                     allexport = False
                 elif _ton is not None:
@@ -9935,10 +9939,14 @@ class TestBenchBuildModeGate:
                     _exported = _pythonoptimize_mode(_seg)
                     if _exported is not None:
                         exported_mode = _exported
-            _env_types = self._CMAKE_BUILD_TYPE_ENV.match(line.strip())
+            _env_types = (
+                self._CMAKE_BUILD_TYPE_ENV.match(line.strip())
+                if "CMAKE_BUILD_TYPE" in line
+                else None
+            )
             if _env_types:
                 cmake_build_type = _env_types.group(1)
-            if _CMAKE_WORD_RE.search(line):
+            if "cmake" in line and _CMAKE_WORD_RE.search(line):
                 _types_here = self._CMAKE_BUILD_TYPE.findall(line)
                 if _types_here:
                     cmake_build_type = _types_here[-1]
@@ -9969,13 +9977,17 @@ class TestBenchBuildModeGate:
                 for _fname, _fval in self._CMAKE_FLAGS.findall(line):
                     cmake_flag_values[_fname] = _fval.strip("'\"")
             _stripped = line.strip()
-            if _C_ASSIGN_CMD_RE.match(_stripped) or _ENV_CFLAGS_RE.search(line):
+            if "FLAGS" in line and (
+                _C_ASSIGN_CMD_RE.match(_stripped) or _ENV_CFLAGS_RE.search(line)
+            ):
                 for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
                     env_c_flag_values[_ename] = _eval.strip("'\"")
-            if _MAKE_CFLAG_RE.search(line) or _MAKE_NINJA_CFLAGS_RE.search(line):
+            if "FLAGS" in line and (
+                _MAKE_CFLAG_RE.search(line) or _MAKE_NINJA_CFLAGS_RE.search(line)
+            ):
                 for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
                     env_c_flag_values[_ename] = _eval.strip("'\"")
-            if _MESON_WORD_RE.search(line):
+            if "meson" in line and _MESON_WORD_RE.search(line):
                 _mbt = _MESON_BUILDTYPE_RE.findall(line)
                 if _mbt:
                     meson_buildtype = _mbt[-1].lower()
@@ -9985,9 +9997,10 @@ class TestBenchBuildModeGate:
             # where only an ``export``/bare assignment reaches the
             # environment. Recording it poisoned every later shipped
             # figure in the file.
-            _bare_assign = re.match(
-                r"^(?:export\s+)?(?:CARGO_PROFILE_[A-Z_]+|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=",
-                _stripped,
+            _bare_assign = (
+                self._CARGO_BARE_ASSIGN.match(_stripped)
+                if "CARGO_PROFILE_" in _stripped or "RUSTFLAGS" in _stripped
+                else None
             )
             if _bare_assign:
                 for _prof, _key, _val in self._CARGO_PROFILE_ENV.findall(line):
