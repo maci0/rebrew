@@ -132,7 +132,9 @@ class TestMergeCandidates:
         assert [(left, right, reason) for left, right, reason in cands] == [(0, 1, "call")]
 
     def test_reverse_call_edge_qualifies_pair(self) -> None:
-        assert _merge_candidates([[A], [B]], {B: {A}}, {}) != []
+        part = [[A], [B]]
+        cands = _merge_candidates(part, {B: {A}}, {})
+        assert [(left, right, reason) for left, right, reason in cands] == [(0, 1, "call")]
 
     def test_shared_string_qualifies_pair(self) -> None:
         cands = _merge_candidates([[A], [B]], {}, {A: {0x2000}, B: {0x2000}})

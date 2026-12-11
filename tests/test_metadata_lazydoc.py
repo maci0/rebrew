@@ -193,17 +193,34 @@ def test_validation_sees_every_record() -> None:
 
 
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "check"),
     [
-        '\n["GAME.0x00000001"]\ntext = """\n[not a header]\n"""\n',
-        '\n["GAME.0x00001000".late]\nvalue = 1\n',
+        (
+            '\n["GAME.0x00000001"]\ntext = """\n[not a header]\n"""\n',
+            lambda doc: doc["GAME.0x00000001"]["text"] == "[not a header]\n",
+        ),
+        (
+            '\n["GAME.0x00001000".late]\nvalue = 1\n',
+            lambda doc: doc["GAME.0x00001000"]["late"] == {"value": 1},
+        ),
     ],
     ids=["multi-line-string", "non-contiguous-record"],
 )
-def test_unsplittable_text_falls_back_to_full_parse(store: str, extra: str) -> None:
-    doc = parse_roundtrip(store + extra)
+def test_unsplittable_text_falls_back_to_full_parse(
+    store: str, extra: str, check: Callable[[Any], bool]
+) -> None:
+    import tomllib
+
+    text = store + extra
+    doc = parse_roundtrip(text)
     assert not isinstance(doc, LazyDocument)
     assert isinstance(doc, tomlkit.TOMLDocument)
+    # Full-parse fallback must preserve content, not just type: a fallback
+    # that dropped the extra record/table would pass a type-only check.
+    assert check(doc), "extra record missing or wrong in fallback parse"
+    assert doc["GAME.0x00001000"]["name"] == "fcn_00000"
+    plain = tomllib.loads(text)
+    assert list(doc) == list(plain)
 
 
 @pytest.fixture

@@ -317,6 +317,8 @@ def test_progress_svg_rejects_non_object_targets(
     with pytest.raises(CommandExit) as caught:
         main(None, "summary", "today", None)
     assert caught.value.exit_code == 2
+    assert caught.value.kind == "failure"
+    assert caught.value.message == "status JSON 'targets' must be an object"
 
 
 def test_progress_separates_assembly_and_semantic_verdicts() -> None:

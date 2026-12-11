@@ -71,7 +71,7 @@ class TestUmbrellaCli:
         # Usage errors are exit 2 (see test_unknown_command_with_help...);
         # ``!= 0`` also passes exit 1, so a handler change collapsing
         # unknown-command into a generic failure went unnoticed here.
-        assert r.exit_code == 2
+        assert r.exit_code == 2, r.output
         assert "No such command" in r.output
         assert "definitely-not-a-command" in r.output
 

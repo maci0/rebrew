@@ -26,13 +26,18 @@ class TestQuotedKeys:
 
     @pytest.mark.parametrize("extra", [[], ["--json"], ["--dry-run", "--json"]])
     def test_secret_set_is_refused(self, tmp_path: Path, monkeypatch, extra) -> None:
+        import json
+
         path = tmp_path / "rebrew-project.toml"
         path.write_text('[llm]\napi_key = ""\n')
         before = path.read_bytes()
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(cfg_app, ["set", 'llm."api_key"', "dummy-secret", *extra])
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
         assert "dummy-secret" not in result.output
+        assert "refusing to set" in result.output
+        if "--json" in extra:
+            assert json.loads(result.output)["error"]["kind"] == "failure"
         assert path.read_bytes() == before
 
     def test_quoted_backend_is_validated(self, tmp_path: Path, monkeypatch) -> None:
