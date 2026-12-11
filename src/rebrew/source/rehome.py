@@ -117,15 +117,32 @@ def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
     }
     if len(changes) != len(rows):
         raise ValueError("rehome repeats a function address")
-    effective = stored | changes
+    # Providers come from the stored index (identity-keyed, built once);
+    # the pending changes overlay those provider lists. Merging the stores
+    # into a fresh dict first made every lookup rebuild the O(rows) file
+    # index (measured ~200x on a 3k-row store).
+    providers_cache: dict[Path, list[tuple[str, int, dict[str, Any]]]] = {}
+    by_dest: dict[Path, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, va), entry in changes.items():
+        root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
+        by_dest.setdefault(root / entry["file"], []).append((module, va, entry))
     _mod_key = preset_module_key
     for (module, va), entry in changes.items():
         root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
-        providers = function_rows_for_file(
-            root / entry["file"], metadata_dir, effective, project_root=cfg.root
-        )
+        dest = root / entry["file"]
+        providers = providers_cache.get(dest)
+        if providers is None:
+            providers = providers_cache[dest] = function_rows_for_file(
+                dest, metadata_dir, stored, project_root=cfg.root
+            )
+        # The moved row's own stored entry must not read as a rival claim;
+        # fellow moved rows join as providers so two rows claiming one
+        # definition (or one row vs a batch mate) still collide.
+        moved = {(m, v) for m, v, _e in by_dest[dest]}
+        effective_providers = [p for p in providers if (p[0], p[1]) not in moved]
+        effective_providers.extend(by_dest[dest])
         module_key = _mod_key(module)
-        for other_module, other_va, other in providers:
+        for other_module, other_va, other in effective_providers:
             if (
                 other_va != va
                 and _mod_key(other_module) == module_key
