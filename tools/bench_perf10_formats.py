@@ -57,7 +57,9 @@ from tools.bench_hotpaths import (
     refuse_random_hash_seed,
     refuse_uncounted_saving_run,
 )
+from tools.bench_hotpaths import NATIVE_THREAD_BUDGET as NATIVE_THREAD_BUDGET
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _warn_child_fallback as _warn_child_fallback
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -274,6 +276,7 @@ def _measure(
     # Single-slot sink (see ``tools.bench_hotpaths.measure``): keep the last
     # return so a pure timed call cannot be treated as dead.
     kept: list[Any] = [None]
+    _warn_child_fallback("measure()")
     with _GcFrozen():
         kept[0] = fn()
         # Baseline after the prime call (see ``bench_hotpaths.measure``):
@@ -500,7 +503,7 @@ def main() -> int:
         "benchmark_sha256": fingerprint,
         "python": sys.version,
         "build_mode": BUILD_MODE,
-        "native_threads": 1,
+        "native_threads": NATIVE_THREAD_BUDGET,
         "hash_randomization": HASH_RANDOMIZATION,
         "hash_seed": HASH_SEED,
         "child_cpu_counted": _child_cpu_counted(),

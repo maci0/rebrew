@@ -101,11 +101,22 @@ class TestMeasurement:
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
         monkeypatch.setattr(bench, "_child_cpu_counted_cache", None)
+        monkeypatch.setattr(bench, "_warned_child_cpu_unavailable", False)
         assert bench._child_cpu_counted() is False
         assert bench._child_cpu_counted() is False
         err = capsys.readouterr().err
         assert err.count("child CPU not counted") == 1
         assert "decide nothing" in err
+        # Per-workload beside-figure naming: a captured table must say
+        # this row decides nothing, not only at import.
+        bench._warn_child_fallback("unit-workload")
+        assert "unit-workload" in capsys.readouterr().err
+
+    def test_native_budget_is_one_live(self) -> None:
+        # The stamped budget is the live pool read-back, not a literal:
+        # on this host it must be the one the report claims.
+        assert bench.NATIVE_THREAD_BUDGET == 1
+
         # Import-time CLOCK must match the probe: the counted form names
         # the split; the fallback must say it decides nothing, or a
         # reader still treats self-only numbers as total-work verdicts.

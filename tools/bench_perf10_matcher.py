@@ -59,7 +59,9 @@ from tools.bench_hotpaths import (
     refuse_random_hash_seed,
     refuse_uncounted_saving_run,
 )
+from tools.bench_hotpaths import NATIVE_THREAD_BUDGET as NATIVE_THREAD_BUDGET
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _warn_child_fallback as _warn_child_fallback
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
@@ -346,6 +348,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     # ``SAMPLES`` below ``MIN_COMPARE_SAMPLES`` is refused before timing:
     # a median over fewer samples carries no spread, so a compare could
     # only read inconclusive (exit 0) over a real regression.
+    _warn_child_fallback(wl["name"])
     if SAMPLES < MIN_COMPARE_SAMPLES:
         raise RuntimeError(
             f"too few timed samples ({SAMPLES} < {MIN_COMPARE_SAMPLES});"
@@ -530,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": sys.version,
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
-        "native_threads": 1,
+        "native_threads": NATIVE_THREAD_BUDGET,
         "hash_randomization": HASH_RANDOMIZATION,
         "hash_seed": HASH_SEED,
         "clock": CLOCK,

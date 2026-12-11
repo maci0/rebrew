@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+lazy from tools.bench_hotpaths import NATIVE_THREAD_BUDGET as NATIVE_THREAD_BUDGET
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 lazy from tools.bench_hotpaths import (
     fingerprint_guard,
@@ -509,7 +510,7 @@ def main() -> int:
                     "python": sys.version,
                     "platform": platform.platform(),
                     "clock": CLOCK,
-                    "native_threads": 1,
+                    "native_threads": NATIVE_THREAD_BUDGET,
                     "hash_randomization": HASH_RANDOMIZATION,
                     "hash_seed": HASH_SEED,
                     "child_cpu_counted": _child_cpu_counted(),

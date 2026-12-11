@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+from tools.bench_hotpaths import NATIVE_THREAD_BUDGET as NATIVE_THREAD_BUDGET
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import _clear_parse_caches as _clear_parse_caches
 from tools.bench_hotpaths import (
@@ -413,7 +414,7 @@ def main() -> int:
         "python": sys.version,
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
-        "native_threads": 1,
+        "native_threads": NATIVE_THREAD_BUDGET,
         "hash_randomization": HASH_RANDOMIZATION,
         "hash_seed": HASH_SEED,
         "clock": CLOCK,

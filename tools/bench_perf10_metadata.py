@@ -61,7 +61,9 @@ from tools.bench_hotpaths import (
     refuse_random_hash_seed,
     refuse_uncounted_saving_run,
 )
+from tools.bench_hotpaths import NATIVE_THREAD_BUDGET as NATIVE_THREAD_BUDGET
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _warn_child_fallback as _warn_child_fallback
 
 SEED = 20260610
 SAMPLES = 9
@@ -117,6 +119,7 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
     # Single-slot sink (see ``tools.bench_hotpaths.measure``): keep the last
     # return so a pure timed call cannot be treated as dead.
     kept: list[Any] = [None]
+    _warn_child_fallback("measure()")
     with _GcFrozen():
         before()
         kept[0] = fn()
@@ -504,7 +507,7 @@ def main() -> int:
         "python": sys.version,
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
-        "native_threads": 1,
+        "native_threads": NATIVE_THREAD_BUDGET,
         "hash_randomization": HASH_RANDOMIZATION,
         "hash_seed": HASH_SEED,
         "child_cpu_counted": _child_cpu_counted(),

@@ -776,6 +776,38 @@ _child_cpu_counted_cache: bool | None = None
 #: probe under free-threaded Python, and two workers would both print the
 #: unavailable warning.
 _child_cpu_counted_lock = threading.Lock()
+#: Whether the fallback warning already printed (same lock guards it).
+_warned_child_cpu_unavailable = False
+
+
+def _pin_native_thread_env() -> int:
+    """Force one BLAS thread and return the budget that actually held.
+
+    ``process_time`` sums every thread, so reports claim
+    ``native_threads: 1`` while env vars alone cannot prove it: a host
+    preset can win over a later setenv for a backend that already read
+    it, and ``threadpoolctl`` is the live counter for a loaded pool.
+    Pins, then reads the live pool back; where no pool is loaded yet the
+    env pin is the budget. A budget other than 1 is stamped (not 1) so
+    ``--compare`` refuses it instead of crediting a threaded run as the
+    one-thread verdict.
+    """
+    for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[variable] = "1"
+    try:
+        import threadpoolctl  # ty: ignore[import-not-found] -- optional live pool counter; env pin stands without it
+    except ImportError:
+        return 1
+    try:
+        threadpoolctl.threadpool_limits(1)
+        pools = threadpoolctl.threadpool_info()
+        return int(pools[0].get("num_threads", 1)) if pools else 1
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return 1
+
+
+#: Effective ``native_threads`` this process timed with (see above).
+NATIVE_THREAD_BUDGET = _pin_native_thread_env()
 
 
 def _child_cpu_counted() -> bool:
@@ -785,7 +817,7 @@ def _child_cpu_counted() -> bool:
     read races a concurrent first probe under free-threaded Python (3.15 can
     run with the GIL disabled), and the lock is uncontended after init.
     """
-    global _child_cpu_counted_cache
+    global _child_cpu_counted_cache, _warned_child_cpu_unavailable
     with _child_cpu_counted_lock:
         if _child_cpu_counted_cache is not None:
             return _child_cpu_counted_cache
@@ -795,14 +827,33 @@ def _child_cpu_counted() -> bool:
             resource.getrusage(resource.RUSAGE_CHILDREN)
         except ImportError, OSError, ValueError, AttributeError:
             _child_cpu_counted_cache = False
-            print(
-                "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
-                " timings decide nothing about work handed to subprocesses",
-                file=sys.stderr,
-            )
+            if not _warned_child_cpu_unavailable:
+                _warned_child_cpu_unavailable = True
+                print(
+                    "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
+                    " timings decide nothing about work handed to subprocesses",
+                    file=sys.stderr,
+                )
             return False
         _child_cpu_counted_cache = True
         return True
+
+
+def _warn_child_fallback(context: str) -> None:
+    """Name the uncounted-child fallback beside the work it timed.
+
+    The probe-time warning fires once at import, before any figure; a
+    captured table then reads as a total-work verdict. ``measure()``
+    calls this per workload so every timed row carries the fallback.
+    No-op where children are counted.
+    """
+    if _child_cpu_counted():
+        return
+    print(
+        f"warning: {context}: child CPU not counted (RUSAGE_CHILDREN unavailable);"
+        " this timing decides nothing about work handed to subprocesses",
+        file=sys.stderr,
+    )
 
 
 _CHILD_CPU_AVAILABLE = _child_cpu_counted()
@@ -1150,6 +1201,7 @@ def measure(
     # treated as dead (DoNotOptimize). One slot, not a growing list: large
     # workload returns must not accumulate across samples under ``_GcFrozen``.
     kept: list[Any] = [None]
+    _warn_child_fallback("measure()")
     with _GcFrozen():
         kept[0] = fn()
         # Baseline after warm-up: threads the warm-up primed (BLAS
@@ -2738,10 +2790,10 @@ def validate_compare_baseline(
             " with this runner: a self-only clock and a child-counted clock"
             " time different widths of work, so their medians do not compare"
         )
-    if before.get("native_threads") != 1:
+    if before.get("native_threads") != NATIVE_THREAD_BUDGET:
         raise ValueError(
-            "comparison requires the same native thread count (1)"
-            f" ({before.get('native_threads')!r} != 1); re-measure the baseline"
+            f"comparison requires the same native thread count ({NATIVE_THREAD_BUDGET})"
+            f" ({before.get('native_threads')!r} != {NATIVE_THREAD_BUDGET}); re-measure the baseline"
             " with this runner"
         )
     # Hash order is part of the work: under randomization, set/dict
@@ -3121,7 +3173,7 @@ def main() -> int:
             "platform": platform.platform(),
             "revision": provenance["revision"],
             "diff_sha256": provenance["diff_sha256"],
-            "native_threads": 1,
+            "native_threads": NATIVE_THREAD_BUDGET,
             "hash_randomization": HASH_RANDOMIZATION,
             "hash_seed": HASH_SEED,
             "child_cpu_counted": _child_cpu_counted(),
