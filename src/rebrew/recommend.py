@@ -59,6 +59,7 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     TerminalTable,
+    floor_places,
     last_change_ns,
     read_source_text,
     rel_display_path,
@@ -68,6 +69,44 @@ lazy from rebrew.workspace.names import is_placeholder_name
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 log = logging.getLogger(__name__)
+
+
+def _confidence_hundredths(value: float) -> int:
+    """Floor a TU confidence to integer hundredths (0.01 units).
+
+    Non-finite and non-numeric values read as 0. Comparison stays in
+    integers so float dust at a ``--min-confidence`` threshold cannot flip
+    the gate the way ``0.57 < 0.57`` can after a ``/ 100`` round-trip.
+    """
+    import math
+    from decimal import Decimal
+    from fractions import Fraction
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
+    try:
+        if value <= 0:
+            return 0
+        if value >= 1:
+            return 100
+    except OverflowError, TypeError:
+        return 0
+    scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
+    return max(0, min(100, scaled.numerator // scaled.denominator))
+
+
+def _meets_min_confidence(confidence: float, minimum: float) -> bool:
+    """True when *confidence* clears *minimum* in integer hundredths.
+
+    ``confidence < float('nan')`` is always false, so a NaN threshold used
+    to admit every cluster into layout advice while ``confidence >= nan``
+    counted none for the merge-sweep hint. Non-finite thresholds read as
+    0.0 (default: admit everything).
+    """
+    return _confidence_hundredths(confidence) >= _confidence_hundredths(minimum)
+
 
 #: Symbol inside a W021 message (``global '<name>' is also annotated in ...``).
 _W021_SYMBOL_RE = re.compile(r"global '([^']+)'")
@@ -191,7 +230,7 @@ def recommend_layout(
     """
     recs: list[Recommendation] = []
     for cluster in clusters:
-        if cluster.confidence < min_confidence:
+        if not _meets_min_confidence(cluster.confidence, min_confidence):
             continue
         vas = [va for va in cluster.functions if va in va_to_file]
         if len(vas) < 2:
@@ -494,7 +533,7 @@ def recommend_cluster_fill(
     """
     recs = []
     for cluster in clusters:
-        if cluster.confidence < min_confidence:
+        if not _meets_min_confidence(cluster.confidence, min_confidence):
             continue
         have = sorted(va for va in cluster.functions if va in va_to_file)
         missing = sorted(
@@ -1297,7 +1336,8 @@ def main(
     unmatched = sum(
         1
         for c in clusters
-        if any(va in va_to_file for va in c.functions) and c.confidence >= min_confidence
+        if any(va in va_to_file for va in c.functions)
+        and _meets_min_confidence(c.confidence, min_confidence)
     )
     hint = recommend_merge_sweep_hint(max(0, unmatched - 1))
     if hint:

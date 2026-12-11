@@ -1825,7 +1825,13 @@ def main(
             note = " [dim](auto-detected 64-bit return)[/dim]" if edx_auto_detected else ""
             console.print(f"  Registers: EAX+EDX{note}")
         if start_offset or end_offset:
-            console.print(f"  Slice: [{start_offset}:{end_offset}] ({end_offset - start_offset}B)")
+            # end_offset 0 means "through the end" (same rule as the slice
+            # gate below). Subtracting the sentinel printed ``(-10B)`` for
+            # ``--start-offset 10`` alone.
+            eff_end = end_offset if end_offset > 0 else len(target_bytes)
+            end_label = str(end_offset) if end_offset > 0 else "end"
+            span = max(0, eff_end - start_offset)
+            console.print(f"  Slice: [{start_offset}:{end_label}] ({span}B)")
         if arg_constraints:
             console.print(f"  Constraints: {untrusted_ident(', '.join(arg_constraints.keys()))}")
 
