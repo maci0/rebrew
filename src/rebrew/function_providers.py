@@ -391,11 +391,16 @@ def resolve_library_providers(
                 symbols.setdefault(symbol.name, set()).add(
                     (symbol.library, symbol.member, symbol.object)
                 )
+    empty_matches: set[tuple[str, str, str]] = set()
     for va, row in rows.items():
         if row["provider"] == "compiled":
             continue
         name = headers[va].get("symbol", "")
-        matches = symbols.get(name, set()) | symbols.get("_" + name, set()) if name else set()
+        # Avoid ``get(..., set()) | get(..., set())``: that allocated two fresh
+        # empties on every unresolved library VA. Union only when both sides hit.
+        left = symbols.get(name) if name else None
+        right = symbols.get("_" + name) if name else None
+        matches = left | right if left and right else left or right or empty_matches
         if len(matches) == 1:
             library, member, _ = next(iter(matches))
             if fold_ident(PureWindowsPath(library).stem) in prebuilt_archives:

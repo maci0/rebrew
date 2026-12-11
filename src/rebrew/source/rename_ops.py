@@ -752,15 +752,15 @@ def _linker_reference_changes(
     targets = [load_config(root, target=name) for name in names] if names else [cfg]
     pattern = _LINKER_OPTION_RE
     root_resolved = resolved_path(root)
+    # Fold module keys once: each target used to re-walk every symbol map.
+    by_module: dict[str, dict[str, str]] = {}
+    for module, module_names in symbols.items():
+        bucket = by_module.setdefault(preset_module_key(module), {})
+        bucket.update(module_names)
     changes = []
     for target in targets:
         target_key = preset_module_key(target.module)
-        mapping = {
-            old: new
-            for module, names in symbols.items()
-            if preset_module_key(module) == target_key
-            for old, new in names.items()
-        }
+        mapping = by_module.get(target_key)
         if not mapping:
             continue
         directory = root / "layout" / (target.target_name or target.target_binary.name)
@@ -782,7 +782,7 @@ def _linker_reference_changes(
                 mapping: dict[str, str] = mapping,
                 text: str = text,
                 edits: list[SourceEdit] = edits,
-                target_module_name: str = preset_module_key(target.module),
+                target_module_name: str = target_key,
                 path: Path = path,
                 line_state: list[int] = line_state,
             ) -> str:
@@ -2107,7 +2107,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     ):
         raise RenameError("rename input changed; review a new preview", files=[])
     edits = {c.path: (c.old_text, c.new_text) for c in plan.files}
-    if move and move[0] not in {p.absolute() for p in edits}:
+    if move and all(move[0] != p.absolute() for p in edits):
         text, _ = read_source_text(move[0])
         edits[move[0]] = (text, text)
     function_rows = [
