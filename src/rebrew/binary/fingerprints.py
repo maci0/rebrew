@@ -192,7 +192,14 @@ def export_hash_from_pairs(pairs: Iterable[tuple[int, str]]) -> str:
     keeps the value stable for a stripped binary.
     """
     lines = sorted(f"{ordinal}:{fold_ident(name)}" for ordinal, name in pairs)
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    # Stream into the digest instead of materialising one joined string the
+    # size of every export record.
+    digest = hashlib.sha256()
+    for index, line in enumerate(lines):
+        if index:
+            digest.update(b"\n")
+        digest.update(line.encode("utf-8"))
+    return digest.hexdigest()
 
 
 def _export_hash_from_pe(pe: Any) -> str | None:

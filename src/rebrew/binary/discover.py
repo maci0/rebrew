@@ -1235,8 +1235,10 @@ def _merge_discovered(
     merged = _merge_union(found)
     symbols = {va: (size, name) for va, size, name in found.get("elf symbols", [])}
     merged.update(symbols)
+    # Count distinct rizin VAs directly: the full ``_merge_union`` copy/sort
+    # was discarded except for its length.
     d.sources["merged-rizin"] = len(
-        _merge_union({k: found[k] for k in ("rizin aaa", "rizin aa;aap") if k in found})
+        {va for k in ("rizin aaa", "rizin aa;aap") if k in found for va, _size, _name in found[k]}
     )
 
     sweep = _run_providers(["capstone sweep"], binary, d, providers=providers, started=started)[
@@ -1273,18 +1275,15 @@ def _merge_discovered(
     in_thunk = {va + offset for va in thunks for offset in range(IMPORT_THUNK_SIZE)}
     merged = {va: entry for va, entry in merged.items() if va not in in_thunk}
 
-    # Validate: drop candidates that fall inside a larger span.
+    # Validate: drop candidates that fall inside a larger span. ``ordered``
+    # is already VA-sorted, so the kept list needs no second sort.
     ordered = sorted(merged.items())
-    kept: dict[int, tuple[int, str]] = {}
+    funcs: list[tuple[int, int, str]] = []
     for i, (va, (size, name)) in enumerate(ordered):
         nxt_va = ordered[i + 1][0] if i + 1 < len(ordered) else None
         if nxt_va is not None and nxt_va - va <= 2 and va not in symbols:
             continue  # duplicate/adjacent junk
-        kept[va] = (size, name)
-
-    funcs: list[tuple[int, int, str]] = [
-        (va, size, name) for va, (size, name) in sorted(kept.items())
-    ]
+        funcs.append((va, size, name))
 
     # Refine heuristic extents using decoded boundaries and padding.
     info = None

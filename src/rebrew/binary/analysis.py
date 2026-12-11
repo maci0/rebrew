@@ -563,7 +563,9 @@ def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bo
     n = len(op_str)
     while j < n and op_str[j] in "0123456789abcdef":
         j += 1
-    if j == i + 2 or "0x" in op_str[j:]:
+    # ``find`` from ``j`` (not a sliced suffix copy) keeps the per-instruction
+    # scan allocation-free on the common single-literal path.
+    if j == i + 2 or op_str.find("0x", j) >= 0:
         return any(
             _inside_ranges(starts, ends, int(h, 16)) for h in _HEX_LITERAL_RE.findall(op_str)
         )
