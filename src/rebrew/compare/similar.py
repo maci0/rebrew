@@ -486,7 +486,10 @@ def _size_or_zero(value: Any) -> int:
     # _positive_finite_size rejects inf/nan and bool.
     if not _positive_finite_size(value):
         return 0
-    if isinstance(value, float) and not value.is_integer():
+    # Past 2**53 a float cannot name every integer (``int(float(2**60 + 1))``
+    # invents ``2**60``), like ``utils.try_parse_int``; the float size would
+    # otherwise enter ``_ratio`` as a count nobody wrote.
+    if isinstance(value, float) and (not value.is_integer() or abs(value) > 2**53):
         return 0
     return max(0, int(value))
 

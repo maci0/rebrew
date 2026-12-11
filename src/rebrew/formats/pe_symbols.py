@@ -761,12 +761,14 @@ def _int_or_none(value: Any) -> int | None:
     """*value* as an int, or ``None`` when it is not integer-like.
 
     Finite integral floats are accepted; non-integral floats and bools are
-    rejected so ``int(12.9)`` cannot invent a truncated RVA/size.
+    rejected so ``int(12.9)`` cannot invent a truncated RVA/size, as are
+    integral floats past ``2**53`` (``int(float(2**60 + 1))`` invents
+    ``2**60``, like ``utils.try_parse_int``).
     """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
+        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
             return None
         return int(value)
     try:

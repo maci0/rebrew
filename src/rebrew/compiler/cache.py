@@ -155,8 +155,10 @@ def mib_or_zero(byte_count: int) -> float:
     # whole-byte count is a size. Non-finite reads as 0.0 for the same reason
     # round(inf / MiB) would poison stats JSON (allow_nan=False).
     if isinstance(byte_count, float) and (
-        not math.isfinite(byte_count) or not byte_count.is_integer()
+        not math.isfinite(byte_count) or not byte_count.is_integer() or abs(byte_count) > 2**53
     ):
+        # Past 2**53 a float cannot name every integer (``int(float(2**60 + 1))``
+        # invents ``2**60``), like ``utils.try_parse_int``.
         return 0.0
     if byte_count <= 0:
         return 0.0

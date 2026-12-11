@@ -10495,6 +10495,9 @@ def test_finite_count_rejects_truncating_and_nonfinite() -> None:
     assert _finite_count(float("nan")) == 0
     assert _finite_count(True) == 0
     assert _finite_count("3") == 0
+    # Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60.
+    assert _finite_count(float(2**53)) == 2**53
+    assert _finite_count(float(2**60 + 1)) == 0
 
 
 def test_slow_ops_request_warns_with_its_request_id(

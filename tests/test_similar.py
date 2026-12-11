@@ -43,6 +43,13 @@ class TestDisasmSignature:
         assert similar_mod.disasm_signature(b"", 0x1000, "CS_ARCH_X86", "CS_MODE_32") is None
 
 
+class TestSizeOrZeroFloatRange:
+    def test_float_past_exact_int_range_reads_as_zero(self) -> None:
+        """Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60."""
+        assert similar_mod._size_or_zero(float(2**53)) == 2**53
+        assert similar_mod._size_or_zero(float(2**60 + 1)) == 0
+
+
 class TestCosine:
     def test_identical(self) -> None:
         assert similar_mod._cosine({"mov": 3, "ret": 1}, {"mov": 3, "ret": 1}) == pytest.approx(1.0)

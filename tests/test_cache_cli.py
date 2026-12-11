@@ -54,6 +54,14 @@ class TestMibOrZero:
         assert mib_or_zero(1024 * 1024 - 1) == 0.99
         assert mib_or_zero(1536 * 1024) == 1.5
 
+    def test_float_past_exact_int_range_reads_as_zero(self) -> None:
+        """Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60."""
+        from rebrew.compiler.cache import mib_or_zero
+
+        assert mib_or_zero(float(2**53)) > 0.0
+        assert mib_or_zero(float(2**53 + 2)) == 0.0
+        assert mib_or_zero(float(2**60 + 1)) == 0.0
+
 
 class TestStats:
     def test_selects_json_fields(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

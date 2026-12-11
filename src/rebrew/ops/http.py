@@ -117,7 +117,14 @@ def _finite_count(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value.is_integer() and value >= 0 else 0
+        # Past 2**53 a float cannot name every integer (``int(float(2**60 + 1))``
+        # invents ``2**60``), like ``utils.try_parse_int``; a corrupt counter
+        # there reads as 0 rather than exporting an invented count.
+        return (
+            int(value)
+            if math.isfinite(value) and value.is_integer() and value >= 0 and value <= 2**53
+            else 0
+        )
     return max(value, 0)
 
 

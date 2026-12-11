@@ -630,7 +630,10 @@ def _report_int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
     if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
+        # Past 2**53 a float cannot name every integer (``int(float(2**60 + 1))``
+        # invents ``2**60``), like ``utils.try_parse_int``; a corrupt float
+        # delta there reads as 0 rather than inventing a byte count.
+        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
             return 0
         return int(value)
     return value
