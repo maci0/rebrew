@@ -13,6 +13,7 @@ from pathlib import Path  # module statement: definition-time use
 lazy import hashlib
 lazy import json
 lazy from collections.abc import Mapping
+lazy from copy import deepcopy
 lazy from types import MappingProxyType
 lazy from typing import Any
 
@@ -30,8 +31,10 @@ TOOLCHAINS_MANIFEST_SHA256 = "324690f5568c774939bdb666a429a3cfc1ee307b7a25dc7e5c
 #: Profiles ``rebrew toolchain vendor`` assembles on the host, with each pinned
 #: archive's extraction layout as the image's install recipe uses it
 #: (``tar-strip1`` drops a codeload tarball's top directory). Pins come from
-#: :func:`pinned_sources`.
-SOURCE_LAYOUTS: dict[str, SourceLayout] = {
+#: :func:`pinned_sources`. A ``MappingProxyType``: concurrent workers read this
+#: table while another caller could mutate a plain dict in place and poison
+#: every later read (``pinned_sources`` then fails or pins the wrong layout).
+_SOURCE_LAYOUTS: dict[str, SourceLayout] = {
     "gcc-16.2.0": "tar-strip1",
     "clang-23.1.4": "tar-strip1",
     "msvc-6.0": "tar-strip1",
@@ -82,6 +85,7 @@ SOURCE_LAYOUTS: dict[str, SourceLayout] = {
     "msvc-5.0": "tar-strip1",
     "msvc-4.0": "tar-strip1",
 }
+SOURCE_LAYOUTS: Mapping[str, SourceLayout] = MappingProxyType(_SOURCE_LAYOUTS)
 
 
 @lru_cache(maxsize=8)
@@ -108,7 +112,10 @@ def toolchains_manifest() -> dict[str, Any]:
     Raises :class:`rebrew.compiler.toolchain.ToolchainError` (``kind
     "validation"``) when the file holds other bytes than the vendored release.
     """
-    return _toolchains_manifest(TOOLCHAINS_MANIFEST)
+    # lru_cache returns the one shared dict to every caller and every thread;
+    # a caller mutating it (or iterating while another mutates) corrupts every
+    # later read. Hand out a deep copy so the cached master stays pristine.
+    return deepcopy(_toolchains_manifest(TOOLCHAINS_MANIFEST))
 
 
 @lru_cache(maxsize=1)
@@ -166,7 +173,8 @@ def pinned_sources() -> Mapping[str, ToolchainSource]:
 
 #: ENTRYPOINT wrapper per image tag, from the pinned recompile-toolchains
 #: Dockerfiles, so consumers overriding the entrypoint name the same wrapper.
-IMAGE_ENTRYPOINTS: dict[str, str] = {
+#: Immutable like :data:`SOURCE_LAYOUTS`: workers read it concurrently.
+_IMAGE_ENTRYPOINTS: dict[str, str] = {
     "rebrew/borland:2.0-win16": "/usr/local/bin/tcc",
     "rebrew/borland:3.1-win16": "/usr/local/bin/tcc",
     "rebrew/borland:5.5-win32": "/usr/local/bin/bcc",
@@ -216,6 +224,7 @@ IMAGE_ENTRYPOINTS: dict[str, str] = {
     "rebrew/watcom:2.0-win16": "/usr/local/bin/wcc",
     "rebrew/watcom:2.0-win32": "/usr/local/bin/wcc386",
 }
+IMAGE_ENTRYPOINTS: Mapping[str, str] = MappingProxyType(_IMAGE_ENTRYPOINTS)
 
 
 def _specs(
@@ -278,8 +287,9 @@ def _posix(
 
 #: Packaged toolchain registry, the base discovered toolchains merge onto.
 #: Public :data:`TOOLCHAINS` adds entry-point providers and the project TOML
-#: overlay; keep packaged specs distinct from user components.
-BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
+#: overlay; keep packaged specs distinct from user components. Immutable for
+#: the same reason as :data:`SOURCE_LAYOUTS`.
+_BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
     **_specs(
         (
             (
@@ -1793,3 +1803,4 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         description="Open Watcom 2.0 wcc (16-bit DOS, OMF) — docker image (native Linux)",
     ),
 }
+BUILTIN_TOOLCHAINS: Mapping[str, ToolchainSpec] = MappingProxyType(_BUILTIN_TOOLCHAINS)

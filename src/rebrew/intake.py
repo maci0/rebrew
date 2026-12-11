@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import filecmp
@@ -683,6 +684,10 @@ def _read_prior_inventory(path: Path) -> list[Any] | _UnreadableInventory | None
 _FORMAT_PROBE: (
     tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None
 ) = None
+#: Guards :data:`_FORMAT_PROBE` check-then-store: ops request threads call
+#: intake concurrently, and an unsynchronized swap can publish one binary's
+#: stamp with another's result.
+_FORMAT_PROBE_LOCK = threading.Lock()
 
 
 def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
@@ -701,14 +706,16 @@ def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
         )
     except OSError:
         stamp = None
-    cached = _FORMAT_PROBE
-    if cached is not None and cached[0] == key and cached[1] == stamp:
-        return cached[2]
+    with _FORMAT_PROBE_LOCK:
+        cached = _FORMAT_PROBE
+        if cached is not None and cached[0] == key and cached[1] == stamp:
+            return cached[2]
     try:
         result: tuple[str | None, str | None] = detect_format_and_arch(bin_path)
     except OSError, ValueError, FileNotFoundError:
         result = (None, None)
-    _FORMAT_PROBE = (key, stamp, result)
+    with _FORMAT_PROBE_LOCK:
+        _FORMAT_PROBE = (key, stamp, result)
     return result
 
 
