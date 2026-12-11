@@ -49,7 +49,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_many, extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
-lazy from rebrew.utils import resolved_path, try_parse_int
+lazy from rebrew.utils import atomic_write_text, resolved_path, try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -579,7 +579,10 @@ class _PartitionScorer:
         if text is None:
             return 0, 0
         tu_path = workdir / f"tu_{cluster[0]:08x}.c"
-        tu_path.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
+        # Atomic publish: a direct write truncates the TU first, so a
+        # concurrent compile (or a crash) would read a torn file. The
+        # temp+rename helper never exposes a partial TU.
+        atomic_write_text(tu_path, text, encoding="utf-8", errors="surrogateescape")
         members = [
             va for va in cluster if (ann := self._annotations.get(va)) is not None and ann.size > 0
         ]
@@ -758,8 +761,6 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Search cu-map TU partitions for the most matched bytes."""
-    from rebrew.utils import atomic_write_text
-
     cfg = require_config(target=target, json_mode=json_output)
     if passes < 1:
         error_exit("--passes must be at least 1", json_mode=json_output)

@@ -29,6 +29,7 @@ import contextlib
 import contextvars
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -358,6 +359,14 @@ _REUSED_BOUND: contextvars.ContextVar[
     dict[tuple[str, str, str], dict[tuple[str, bool], Path | None]] | None
 ] = contextvars.ContextVar("rebrew_reused_bound_sources", default=None)
 
+#: Guards the shared ``_REUSED_BOUND`` dict: ``copy_context().run`` workers
+#: inherit the same dict object, so concurrent ``_Project`` construction
+#: check-then-stores into it without this lock.
+_REUSED_BOUND_LOCK = threading.Lock()
+
+#: Sentinel for "no bound source stored" distinct from a stored ``None``.
+_MISSING: Any = object()
+
 
 @contextlib.contextmanager
 def reuse_bound_sources() -> Generator[None]:
@@ -390,18 +399,43 @@ class _Project:
             # The bound path depends only on the row's file and whether it is a
             # LIBRARY row; rows share files, so resolve each pair once.
             reused = _REUSED_BOUND.get()
-            bound: dict[tuple[str, bool], Path | None] = (
-                {}
-                if reused is None
-                else reused.setdefault(
-                    (str(cfg.root), str(metadata_dir), str(cfg.reversed_dir)), {}
-                )
-            )
+            if reused is None:
+                bound: dict[tuple[str, bool], Path | None] = {}
+                shared_bound = False
+            else:
+                # Hold the lock only to fetch/create the per-project dict;
+                # the resolve loop below re-checks under the same lock.
+                with _REUSED_BOUND_LOCK:
+                    bound = reused.setdefault(
+                        (str(cfg.root), str(metadata_dir), str(cfg.reversed_dir)), {}
+                    )
+                shared_bound = True
             self._function_rows = load_metadata(metadata_dir, deepcopy=False, slim=True)
             for (module, va), row in self._function_rows.items():
                 if row.get("kind") in {"FUNCTION", "LIBRARY"}:
                     identity = (str(row.get("file", "")), row["kind"] == "LIBRARY")
-                    if identity not in bound:
+                    if shared_bound:
+                        # Resolve outside the lock, then publish only if a
+                        # peer has not already stored this identity.
+                        with _REUSED_BOUND_LOCK:
+                            hit = bound.get(identity, _MISSING)
+                        if hit is _MISSING:
+                            entry = bind_compiled_source(
+                                cfg,
+                                SourceBinding(module=module, va=va, kind=str(row["kind"])),
+                                row,
+                                metadata_dir=metadata_dir,
+                            )
+                            resolved_bound = (
+                                resolved_path(Path(cfg.reversed_dir) / entry.filepath)
+                                if entry.filepath
+                                else None
+                            )
+                            with _REUSED_BOUND_LOCK:
+                                source = bound.setdefault(identity, resolved_bound)
+                        else:
+                            source = hit
+                    elif identity not in bound:
                         entry = bind_compiled_source(
                             cfg,
                             SourceBinding(module=module, va=va, kind=str(row["kind"])),
@@ -413,7 +447,9 @@ class _Project:
                             if entry.filepath
                             else None
                         )
-                    source = bound[identity]
+                        source = bound[identity]
+                    else:
+                        source = bound[identity]
                     if source is not None:
                         library_sources.append(source)
         seen: set[Path] = set()
@@ -466,12 +502,22 @@ class _Project:
         # regex-scan every file for each name a rename plan asks about.
         self._token_paths: dict[bytes, list[Path]] | None = None
         self._containing_cache: dict[str, list[Path]] = {}
+        # Guards every lazy cache above: one _Project shared across pool
+        # workers (coverage report copies context into threads) otherwise
+        # races check-then-store on _parsed/_annotations/_token_paths and
+        # the row/index builders. RLock: annotations() re-enters via
+        # data_rows()/function_rows() while holding it.
+        self._lock = threading.RLock()
 
     @property
     def metadata_dir(self) -> Path:
         return self._metadata_dir
 
     def containing(self, name: str) -> list[Path]:
+        with self._lock:
+            return self._containing_locked(name)
+
+    def _containing_locked(self, name: str) -> list[Path]:
         cached = self._containing_cache.get(name)
         if cached is not None:
             return cached
@@ -498,11 +544,16 @@ class _Project:
         return result
 
     def parsed(self, path: Path) -> ParsedSource:
-        if path not in self._parsed:
-            self._parsed[path] = ParsedSource.parse(self.texts[path][0])
-        return self._parsed[path]
+        with self._lock:
+            if path not in self._parsed:
+                self._parsed[path] = ParsedSource.parse(self.texts[path][0])
+            return self._parsed[path]
 
     def annotations(self, path: Path) -> list[SourceBinding]:
+        with self._lock:
+            return self._annotations_locked(path)
+
+    def _annotations_locked(self, path: Path) -> list[SourceBinding]:
         if path not in self._annotations:
             from rebrew.metadata.data import data_file_index, data_rows_for_path
 
@@ -523,19 +574,21 @@ class _Project:
         return self._annotations[path]
 
     def data_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
-        if self._data_rows is None:
-            from rebrew.metadata.data import load_data_metadata
+        with self._lock:
+            if self._data_rows is None:
+                from rebrew.metadata.data import load_data_metadata
 
-            self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
-        return self._data_rows
+                self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
+            return self._data_rows
 
     def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
         """Function rows loaded once per project (planned reads never mutate)."""
-        if self._function_rows is None:
-            from rebrew.metadata.functions import load_metadata
+        with self._lock:
+            if self._function_rows is None:
+                from rebrew.metadata.functions import load_metadata
 
-            self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
-        return self._function_rows
+                self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
+            return self._function_rows
 
     def stored_file(self, path: Path) -> str:
         from rebrew.metadata.functions import identity_file
@@ -546,14 +599,19 @@ class _Project:
         """The project path a row's ``file`` names, when it is one of ours."""
         if not stored:
             return None
-        if self._paths_by_stored is None:
-            self._paths_by_stored = {}
-            for path in self.paths:
-                self._paths_by_stored.setdefault(self.stored_file(path).replace("\\", "/"), path)
-        return self._paths_by_stored.get(stored.replace("\\", "/"))
+        with self._lock:
+            if self._paths_by_stored is None:
+                self._paths_by_stored = {}
+                for path in self.paths:
+                    self._paths_by_stored.setdefault(self.stored_file(path).replace("\\", "/"), path)
+            return self._paths_by_stored.get(stored.replace("\\", "/"))
 
     def modules(self, path: Path) -> frozenset[str] | None:
         """Modules whose rows bind *path*; ``None`` for a header or a row-less file."""
+        with self._lock:
+            return self._modules_locked(path)
+
+    def _modules_locked(self, path: Path) -> frozenset[str] | None:
         if path in self._modules:
             return self._modules[path]
         import unicodedata
