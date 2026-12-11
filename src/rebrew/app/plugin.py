@@ -535,14 +535,19 @@ def activate(components: Iterable[Component], ctx: Context) -> CoeffectScope:
     """
     scope = CoeffectScope(ctx)
     try:
-        scope._bulk = True
+        # ``_bulk`` is read under ``_lifecycle`` in ``add``; write it under
+        # the same lock so a free-threaded peer that classifies this scope
+        # (via ``provide`` → ``_changed`` while the scope is already on
+        # ``ctx._scopes``) cannot tear the flag mid-registration.
+        with ctx._lifecycle:
+            scope._bulk = True
         try:
             for component in components:
                 scope.add(component)
         finally:
-            scope._bulk = False
-        with ctx._lifecycle:
-            scope._classify()
+            with ctx._lifecycle:
+                scope._bulk = False
+                scope._classify()
     except BaseException as exc:
         _rollback(scope.close, exc)
         raise
