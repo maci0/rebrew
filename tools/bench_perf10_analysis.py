@@ -249,6 +249,7 @@ def bench_struct_extract_recover() -> dict[str, Any]:
             named = 0
             anon = 0
             rendered = 0
+            skipped = 0
             # Content parts beside the counts (see depgraph_build): counts
             # alone passed a shortcut returning right-sized numbers over
             # wrong structs. Synthesized texts are the timed output.
@@ -267,7 +268,12 @@ def bench_struct_extract_recover() -> dict[str, Any]:
                             parts.append(synthesize_struct(name, ev.offsets))
                             rendered += 1
                         except ValueError:
-                            pass
+                            skipped += 1
+            if skipped:
+                raise RuntimeError(
+                    f"synthesize_struct skipped {skipped} struct(s);"
+                    " refusing to time a workload whose timed work shrank silently"
+                )
             got = (len(structs), named, anon, rendered)
             sink.append((got, parts))
             return got
