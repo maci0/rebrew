@@ -577,13 +577,22 @@ def available_cache_backends() -> list[str]:
 
 
 # Path-list memo for :func:`include_fingerprint`:
-# ``dir → (((subdir, mtime_ns, ctime_ns, ino), ...), paths)``. Reused only
-# while the root and every subdirectory keep their identity: create/delete/
-# rename bumps only the immediate parent's mtime (a header added under
-# ``sys/``), and ctime/inode catch a rename-over restoring the old mtime
-# (``cp -a``). Each call re-stats every listed header, so in-place edits
-# still change the digest. Bounded + locked: verify -j N and GA workers share it.
-_INCLUDE_FP_PATHS: dict[str, tuple[tuple[tuple[str, int, int, int], ...], tuple[str, ...]]] = {}
+# ``dir → (((subdir, mtime_ns, ctime_ns, ino), ...),
+#          ((relative_path, mtime_ns, size, ino, ctime_ns, digest), ...))``.
+# Reused only while the root and every subdirectory keep their identity:
+# create/delete/rename bumps only the immediate parent's mtime (a header
+# added under ``sys/``), and ctime/inode catch a rename-over restoring the
+# old mtime (``cp -a``). A header whose stat is unchanged and not racily
+# fresh reuses its content digest (the :func:`_header_stats` rule), so a
+# fallback key costs stats, not a full re-hash of every header per
+# compile-cache key. Bounded + locked: verify -j N and GA workers share it.
+_INCLUDE_FP_PATHS: dict[
+    str,
+    tuple[
+        tuple[tuple[str, int, int, int], ...],
+        tuple[tuple[str, int, int, int, int, bytes], ...],
+    ],
+] = {}
 _INCLUDE_FP_PATHS_MAX = 64
 _INCLUDE_FP_LOCK = threading.Lock()
 
@@ -620,20 +629,23 @@ def _clear_include_fingerprint_cache() -> None:
 def include_fingerprint(include_dir: str) -> str:
     """Return a digest of the headers reachable from *include_dir*.
 
-    Hashes each relative path and header content under the directory. The
-    bytes are read on each call, so preserved timestamps do not hide edits.
+    Hashes each relative path and header content under the directory.
 
     The header *path list* is memoized per directory while the identity of the
     directory and all its subdirectories is stable (membership changes at any
-    depth invalidate, and change time/inode catch a same-mtime replacement);
-    each call re-stats and re-reads those paths so content edits are visible
-    mid-run without a process restart.  A walk whose directory identity
-    changes before it is published is not memoized, and a publish never
-    replaces a still-valid peer entry that already lists at least as many
-    headers: verify ``-j N`` and GA workers share this map, and a slow walk
-    that missed a header created mid-scan must not clobber the snapshot that
-    saw it.  Returns ``""`` for a path that is not an existing directory.
-    An ``OSError`` while walking an existing directory returns a distinct
+    depth invalidate, and change time/inode catch a same-mtime replacement).
+    Each call re-stats those paths: a header whose ``(mtime_ns, size, ino,
+    ctime_ns)`` still matches its memoized digest reuses it (the
+    :func:`_header_stats` rule), so a warm fallback key costs stats, not a
+    re-read of every header per ``compile_cache_key``. Racily-fresh stamps
+    always re-read: a same-size rewrite inside one coarse tick shares the
+    stat but not the bytes. A walk whose directory identity changes before
+    it is published is not memoized, and a publish never replaces a
+    still-valid peer entry that already lists at least as many headers:
+    verify ``-j N`` and GA workers share this map, and a slow walk that
+    missed a header created mid-scan must not clobber the snapshot that saw
+    it.  Returns ``""`` for a path that is not an existing directory.  An
+    ``OSError`` while walking an existing directory returns a distinct
     unreadable sentinel (never ``""``) so header deps are not silently
     dropped from the compile-cache key.  A listed header that cannot be
     stat'd is mixed in as its own unreadable marker for the same reason:
@@ -642,11 +654,27 @@ def include_fingerprint(include_dir: str) -> str:
     root = Path(include_dir)
     if not root.is_dir():
         return ""
+    root_text = str(root)
+    prefix = root_text if root_text.endswith(os.sep) else root_text + os.sep
     with _INCLUDE_FP_LOCK:
         cached = _INCLUDE_FP_PATHS.get(include_dir)
-    paths = cached[1] if cached is not None and _dir_mtimes_match(cached[0]) else None
+    # ``(dir_ids, entries)`` where each entry is
+    # ``(path, mtime_ns, size, ino, ctime_ns, digest)``; an unreadable or
+    # never-validated entry carries ``mtime_ns < 0`` and empty digest.
+    entries: tuple[tuple[str, int, int, int, int, bytes], ...] | None = None
+    recorded: tuple[tuple[str, int, int, int], ...] | None = None
+    adopted: (
+        tuple[
+            tuple[tuple[str, int, int, int], ...],
+            tuple[tuple[str, int, int, int, int, bytes], ...],
+        ]
+        | None
+    ) = None
+    if cached is not None and _dir_mtimes_match(cached[0]):
+        entries = cached[1]
+        adopted = cached
 
-    if paths is None:
+    if entries is None:
         try:
             root_st = root.stat()
             dir_ids = [(str(root), root_st.st_mtime_ns, root_st.st_ctime_ns, root_st.st_ino)]
@@ -682,6 +710,7 @@ def include_fingerprint(include_dir: str) -> str:
                 f"\0unreadable\0{include_dir}\0".encode("utf-8", errors="surrogateescape")
             ).hexdigest()
         paths = tuple(path_list)
+        entries = tuple((p, -1, -1, -1, -1, b"") for p in paths)
         recorded = tuple(dir_ids)
         # Snapshot under the lock; validate directory identities *outside*
         # it. ``_dir_mtimes_match`` stats every walked directory, and holding
@@ -698,7 +727,8 @@ def include_fingerprint(include_dir: str) -> str:
             # A peer already published a snapshot that is still current
             # and at least as complete.  Keep it: our walk may have
             # started earlier and missed a header the peer saw.
-            paths = existing[1]
+            entries = existing[1]
+            adopted = existing
         elif _dir_mtimes_match(recorded):
             with _INCLUDE_FP_LOCK:
                 peer = _INCLUDE_FP_PATHS.get(include_dir)
@@ -710,27 +740,16 @@ def include_fingerprint(include_dir: str) -> str:
             ):
                 # A different peer published a still-valid, more complete
                 # snapshot while we walked; prefer it without clobbering.
-                paths = peer[1]
-            else:
-                with _INCLUDE_FP_LOCK:
-                    current = _INCLUDE_FP_PATHS.get(include_dir)
-                    # Store when empty, or when the memo still holds a
-                    # snapshot we already rejected (ours or the peer above).
-                    # Leave a third peer's entry alone for the next lookup.
-                    if current is None or current is existing or current is peer:
-                        if (
-                            len(_INCLUDE_FP_PATHS) >= _INCLUDE_FP_PATHS_MAX
-                            and include_dir not in _INCLUDE_FP_PATHS
-                        ):
-                            oldest = next(iter(_INCLUDE_FP_PATHS))
-                            _INCLUDE_FP_PATHS.pop(oldest, None)
-                        _INCLUDE_FP_PATHS[include_dir] = (recorded, paths)
+                entries = peer[1]
+                adopted = peer
         # else: a create/delete landed during the walk.  Hash this
         # snapshot for the caller, but do not pin it — the recorded
         # identities would no longer describe the path list.
 
+    assert entries is not None
     h = hashlib.sha256()
-    for p_str in paths:
+    validated: list[tuple[str, int, int, int, int, bytes]] = []
+    for p_str, prev_mtime_ns, prev_size, prev_ino, prev_ctime_ns, prev_digest in entries:
         path = Path(p_str)
         try:
             st = path.stat()
@@ -738,20 +757,43 @@ def include_fingerprint(include_dir: str) -> str:
             # Dropping the header makes this digest identical to a tree that
             # never contained it, so a compile from before it existed is a
             # hit.  An unreadable marker keeps the key distinct.
-            try:
-                ident = path.relative_to(root).as_posix()
-            except ValueError:
-                ident = p_str
+            if p_str.startswith(prefix):
+                rel = p_str[len(prefix) :].replace(os.sep, "/")
+                ident = rel
+            else:
+                try:
+                    ident = path.relative_to(root).as_posix()
+                except ValueError:
+                    ident = p_str
             h.update(f"\0unreadable\0{ident}\0".encode("utf-8", errors="surrogateescape"))
+            validated.append((p_str, -1, -1, -1, -1, b""))
             continue
-        try:
-            rel = path.relative_to(root).as_posix()
-        except ValueError:
+        if p_str.startswith(prefix):
+            rel = p_str[len(prefix) :].replace(os.sep, "/")
+        else:
             # A real include that resolved outside the project root (a
             # system or toolchain header).  Dropping it would alias this
             # closure onto a smaller one, so it gets the same identity
             # treatment as the unreadable branch above.
-            h.update(f"\0outside-root\0{p_str}\0".encode("utf-8", errors="surrogateescape"))
+            try:
+                rel = path.relative_to(root).as_posix()
+            except ValueError:
+                h.update(f"\0outside-root\0{p_str}\0".encode("utf-8", errors="surrogateescape"))
+                validated.append((p_str, -1, -1, -1, -1, b""))
+                continue
+        if (
+            prev_digest
+            and (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+            == (prev_mtime_ns, prev_size, prev_ino, prev_ctime_ns)
+            and not is_racy_stat(st.st_mtime_ns)
+            and not is_racy_stat(st.st_ctime_ns)
+        ):
+            content_digest = prev_digest
+            h.update(f"{rel}\0{st.st_size}\0".encode("utf-8", errors="surrogateescape"))
+            h.update(content_digest)
+            validated.append(
+                (p_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content_digest)
+            )
             continue
         try:
             # Streamed digest: read_bytes() pinned each header whole only to hash it.
@@ -760,6 +802,7 @@ def include_fingerprint(include_dir: str) -> str:
             after = path.stat()
         except OSError:
             h.update(f"\0unreadable\0{rel}\0".encode("utf-8", errors="surrogateescape"))
+            validated.append((p_str, -1, -1, -1, -1, b""))
             continue
         if (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino) != (
             after.st_size,
@@ -768,8 +811,45 @@ def include_fingerprint(include_dir: str) -> str:
             after.st_ino,
         ):
             h.update(os.urandom(16))
+            validated.append(
+                (
+                    p_str,
+                    after.st_mtime_ns,
+                    after.st_size,
+                    after.st_ino,
+                    after.st_ctime_ns,
+                    b"",
+                )
+            )
+            continue
+        validated.append(
+            (p_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content_digest)
+        )
         h.update(f"{rel}\0{st.st_size}\0".encode("utf-8", errors="surrogateescape"))
         h.update(content_digest)
+    # Publish the digest-carrying snapshot: our own validated walk, or a
+    # refresh of the adopted peer's entries (same paths, fresher stamps).
+    # A peer that published a longer still-valid snapshot while we hashed
+    # keeps its entry; ours is at least as complete only in length. The
+    # adopted refresh validates directory identity outside the lock like
+    # the walk publish: holding it across that stat I/O starved peers.
+    validated_t = tuple(validated)
+    if adopted is None and recorded is not None and _dir_mtimes_match(recorded):
+        with _INCLUDE_FP_LOCK:
+            current = _INCLUDE_FP_PATHS.get(include_dir)
+            if current is None or len(validated_t) >= len(current[1]):
+                if (
+                    len(_INCLUDE_FP_PATHS) >= _INCLUDE_FP_PATHS_MAX
+                    and include_dir not in _INCLUDE_FP_PATHS
+                ):
+                    oldest = next(iter(_INCLUDE_FP_PATHS))
+                    _INCLUDE_FP_PATHS.pop(oldest, None)
+                _INCLUDE_FP_PATHS[include_dir] = (recorded, validated_t)
+    elif adopted is not None and _dir_mtimes_match(adopted[0]):
+        with _INCLUDE_FP_LOCK:
+            current = _INCLUDE_FP_PATHS.get(include_dir)
+            if current is adopted:
+                _INCLUDE_FP_PATHS[include_dir] = (adopted[0], validated_t)
     return h.hexdigest()
 
 

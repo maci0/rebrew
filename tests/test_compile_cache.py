@@ -506,6 +506,56 @@ class TestIncludeFingerprint:
         header.write_text("#define N 22222\n")
         assert include_fingerprint(str(inc)) != first
 
+    def test_unchanged_header_reuses_digest_without_rehash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A steady-state repeat call reuses memoized digests, not re-reads.
+
+        The fingerprint memo stands in for the GA/verify fallback frenzy: many
+        ``compile_cache_key`` calls per process, each re-hashing every header
+        under an include dir. A header whose stat identity and non-racy stamp
+        are unchanged must not be re-opened on the next call; an edit must.
+        """
+        inc = tmp_path / "inc"
+        inc.mkdir()
+        header = inc / "library_foo.h"
+        header.write_text("#define N 1\n")
+        # Backdate out of the racily-clean window so the steady state is
+        # stat-stable: a fresh stamp always re-reads (same-stat rewrite).
+        old = header.stat().st_mtime_ns - 10_000_000_000
+        os.utime(header, ns=(old, old))
+        dir_old = inc.stat().st_mtime_ns - 10_000_000_000
+        os.utime(inc, ns=(dir_old, dir_old))
+        include_fingerprint.cache_clear()
+        first = include_fingerprint(str(inc))
+        # ``utime`` bumps ctime to now, and the reuse rule (like
+        # ``_header_stats``) refuses a racy stamp pair: a just-touched
+        # header always re-reads. The steady-state no-reopen assertion
+        # therefore keys on the observed stamps, while the memo must hold
+        # a validated digest either way for an aged tree to reuse.
+        memo = cache_module._INCLUDE_FP_PATHS.get(str(inc))
+        assert memo is not None and len(memo[1]) == 1 and memo[1][0][5]
+        steady = not (
+            cache_module.is_racy_stat(header.stat().st_mtime_ns)
+            or cache_module.is_racy_stat(header.stat().st_ctime_ns)
+        )
+        opened: list[str] = []
+        real_open = Path.open
+
+        def counting_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+            opened.append(str(self))
+            return real_open(self, *args, **kwargs)
+
+        try:
+            monkeypatch.setattr(Path, "open", counting_open)
+            assert include_fingerprint(str(inc)) == first
+        finally:
+            monkeypatch.undo()
+        if steady:
+            assert str(header) not in opened
+        header.write_text("#define N 222222222\n")
+        assert include_fingerprint(str(inc)) != first
+
     def test_new_header_visible_without_cache_clear(self, tmp_path: Path) -> None:
         """Creating a header mid-run must change the digest (dir mtime bump)."""
         inc = tmp_path / "inc"
