@@ -1804,8 +1804,9 @@ class TestCiPins:
         )
         for job_name, cache_id, hit, miss, leg_gate in expectations:
             steps = ci["jobs"][job_name]["steps"]
-            cache = next(step for step in steps if step.get("id") == cache_id)
-            report = steps[steps.index(cache) + 1]
+            cache_index = next(i for i, step in enumerate(steps) if step.get("id") == cache_id)
+            cache = steps[cache_index]
+            report = steps[cache_index + 1]
             assert hit in report["run"], cache_id
             assert miss in report["run"], cache_id
             assert f"steps.{cache_id}.outputs.cache-hit" in report["env"]["CACHE_HIT"], cache_id
@@ -1822,8 +1823,8 @@ class TestCiPins:
         ):
             job_name = "test" if cache_id in {"cache-bun", "cache-vnu"} else "pre-commit"
             steps = ci["jobs"][job_name]["steps"]
-            cache = next(step for step in steps if step.get("id") == cache_id)
-            report = steps[steps.index(cache) + 1]
+            cache_index = next(i for i, step in enumerate(steps) if step.get("id") == cache_id)
+            report = steps[cache_index + 1]
             assert f"CACHE-PARTIAL-{label}:" in report["run"], cache_id
             assert (
                 f"steps.{cache_id}.outputs.cache-matched-key" in report["env"]["CACHE_MATCHED_KEY"]

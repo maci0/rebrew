@@ -5620,10 +5620,15 @@ def _sleeping_python(directory: Path) -> Path:
 
 def _child_pid(path: Path) -> int:
     deadline = time.monotonic() + WAIT_SECONDS
-    while not path.is_file() or not path.read_text(encoding="utf-8").strip():
+    while True:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            text = ""
+        if text:
+            return int(text)
         assert time.monotonic() < deadline, "the child command never started"
         time.sleep(0.005)
-    return int(path.read_text(encoding="utf-8"))
 
 
 def _deadline_once_the_child_runs(monkeypatch: pytest.MonkeyPatch, pid_file: Path) -> None:
@@ -5643,7 +5648,11 @@ def _deadline_once_the_child_runs(monkeypatch: pytest.MonkeyPatch, pid_file: Pat
         if self._refusal is not None:
             real_check(self)
             return
-        if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip():
+        try:
+            started = bool(pid_file.read_text(encoding="utf-8").strip())
+        except FileNotFoundError:
+            started = False
+        if started:
             if self._deadline is not None:
                 self._deadline = (0.0, self._deadline[1])
             real_check(self)
@@ -6592,7 +6601,13 @@ class TestOpDeadlines:
             relay: Any,
         ) -> tuple[str, str]:
             deadline = time.monotonic() + 10
-            while not pid_file.is_file() or not pid_file.read_text().strip():
+            while True:
+                try:
+                    ready = bool(pid_file.read_text().strip())
+                except FileNotFoundError:
+                    ready = False
+                if ready:
+                    break
                 assert time.monotonic() < deadline, "the escaped helper never started"
                 time.sleep(0.005)
             raise subprocess.TimeoutExpired(process.args, timeout)

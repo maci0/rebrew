@@ -441,9 +441,9 @@ class TestShannonEntropy:
         assert vector == scalar
         # Planted fault: a lane that dropped the last byte (e.g. at a chunk
         # seam) must fail the compare wherever that changes the entropy.
-        for data, got in zip(cases, vector, strict=True):
+        for index, (data, got) in enumerate(zip(cases, vector, strict=True)):
             dropped = self._canonical_entropy(data[:-1]).hex()
-            if dropped != want[cases.index(data)]:
+            if dropped != want[index]:
                 assert got != dropped
 
 
