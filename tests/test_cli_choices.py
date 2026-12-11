@@ -3,14 +3,13 @@
 from typing import Any
 
 import pytest
-from typer.main import get_command
-from typer.testing import CliRunner
+from typer_command_cache import cached_command, fresh_command, fresh_runner
 
 
 def _command(route: list[str]) -> Any:
     from rebrew.app.main import app
 
-    command: Any = get_command(app)
+    command: Any = cached_command(app)
     for name in route:
         command = command.commands[name]
     return command
@@ -40,7 +39,7 @@ class TestFiniteChoices:
     ) -> None:
         from rebrew.app.main import app
 
-        result = CliRunner().invoke(app, [*route, *arguments, flag, "not-a-choice"])
+        result = fresh_runner().invoke(fresh_command(app), [*route, *arguments, flag, "not-a-choice"])
         assert result.exit_code == 2, result.output
         assert "Invalid value" in result.output
         assert "not-a-choice" in result.output

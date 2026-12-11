@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import pytest
-import typer
 from typer._click.core import Command, Context
 from typer.core import TyperGroup, TyperOption
+from typer_command_cache import cached_command
 
 import rebrew.app.main as main_mod
 
 
 def _command(path: list[str]) -> Command:
-    cmd: Command = typer.main.get_command(main_mod.app)
+    cmd: Command = cached_command(main_mod.app)
     for name in path:
         assert isinstance(cmd, TyperGroup), path
         sub = cmd.get_command(Context(cmd), name)

@@ -14,6 +14,7 @@ lazy from pathlib import Path
 
 import pytest
 from session_cache import build_once
+from typer_command_cache import cached_command
 
 #: ``COLUMNS`` for composed help: wide enough that Rich keeps flag names whole.
 COMPOSED_HELP_COLUMNS = "200"
@@ -21,13 +22,12 @@ COMPOSED_HELP_COLUMNS = "200"
 
 def _render_route_help(_directory: Path) -> dict[str, list[int | str]]:
     """``{route: [exit code, output]}`` of ``rebrew <route> --help`` on one composed tree."""
-    import typer
     from click.core import Command
     from click.testing import CliRunner
 
     from rebrew.app.main import app
 
-    command = cast("Command", typer.main.get_command(app))
+    command = cast("Command", cached_command(app))
     runner = CliRunner()
     pages: dict[str, list[int | str]] = {}
     pending: list[tuple[tuple[str, ...], Command]] = [((), command)]

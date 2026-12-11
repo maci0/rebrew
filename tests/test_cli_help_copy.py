@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 lazy from collections.abc import Iterator
 
-import typer
 from rich.cells import cell_len
 from rich.text import Text
-from typer.testing import CliRunner
+from typer_command_cache import cached_command, fresh_command, fresh_runner
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS, DOMAIN_COMPONENTS
 from rebrew.app.main import app
@@ -17,7 +16,7 @@ from rebrew.metadata.document import FORMAT_VERSION, FUNCTION_FORMAT_VERSION
 
 
 def _root() -> Any:
-    return cast("Any", typer.main.get_command(app))
+    return cached_command(app)
 
 
 def _surfaces(command: Any, route: str = "rebrew") -> Iterator[tuple[str, Any]]:
@@ -28,7 +27,7 @@ def _surfaces(command: Any, route: str = "rebrew") -> Iterator[tuple[str, Any]]:
 
 class TestHelpCopy:
     def test_lint_help_names_current_function_and_data_formats(self) -> None:
-        result = CliRunner().invoke(app, ["lint", "--help"])
+        result = fresh_runner().invoke(fresh_command(app), ["lint", "--help"])
         assert result.exit_code == 0
         rendered = " ".join(result.stdout.split())
         assert f"format-{FUNCTION_FORMAT_VERSION} function metadata" in rendered

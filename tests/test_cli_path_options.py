@@ -7,7 +7,7 @@ lazy from pathlib import Path
 import pytest
 import typer
 from typer.core import TyperOption
-from typer.main import get_command
+from typer_command_cache import cached_command
 
 
 class TestStringPathParameters:
@@ -42,7 +42,7 @@ class TestStringPathParameters:
     def test_paths_keep_strings_and_offer_native_path_completion(
         self, tmp_path: Path, module: str, operation: str | None, names: tuple[str, ...]
     ) -> None:
-        command: Any = get_command(importlib.import_module(f"rebrew.{module}").app)
+        command: Any = cached_command(importlib.import_module(f"rebrew.{module}").app)
         if operation is not None:
             for name in operation.split():
                 command = command.commands[name]

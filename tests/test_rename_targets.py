@@ -19,6 +19,7 @@ from cli_json import cli_payload
 from hash_seeds import outputs_under_hash_seeds
 from source_util import SourceFixture, write_source
 from tree_snapshot import snapshot as _snapshot
+from typer_command_cache import fresh_command, fresh_runner
 
 if TYPE_CHECKING:
     from click.core import Command
@@ -53,8 +54,6 @@ reversed_dir = "src"
 def test_rename_file_uses_the_function_row_path_namespace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_store: bool
 ) -> None:
-    from typer.testing import CliRunner
-
     from rebrew.app.main import app
     from rebrew.config import load_config
     from rebrew.metadata.bindings import read_source_bindings
@@ -81,7 +80,7 @@ def test_rename_file_uses_the_function_row_path_namespace(
     )
     assert load_config(tmp_path).metadata_dir == metadata
     monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(app, ["source", "rename", "--json", "GAME.0x401000", "new_name"])
+    result = fresh_runner().invoke(fresh_command(app), ["source", "rename", "--json", "GAME.0x401000", "new_name"])
     assert result.exit_code == 0, result.output
     new = source_dir / "new_name.c"
     assert not old.exists()
@@ -249,14 +248,12 @@ def _template(basetemp: Path) -> Path:
     return root
 
 
-@functools.cache
 def _umbrella() -> Command:
-    """The umbrella click command, built once: ``typer.testing`` rebuilds it per invoke."""
-    import typer
+    """A private umbrella tree per invoke: shared trees gain injected globals."""
 
     from rebrew.app.main import app
 
-    return cast("Command", typer.main.get_command(app))
+    return cast("Command", fresh_command(app))
 
 
 def _run(root: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
