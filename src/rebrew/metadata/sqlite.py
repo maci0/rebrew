@@ -1341,6 +1341,9 @@ class SqliteStore:
         sha inequality left ``revision`` stuck while content changed; equal
         hashes still short-circuit, equal content with a NULL sha only
         refills the hash, and a real content change bumps the revision.
+        The revision tracks content equality only, never the stored digest:
+        a hand-paired decoy digest equal to the new hash would otherwise
+        keep the revision while content changed (PostgreSQL parity).
         """
         sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         with self.transaction():
@@ -1361,8 +1364,6 @@ class SqliteStore:
                 "content_sha256=excluded.content_sha256, "
                 "content=excluded.content, "
                 "revision=CASE "
-                "WHEN metadata_documents.content_sha256 = excluded.content_sha256 "
-                "THEN revision "
                 "WHEN metadata_documents.content = excluded.content "
                 "THEN revision "
                 "ELSE revision+1 END",

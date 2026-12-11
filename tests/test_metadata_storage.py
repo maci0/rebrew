@@ -565,6 +565,39 @@ class TestBackendContract:
         assert store.text() == "format = 3\n# reviewed\n"
         assert store.digest() == decoy
 
+    def test_decoy_digest_matching_new_content_still_advances_revision(
+        self, tmp_path: Path
+    ) -> None:
+        # A hand-paired decoy digest equal to the incoming content's hash
+        # must not keep the revision: revision tracks content equality
+        # only (PostgreSQL writes the same CASE), so changing content
+        # under a matching digest is still a change.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write_text("format = 3\n# v1\n")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        reviewed = "format = 3\n# reviewed\n"
+        decoy = hashlib.sha256(reviewed.encode()).hexdigest()
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content = ?, content_sha256 = ? "
+                "WHERE path = 'rebrew-functions.toml'",
+                ("format = 3\n# tampered\n", decoy),
+            )
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            before = connection.execute(
+                "SELECT revision FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()[0]
+        store.write_text(reviewed)
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            after = connection.execute(
+                "SELECT revision, content FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert after == (before + 1, reviewed)
+
     def test_v9_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import (
             _EXPECTED_DDL,
