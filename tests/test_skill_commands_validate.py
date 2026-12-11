@@ -51,6 +51,7 @@ class TestValidateSkillCommands:
         probe = min(route for route in pages if route)
         assert run_help(probe) == rendered_help(probe), probe
         return bool(mod.validate(quiet=False, docs=True))
+
     def test_no_unknown_subcommands(self, _validate_once: bool) -> None:
         """Every referenced command and flag resolves against the composed CLI."""
         assert _validate_once is True

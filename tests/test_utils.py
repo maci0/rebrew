@@ -124,6 +124,31 @@ def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> 
     assert load_tomllib(path) == {"name": "v2"}
 
 
+def test_load_tomllib_clones_outside_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hit-path clone must not run under ``_TOML_CACHE_LOCK``.
+
+    The cache used to call ``clone_plain`` (and a racy-window re-read) while
+    holding that lock. Workers sharing the memo must still isolate copies
+    with cloning outside it.
+    """
+    import rebrew.utils as utils
+
+    path = tmp_path / "x.toml"
+    path.write_text('name = "ok"\n')
+    assert load_tomllib(path) == {"name": "ok"}
+    held_during_clone: list[bool] = []
+    real_clone = utils.clone_plain
+
+    def _clone(value: object) -> object:
+        held_during_clone.append(utils._TOML_CACHE_LOCK.locked())
+        return real_clone(value)
+
+    monkeypatch.setattr(utils, "clone_plain", _clone)
+    assert load_tomllib(path) == {"name": "ok"}
+    assert held_during_clone
+    assert not any(held_during_clone)
+
+
 def test_load_tomllib_reparses_inside_racy_window(tmp_path: Path) -> None:
     """A same-size rewrite inside one timestamp tick shares the fingerprint
     and must not be served the stale parse (racily-clean rule)."""
@@ -222,11 +247,13 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     )
     fresh_mtime = real_wall() + step
     false_after_step: list[int] = []
+    false_lock = threading.Lock()
 
     def _worker() -> None:
         for _ in range(500):
             if stepped.is_set() and not utils.is_racy_stat(fresh_mtime):
-                false_after_step.append(1)
+                with false_lock:
+                    false_after_step.append(1)
 
     workers = [threading.Thread(target=_worker) for _ in range(8)]
     for thread in workers:
@@ -280,12 +307,12 @@ def test_warnings_filters_locked_serializes_overlapping_blocks(
             warnings.simplefilter("always", UserWarning)
             warnings.warn("b-always", UserWarning, stacklevel=1)
 
+    from thread_util import join_all
+
     threads = [threading.Thread(target=_a), threading.Thread(target=_b)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-        assert not thread.is_alive()
+    join_all(threads, timeout=10)
     assert order == ["a-enter", "a-exit", "b-enter"]
     assert shown == ["b-always"]
 
@@ -2534,7 +2561,11 @@ class TestClipSpan:
                 vas = [rng.randint(-100, 100_000) for _ in range(n)]
                 sizes = [rng.randint(0, 5_000) for _ in range(n)]
                 want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
-                assert clip_spans_batch(starts, vas, sizes) == want, n
+                got = clip_spans_batch(starts, vas, sizes)
+                assert got == want, n
+                # Planted fault: dropping the first lane must fail the compare.
+                if n > 1:
+                    assert got != want[1:]
         # Empty starts at threshold size: every size passes through.
         vas = [10] * (threshold + 1)
         assert clip_spans_batch([], vas, [7] * len(vas)) == [7] * len(vas)
@@ -2568,12 +2599,14 @@ class TestClipSpan:
             utils._NUMPY_CHECKED = False
             utils._NUMPY_MOD = None
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _work() -> None:
             try:
                 assert clip_spans_batch(starts, vas, sizes) == want
             except BaseException as exc:  # collected, asserted empty below
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_work) for _ in range(16)]
         for thread in threads:
@@ -2937,6 +2970,9 @@ class TestInterruptiblePool:
                 with lock:
                     assert sorted(seen) == jobs
                     assert len(seen) == size
+                    # Planted fault: dropping the first job must fail the every-job compare.
+                    if size > 1:
+                        assert sorted(seen) != sorted(jobs[1:])
 
     def test_submit_bands_really_run_on_workers_and_cover_noise(self) -> None:
         """Banded submits must use workers and overwrite every pre-filled lane.
@@ -3226,13 +3262,18 @@ class TestSweepStaleTempDirs:
         base = tmp_path / "rebrew" / "tmp"
         base.mkdir(parents=True)
         real = temp_dirs.sweep_stale_temp_dirs
+        from thread_util import join_all
+
         first_walk = threading.Event()
         release_first = threading.Event()
         walks: list[Path] = []
+        walks_lock = threading.Lock()
 
         def _blocking(base_arg: Path) -> list[Path]:
-            walks.append(base_arg)
-            if len(walks) == 1:
+            with walks_lock:
+                walks.append(base_arg)
+                first = len(walks) == 1
+            if first:
                 first_walk.set()
                 release_first.wait(5.0)
             return real(base_arg)
@@ -3250,10 +3291,7 @@ class TestSweepStaleTempDirs:
         assert walks == [base]
 
         release_first.set()
-        walker.join(5.0)
-        peer.join(5.0)
-        assert not walker.is_alive()
-        assert not peer.is_alive()
+        join_all([walker, peer], timeout=5.0)
         # The peer found the base claimed and never walked it again.
         assert walks == [base]
 

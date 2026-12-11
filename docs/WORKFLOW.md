@@ -39,7 +39,7 @@ by affected bytes, then score. Each item includes a `command`. See
 
 Review [library attribution](GETTING_STARTED.md#5-check-library-attribution)
 before editing a library candidate. Open the source `todo` lists, or
-generate a skeleton by VA (e.g. `0x00401000`).
+generate a skeleton by VA (for example `0x00401000`).
 
 ```bash
 rebrew skeleton 0x00401000
@@ -196,7 +196,7 @@ Each global allocation has one `MODULE.0xVA` row in `rebrew-data.toml`,
 with source binding `file`, `kind`, and `name`. Within one module, **E013**
 flags a duplicate VA when both data bindings define storage; **W021** flags
 the same global name across files at different addresses or with two initialized
-definitions. Keep the row in the owning file (e.g. `globals.c`) and use plain
+definitions. Keep the row in the owning file (for example `globals.c`) and use plain
 `extern` declarations elsewhere.
 
 ## Check what postlink supplied

@@ -93,6 +93,17 @@ def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
         connection.execute(pragma)
 
 
+#: Lowercase hex alphabet of ``hashlib.sha256(...).hexdigest()``. A stored
+#: ``content_sha256`` of length 64 that is not hex is treated as missing so
+#: readers re-hash ``content`` instead of trusting hand-inserted garbage.
+_SHA256_HEX = frozenset("0123456789abcdef")
+
+
+def _is_stored_sha256(value: object) -> bool:
+    """True when *value* is a 64-character lowercase hex SHA-256 digest."""
+    return isinstance(value, str) and len(value) == 64 and _SHA256_HEX.issuperset(value)
+
+
 def _sqlite_ro_uri(path: Path) -> str:
     """Build a read-only SQLite ``file:`` URI without importing ``urllib.request``."""
     if os.name == "nt":
@@ -104,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -137,10 +148,21 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 _PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
+#: Schema v8 admitted any 64-character TEXT digest; readers treated non-hex
+#: as missing and re-hashed. Schema v9 requires lowercase hex so the CHECK
+#: matches :func:`_is_stored_sha256` and a hand-inserted decoy cannot sit in
+#: the column. ``GLOB '*[^0-9a-f]*'`` is case-sensitive, so uppercase hex
+#: fails the same way.
 _SHA256_TYPE_CHECK = (
+    "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND "
+    "length(content_sha256) = 64 AND content_sha256 NOT GLOB '*[^0-9a-f]*')"
+)
+#: Schema v8 CHECK: length 64 only (no hex alphabet). Kept for the v8→v9
+#: rebuild eligibility probe.
+_V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v8). ``content_sha256`` precedes
+#: The one DDL this store creates (schema v9). ``content_sha256`` precedes
 #: ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
@@ -149,6 +171,14 @@ _EXPECTED_DDL = (
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: DDL of schema v8 (inline ``content_sha256`` without lowercase-hex CHECK).
+_V8_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_V8_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
 #: DDL of schema v6/v7 (before inline ``content_sha256``).
@@ -260,6 +290,7 @@ _BACKUP_TABLES = frozenset(
         "metadata_documents_v4",
         "metadata_documents_v5",
         "metadata_documents_v7",
+        "metadata_documents_v8",
     }
 )
 
@@ -485,17 +516,35 @@ def _rebuild_metadata_schema(
     _reject_extra_schema_objects(connection, location, from_version)
     connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
     connection.execute(to_ddl)
-    connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
-        f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
-    )
-    drifted = connection.execute(
-        f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
-        "WHERE NOT EXISTS ("
-        "SELECT 1 FROM metadata_documents AS copied "
-        "WHERE copied.id = source.id AND copied.path = source.path "
-        "AND copied.revision = source.revision AND copied.content = source.content)"
-    ).fetchone()
+    # When both DDLs carry ``content_sha256``, copy it so a non-hex v8 digest
+    # fails the v9 CHECK and rolls back instead of being nulled and backfilled.
+    copy_sha256 = "content_sha256" in from_ddl and "content_sha256" in to_ddl
+    if copy_sha256:
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content_sha256, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            f"SELECT id, path, revision, content_sha256, content FROM {backup_table} "
+            "ORDER BY id"
+        )
+        drifted = connection.execute(
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            "WHERE NOT EXISTS ("
+            "SELECT 1 FROM metadata_documents AS copied "
+            "WHERE copied.id = source.id AND copied.path = source.path "
+            "AND copied.revision = source.revision AND copied.content = source.content "
+            "AND copied.content_sha256 IS source.content_sha256)"
+        ).fetchone()
+    else:
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
+        )
+        drifted = connection.execute(
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            "WHERE NOT EXISTS ("
+            "SELECT 1 FROM metadata_documents AS copied "
+            "WHERE copied.id = source.id AND copied.path = source.path "
+            "AND copied.revision = source.revision AND copied.content = source.content)"
+        ).fetchone()
     if drifted is not None:
         raise MetadataStorageError(
             f"{location}: v{from_version} metadata migration dropped {drifted[0]!r}"
@@ -513,7 +562,7 @@ def _rebuild_metadata_schema(
 
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
+    """Add the root-level partial index to a schema-v6 database, then upgrade to v9."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     allowed_v6 = _allowed_v6_objects()
@@ -527,7 +576,7 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v7 database under schema v8 with inline ``content_sha256``."""
+    """Rebuild a schema-v7 database under schema v9 with lowercase-hex ``content_sha256``."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
     allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
@@ -548,6 +597,32 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     _reject_extra_schema_objects(connection, location, 7)
 
 
+def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v8 database under schema v9 with a lowercase-hex digest CHECK.
+
+    Writer-produced digests already satisfy the new CHECK. A hand-inserted
+    non-hex 64-character value fails the copy INSERT and rolls the upgrade
+    back (reject, never drop), matching other CHECK upgrades.
+    """
+    if not _table_ddl_matches(connection, _V8_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=8,
+        from_ddl=_V8_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v8",
+    )
+    _backfill_content_sha256(connection)
+    _finalize_schema(connection)
+    _reject_extra_schema_objects(connection, location, 8)
+
+
 _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
     (3, _V3_DDL, _V4_DDL, False),
     (4, _V4_DDL, _V5_DDL, False),
@@ -556,7 +631,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v7 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v8 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -580,6 +655,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v6_schema(connection, location)
     elif version == 7:
         _upgrade_v7_schema(connection, location)
+    elif version == 8:
+        _upgrade_v8_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -638,19 +715,30 @@ def _is_upgradable_v5(location: Path) -> bool:
 
 
 def _is_upgradable_v6(location: Path) -> bool:
-    """Whether *location* is a schema-v6 database eligible for the v7->v8 upgrade."""
+    """Whether *location* is a schema-v6 database eligible for the v7->v9 upgrade."""
     return _has_upgradable_schema(
         location, 6, _V6_DDL, allowed=_allowed_v6_objects(), with_root=False
     )
 
 
 def _is_upgradable_v7(location: Path) -> bool:
-    """Whether *location* is a schema-v7 database eligible for the v8 rebuild."""
+    """Whether *location* is a schema-v7 database eligible for the v9 rebuild."""
     return _has_upgradable_schema(
         location,
         7,
         _V6_DDL,
         allowed=_allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)},
+        with_root=True,
+    )
+
+
+def _is_upgradable_v8(location: Path) -> bool:
+    """Whether *location* is a schema-v8 database eligible for the v9 rebuild."""
+    return _has_upgradable_schema(
+        location,
+        8,
+        _V8_DDL,
+        allowed=_allowed_schema_objects(),
         with_root=True,
     )
 
@@ -850,6 +938,7 @@ class SqliteStore:
                     or _is_upgradable_v5(self.location)
                     or _is_upgradable_v6(self.location)
                     or _is_upgradable_v7(self.location)
+                    or _is_upgradable_v8(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -902,8 +991,10 @@ class SqliteStore:
                     if meta is None:
                         return {}
                     rev, sha = meta
-                    if isinstance(rev, int) and isinstance(sha, str) and sha:
-                        cache_key = (str(self.location), self.key, rev, sha)
+                    # Only a lowercase-hex digest is a stable cache identity;
+                    # length-64 garbage (v8 CHECK) must re-hash ``content``.
+                    if isinstance(rev, int) and _is_stored_sha256(sha):
+                        cache_key = (str(self.location), self.key, rev, str(sha))
                         with _SQLITE_PARSED_LOCK:
                             hit = _SQLITE_PARSED_DOCS.get(cache_key)
                             if hit is not None:
@@ -1047,8 +1138,8 @@ class SqliteStore:
         missing_at: list[int] = []
         for path, sha in rows:
             path_str = str(path)
-            if isinstance(sha, str) and len(sha) == 64:
-                result.append((path_str, sha))
+            if _is_stored_sha256(sha):
+                result.append((path_str, str(sha)))
             else:
                 missing_at.append(len(result))
                 missing.append(path_str)
@@ -1091,7 +1182,14 @@ class SqliteStore:
         return row[0] if row else None
 
     def write_text(self, content: str) -> None:
-        """Replace a document with rendered text, advancing its revision only on change."""
+        """Replace a document with rendered text, advancing its revision only on change.
+
+        ``content_sha256`` may be NULL after the invalidate trigger or a
+        mid-migration row. ``NULL != excluded`` is unknown in SQL, so a bare
+        sha inequality left ``revision`` stuck while content changed; equal
+        hashes still short-circuit, equal content with a NULL sha only
+        refills the hash, and a real content change bumps the revision.
+        """
         sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         with self.transaction():
             connection = _connections()[self.location]
@@ -1107,8 +1205,12 @@ class SqliteStore:
                 "ON CONFLICT(path) DO UPDATE SET "
                 "content_sha256=excluded.content_sha256, "
                 "content=excluded.content, "
-                "revision=CASE WHEN metadata_documents.content_sha256 != excluded.content_sha256 "
-                "THEN revision+1 ELSE revision END",
+                "revision=CASE "
+                "WHEN metadata_documents.content_sha256 = excluded.content_sha256 "
+                "THEN revision "
+                "WHEN metadata_documents.content = excluded.content "
+                "THEN revision "
+                "ELSE revision+1 END",
                 (self.key, sha, content),
             )
 
@@ -1185,8 +1287,8 @@ class SqliteStore:
         ).fetchone()
         if row is None:
             return None
-        if isinstance(row[0], str) and len(row[0]) == 64:
-            return row[0]
+        if _is_stored_sha256(row[0]):
+            return str(row[0])
         content_row = connection.execute(
             "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
         ).fetchone()
@@ -1301,7 +1403,7 @@ class SqliteStore:
             # primary key. ``LIKE`` would fold ASCII case.
             under = (prefix + "/", prefix + "0")
             query: str
-            params: tuple[str, ...]
+            params: tuple[str | int, ...]
             if prefix == ".":
                 query = (
                     "SELECT path FROM metadata_documents ORDER BY path"
@@ -1325,7 +1427,9 @@ class SqliteStore:
                     "SELECT path FROM metadata_documents WHERE path >= ? AND path < ? "
                     "AND instr(substr(path, ?), '/') = 0 ORDER BY path"
                 )
-                params = (*under, str(len(prefix) + 2))
+                # Bind an integer start index: ``substr`` coerces a digit
+                # string, but the range predicate is clearer with INTEGER.
+                params = (*under, len(prefix) + 2)
             result = []
             resolved_root = self.root.resolve()
             # Maps relative dir -> (resolved_path, exists_on_disk). A missing
@@ -2018,7 +2122,9 @@ def verify_backup_manifest(bundle: Path) -> list[str]:
         rel = entry.get("path")
         size = entry.get("size")
         digest = entry.get("sha256")
-        if not isinstance(rel, str) or not isinstance(size, int) or not isinstance(digest, str):
+        # type() rejects bool: isinstance(True, int) would treat JSON true as
+        # a 1-byte file and accept a crafted 1-byte payload as verified.
+        if not isinstance(rel, str) or type(size) is not int or not isinstance(digest, str):
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: entry is incomplete")
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: unsafe path {rel!r}")
@@ -2208,34 +2314,48 @@ def extra_durable_sources(root: Path) -> list[Path]:
       (``best.c``, ``<symbol>.best.c``). Losing them restarts a hours-long
       search from scratch on the restored tree.
     """
-    sources = []
+    sources: list[Path] = []
+    # Path membership for dedup: each ``p not in sources`` used to rescan the
+    # growing list (snapshot globs and flirt trees can add hundreds of paths).
+    seen_sources: set[str] = set()
+
+    def _add_source(path: Path) -> None:
+        key = os.fspath(path)
+        if key not in seen_sources:
+            seen_sources.add(key)
+            sources.append(path)
+
+    def _add_sources(paths: list[Path]) -> None:
+        for path in paths:
+            _add_source(path)
+
     ga_runs = root / _GA_RUNS_REL
     if _kept(ga_runs):
-        sources.append(ga_runs)
+        _add_source(ga_runs)
     rebrew_dir_root = root / ".rebrew"
     if rebrew_dir_root.is_dir():
         # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
         # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
         # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
         # ``_kept`` drops ``.before-restore`` copies.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in rebrew_dir_root.iterdir()
-                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p) and p not in sources
+                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p)
             )
         )
     uploads = root / _UPLOADS_REL
     if _kept(uploads):
-        sources.append(uploads)
+        _add_source(uploads)
     for name in ("metadata-journal.toml", "metadata-replication.toml"):
         state = root / ".rebrew" / name
         if _kept(state):
-            sources.append(state)
+            _add_source(state)
     for rel in (_VERIFY_CACHE_REL, _VERIFY_BASELINE_REL):
         candidate = root / rel
         if _kept(candidate):
-            sources.append(candidate)
+            _add_source(candidate)
     targets_dir = root / _VERIFY_TARGETS_REL
     if targets_dir.is_dir():
         # One walk collects all four carried names (not four rglob passes);
@@ -2256,14 +2376,14 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # sidecar too, so a stray one rides, else restore would silently drop
         # bytes a manual copy kept.
         for bucket in carried.values():
-            sources.extend(sorted(bucket))
+            _add_sources(sorted(bucket))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
-        sources.append(ghidra_state)
+        _add_source(ghidra_state)
     for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL, _INCLUDE_CLOSURES_REL):
         candidate = root / rel
         if _kept(candidate):
-            sources.append(candidate)
+            _add_source(candidate)
     # Scan/document caches sit beside the stores (metadata_dir, possibly
     # nested); collect at root and every dir holding one. Walk-based, not
     # toml_store_trees, so SQLite bundles (no TOML trees) find the same dirs.
@@ -2283,29 +2403,29 @@ def extra_durable_sources(root: Path) -> list[Path]:
         for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL):
             candidate = cache_dir / rel
             if _kept(candidate):
-                sources.append(candidate)
+                _add_source(candidate)
         doc_cache_dir = cache_dir / ".rebrew" / "metadata-doc"
         if doc_cache_dir.is_dir():
             # Parsed-document caches carry input fingerprints; a
             # stale copy degrades to a re-parse, never a wrong verdict.
-            sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
+            _add_sources(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL
     if sync_dir.is_dir():
-        sources.extend(
+        _add_sources(
             sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
         )
     pgsql_snapshots = root / _PGSQL_SNAPSHOT_DIR_REL
     if pgsql_snapshots.is_dir():
         # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a
         # later transfer rotated aside so they were not overwritten.
-        sources.extend(
+        _add_sources(
             sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
         )
     prune_snapshots = root / _PRUNE_SNAPSHOT_DIR_REL
     if prune_snapshots.is_dir():
         # ``*.before-prune`` is the latest snapshot, ``*.before-prune.<n>``
         # rotated ones; ``_kept`` admits them as the only copy of deleted rows.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in prune_snapshots.rglob("*")
@@ -2320,19 +2440,19 @@ def extra_durable_sources(root: Path) -> list[Path]:
 
     for snapshot_dir in (rebrew_dir, root):
         if snapshot_dir.is_dir():
-            sources.extend(
+            _add_sources(
                 sorted(
                     p
                     for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB, _BEFORE_RESTORE_GLOB)
                     for p in snapshot_dir.glob(pattern)
-                    if p.is_file() and _kept(p) and p not in sources
+                    if p.is_file() and _kept(p)
                 )
             )
     if rebrew_dir.is_dir():
         # ``preserve_corrupt`` salvage of the metadata database itself
         # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
         # opaque bytes like the TOML-store salvage beside each store.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for pattern in (
@@ -2340,7 +2460,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
                     DATABASE_FILENAME + ".*.corrupt",
                 )
                 for p in rebrew_dir.glob(pattern)
-                if p.is_file() and _kept(p) and p not in sources
+                if p.is_file() and _kept(p)
             )
         )
     source_backups = root / _SOURCE_BACKUP_DIR_REL
@@ -2351,7 +2471,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # what remains is the only copy of bytes the live tree no longer
         # holds.  ``*.before-restore`` is what the last restore displaced
         # and is not a second source of truth.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in source_backups.iterdir()
@@ -2361,20 +2481,15 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
 
-    seen_sources: set[str] = {os.fspath(p) for p in sources}
-
     def _add_coverage_tomls(directory: Path) -> None:
         for p in sorted(directory.iterdir(), key=os.fspath):
-            p_str = os.fspath(p)
             if (
-                p_str not in seen_sources
-                and p.is_file()
+                p.is_file()
                 and p.name.casefold().startswith("coverage-")
                 and p.suffix.casefold() == ".toml"
                 and _kept(p)
             ):
-                seen_sources.add(p_str)
-                sources.append(p)
+                _add_source(p)
 
     snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
@@ -2412,47 +2527,40 @@ def extra_durable_sources(root: Path) -> list[Path]:
             for sibling in sorted(
                 store_file.parent.glob(store_file.name + ".before-transfer*"), key=os.fspath
             ):
-                s_str = os.fspath(sibling)
-                if s_str not in seen_sources and sibling.is_file() and _kept(sibling):
-                    seen_sources.add(s_str)
-                    sources.append(sibling)
+                if sibling.is_file() and _kept(sibling):
+                    _add_source(sibling)
             # ``preserve_corrupt`` salvage: ``<store>.corrupt`` plus
             # timestamped ``<store>.<ns>.corrupt`` from repeat corruption. The
             # store-name glob excludes unrelated ``<other>.corrupt``.
             for sibling in sorted(store_file.parent.glob(store_file.name + ".*.corrupt")):
-                if sibling.is_file() and _kept(sibling) and sibling not in sources:
-                    sources.append(sibling)
+                if sibling.is_file() and _kept(sibling):
+                    _add_source(sibling)
             corrupt = store_file.parent / (store_file.name + ".corrupt")
-            if _kept(corrupt) and corrupt not in sources:
-                sources.append(corrupt)
+            if _kept(corrupt):
+                _add_source(corrupt)
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
-        sources.append(verify_json)
+        _add_source(verify_json)
     # Root baseline sidecar: no current writer, but restore clears one beside
     # a restored baseline (below), so it rides the bundle to stay restorable.
     baseline_json = root / Path(str(_VERIFY_BASELINE_REL) + ".json")
     if _kept(baseline_json):
-        sources.append(baseline_json)
+        _add_source(baseline_json)
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
-        sources.append(flirt_ledger)
+        _add_source(flirt_ledger)
     flirt_dir = root / _FLIRT_DIR_REL
     if flirt_dir.is_dir():
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in flirt_dir.rglob("*")
-                if (
-                    p.is_file()
-                    and p.suffix.casefold() in (".sig", ".pat")
-                    and _kept(p)
-                    and p not in sources
-                )
+                if p.is_file() and p.suffix.casefold() in (".sig", ".pat") and _kept(p)
             )
         )
     for rel in _ga_output_dirs(root):
         ga_root = root / rel
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in ga_root.rglob("*")
@@ -2837,7 +2945,9 @@ def _manifest_digests(
         if not isinstance(entry, dict):
             return None
         rel, size, digest = entry.get("path"), entry.get("size"), entry.get("sha256")
-        if not isinstance(rel, str) or not isinstance(size, int) or not isinstance(digest, str):
+        # type() rejects bool: isinstance(True, int) would treat JSON true as
+        # size 1 and reuse a corrupt generation as matching.
+        if not isinstance(rel, str) or type(size) is not int or not isinstance(digest, str):
             return None
         rows.append((rel, size, digest))
     return tuple(sorted(rows))
@@ -3153,7 +3263,16 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
         raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
     verified = {Path(name) for name in verify_backup_manifest(bundle)}
     planned: list[Path] = []
+    # Companion set for ``rel not in planned``: extras and BinSync trees can
+    # add hundreds of paths, and each probe used to scan the growing list.
+    planned_set: set[Path] = set()
     collections: set[Path] = set()
+
+    def _plan(rel: Path) -> None:
+        if rel not in planned_set:
+            planned_set.add(rel)
+            planned.append(rel)
+
     config = bundle / _PROJECT_CONFIG_NAME
     has_config = Path(_PROJECT_CONFIG_NAME) in verified
     trees = toml_store_trees(bundle)
@@ -3162,7 +3281,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             load_tomllib(config)
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
-        planned.append(config.relative_to(bundle))
+        _plan(config.relative_to(bundle))
     for directory, tree in trees:
         for source in tree:
             relative = source.relative_to(bundle)
@@ -3172,27 +3291,25 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                 load_tomllib(source)
             except (ValueError, OSError) as exc:
                 raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
-            planned.append(relative)
+            _plan(relative)
             collections.add(
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
     if has_config:
         _warn_missing_restored_binaries(bundle, verified)
     for rel in target_binary_relpaths(bundle, required=True) if has_config else ():
-        if rel in verified and rel not in planned:
-            planned.append(rel)
+        if rel in verified:
+            _plan(rel)
     for rel in binsync_state_relpaths(bundle, required=True) if has_config else ():
-        planned.extend(
-            entry
-            for entry in sorted(verified)
-            if entry.is_relative_to(rel) and entry not in planned
-        )
+        for entry in sorted(verified):
+            if entry.is_relative_to(rel):
+                _plan(entry)
     extras = extra_durable_sources(bundle)
     for source in extras:
         rel = source.relative_to(bundle)
-        if rel in verified and rel not in planned:
+        if rel in verified and rel not in planned_set:
             _validate_extra(source)
-            planned.append(rel)
+            _plan(rel)
     if not collections:
         raise FileNotFoundError(f"no metadata stores in backup bundle at {bundle}")
     with contextlib.ExitStack() as locks:
@@ -3653,8 +3770,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     missing_at: list[int] = []
                     for path, sha in rows:
                         path_str = str(path)
-                        if isinstance(sha, str) and len(sha) == 64:
-                            result.append((path_str, sha))
+                        if _is_stored_sha256(sha):
+                            result.append((path_str, str(sha)))
                         else:
                             missing_at.append(len(result))
                             missing.append(path_str)

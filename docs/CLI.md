@@ -296,15 +296,17 @@ and a source selection by path, symbol, or VA. `--all-targets` excludes
 `--watch`, `--va`, and `--target-bin`.
 
 `test --json` function results and `diff --json` summaries include
-`aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
-and `similarity` (0–1), from climb's normalized instruction alignment
-(address operands folded) over the full compiled object, with no extra
-compile. Similarity = `2 * aligned_pairs / (target_instructions +
-candidate_instructions)` (zero when nothing decodes); hunks count non-equal
-alignment regions. An insertion keeps later matching pairs, though extra
-instructions still lower similarity. Pair these with native evidence when
-judging SIZE_MISMATCH edits; they prove neither behavior nor operand bindings,
-change no STATUS, and add no matched bytes (`match_count` stays positional).
+`aligned_pairs`, `target_instructions`, `candidate_instructions`, and `hunks`
+from climb's normalized instruction alignment (address operands folded) over
+the full compiled object, with no extra compile. The ratio is
+`2 * aligned_pairs / (target_instructions + candidate_instructions)` (zero
+when nothing decodes). `test` and `verify` store that ratio as `similarity`
+on a 0–100 percent scale (floored to six decimals); `diff --json` leaves the
+unit-interval ratio (0–1) in `similarity`. Hunks count non-equal alignment
+regions. An insertion keeps later matching pairs, though extra instructions
+still lower similarity. Pair these with native evidence when judging
+SIZE_MISMATCH edits; they prove neither behavior nor operand bindings, change
+no STATUS, and add no matched bytes (`match_count` stays positional).
 Promoting test/verify writes the percent as protected function-row
 `similarity`, counts in `verification`; `--no-promote` records neither.
 
@@ -1301,6 +1303,8 @@ with bounded attribution, shared bindings and conflicts. Unauthenticated jump pr
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--limit` | int | none | Maximum paths to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many paths before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source findings`
@@ -1885,6 +1889,8 @@ Generate a function dependency graph from reversed `.c` files.
 | `--max-pointer-stride` | int | `4` | Maximum byte stride between pointer slots when scanning tables (--include-dispatch) |
 | `--from-binary` | flag | `False` | Build call edges from the target binary's xrefs instead of the reversed C sources. 16-bit NE support is included. The source graph is empty for stub-only projects |
 | `--output` / `-o` | path | none | Output file (default: stdout); excludes --cu-map |
+| `--limit` | int | none | Maximum `--cu-map` clusters to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many `--cu-map` clusters before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source security`
@@ -2297,6 +2303,8 @@ contexts become review items. Exit 1 means a failure or a review item;
 | `--base` | str | `HEAD` | Git revision to compile and compare |
 | `--file` | path (repeatable) | none | C source to check |
 | `--allow-unvalidated` | flag | `False` | Allow review items when every completed check passes |
+| `--limit` | int | none | Maximum findings to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many findings before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source symbolize`
@@ -2776,6 +2784,8 @@ Pass a file, directory (every source under it), symbol name, or hex VA.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE_ARG` | str | required | Source file, directory, symbol name, or hex VA (0x…) |
+| `--limit` | int | none | Maximum sources to diagnose (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many sources before diagnosing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose probe`
@@ -3805,6 +3815,8 @@ apply selected rows with `rebrew binary repair-extents`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--limit` | int | none | Maximum rows to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many rows before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary repair-extents`
@@ -6375,7 +6387,7 @@ scratch without crossing projects. Internal environment overrides:
 
 Identify library code, inspect archives, and manage per-subtree compiler
 overrides. Preset contents and precedence:
-[per-library overrides](TOOLCHAIN.md#per-library-overrides-rebrew-libraries-toml).
+[per-library overrides](TOOLCHAIN.md#per-library-overrides-rebrew-librariestoml).
 
 
 | Operation | Purpose |
@@ -6572,6 +6584,8 @@ Compare library-attributed functions with configured CRT reference sources.
 | `--all` | flag | `False` | Every LIBRARY metadata entry in the selected target. Does not select other targets. |
 | `--fix-source` | flag | `False` | Record library source provenance in metadata |
 | `--index` | flag | `False` | Show CRT source index without matching |
+| `--limit` | int | none | Maximum index entries to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many index entries before listing |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library match`
@@ -6642,6 +6656,8 @@ copies and masked wrappers can appear elsewhere.
 | `--binary` | path | none | Image to search (default: the target's reference binary) |
 | `--min-ratio` | float | `0.85` | Fixed-byte ratio a body needs to count as present |
 | `--min-fixed` | int | `48` | Minimum fixed bytes a body must have to be tested |
+| `--limit` | int | none | Maximum symbols to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many symbols before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library scan-signatures`
@@ -6748,6 +6764,8 @@ target (project `flirt_sigs/`, then the recondb checkout), so
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
 | `--imports-only` | flag | `False` | Only identify PE import thunks (skip FLIRT and CRT heuristics) |
+| `--limit` | int | none | Maximum candidates to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many candidates before listing |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library signatures`
@@ -6816,6 +6834,8 @@ build\intel\mt_obj\initctyp.obj
 | `--member` / `-m` | str (repeatable) | none | Only this member (full archive name or basename, repeatable) |
 | `--refs` | str | none | List the members with an undefined reference to SYMBOL; excludes --defines |
 | `--defines` | str | none | List the members that define SYMBOL (section, absolute, COMMON, alias, import); excludes --refs |
+| `--limit` | int | none | Maximum members to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many members before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library vendor`
@@ -8425,7 +8445,7 @@ not enforced rules). `--min-lines` selects files with at least N lines
 ## Examples
 
 Workflows: [Getting started](GETTING_STARTED.md),
-[matching and verification](WORKFLOW.md), [project CI](CI.md#project-workspace-ci).
+[matching and verification](WORKFLOW.md), [project CI](CI.md#project--workspace-ci).
 Each command section lists its options and details.
 
 ## Internal Modules

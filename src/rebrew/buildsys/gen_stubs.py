@@ -61,6 +61,7 @@ lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_prin
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
     load_tomllib,
@@ -70,6 +71,7 @@ lazy from rebrew.utils import (
     safe_shlex_split,
     split_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
     strip_comment_blocks,
+    try_parse_int,
 )
 
 _EPILOG = (
@@ -694,12 +696,12 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
             continue
         try:
             raw_bytes = src_file.read_bytes()
-            if raw_bytes.startswith(b"\xef\xbb\xbf"):
-                text = read_source_text(src_file)[0]
-            else:
-                text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
+        except OSError:
             text = read_source_text(src_file)[0]
+        else:
+            # Decode the bytes already in hand; a BOM used to re-open the file.
+            encoding = detect_source_encoding(raw_bytes)
+            text = raw_bytes.decode(encoding, errors="replace")
         yield src_file, _stripped_source(src_str, st.st_mtime_ns, st.st_size, st.st_ino, text)
 
 
@@ -1006,10 +1008,15 @@ _FACTS_QUERY_WRITES: typing.Any = None
 _FACTS_QUERY_NO_WRITES: typing.Any = None
 #: Guards first-use compilation of the two facts queries. Module-level
 #: handles are process-wide; tree-sitter's ``Query`` constructor can release
-#: the GIL, so two threads observing ``None`` would race the assignment
-#: (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery` and
-#: :func:`rebrew.metadata.source_provenance._fn_def_query`).
+#: the GIL, so two threads observing ``None`` would both compile and race the
+#: assignment (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery`).
+#: Compilation itself runs under the lock so only one handle is published.
 _FACTS_QUERY_LOCK = threading.Lock()
+#: Serializes facts-cache publish in this process before the sidecar ``flock``.
+#: Parallel ``gen-stubs`` / source walks otherwise last-write the whole JSON and
+#: drop another process's newer per-file stamps (same ``file_lock`` pairing as
+#: BinSync sync baselines).
+_FACTS_CACHE_THREAD_LOCK = threading.Lock()
 _FACTS_CACHE_VERSION = 1
 _FACTS_CACHE_MIN_FILES = 64
 
@@ -1019,26 +1026,28 @@ def _facts_query(collect_written: bool) -> typing.Any:
     cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
     if cached is not None:
         return cached
-    import tree_sitter_c
-    from tree_sitter import Language, Query
-
-    src = (
-        "(call_expression function: (identifier) @call)\n(declaration) @decl\n(preproc_def) @pdef\n"
-    )
-    if collect_written:
-        src += (
-            "(assignment_expression left: (_) @assign_lhs)\n"
-            "(update_expression argument: (_) @update_arg)\n"
-        )
-    query = Query(Language(tree_sitter_c.language()), src)
     with _FACTS_QUERY_LOCK:
+        cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
+        if cached is not None:
+            return cached
+        import tree_sitter_c
+        from tree_sitter import Language, Query
+
+        src = (
+            "(call_expression function: (identifier) @call)\n"
+            "(declaration) @decl\n(preproc_def) @pdef\n"
+        )
         if collect_written:
-            if _FACTS_QUERY_WRITES is None:
-                _FACTS_QUERY_WRITES = query
-            return _FACTS_QUERY_WRITES
-        if _FACTS_QUERY_NO_WRITES is None:
+            src += (
+                "(assignment_expression left: (_) @assign_lhs)\n"
+                "(update_expression argument: (_) @update_arg)\n"
+            )
+        query = Query(Language(tree_sitter_c.language()), src)
+        if collect_written:
+            _FACTS_QUERY_WRITES = query
+        else:
             _FACTS_QUERY_NO_WRITES = query
-        return _FACTS_QUERY_NO_WRITES
+        return query
 
 
 def _facts_cache_path(src_dir: Path, collect_written: bool) -> Path | None:
@@ -1089,15 +1098,41 @@ def _load_facts_cache(cache_path: Path) -> dict[str, list[typing.Any]]:
     return files if isinstance(files, dict) else {}
 
 
+def _facts_entry_mtime_ns(entry: typing.Any) -> int:
+    """``mtime_ns`` from a facts-cache file entry's stamp, or ``-1`` if absent."""
+    if not isinstance(entry, list) or not entry:
+        return -1
+    stamp = entry[0]
+    if not isinstance(stamp, list) or len(stamp) < 2:
+        return -1
+    try:
+        return int(stamp[1])
+    except TypeError, ValueError:
+        return -1
+
+
 def _save_facts_cache(cache_path: Path, entries: dict[str, list[typing.Any]]) -> None:
+    """Publish *entries*, merging under lock so a concurrent walk cannot clobber newer stamps."""
     try:
         import msgspec
 
-        from rebrew.utils import atomic_write_bytes
+        from rebrew.utils import atomic_write_bytes, file_lock
 
-        payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": entries})
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(cache_path, payload)
+        lock_path = cache_path.with_suffix(cache_path.suffix + ".lock")
+        with _FACTS_CACHE_THREAD_LOCK, file_lock(lock_path):
+            # Reload under the lock: another walk may have published since we
+            # started. Keep the newer stamp per path; retain peers' keys we
+            # did not touch so a partial walk cannot wipe their work.
+            merged: dict[str, list[typing.Any]] = dict(_load_facts_cache(cache_path))
+            for key, entry in entries.items():
+                previous = merged.get(key)
+                if previous is None or _facts_entry_mtime_ns(entry) >= _facts_entry_mtime_ns(
+                    previous
+                ):
+                    merged[key] = entry
+            payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": merged})
+            atomic_write_bytes(cache_path, payload)
     except Exception:
         return
 
@@ -1175,14 +1210,12 @@ def collect_source_facts(
         src_file = Path(src_str)
         try:
             raw_bytes = src_file.read_bytes()
-            if raw_bytes.startswith(b"\xef\xbb\xbf"):
-                raw_text = read_source_text(src_file)[0]
-            else:
-                raw_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            raw_text = read_source_text(src_file)[0]
         except OSError:
             raw_text = read_source_text(src_file)[0]
+        else:
+            # Decode the bytes already in hand; a BOM used to re-open the file.
+            encoding = detect_source_encoding(raw_bytes)
+            raw_text = raw_bytes.decode(encoding, errors="replace")
 
         text = strip_comment_blocks(raw_text)
         if not text:
@@ -1675,7 +1708,11 @@ def generate_stubs(
     const_set: set[str] = set(const_symbols or ())
     special_entries: dict[str, dict[str, typing.Any]] = specials.get("specials", {})
     bss_arrays: list[list[typing.Any]] = specials.get("bss_arrays", [])
-    bss_tail: int = int(specials.get("bss_tail_size", 0) or 0)
+    # try_parse_int: bare int() turns True into a 1-byte tail and truncates
+    # 12.9 to 12 when generate_stubs is called with a raw mapping (file loads
+    # already reject those via _load_specials).
+    parsed_tail = try_parse_int(specials.get("bss_tail_size", 0) or 0)
+    bss_tail = parsed_tail if parsed_tail is not None and parsed_tail >= 0 else 0
 
     # Several linker symbols can demangle to one C name. A set has no
     # stable choice, and a dict comprehension kept whichever symbol it
@@ -1812,7 +1849,13 @@ def generate_stubs(
         for name, size in bss_arrays:
             if not is_safe_c_ident(name):
                 continue
-            lines.append(f"char {name}[0x{int(size):x}] = {{0}};")
+            # try_parse_int: bare int() truncates a raw-mapping float size
+            # (12.9 -> 12) and invents 1 from bool True; file loads already
+            # reject those via _is_count.
+            parsed_size = try_parse_int(size)
+            if parsed_size is None or parsed_size < 0:
+                continue
+            lines.append(f"char {name}[0x{parsed_size:x}] = {{0}};")
         lines.append("")
 
     if bss_tail > 0:

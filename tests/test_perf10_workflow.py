@@ -15,21 +15,46 @@ from rebrew.todo.collectors import collect_active_functions
 from tools import bench_perf10_workflow as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--json``/``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first under a bare pytest whose ambient
+    seed is ``random``; that would hide every other check these tests pin.
+    ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+
+
 def test_expected_keys_match_workloads() -> None:
     # A pin-only or workload-only drift lets a dropped scenario pass a
     # plain run (validate_current would only see the measured subset).
     assert set(bench.EXPECTED) == set(bench.WORKLOADS)
 
 
+def test_measure_refuses_too_few_samples() -> None:
+    # A sub-floor sample count timed runs no verdict can read: it read
+    # inconclusive (exit 0) over a doubled median. Refuse before timing
+    # (delegated to ``bench_hotpaths.measure``).
+    with pytest.raises(RuntimeError, match="too few timed samples"):
+        bench.measure(lambda: None, cache_state="x", repeat=2)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fake() -> dict[str, Any]:
+        # Child samples stay present and zero so this asserts the median
+        # recompute refusal, not a missing child-clock field.
         return {
             "cpu_median_seconds": 0.01,
             "cpu_samples": [10.0, 10.0, 10.0],
             "wall_median_seconds": 0.01,
             "wall_samples": [10.0, 10.0, 10.0],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
             "output_sha256": bench.EXPECTED["todo_rank"]["digest"],
         }
 

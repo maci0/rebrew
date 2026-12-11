@@ -31,7 +31,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.data.layout import built_text_va
 lazy from rebrew.utils import untrusted_ident
-lazy from rebrew.verify.hash import expected_text_function_extents, expected_text_functions
+lazy from rebrew.verify.hash import expected_text_function_extents
 
 if TYPE_CHECKING:
     from rebrew.data.ownership import LinkSymbol
@@ -154,9 +154,11 @@ def audit_text(
     first by |delta|, then missing, then OK.
     """
     rows: list[dict[str, Any]] = []
+    n_ok = n_bad = n_missing = 0
     for name, exp in sorted(expected.items(), key=lambda kv: kv[1]):
         act = actual.get(name)
         if act is None:
+            n_missing += 1
             rows.append(
                 {
                     "symbol": name,
@@ -166,19 +168,28 @@ def audit_text(
                     "delta": None,
                 }
             )
-        else:
+        elif act == exp:
+            n_ok += 1
             rows.append(
                 {
                     "symbol": name,
-                    "status": "OK" if act == exp else "MISPLACED",
+                    "status": "OK",
+                    "expected": f"0x{exp:x}",
+                    "actual": f"0x{act:x}",
+                    "delta": 0,
+                }
+            )
+        else:
+            n_bad += 1
+            rows.append(
+                {
+                    "symbol": name,
+                    "status": "MISPLACED",
                     "expected": f"0x{exp:x}",
                     "actual": f"0x{act:x}",
                     "delta": act - exp,
                 }
             )
-    n_ok = sum(1 for r in rows if r["status"] == "OK")
-    n_bad = sum(1 for r in rows if r["status"] == "MISPLACED")
-    n_missing = sum(1 for r in rows if r["status"] == "MISSING")
     order = {"MISPLACED": 0, "MISSING": 1, "OK": 2}
     rows.sort(
         key=lambda r: (
@@ -232,14 +243,19 @@ def audit_rounding(expected: dict[str, tuple[int, int]], actual: dict[str, int])
                 "following_shifted": 0,
             }
         )
-    for row in deviations:
-        deviation = row["deviation"]
-        actual_va = int(row["actual"], 16)
-        row["following_shifted"] = sum(
-            1
-            for name, va in ordered
-            if va > actual_va and name in expected and va - expected[name][0] == deviation
-        )
+    if deviations:
+        # VAs per shift once (ordered is VA-sorted): each deviation used to
+        # rescan every later symbol for the same offset.
+        from bisect import bisect_right
+
+        shift_vas: dict[int, list[int]] = {}
+        for name, va in ordered:
+            ref = expected.get(name)
+            if ref is not None:
+                shift_vas.setdefault(va - ref[0], []).append(va)
+        for row in deviations:
+            later = shift_vas.get(row["deviation"], ())
+            row["following_shifted"] = len(later) - bisect_right(later, int(row["actual"], 16))
     earliest = deviations[0] if deviations else None
     return {
         "deviations": deviations,
@@ -298,15 +314,16 @@ def main(
     except (RuntimeError, OSError, ValueError) as exc:
         error_exit(f"cannot read the build's .text layout: {exc}", json_mode=json_output)
 
-    expected = expected_text_functions(cfg)
+    # One binding walk serves both the VA audit and --rounding: the helpers
+    # each re-walk the tree, so calling both would scan every source twice.
+    extents = expected_text_function_extents(cfg)
+    expected = {name: va for name, (va, _size) in extents.items()}
     rows, n_ok, n_bad, n_missing = audit_text(expected, actual)
     deviations_all = [r for r in rows if r["status"] != "OK"]
     page = deviations_all[offset:]
     shown = page[:limit]
     truncated = len(page) > limit
-    rounding_report = (
-        audit_rounding(expected_text_function_extents(cfg), actual) if rounding else None
-    )
+    rounding_report = audit_rounding(extents, actual) if rounding else None
 
     if json_output:
 

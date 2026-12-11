@@ -174,8 +174,28 @@ _ENV_STRIP = (
 
 
 def child_cpu_s() -> float:
+    """Cumulative reaped-child CPU seconds (the gate's deciding clock)."""
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
+
+
+def require_child_cpu_counter() -> None:
+    """Refuse before timing when ``RUSAGE_CHILDREN`` is unreadable.
+
+    This gate's deciding figure is child CPU; there is no wall-time
+    fallback. A missing counter must not reach ``compare`` and invent
+    rates (or crash mid-row): probe once at the door, as
+    ``bench_hotpaths`` labels a self-only clock as deciding nothing.
+    """
+    try:
+        resource.getrusage(resource.RUSAGE_CHILDREN)
+    except (OSError, ValueError, AttributeError) as exc:
+        raise SystemExit(
+            "c_compile_cost: child CPU not counted"
+            f" (resource.RUSAGE_CHILDREN unavailable: {exc});"
+            " timings decide nothing — refusing to verdict without the"
+            " counter this gate is built on"
+        ) from exc
 
 
 def pinned_cc() -> str:
@@ -239,7 +259,20 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
     )
     if pkg.returncode != 0:
         raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
-    obj = tmp / f"{source.stem}{mode}.o"
+    # Object path must be unique per source path, not stem alone: ``src/a/x.c``
+    # and ``src/b/x.c`` used to share ``x-O0.o``, so a stub exit-0 that wrote
+    # nothing could pass the post-compile size check against the previous
+    # source's object and price a no-op as within budget. Drop any leftover
+    # at that path before the timed compile so a no-write cannot reuse it.
+    resolved = source.resolve()
+    try:
+        rel = resolved.relative_to(_ROOT.resolve()).as_posix()
+    except ValueError:
+        rel = resolved.as_posix().lstrip("/")
+    obj = tmp / f"{rel.replace('\\', '/').replace('/', '__')}{mode}.o"
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    if obj.exists():
+        obj.unlink()
     # ``-O2`` matches the shipped helper's object flags; ``-O0`` keeps
     # ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs
     # ``-O``, and distro specs may still inject it).
@@ -267,9 +300,30 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
     cpu_s = child_cpu_s() - cpu0
     if result.returncode != 0:
         raise SystemExit(f"c_compile_cost: {mode} compile failed for {source}:\n{result.stderr}")
+    # Exit 0 with no object (or an empty one) never did the compile this
+    # gate times: a stub or cache wrapper could return success while the
+    # child-CPU sample prices a no-op, and growth over a real baseline
+    # would then look like a speedup. Refuse before recording a rate.
+    if not obj.is_file() or obj.stat().st_size <= 0:
+        raise SystemExit(
+            f"c_compile_cost: {mode} compile of {source} wrote no object at {obj};"
+            " refusing to time a run that never reached the compared work"
+        )
     if cpu_s <= 0:
         raise SystemExit(f"c_compile_cost: {mode} compile of {source} recorded no CPU time")
-    return round(cpu_s, 6)
+    # Refuse after rounding too: a sub-microsecond positive delta
+    # (``1e-7``) passed the raw check then became ``0.0`` at six
+    # decimals, so a no-op child could enter the sample list and only
+    # fail later in ``growth_report``. The stored figure is what the
+    # budget reads; it must stay a positive measured rate.
+    rounded = round(cpu_s, 6)
+    if rounded <= 0:
+        raise SystemExit(
+            f"c_compile_cost: {mode} compile of {source} recorded no CPU time"
+            f" after rounding ({cpu_s!r} -> {rounded!r}); refusing to time a"
+            " run that never reached measurable work"
+        )
+    return rounded
 
 
 def _relative(source: Path) -> str:
@@ -463,6 +517,7 @@ def main() -> int:
     if not args.check.is_dir():
         print(f"c-compile-cost: baseline directory {args.check} is missing", file=sys.stderr)
         return 2
+    require_child_cpu_counter()
     gaps = unpaired(args.check)
     for line in gaps:
         print(line)

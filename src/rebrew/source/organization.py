@@ -25,8 +25,52 @@ lazy from rebrew.source.c_rename import ParsedSource
 lazy from rebrew.source.contracts import contract_contexts
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import detect_source_encoding, resolved_path
+lazy from rebrew.utils import detect_source_encoding, numpy_module, resolved_path
 lazy from rebrew.workspace.config import read_config, targets_table
+
+#: Match ``binary.ne_compare``: below this, a Python per-byte walk beats NumPy
+#: import/setup for the region compare; above it, prefer the shared probe.
+_REGION_MATCH_SCALAR = 512
+#: Cap one ``frombuffer`` so a multi-hundred-MiB PE section never materializes
+#: two full uint8 views at once (same bound as ``ne_compare._MATCH_CHUNK``).
+_REGION_MATCH_CHUNK = 16 * 1024 * 1024
+
+
+def _region_same_bytes(left: bytes, right: bytes) -> int:
+    """Count positions where *left* and *right* hold the same byte.
+
+    Exact integer equality, bit for bit with a scalar ``zip`` walk.  Routes
+    through :func:`rebrew.utils.numpy_module` so tests can force each lane the
+    same way as ``ne_compare`` / span merge; when the probe is empty the
+    scalar walk (and the big-int XOR fallback for large buffers) keeps the
+    same count.
+    """
+    n = min(len(left), len(right))
+    if n == 0:
+        return 0
+    if left is right:
+        return n
+    if n < _REGION_MATCH_SCALAR:
+        return sum(x == y for x, y in zip(left, right, strict=False))
+    np = numpy_module()
+    if np is not None:
+        total = 0
+        for offset in range(0, n, _REGION_MATCH_CHUNK):
+            chunk = min(_REGION_MATCH_CHUNK, n - offset)
+            a_arr = np.frombuffer(left, dtype=np.uint8, count=chunk, offset=offset)
+            b_arr = np.frombuffer(right, dtype=np.uint8, count=chunk, offset=offset)
+            total += int(np.count_nonzero(a_arr == b_arr))
+        return total
+    # No numpy: big-int XOR in C words, chunked so a huge section never
+    # materializes one giant int (same trick as ``ne_compare``).
+    total = 0
+    for offset in range(0, n, _REGION_MATCH_CHUNK):
+        chunk = min(_REGION_MATCH_CHUNK, n - offset)
+        xor = int.from_bytes(left[offset : offset + chunk], "little") ^ int.from_bytes(
+            right[offset : offset + chunk], "little"
+        )
+        total += xor.to_bytes(chunk, "little").count(0)
+    return total
 
 
 def organization_configs(cfg: ProjectConfig) -> list[ProjectConfig]:
@@ -182,11 +226,12 @@ def review_organization(
     # every header 3x per target.
     header_parse_cache: dict[str, tuple[bool, list[tuple[str, str, int]]]] = {}
     paths_strs = {str(p) for p in paths}
+    paths_set = set(paths)
     for cfg in cfgs:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
         sources, _foreign = collect_target_sources(cfg, target)
-        active = set(sources) & set(paths)
+        active = set(sources) & paths_set
         participating = bool(active)
         compiled = {identifier for path in active for identifier in by_file[path]}
         leaks = sorted(all_ids - compiled) if participating else []
@@ -498,21 +543,9 @@ def check_reorganization(before: Path, after: Path) -> dict[str, Any]:
                 raise ValueError(f"section {name} is not fully file-backed")
             values.append(image.data[start:end])
         a, b = values
-        # numpy chunk-counted compare (mirrors binary.ne_compare).
-        if a is b:
-            same = min(len(a), len(b))
-        elif not a or not b:
-            same = 0
-        else:
-            import numpy as np
-
-            common = min(len(a), len(b))
-            same = int(
-                np.count_nonzero(
-                    np.frombuffer(a, dtype=np.uint8, count=common)
-                    == np.frombuffer(b, dtype=np.uint8, count=common)
-                )
-            )
+        # Shared-probe NumPy lanes with scalar/XOR fallback (mirrors
+        # ``binary.ne_compare._count_matching_bytes``).
+        same = _region_same_bytes(a, b)
         regions.append(
             {
                 "section": name,

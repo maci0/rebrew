@@ -177,6 +177,9 @@ class TestScoreMatrix:
                 # (batch cosine plus scalar combine); a real drift (weight
                 # or term change) exceeds that by orders of magnitude.
                 assert abs(got - want) <= 3e-6, (want, got)
+            # Planted fault: dropping the first expected score must fail.
+            if len(expected) > 1:
+                assert actual != expected[1:]
 
     def test_similarity_scores_match_scalar_on_edges_and_long_batches(self) -> None:
         """Edge counts and >256-candidate batches stay within the quantum.
@@ -600,6 +603,78 @@ class TestAggregateSimilarity:
             want = np.array([[scalar(x, y) for y in b] for x in a], dtype=float)
             assert got.shape == want.shape
             assert np.array_equal(got, want)
+        # Planted fault: dropping the first row must fail the lane compare.
+        assert not np.array_equal(got[1:], want)
+
+    def test_score_matrix_matches_scalar_on_mantissa_boundary_counts(self) -> None:
+        """Unequal ints past the float mantissa keep the floored score contract.
+
+        ``score_matrix`` converts counts through float64 (so ``2**54 - 1`` and
+        ``2**54`` collapse to one value) while the scalar ``_ratio`` int path
+        caps unequal pairs just below 1.0. The gated six-decimal score the
+        matrix emits must still match a scalar that mirrors its multiply
+        order (``cos * 0.6 * 100``), lane for lane — including a short last
+        batch of an odd-shaped matrix. Dropping the first cell is a planted
+        fault the compare must reject. Against ``similarity_score`` (which
+        scales the cosine as ``(cos * 100) * 0.6``) the documented 3e-6
+        quantum still holds.
+        """
+        import math
+
+        import numpy as np
+
+        from rebrew.compare.similar import _ratio, similarity_score
+
+        def scalar(sa: dict, sb: dict) -> float:
+            ha, hb = sa["histogram"], sb["histogram"]
+            dot = sum(ha.get(m, 0) * hb.get(m, 0) for m in ha.keys() | hb.keys())
+            na = math.sqrt(sum(v * v for v in ha.values()))
+            nb = math.sqrt(sum(v * v for v in hb.values()))
+            cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
+            cos = min(1.0, max(0.0, cos))
+            if cos > 1.0 - 8 * 2.220446049250313e-16:
+                cos = 1.0
+            # Mirror score_matrix: ``*= 0.6`` then ``*= 100``, not ``* 100 * 0.6``.
+            raw = (
+                cos * 0.6 * 100.0
+                + 0.2 * _ratio(sa["calls"], sb["calls"]) * 100.0
+                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0
+            )
+            return math.floor(raw * 1_000_000) / 1_000_000
+
+        boundaries = (
+            (2**54 - 1, 2**54),
+            (2**53 + 1, 2**53 + 2),
+            (2**60 - 3, 2**60),
+            (10**18, 10**18 + 1),
+        )
+        left: list[dict] = []
+        right: list[dict] = []
+        for i, (ca, cb) in enumerate(boundaries):
+            left.append(
+                {
+                    "histogram": {"mov": 1 + (i % 3), "ret": 1},
+                    "calls": ca,
+                    "branches": boundaries[(i + 1) % len(boundaries)][0],
+                }
+            )
+            right.append(
+                {
+                    "histogram": {"mov": 2, "add": i % 2},
+                    "calls": cb,
+                    "branches": boundaries[(i + 1) % len(boundaries)][1],
+                }
+            )
+        # Odd shape: 5x4 spans a short last row relative to a wider B.
+        left.append({"histogram": {}, "calls": 0, "branches": 0})
+        got = score_matrix(left, right)
+        want = np.array([[scalar(x, y) for y in right] for x in left], dtype=float)
+        assert got.shape == (5, 4)
+        assert np.array_equal(got, want)
+        for sa, sb, cell in zip(left, right, got.diagonal(), strict=False):
+            assert abs(float(cell) - similarity_score(sa, sb)) <= 3e-6
+        # Planted fault: dropping the first cell must fail the lane compare.
+        assert not np.array_equal(got.ravel()[1:], want.ravel())
 
     def test_blocked_table_lanes_match_scalar_with_cleaned_counts(self) -> None:
         """Blocked rows through the distinct-pair table keep scalar bits.
@@ -725,6 +800,8 @@ class TestAggregateSimilarity:
         # accumulation can differ by one ulp before the floor quantum, so
         # compare within one millionth rather than requiring bit-identity.
         assert np.allclose(scores, want_scores, rtol=0.0, atol=1e-6)
+        # Planted fault: dropping the first row's match must fail the compare.
+        assert list(idx) != list(want_idx)[1:]
 
     def test_best_matches_keeps_just_below_95_under_the_cut(self) -> None:
         """``_best_matches`` must not lift ``nextafter(95, 0)`` onto 95.0.

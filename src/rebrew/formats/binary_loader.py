@@ -89,14 +89,19 @@ def __getattr__(name: str) -> Any:
         import lief as _lief
 
         with _LIEF_LOGGING_LOCK:
-            already = "lief" in globals()
+            # Publish only after disable: assigning globals()["lief"] first
+            # lets a sibling worker's plain attribute lookup skip __getattr__
+            # and enter lief.parse while this thread is still flipping the
+            # process-global logger (the race the lock is meant to close).
+            existing = globals().get("lief")
+            if existing is not None:
+                return existing
+            # cordis-boundary: process lifetime, LIEF's logger is a native
+            # global. One disable for the process, no restore.
+            with contextlib.suppress(Exception):
+                _lief.logging.disable()
             globals()["lief"] = _lief
-            if not already:
-                # cordis-boundary: process lifetime, LIEF's logger is a native
-                # global. One disable for the process, no restore.
-                with contextlib.suppress(Exception):
-                    _lief.logging.disable()
-        return _lief
+            return _lief
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -137,7 +142,10 @@ _PLUGIN_LOADERS: list[tuple[str, Any]] = _discover_binary_loaders()
 def _plugin_loaders() -> list[tuple[str, Any]]:
     """The current loader snapshot, frozen for the whole of one load."""
     with _PLUGIN_LOADERS_LOCK:
-        return _PLUGIN_LOADERS
+        # Copy: the published list is shared across ``load_binary`` workers;
+        # handing out the live object lets one caller mutate the snapshot
+        # another worker is still walking after a refresh rebind.
+        return list(_PLUGIN_LOADERS)
 
 
 def refresh_loaders() -> list[tuple[str, Any]]:
@@ -165,6 +173,9 @@ _ELF_SEGMENT_FLAG_EXEC = 1
 # MSVC linker alignment padding (INT3, NOP); shared by catalog, matcher and
 # binary loader so trimming agrees.
 PADDING_BYTES: tuple[int, ...] = (0xCC, 0x90)
+#: ``rstrip`` table for the default :data:`PADDING_BYTES` so the hot
+#: ``extract_bytes_at_va`` path does not rebuild a two-byte object per call.
+_PADDING_BYTES_STRIP = bytes(PADDING_BYTES)
 
 
 def decode_binary_name(raw: str | bytes) -> str:
@@ -859,6 +870,7 @@ _PE_LAYOUT_FIELDS = (
     "sections",
     "data_directories",
 )
+_PE_LAYOUT_FIELD_SET = frozenset(_PE_LAYOUT_FIELDS)
 _PE_LAYOUT_CACHE_LIMIT = 1 << 20
 
 #: Digest of this module and ``binary_model``'s source, computed once per
@@ -873,19 +885,24 @@ _extractor_digest_lock = threading.Lock()
 
 def _extractor_identity() -> str:
     global _extractor_digest
-    if _extractor_digest is None:
-        with _extractor_digest_lock:
-            if _extractor_digest is None:
-                digest = hashlib.sha256()
-                from rebrew.formats import binary_model
+    # Every read takes the lock (numpy_module / _never_sent_http shape): an
+    # unlocked warm-path load can observe the reference before the digest
+    # string body is visible under free-threading. The fill runs once under
+    # the same lock so concurrent first callers share one hash of the two
+    # modules rather than racing duplicate reads.
+    with _extractor_digest_lock:
+        if _extractor_digest is not None:
+            return _extractor_digest
+        digest = hashlib.sha256()
+        from rebrew.formats import binary_model
 
-                for module_file in (__file__, binary_model.__file__):
-                    # Chunked read: read_bytes() pinned each module whole.
-                    with Path(module_file).open("rb") as stream:
-                        for chunk in iter(lambda: stream.read(1 << 20), b""):
-                            digest.update(chunk)
-                _extractor_digest = digest.hexdigest()
-    return _extractor_digest
+        for module_file in (__file__, binary_model.__file__):
+            # Chunked read: read_bytes() pinned each module whole.
+            with Path(module_file).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(chunk)
+        _extractor_digest = digest.hexdigest()
+        return _extractor_digest
 
 
 def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
@@ -950,7 +967,7 @@ def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | Non
         if (
             stored_key != key
             or not isinstance(layout, dict)
-            or layout.keys() != set(_PE_LAYOUT_FIELDS)
+            or layout.keys() != _PE_LAYOUT_FIELD_SET
         ):
             return None
         layout["sections"] = {
@@ -1086,8 +1103,10 @@ def extract_bytes_at_va(
         # va_to_file_offset's containment.
         if trim_padding:
             # Same tail strip as sections.trim_trailing_padding. The byte
-            # loop was 16 ms for 8000 tails.
-            return data.rstrip(bytes(padding_bytes))
+            # loop was 16 ms for 8000 tails. Reuse the module strip table
+            # for the default ints so each call does not allocate one.
+            strip = _PADDING_BYTES_STRIP if padding_bytes is PADDING_BYTES else bytes(padding_bytes)
+            return data.rstrip(strip)
         return data
     return None
 
@@ -1492,16 +1511,24 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
             return frozenset()
         pe = lief.PE.parse(str(path))
         if pe is None:
-            return frozenset()
-        image_base = int(getattr(pe, "imagebase", 0) or 0)
-        out: set[int] = set()
-        for entry in pe.imports:
-            for imp in entry.entries:
-                va = int(getattr(imp, "iat_address", 0) or 0)
-                if va:
-                    # LIEF reports the IAT slot as an RVA; canonicalize.
-                    out.add(va + image_base)
-        frozen = frozenset(out)
+            # Same degrade as the except path: empty slots disable IAT reloc
+            # masking. Cache the empty set so the warning fires once per
+            # identity (per-function callers would otherwise spam).
+            log.warning(
+                "iat_slot_vas: LIEF returned no PE for %s (reloc masking degraded)",
+                path,
+            )
+            frozen = frozenset()
+        else:
+            image_base = int(getattr(pe, "imagebase", 0) or 0)
+            out: set[int] = set()
+            for entry in pe.imports:
+                for imp in entry.entries:
+                    va = int(getattr(imp, "iat_address", 0) or 0)
+                    if va:
+                        # LIEF reports the IAT slot as an RVA; canonicalize.
+                        out.add(va + image_base)
+            frozen = frozenset(out)
         with _iat_slot_lock:
             _iat_slot_cache[cache_key] = frozen
             while len(_iat_slot_cache) > _IAT_SLOT_CACHE_MAX:
@@ -1512,6 +1539,14 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         # slots fail validation, demoting true RELOC matches); warn once.
         log.warning("iat_slot_vas: IAT scan failed for %s (reloc masking degraded): %s", path, exc)
         return frozenset()
+
+
+#: Minimum matching symbols before a mangling guess wins (avoids false positives).
+_LANGUAGE_SYMBOL_THRESHOLD = 3
+#: Section names that prove a Go binary without walking the symbol table.
+_GO_SECTIONS = frozenset({".gopclntab", ".gosymtab"})
+#: Section names that prove an Objective-C binary without walking symbols.
+_OBJC_SECTIONS = frozenset({"__objc_methnames", "__objc_classlist", "__objc_selrefs"})
 
 
 def detect_source_language(binary_path: Path) -> tuple[str, str]:
@@ -1527,8 +1562,6 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
         Falls back to ``("C", ".c")`` when no strong signal is found.
 
     """
-    _THRESHOLD = 3  # minimum matching symbols to avoid false positives
-
     binary_path = Path(binary_path)
     if not binary_path.exists():
         return ("C", ".c")
@@ -1543,68 +1576,68 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     if parsed is None:
         return ("C", ".c")
 
-    section_names: list[str] = []
     try:
         for sec in parsed.sections:
             if not hasattr(sec, "name"):
                 continue
             name = decode_binary_name(sec.name).rstrip("\x00")
-            if name:
-                section_names.append(name)
+            if name in _GO_SECTIONS:
+                return ("Go", ".go")
+            if name in _OBJC_SECTIONS:
+                return ("Objective-C", ".m")
     except (AttributeError, TypeError) as exc:
         log.debug("section table of %s truncated while guessing language: %s", binary_path, exc)
 
-    for name in section_names:
-        if name in (".gopclntab", ".gosymtab"):
-            return ("Go", ".go")
-        if name in ("__objc_methnames", "__objc_classlist", "__objc_selrefs"):
-            return ("Objective-C", ".m")
-
-    symbols: list[str] = []
-    try:
-        if hasattr(parsed, "symbols"):
-            for sym in parsed.symbols:
-                if sym.name:
-                    symbols.append(decode_binary_name(sym.name))
-    except (AttributeError, TypeError) as exc:
-        log.debug("symbol table of %s unreadable while guessing language: %s", binary_path, exc)
-    try:
-        exports = getattr(parsed, "exported_functions", None)
-        if exports is not None:
-            for func in exports:
-                if hasattr(func, "name") and func.name:
-                    symbols.append(decode_binary_name(func.name))
-    except (AttributeError, TypeError) as exc:
-        log.debug("export table of %s unreadable while guessing language: %s", binary_path, exc)
-
+    # Stream symbols instead of materializing every decoded name. Early-exit
+    # only for Go (highest priority): a lower-priority hit must not win before
+    # later Go symbols are counted.
     go_count = 0
     rust_count = 0
     d_count = 0
     cpp_msvc_count = 0
     cpp_itanium_count = 0
 
-    for sym_name in symbols:
+    def _observe(sym_name: str) -> bool:
+        """Accumulate mangling hits; return True once Go clears the threshold."""
+        nonlocal go_count, rust_count, d_count, cpp_msvc_count, cpp_itanium_count
         if sym_name.startswith(("go.", "go:")):
             go_count += 1
+            return go_count >= _LANGUAGE_SYMBOL_THRESHOLD
         if sym_name.startswith("_R") and len(sym_name) > 2 and sym_name[2:3].isalpha():
             rust_count += 1
-        if sym_name.startswith("_D") and len(sym_name) > 2 and sym_name[2:3].isdigit():
+        elif sym_name.startswith("_D") and len(sym_name) > 2 and sym_name[2:3].isdigit():
             d_count += 1
-        if sym_name.startswith("?"):
+        elif sym_name.startswith("?"):
             cpp_msvc_count += 1
-        if sym_name.startswith("_Z"):
+        elif sym_name.startswith("_Z"):
             cpp_itanium_count += 1
+        return False
 
-    # Most specific language whose mangling/section hits exceed the threshold.
-    if go_count >= _THRESHOLD:
-        return ("Go", ".go")
-    if rust_count >= _THRESHOLD:
+    try:
+        if hasattr(parsed, "symbols"):
+            for sym in parsed.symbols:
+                if sym.name and _observe(decode_binary_name(sym.name)):
+                    return ("Go", ".go")
+    except (AttributeError, TypeError) as exc:
+        log.debug("symbol table of %s unreadable while guessing language: %s", binary_path, exc)
+    try:
+        exports = getattr(parsed, "exported_functions", None)
+        if exports is not None:
+            for func in exports:
+                if hasattr(func, "name") and func.name and _observe(decode_binary_name(func.name)):
+                    return ("Go", ".go")
+    except (AttributeError, TypeError) as exc:
+        log.debug("export table of %s unreadable while guessing language: %s", binary_path, exc)
+
+    if rust_count >= _LANGUAGE_SYMBOL_THRESHOLD:
         return ("Rust", ".rs")
-    if d_count >= _THRESHOLD:
+    if d_count >= _LANGUAGE_SYMBOL_THRESHOLD:
         return ("D", ".d")
-    if cpp_msvc_count >= _THRESHOLD or cpp_itanium_count >= _THRESHOLD:
+    if (
+        cpp_msvc_count >= _LANGUAGE_SYMBOL_THRESHOLD
+        or cpp_itanium_count >= _LANGUAGE_SYMBOL_THRESHOLD
+    ):
         return ("C++", ".cpp")
-
     return ("C", ".c")
 
 

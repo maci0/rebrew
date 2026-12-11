@@ -91,6 +91,22 @@ def image_sha256(path: Path) -> str:
             return cached
     value = sha256_file(resolved)
     if not racy:
+        # Re-stat after the read: publishing under the pre-hash stamp would
+        # replay this digest after a restore of those bytes (same hazard as
+        # compile-commands / File API memoization in buildsys.check).
+        try:
+            st_after = resolved.stat()
+        except OSError:
+            return value
+        after = (
+            str(resolved),
+            st_after.st_mtime_ns,
+            st_after.st_size,
+            st_after.st_ino,
+            st_after.st_ctime_ns,
+        )
+        if after != key or is_racy_stat(st_after.st_ctime_ns):
+            return value
         with _hash_lock:
             if key not in _hash_memo and len(_hash_memo) >= _HASH_MEMO_MAX:
                 _hash_memo.pop(next(iter(_hash_memo)))

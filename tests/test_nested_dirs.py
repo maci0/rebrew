@@ -17,7 +17,7 @@ from rebrew.lint import lint_file
 from rebrew.matching.batch import find_all_stubs, find_near_miss
 from rebrew.naming import load_existing_vas
 from rebrew.source.discovery import iter_sources
-from rebrew.utils import rel_display_path
+from rebrew.utils import posix_dir_prefix, posix_rel_nfc, rel_display_path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -137,6 +137,31 @@ class TestRelDisplayPath:
         joined = utils.join_under(r"C:\proj", "/src/game/pool.c")
         assert joined.replace("\\", "/").startswith("C:/proj/") and joined.endswith("pool.c")
         assert utils.join_under(r"C:\proj", r"D:\elsewhere\pool.c") == r"D:\elsewhere\pool.c"
+
+
+class TestPosixRelNfc:
+    """posix_rel_nfc / posix_dir_prefix: shared NFC-relative path helpers."""
+
+    def test_child_under_base(self, tmp_path: Path) -> None:
+        (tmp_path / "game").mkdir()
+        (tmp_path / "game" / "pool.c").touch()
+        base = os.fspath(tmp_path.resolve())
+        child = os.fspath((tmp_path / "game" / "pool.c").resolve())
+        assert posix_rel_nfc(child, base) == "game/pool.c"
+
+    def test_same_path_is_dot(self, tmp_path: Path) -> None:
+        base = os.fspath(tmp_path.resolve())
+        assert posix_rel_nfc(base, base) == "."
+
+    def test_dir_prefix_caches(self, tmp_path: Path) -> None:
+        base = os.fspath(tmp_path.resolve())
+        parent = os.fspath((tmp_path / "game").resolve())
+        (tmp_path / "game").mkdir()
+        cache: dict[str, str] = {}
+        assert posix_dir_prefix(parent, base, cache) == "game/"
+        assert cache[parent] == "game/"
+        assert posix_dir_prefix(parent, base, cache) == "game/"
+        assert posix_dir_prefix(base, base, cache) == ""
 
 
 # ---------------------------------------------------------------------------

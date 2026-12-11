@@ -846,13 +846,18 @@ def _require_merged_functions(
         error_exit("No functions found in input files", json_mode=json_output, kind="usage")
 
 
-def _target_va(layout: _InputLayout, target_module_name: str) -> int:
+def _target_va(
+    layout: _InputLayout,
+    target_module_name: str,
+    *,
+    target_key: str | None = None,
+    module_key: Callable[[str], str] | None = None,
+) -> int:
     """Lowest function VA of *layout* under *target_module_name*, else under any module."""
+    fold = module_key or preset_module_key
+    key = target_key if target_key is not None else fold(target_module_name)
     own = [
-        va
-        for piece in layout.functions
-        for module, va, _old in piece.rows
-        if preset_module_key(module) == preset_module_key(target_module_name)
+        va for piece in layout.functions for module, va, _old in piece.rows if fold(module) == key
     ]
     return min(own, default=layout.va)
 
@@ -871,19 +876,31 @@ def _assemble_pieces(
     targets, and a client VA below the server image would sort it ahead of code
     that precedes it in the linked order.
     """
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key
+
+    target_key = _mod_key(target_module_name)
     for layout in layouts:
         original = (
             providers[layout.rel]
             if providers is not None
             else {
-                preset_module_key(module)
-                for piece in layout.functions
-                for module, _va, _file in piece.rows
+                _mod_key(module) for piece in layout.functions for module, _va, _file in piece.rows
             }
         )
         for piece in [*layout.functions, *layout.stores]:
             piece.providers = set(original)
-    layouts.sort(key=lambda item: (_target_va(item, target_module_name), item.rel))
+    layouts.sort(
+        key=lambda item: (
+            _target_va(item, target_module_name, target_key=target_key, module_key=_mod_key),
+            item.rel,
+        )
+    )
     store_out: list[_Piece] = []
     seen_store: dict[str, _Piece] = {}
     for layout in layouts:
@@ -918,7 +935,7 @@ def _assemble_pieces(
     last: dict[str, tuple[int, str]] = {}
     for piece in func_out:
         for module, va, _row in piece.rows:
-            key = preset_module_key(module)
+            key = _mod_key(module)
             prior = last.get(key)
             if prior is not None and va < prior[0]:
                 error_exit(

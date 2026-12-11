@@ -451,13 +451,15 @@ class TestLibraryCacheConcurrency:
         meta.unlink()
 
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _worker() -> None:
             try:
                 for _ in range(50):
                     find_library_override(lib, tmp_path)
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(16)]
         for t in threads:

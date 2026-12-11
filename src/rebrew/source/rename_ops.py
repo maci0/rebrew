@@ -38,6 +38,9 @@ lazy import json
 lazy from collections.abc import Generator, Sequence
 
 from rebrew.errors import RebrewError
+
+# WORD_BYTES is read while building ``_IDENT_TOKEN_RE`` below (module body).
+from rebrew.source.c_rename import WORD_BYTES
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.function_providers import bind_compiled_source
 lazy from rebrew.metadata.bindings import (
@@ -91,6 +94,14 @@ _LINKER_OPTION_RE = re.compile(
 )
 
 _DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")
+
+#: Tokenize with the same word boundaries as :func:`name_regex`. Digits are
+#: word bytes (:data:`WORD_BYTES`) but cannot start a token, so a lookbehind is
+#: required: without it ``123foo`` would index as ``foo`` and
+#: :meth:`_Project.containing` would disagree with ``name_regex``.
+_IDENT_TOKEN_RE = re.compile(
+    rb"(?<![" + WORD_BYTES + rb"])[A-Za-z_$\x80-\xff][" + WORD_BYTES + rb"]*"
+)
 
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(
@@ -451,14 +462,40 @@ class _Project:
         self._data_modules_by_file: dict[str, set[str]] | None = None
         self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
+        # Token → sources that mention it. Built once: containing() used to
+        # regex-scan every file for each name a rename plan asks about.
+        self._token_paths: dict[bytes, list[Path]] | None = None
+        self._containing_cache: dict[str, list[Path]] = {}
 
     @property
     def metadata_dir(self) -> Path:
         return self._metadata_dir
 
     def containing(self, name: str) -> list[Path]:
-        pattern = name_regex(name)
-        return [p for p in self.paths if pattern.search(self.texts[p][2])]
+        cached = self._containing_cache.get(name)
+        if cached is not None:
+            return cached
+        encoded = name.encode("utf-8", errors="surrogateescape")
+        # Ordinary C names match the token index; unusual spellings keep the
+        # whole-word regex over every file (same answer as before the index).
+        if _IDENT_TOKEN_RE.fullmatch(encoded):
+            if self._token_paths is None:
+                index: dict[bytes, list[Path]] = {}
+                for path in self.paths:
+                    seen: set[bytes] = set()
+                    for match in _IDENT_TOKEN_RE.finditer(self.texts[path][2]):
+                        token = match.group()
+                        if token in seen:
+                            continue
+                        seen.add(token)
+                        index.setdefault(token, []).append(path)
+                self._token_paths = index
+            result = list(self._token_paths.get(encoded, ()))
+        else:
+            pattern = name_regex(name)
+            result = [p for p in self.paths if pattern.search(self.texts[p][2])]
+        self._containing_cache[name] = result
+        return result
 
     def parsed(self, path: Path) -> ParsedSource:
         if path not in self._parsed:
@@ -1186,6 +1223,9 @@ def plan_symbol_rename(
     if extra_data_rows and store != KIND_DATA:
         raise ValueError("additional data identities require a data rename")
     additional_rows = []
+    # Selected (store, module, va) once: each extra data row used to scan
+    # plan.rows linearly, and a rename can already carry hundreds of rows.
+    selected_row_keys = {(r.store, r.module, r.va) for r in plan.rows}
     for selection in extra_data_rows or []:
         selection_key = preset_module_key(selection.module)
         matches = [
@@ -1204,10 +1244,12 @@ def plan_symbol_rename(
             )
         key, row = matches[0]
         additional_rows.append((key, row))
-        if any((r.store, r.module, r.va) == (KIND_DATA, *key) for r in plan.rows):
+        row_key = (KIND_DATA, *key)
+        if row_key in selected_row_keys:
             raise RenameError(
                 f"data row {selection.module}.0x{selection.va:08x} is already selected", files=[]
             )
+        selected_row_keys.add(row_key)
         plan.rows.append(RowChange(KIND_DATA, *key, *_data_row_names(row, old_name, new_name)))
         prefix = f"left data row {key[0]}.0x{key[1]:08x} "
         plan.notes = [note for note in plan.notes if not note.startswith(prefix)]
@@ -2209,25 +2251,49 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
     if plan.rows or plan.move or (plan.input_hashes and plan.files):
         return _apply_coordinated_rename(cfg, plan, Path(metadata_dir))
 
+    # Source-only renames (no owner rows / move / digest gate) still share
+    # the project lock with skeleton/inline/split: without it a concurrent
+    # writer can land between the plan's unlocked read and these publishes,
+    # and the later atomic rename silently drops that edit.
+    from rebrew.metadata.locking import file_transaction
+
+    lock_root = getattr(cfg, "root", None)
+    if lock_root is None:
+        lock_root = metadata_dir
     written: list[FileChange] = []
     current: Path | None = None
     try:
-        for change in plan.files:
-            current = change.path
-            atomic_write_text(change.path, change.new_text, encoding=change.encoding)
-            written.append(change)
-        current = Path(metadata_dir) / SOURCE_PROVENANCE_FILENAME
-        rename_source_provenance(
-            metadata_dir,
-            provenance_edits,
-            symbol_rename=symbol_rename,
-        )
-    except (OSError, UnicodeEncodeError, ValueError) as exc:
+        with file_transaction(Path(lock_root).resolve(), "rebrew-project.toml"):
+            for change in plan.files:
+                current = change.path
+                try:
+                    on_disk, _enc = read_source_text(change.path)
+                except OSError as exc:
+                    raise RenameError(
+                        f"rename input unreadable: {change.path} ({exc})",
+                        files=[change.path],
+                    ) from exc
+                if on_disk != change.old_text:
+                    raise RenameError(
+                        "rename input changed; review a new preview",
+                        files=[change.path],
+                    )
+                atomic_write_text(change.path, change.new_text, encoding=change.encoding)
+                written.append(change)
+            current = Path(metadata_dir) / SOURCE_PROVENANCE_FILENAME
+            rename_source_provenance(
+                metadata_dir,
+                provenance_edits,
+                symbol_rename=symbol_rename,
+            )
+    except (RenameError, OSError, UnicodeEncodeError, ValueError) as exc:
         for change in reversed(written):
             try:
                 atomic_write_text(change.path, change.old_text, encoding=change.encoding)
             except OSError, UnicodeEncodeError:
                 logger.exception("could not restore %s after a failed rename", change.path)
+        if isinstance(exc, RenameError):
+            raise
         raise RenameError(
             f"rename of {plan.old_name} to {plan.new_name} failed at {current} ({exc}); "
             "the sources already written were restored and no metadata was changed",

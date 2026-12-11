@@ -573,6 +573,72 @@ class TestRebindRejectingControls:
         monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
         assert not _is_call_target(Path("x.exe"), 0x403000)
 
+    def test_call_prefilter_forced_lanes_match_scalar_disassembly(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy prefilter and no-numpy disasm agree on every call target.
+
+        ``_is_call_target`` skips the prefilter when the shared probe is
+        empty and otherwise rejects a section whose ``0xE8`` lanes miss
+        the VA before disasm runs. The edge case above runs whichever
+        lane the process already selected, so a rel32 off-by-one in the
+        unused lane stays silent. Seeding the probe forces each form;
+        an embedded ``0xE8`` and a real call must agree. Dropping the
+        real call target is a planted fault the compare must reject.
+        """
+        import struct
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+        from rebrew.source.binding import _is_call_target
+
+        va = 0x401000
+
+        def call(at: int, target: int) -> bytes:
+            return b"\xe8" + struct.pack("<i", target - (at + 5))
+
+        code = (
+            b"\x90" * 3
+            + call(va + 3, 0x403000)
+            + b"\xc3"
+            + b"\xb8\xe8\x00\x00\x00"  # mov eax, 0xe8: embedded opcode byte
+            + call(va + 14, 0x404000)
+        )
+        text = SimpleNamespace(
+            name=".text",
+            va=va,
+            size=len(code),
+            file_offset=0,
+            raw_size=len(code),
+            is_code_section=True,
+        )
+        info = SimpleNamespace(arch="x86_32", sections={".text": text}, data=code)
+        monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+
+        # Embedded 0xE8 at offset 10 nominates 0xe840100f; not a real call.
+        embedded_tgt = 0xE840100F
+
+        def _scan() -> dict[int, bool]:
+            return {
+                0x403000: _is_call_target(Path("x.exe"), 0x403000),
+                0x404000: _is_call_target(Path("x.exe"), 0x404000),
+                embedded_tgt: _is_call_target(Path("x.exe"), embedded_tgt),
+                0x405000: _is_call_target(Path("x.exe"), 0x405000),
+            }
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = _scan()
+        assert scalar[0x403000] and scalar[0x404000]
+        assert not scalar[embedded_tgt] and not scalar[0x405000]
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        vector = _scan()
+        assert vector == scalar
+        # Planted fault: dropping the real call must fail the lane compare.
+        assert {**vector, 0x403000: False} != scalar
+
     def test_call_scan_stops_at_an_undecodable_byte(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Past an undecodable byte no instruction boundary is known.
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,24 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools" / "c-compile-baseline"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 MAKEFILE = ROOT / "Makefile"
+
+
+@cache
+def _makefile_text() -> str:
+    """Makefile body; several gates in this module re-read it."""
+    return MAKEFILE.read_text(encoding="utf-8")
+
+
+@cache
+def _tool_text() -> str:
+    """``tools/c_compile_cost.py``; pin tests re-read the same source."""
+    return (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+
+
+@cache
+def _unshare_text() -> str:
+    """``compiler/unshare.py`` warning/hardening flags the cost tool must match."""
+    return (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
 
 
 def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +63,7 @@ def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(SystemExit, match="gcc/cc not on PATH"):
         c_compile_cost.pinned_cc()
     monkeypatch.setattr(shutil, "which", real_which)
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     assert 'shutil.which("gcc") or shutil.which("cc")' in tool
     assert '= shutil.which("cc")' not in tool
 
@@ -64,6 +83,10 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
         env = kwargs.get("env") or {}
         captured["env"] = env
         captured["cmd"] = cmd
+        # Write the -o path so measure sees a real object (exit 0 alone is
+        # not proof the compile reached disk).
+        if "-o" in cmd:
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"\0")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setenv("CCACHE_DISABLE", "0")
@@ -81,9 +104,51 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
     assert env.get("SCCACHE_DISABLE") == "1"
     assert "PKG_CONFIG_PATH" not in env
     assert "PKG_CONFIG_LIBDIR" not in env
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     assert '"CCACHE_DISABLE": "1"' in tool
     assert '"SCCACHE_DISABLE": "1"' in tool
+
+
+def test_measure_refuses_exit_zero_without_object(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A stub compiler that exits 0 without writing ``-o`` would let the
+    # child-CPU sample price a no-op as the compile this gate times.
+    source = tmp_path / "x.c"
+    source.write_text("int x;\n", encoding="utf-8")
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(c_compile_cost, "pinned_cc", lambda: "/usr/bin/gcc")
+    monkeypatch.setattr(c_compile_cost, "child_cpu_s", lambda: 1.0)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    with pytest.raises(SystemExit, match="wrote no object"):
+        c_compile_cost.measure(source, "-O0", tmp_path)
+
+
+def test_missing_child_cpu_counter_refuses_before_timing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # This gate's deciding figure is child CPU; there is no wall-time
+    # fallback. An unreadable ``RUSAGE_CHILDREN`` must refuse at the door
+    # (and say the timings decide nothing), never reach ``compare`` and
+    # invent rates or crash mid-row as a within-budget pass.
+    def _boom(*_a: object, **_k: object) -> object:
+        raise OSError("RUSAGE_CHILDREN unavailable")
+
+    monkeypatch.setattr(c_compile_cost.resource, "getrusage", _boom)
+    with pytest.raises(SystemExit, match="decide nothing") as probe:
+        c_compile_cost.require_child_cpu_counter()
+    assert "child CPU not counted" in str(probe.value)
+    baseline = tmp_path / "baseline"
+    baseline.mkdir()
+    monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+    # Door probe raises ``SystemExit`` (no wall-time fallback path that
+    # could return 0/1/2 over invented rates).
+    with pytest.raises(SystemExit, match="decide nothing") as through_main:
+        c_compile_cost.main()
+    assert "child CPU not counted" in str(through_main.value)
 
 
 def test_measured_flags_match_shipped_warning_set() -> None:
@@ -96,14 +161,14 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     # helper. The Makefile -O0 gate and c-fast compile recipe must stay
     # in the same warning set, or the edit loop / cost check prices a
     # cheaper pass than CI and the helper build.
-    unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
+    unshare = _unshare_text()
     shipped = {
         token.strip('",')
         for token in unshare.split()
         if token.strip('",').startswith("-W") and not token.strip('",').startswith("-Wl,")
     }
     measured = {flag for flag in c_compile_cost._WARNING_FLAGS if flag.startswith("-W")}
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
     assert shipped <= measured
     assert '"-U_FORTIFY_SOURCE"' in tool or "'-U_FORTIFY_SOURCE'" in tool
@@ -115,7 +180,7 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     )
     for flag in c_compile_cost._SHIPPED_O2_OBJECT_FLAGS:
         assert flag in unshare, flag
-    makefile = MAKEFILE.read_text(encoding="utf-8")
+    makefile = _makefile_text()
     unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split("\nc-optimized-check:", 1)[
         0
     ]
@@ -437,7 +502,7 @@ class TestCiWiring:
         assert "C_COMPILE_REFRESH" not in run
         assert "--refresh" not in run
         assert "git diff" not in run
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline\n" in text
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert '--check "$(C_COMPILE_BASELINE)"' in recipe

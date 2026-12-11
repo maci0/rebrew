@@ -56,6 +56,7 @@ lazy from rebrew.binsync.importer import (
     resolve_state_dir,
     same_function_name,
     strip_cdecl_prefix,
+    type_definition_scan,
 )
 lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
@@ -82,7 +83,6 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
     fold_ident,
-    parse_int_literal,
     preset_module_key,
     strip_body,
     try_parse_int,
@@ -380,8 +380,11 @@ def _apply_global_entry(
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
-    if entry.get("size"):
-        fields["size"] = parse_int_literal(str(entry["size"]))
+    # try_parse_int: parse_int_literal(str(16.0)) rejects the integral float
+    # TOML/JSON sometimes carries ("16.0"), and bare int() truncates 12.9 -> 12.
+    parsed_size = try_parse_int(entry.get("size") or 0) or 0
+    if parsed_size:
+        fields["size"] = parsed_size
     set_data_fields_batch(
         cfg.metadata_dir,
         [{"module": module, "va": dst_va, "fields": fields, "updated_by": "binsync-import"}],
@@ -419,6 +422,7 @@ def overlay_state(
     accept_binsync: bool,
     accept_local: bool,
     dry_run: bool,
+    comments_by_va: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Match and overlay the source target's BinSync data onto *cfg*.
 
@@ -426,6 +430,9 @@ def overlay_state(
     used only when ``"global"`` is in *fields*.  Returns the report dict
     (documented ``--json`` keys plus a ``rows`` list for the non-JSON table).
     Writes happen only when *dry_run* is False.
+
+    *comments_by_va* is an optional preloaded ``comments.toml`` map; when
+    omitted and ``"comments"`` is in *fields*, the file is read once here.
     """
     from rebrew.metadata.functions import load_metadata, set_fields, set_fields_batch
 
@@ -474,7 +481,11 @@ def overlay_state(
     # Per-instruction comments (provenance comments are skipped here: note and
     # ghidra travel through the function entry instead).
     src_comments_by_func: dict[int, dict[int, dict[str, Any]]] = {}
-    comments_by_va = load_binsync_comments(state_dir) if "comments" in fields else {}
+    if "comments" in fields:
+        if comments_by_va is None:
+            comments_by_va = load_binsync_comments(state_dir)
+    else:
+        comments_by_va = {}
     for addr, comment in comments_by_va.items():
         text = str(comment.get("comment") or "")
         if text.startswith("[rebrew:"):
@@ -806,8 +817,19 @@ def overlay_state(
                 else:
                     skipped += 1
 
+    # One tree walk + type-block parse for structs/enums/typedefs.
+    type_files = type_names = None
+    if "types" in fields:
+        type_files, type_names = type_definition_scan(cfg)
     applied_structs, applied_enums, applied_typedefs = (
-        import_type_definitions(cfg, defs, dry_run=dry_run, proposed=proposed)
+        import_type_definitions(
+            cfg,
+            defs,
+            dry_run=dry_run,
+            proposed=proposed,
+            files=type_files,
+            local_names=type_names,
+        )
         if "types" in fields and (defs := loader(state_dir))
         else 0
         for loader in (load_binsync_structs, load_binsync_enums, load_binsync_typedefs)
@@ -950,7 +972,9 @@ def main(
 
     selected_fields = _parse_fields(fields, json_mode=json_output)
 
-    funcs_by_va, globals_by_va = load_binsync_state(state_dir)
+    # One comments.toml read for provenance fold and optional comment overlay.
+    comments_by_va = load_binsync_comments(state_dir)
+    funcs_by_va, globals_by_va = load_binsync_state(state_dir, comments=comments_by_va)
     if not funcs_by_va and not globals_by_va:
         error_exit(f"No BinSync data found in {state_dir}", json_mode=json_output)
 
@@ -967,6 +991,7 @@ def main(
         accept_binsync=accept_binsync,
         accept_local=accept_local,
         dry_run=dry_run,
+        comments_by_va=comments_by_va if "comments" in selected_fields else None,
     )
 
     resolved_conflicts = accept_binsync or accept_local

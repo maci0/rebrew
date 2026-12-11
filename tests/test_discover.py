@@ -316,6 +316,8 @@ class TestDiscovererPlugins:
         threaded = _run(list(reversed(list(rows))))
         assert threaded.functions == serial.functions  # type: ignore[attr-defined]
         assert threaded.sources == serial.sources  # type: ignore[attr-defined]
+        # Planted fault: dropping the first merged function must fail equality.
+        assert threaded.functions != serial.functions[1:]  # type: ignore[attr-defined]
 
     def test_concurrent_pool_caps_at_available_cpus_and_runs_each_once(
         self, monkeypatch: pytest.MonkeyPatch
@@ -374,6 +376,8 @@ class TestDiscovererPlugins:
         assert max_workers_seen == [1]
         assert sorted(calls) == sorted(names)
         assert len(calls) == len(names)
+        # Planted fault: dropping the first provider must fail the every-job compare.
+        assert sorted(calls) != sorted(names[1:])
 
     def test_broken_plugin_skipped(self, monkeypatch) -> None:
         import rebrew.binary.discover as disc
@@ -1369,4 +1373,7 @@ class TestRunProvidersStartedFutures:
             "eh_frame": [(0x3000, 16, "_c")],
         }
         assert sorted(calls) == sorted(names)
+        assert len(calls) == len(names)
+        # Planted fault: dropping the first provider must fail the every-job compare.
+        assert sorted(calls) != sorted(names[1:])
         assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}

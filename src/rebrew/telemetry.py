@@ -79,9 +79,14 @@ def latency_ms_from_ns(ns: float) -> float:
     try:
         if ns <= 0:
             return 0.0
-        return ns / 1_000_000
+        ms = ns / 1_000_000
     except OverflowError:
         return sys.float_info.max if ns > 0 else 0.0
+    # Huge ints can raise above; some platforms yield ±inf from the
+    # quotient instead. Metrics and OTLP JSON need a finite millisecond.
+    if isinstance(ms, float) and not math.isfinite(ms):
+        return sys.float_info.max if ns > 0 else 0.0
+    return ms
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +290,11 @@ class _Exporter:
         # Check-and-enqueue under ``_lock``: ``close`` sets ``_closed`` under
         # it before its sentinel, so no span lands behind the sentinel unread
         # and uncounted.
+        # Count under ``_lock``, then log outside it: a logging handler that
+        # opens a span (or otherwise re-enters submit) must not deadlock on
+        # the same non-reentrant lock. ``_post`` already logs export failures
+        # after releasing ``_lock`` for the same reason.
+        first_drop = False
         with self._lock:
             if self._closed.is_set():
                 return
@@ -293,10 +303,9 @@ class _Exporter:
             except queue.Full:
                 self._dropped += 1
                 self._losing = True
-                if self._dropped == 1:
-                    logger.warning(
-                        "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
-                    )
+                first_drop = self._dropped == 1
+        if first_drop:
+            logger.warning("trace queue full (%d); spans dropped until it drains", QUEUE_SIZE)
 
     @property
     def queued_spans(self) -> int:
@@ -384,12 +393,29 @@ class _Exporter:
             # trust_env=False: ambient `*_proxy` / `SSL_CERT_FILE` must not
             # reroute the POST. Lazy so instances built without __init__
             # (tests) still export.
+            # After join times out, close() nulls the pooled client under
+            # ``_client_lock``. A late batch must not open a replacement that
+            # nothing joins or closes (orphan connections until process exit).
+            # Count the loss after releasing ``_client_lock`` so this path
+            # never nests ``_lock`` under it (close takes them the other way
+            # around across the join). getattr: unit tests use ``__new__``.
+            late_after_close = False
+            resp: Any = None
             with self._client_lock:
-                client = getattr(self, "_client", None)
-                if client is None:
-                    client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
-                    self._client = client
-                resp = client.post(self._url, json=payload)
+                closed = getattr(self, "_closed", None)
+                if closed is not None and closed.is_set():
+                    late_after_close = True
+                else:
+                    client = getattr(self, "_client", None)
+                    if client is None:
+                        client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
+                        self._client = client
+                    resp = client.post(self._url, json=payload)
+            if late_after_close:
+                with self._lock:
+                    self._export_failed += len(batch)
+                    self._losing = True
+                return
             try:
                 raise_for_status = getattr(resp, "raise_for_status", None)
                 if raise_for_status is not None:
@@ -604,27 +630,32 @@ def attach_server_log_handler(
     own_swapped = False
     package_swapped = False
     disposed = False
+    # Serialize dispose: concurrent restore (reconfigure racing atexit /
+    # explicit shutdown) would both pass ``disposed`` and double-remove
+    # handlers from the shared logger lists.
+    dispose_lock = threading.Lock()
 
     def restore() -> None:
         from rebrew.utils import remove_identity
 
         nonlocal disposed, own_swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if own_swapped:
-            remove_identity(log.handlers, handler)
-            for existing in replaced:
-                log.addHandler(existing)
-            log.setLevel(previous_level)
-            log.propagate = previous_propagate
-            own_swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
+        with dispose_lock:
+            if disposed:
+                return
+            disposed = True
+            if own_swapped:
+                remove_identity(log.handlers, handler)
+                for existing in replaced:
+                    log.addHandler(existing)
+                log.setLevel(previous_level)
+                log.propagate = previous_propagate
+                own_swapped = False
+            if package_swapped:
+                remove_identity(package_log.handlers, package_handler)
+                for existing in package_replaced:
+                    package_log.addHandler(existing)
+                package_log.propagate = package_previous_propagate
+                package_swapped = False
 
     try:
         for existing in replaced:

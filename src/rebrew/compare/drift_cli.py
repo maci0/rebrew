@@ -38,7 +38,7 @@ lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.metadata.bindings import read_function_fields, read_source_bindings
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, try_parse_int, untrusted_ident
 
 # Module-form registration (empty ``attr`` in app/builtins.py) resolves BOTH a
 # ``main`` callable and a module-level ``app``. A module exposing only ``main``
@@ -162,9 +162,9 @@ def main(
         and "SIZE" in meta
         and (selected is None or not annos or selected is annos[0])
     ):
-        try:
-            size_val = int(meta["SIZE"])
-        except ValueError:
+        # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
+        size_val = try_parse_int(meta["SIZE"])
+        if size_val is None:
             error_exit(f"invalid SIZE metadata: {meta['SIZE']!r}", json_mode=json_output)
     if size_val is None:
         error_exit("no size: pass --size or record SIZE metadata", json_mode=json_output)

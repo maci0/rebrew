@@ -109,10 +109,15 @@ def _shared_string(
     """True when a function in *left* and one in *right* reference one string."""
     left_strings: set[int] = set()
     for va in left:
-        left_strings |= func_strings.get(va, set())
+        strings = func_strings.get(va)
+        if strings:
+            left_strings |= strings
     if not left_strings:
         return False
-    return any(left_strings & func_strings.get(va, set()) for va in right)
+    # isdisjoint avoids allocating a fresh intersection set per right VA.
+    return any(
+        not left_strings.isdisjoint(strings) for va in right if (strings := func_strings.get(va))
+    )
 
 
 def _merge_candidates(

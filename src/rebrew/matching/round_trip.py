@@ -27,7 +27,7 @@ from dataclasses import dataclass
 lazy import hashlib
 lazy import re
 lazy import struct
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -64,7 +64,7 @@ lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.present import BAR_WIDTH, filled_cells
-lazy from rebrew.source.discovery import files_with_ext, iter_sources
+lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
@@ -167,19 +167,25 @@ class _SpliceFn:
 
 
 def _collect_splice_set(
-    cfg: ProjectConfig, symbol_filter: str | None
+    cfg: ProjectConfig,
+    symbol_filter: str | None,
+    *,
+    scanned: Sequence[Path] | None = None,
 ) -> tuple[list[_SpliceFn], list[_SpliceFn], int]:
     """Walk every annotated function, partition into splice set, PROVEN-skip set, and other count.
 
     Returns (splice_list, proven_list, other_count) where other_count includes functions
     with metadata but status not in {EXACT, RELOC, PROVEN} (e.g. NEAR_MATCHING, STUB, missing).
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; ``run_round_trip`` shares one walk with :func:`_load_catalogs`.
     """
     splice: list[_SpliceFn] = []
     proven: list[_SpliceFn] = []
     other_count = 0
     entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for path, anns in iter_source_bindings(
-        iter_sources(cfg.reversed_dir, cfg),
+        iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
         target=target_module(cfg),
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
@@ -681,7 +687,17 @@ def _run_round_trip(
     # is empty or every entry fails compilation.
     info: BinaryInfo | None = None
 
-    splice_set, proven_set, other_count = _collect_splice_set(cfg, symbol_filter)
+    # One scandir feeds both the splice-set partition and the symbol catalogs.
+    # Share the walk with the packaged helpers; a monkeypatched stand-in that
+    # still takes only (cfg, filter) / (cfg) is called without *scanned*.
+    source_tree = scan_files(cfg.reversed_dir)
+    collect_splice = _collect_splice_set
+    load_catalogs = _load_catalogs
+    splice_set, proven_set, other_count = (
+        collect_splice(cfg, symbol_filter, scanned=source_tree)
+        if collect_splice is _COLLECT_SPLICE_SET
+        else collect_splice(cfg, symbol_filter)
+    )
     # Run-constant: derived only from cfg.arch / cfg.padding_bytes.
     trailing_padding = _trailing_padding_for_cfg(cfg)
 
@@ -694,7 +710,11 @@ def _run_round_trip(
         for fn in splice_set:
             fn.cflags.append(define)
 
-    funcs_by_va, data_by_name = _load_catalogs(cfg)
+    funcs_by_va, data_by_name = (
+        load_catalogs(cfg, scanned=source_tree)
+        if load_catalogs is _LOAD_CATALOGS
+        else load_catalogs(cfg)
+    )
     # Catalog indexes are run-constant; only the small string-symbol map varies
     # per function. Bind them once instead of re-indexing every catalog entry
     # (and copy-merging the data map) per spliced function.
@@ -987,7 +1007,9 @@ def _list_name(cfg: ProjectConfig, va: int | None) -> str:
         return ""
 
 
-def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
+def _load_catalogs(
+    cfg: ProjectConfig, *, scanned: Sequence[Path] | None = None
+) -> tuple[dict[int, str], dict[str, int]]:
     """Build the function ``{va: name}`` map + the data ``{name: va}`` map.
 
     Sources, in priority order:
@@ -996,6 +1018,9 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
         for the active target).
       * Data names: the single ``rebrew-data.toml`` at ``cfg.metadata_dir``
         (filtered to the active target's module) plus DATA/GLOBAL annotations.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; ``run_round_trip`` shares one walk with :func:`_collect_splice_set`.
     """
     from rebrew.metadata.data import load_data_metadata
 
@@ -1012,10 +1037,11 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
     data: dict[str, int] = {}
     # Scan source files plus any sibling headers (e.g. library_msvc.h) for
     # LIBRARY/FUNCTION annotations.  Headers carry CRT and Win32 symbol VAs.
-    sources = list(iter_sources(cfg.reversed_dir, cfg))
-    # files_with_ext folds suffix case/NFD; rglob("*.h") misses HEADER.H on
-    # case-sensitive filesystems.
-    sources.extend(files_with_ext(cfg.reversed_dir, {".h"}))
+    # One scandir feeds both filters (files_with_ext folds suffix case/NFD;
+    # rglob("*.h") misses HEADER.H on case-sensitive filesystems).
+    tree = list(scanned) if scanned is not None else scan_files(cfg.reversed_dir)
+    sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=tree))
+    sources.extend(files_with_ext(cfg.reversed_dir, {".h"}, scanned=tree))
     for _path, anns in iter_source_bindings(
         sources,
         target=target_module_name,
@@ -1042,6 +1068,12 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
             if meta.get("link_symbol"):
                 data[str(meta["link_symbol"])] = va
     return funcs, data
+
+
+# Identity anchors so run_round_trip can share one scandir with the packaged
+# helpers while monkeypatched stand-ins that omit *scanned* keep working.
+_COLLECT_SPLICE_SET = _collect_splice_set
+_LOAD_CATALOGS = _load_catalogs
 
 
 def _render_rich(report: dict[str, Any]) -> None:

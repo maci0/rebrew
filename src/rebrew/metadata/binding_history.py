@@ -592,7 +592,12 @@ def _apply_change(
         replacement_path = resolved_path(replacement_root / identity["file"])
         module_key = preset_module_key(module)
         for (other_module, other_va), other_key in build_metadata_key_index(doc).items():
-            if other_va == va or preset_module_key(other_module) != module_key:
+            # Same raw spelling as *module* already matches *module_key*; fold
+            # only when the spelling differs (whole-doc rebinds used to fold
+            # every other row's module even when it was identical).
+            if other_va == va or (
+                other_module != module and preset_module_key(other_module) != module_key
+            ):
                 continue
             # peek reads the other rows without tomlkit-parsing each one; the cheap
             # name and symbol test runs before the history and path checks.

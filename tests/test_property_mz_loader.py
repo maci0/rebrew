@@ -67,9 +67,10 @@ def _mz_file(draw: st.DrawFn) -> bytes:
     cp = draw(_cp)
     if draw(st.booleans()):
         # A well-formed page count: the last page holds a real byte count, or
-        # zero when the file ends exactly on a page boundary.
-        cblp = 0 if draw(st.booleans()) else draw(st.integers(1, 512))
-        cp = max(1, (len(body) + 511) // 512) or 1
+        # zero when the file ends exactly on a page boundary. e_cblp is 0..511
+        # (0 means a full 512-byte last page); 512 is not a valid last-page size.
+        cblp = 0 if draw(st.booleans()) else draw(st.integers(1, 511))
+        cp = max(1, (len(body) + 511) // 512)
     else:
         cblp = draw(st.integers(0, 512))
     struct.pack_into("<H", header, 0x02, cblp)  # e_cblp

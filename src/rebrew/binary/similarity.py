@@ -575,7 +575,12 @@ def _load_side(
     cs_arch: str | int,
     cs_mode: str | int,
 ) -> list[dict[str, Any]]:
-    """Load ``{va, size, name, signature}`` records for one binary."""
+    """Load ``{va, size, name, signature}`` records for one binary.
+
+    Raises :class:`ValueError` when any inventory row with a usable VA and
+    size cannot be read: a partial side would still score, and that score
+    would read as a complete whole-binary comparison.
+    """
     from rebrew.catalog import load_function_structure
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
@@ -589,36 +594,37 @@ def _load_side(
     )
     out: list[dict[str, Any]] = []
     skipped: list[int] = []
+    expected = 0
     image = None
     for f in funcs:
         va = f.get("va")
         # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         size = try_parse_int(f.get("size", 0) or 0) or 0
         # VA 0 is a real address on 16-bit targets; only a missing or negative
-        # VA means the row is unusable.
-        if not isinstance(va, int) or va < 0 or size <= 0:
+        # VA means the row is unusable. type() rejects bool: True is VA 1.
+        if type(va) is not int or va < 0 or size <= 0:
             continue
+        expected += 1
         try:
             if image is None:
                 image = load_binary(binary)
             code = extract_bytes_at_va(image, va, size, trim_padding=False)
-        except Exception as exc:  # continue the report on function failure
+        except Exception as exc:  # collect; refuse after the pass so every miss is named
             skipped.append(va)
-            log.debug("skipped function at %#x: %s", va, exc)
+            log.debug("could not read function at %#x: %s", va, exc)
             continue
         if not code:
+            skipped.append(va)
             continue
         sig = disasm_signature(code, va, cs_arch, cs_mode)
         out.append({"va": va, "size": size, "name": str(f.get("name", "")), "signature": sig})
     if skipped:
-        # A truncated scan reads as a complete one, and every skipped function
-        # is a candidate the report silently dropped.
-        log.warning(
-            "%d of %d functions could not be read from %s and are absent from the report: %s",
-            len(skipped),
-            len(funcs),
-            binary,
-            ", ".join(f"{va:#x}" for va in skipped[:10]) + (" ..." if len(skipped) > 10 else ""),
+        sample = ", ".join(f"{va:#x}" for va in skipped[:10])
+        if len(skipped) > 10:
+            sample += " ..."
+        raise ValueError(
+            f"{len(skipped)} of {expected} functions could not be read from {binary} "
+            f"and are absent from the report: {sample}"
         )
     return out
 
@@ -662,8 +668,13 @@ def run_binary_similarity(
     if not own_list.exists():
         error_exit(f"target function inventory not found: {own_list}", json_mode=json_output)
 
-    funcs_a = _load_side(cfg.target_binary, own_list, cs_arch, cs_mode)
-    funcs_b = _load_side(other_binary, other_list, cs_arch, cs_mode)
+    try:
+        funcs_a = _load_side(cfg.target_binary, own_list, cs_arch, cs_mode)
+        funcs_b = _load_side(other_binary, other_list, cs_arch, cs_mode)
+    except ValueError as exc:
+        # Incomplete sides must not score: the overall figure would read as a
+        # full comparison while inventory rows never reached the scorer.
+        error_exit(str(exc), json_mode=json_output)
     # An empty side would score 0.0%: a missing input reads as "fully diverged".
     for side, binary in ((funcs_a, cfg.target_binary), (funcs_b, other_binary)):
         if not side:

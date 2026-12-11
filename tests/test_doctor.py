@@ -1051,7 +1051,7 @@ class TestBackupReadiness:
     ):
         (tmp_path / "src").mkdir(exist_ok=True)
         extra = (
-            '\n[metadata.pgsql]\ndsn = "service=rebrew"\nproject = "game"\n'
+            '\n[metadata.pgsql]\ndsn = "service=rebrew sslmode=require"\nproject = "game"\n'
             if backend == "pgsql"
             else ""
         )

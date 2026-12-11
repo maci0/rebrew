@@ -13,6 +13,12 @@ if TYPE_CHECKING:
 
 from rebrew.errors import RebrewError
 
+#: Serializes :func:`import_angr`'s temporary logging filter.  Concurrent
+#: first imports (parallel prove / decompile) would otherwise race
+#: ``Logger.filters`` add/remove and can drop each other's filter mid-import
+#: or raise while a record iterates the list.
+_ANGR_IMPORT_LOCK = threading.Lock()
+
 
 class AngrAnalysisError(RebrewError):
     """The optional engine could not load or analyze an image."""
@@ -35,11 +41,12 @@ def import_angr() -> ModuleType:
     def keep(record: logging.LogRecord) -> bool:
         return record.msg != 'failed loading "%s", unicorn support disabled (%s)'
 
-    logger.addFilter(keep)
-    try:
-        return importlib.import_module("angr")
-    finally:
-        logger.removeFilter(keep)
+    with _ANGR_IMPORT_LOCK:
+        logger.addFilter(keep)
+        try:
+            return importlib.import_module("angr")
+        finally:
+            logger.removeFilter(keep)
 
 
 class AngrImage:
@@ -68,17 +75,17 @@ class AngrImage:
         thread racing first access (each thread runs ``CFGFast`` and
         publishes its own graph), so concurrent readers on one image
         duplicate the whole CFG recovery and can observe two graphs.
+        Hold the lock for the read too: an unlocked outer ``None`` check is
+        a data race under free threading (same discipline as lint's
+        ``_LazyPathSet``).
         """
-        if self._cfg is None:
-            with self._cfg_lock:
-                if self._cfg is None:
-                    try:
-                        self._cfg = self.project.analyses.CFGFast(
-                            normalize=True, data_references=True
-                        )
-                    except Exception as exc:
-                        raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
-        return self._cfg
+        with self._cfg_lock:
+            if self._cfg is None:
+                try:
+                    self._cfg = self.project.analyses.CFGFast(normalize=True, data_references=True)
+                except Exception as exc:
+                    raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
+            return self._cfg
 
     def mapped(self, va: int) -> int:
         """Translate a linked VA to angr's mapped VA."""

@@ -100,6 +100,35 @@ def _call_run_diff(
 
 
 class TestRunDiff:
+    def test_xtensa_json_similarity_uses_native_instruction_boundaries(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        from rebrew.compare.diff import run_diff
+        from rebrew.compiler import xtensa
+        from rebrew.matcher import compiler
+
+        code = bytes.fromhex("3641001df0")
+        monkeypatch.setattr(
+            compiler,
+            "build_candidate_obj_only",
+            lambda *args, **kwargs: SimpleNamespace(ok=True, obj_bytes=code, reloc_offsets=[]),
+        )
+
+        def disassemble(_cfg: object, raw: bytes, va: int) -> list[xtensa.XtensaInstruction]:
+            return [
+                xtensa.XtensaInstruction(va, raw[:3], "entry", "a1, 32"),
+                xtensa.XtensaInstruction(va + 3, raw[3:], "retw.n", ""),
+            ]
+
+        monkeypatch.setattr(xtensa, "disassemble_xtensa", disassemble)
+        params = _params(target_bytes=code, cfg=SimpleNamespace(arch="xtensa", compile_timeout=30))
+        run_diff(False, False, False, False, True, params)
+
+        report = json.loads(capsys.readouterr().out)
+        assert report["summary"]["exact"] == 2
+        assert report["structural_similarity"]["total_insns"] == 2
+        assert report["structural_similarity"]["exact"] == 2
+
     def test_fix_blocker_keeps_a_blocker_while_unnamed_structural_rows_remain(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

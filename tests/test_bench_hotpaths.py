@@ -10,6 +10,21 @@ import pytest
 from tools import bench_hotpaths as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so compare tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` and ``validate_compare_baseline`` refuse
+    ``hash_seed='random'`` even against itself. Under a bare pytest without
+    ``PYTHONHASHSEED=0`` the ambient seed is ``random`` and that refusal
+    would hide every other compare check these tests pin. ``make test-one``
+    already exports ``PYTHONHASHSEED=0``. Tests that exercise the random
+    refusal re-pin ``HASH_SEED`` to ``"random"``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+
+
 class TestMeasurement:
     def test_descheduled_time_is_separate_from_cpu_work(
         self, monkeypatch: pytest.MonkeyPatch
@@ -53,7 +68,9 @@ class TestMeasurement:
     ) -> None:
         # Without ``resource`` only self CPU counts; silently dropping child
         # CPU under the same clock label reads off-process work as a speedup.
-        # The fallback warns (stderr; stdout JSON clean) and labels itself False.
+        # The fallback warns (stderr; stdout JSON clean), labels itself False,
+        # and must say the timings decide nothing — a bare "not counted"
+        # warning still lets a reader treat the figure as a total-work verdict.
         import builtins
 
         original = builtins.__import__
@@ -69,6 +86,15 @@ class TestMeasurement:
         assert bench._child_cpu_counted() is False
         err = capsys.readouterr().err
         assert err.count("child CPU not counted") == 1
+        assert "decide nothing" in err
+        # Import-time CLOCK must match the probe: the counted form names
+        # the split; the fallback must say it decides nothing, or a
+        # reader still treats self-only numbers as total-work verdicts.
+        if bench._CHILD_CPU_AVAILABLE:
+            assert "never summed" in bench.CLOCK
+        else:
+            assert "NOT counted" in bench.CLOCK
+            assert "decides nothing" in bench.CLOCK
 
     def test_compare_refuses_mismatched_child_accounting(self) -> None:
         # A counted baseline vs an uncounted current run (or a report
@@ -191,7 +217,11 @@ class TestMeasurement:
         # baseline on a different clock must not verdict against it.
         import platform as _platform
 
-        assert "never summed" in bench.CLOCK or "NOT counted" in bench.CLOCK
+        if bench._CHILD_CPU_AVAILABLE:
+            assert "never summed" in bench.CLOCK
+        else:
+            assert "NOT counted" in bench.CLOCK
+            assert "decides nothing" in bench.CLOCK
         self_row = {
             "cpu_seconds_median": 2.0,
             "cpu_samples": [1.9, 2.0, 2.1],
@@ -295,6 +325,25 @@ class TestMeasurement:
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
+
+    def test_main_refuses_save_or_compare_under_random_hash_seed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline written under hash_seed='random' can never verdict;
+        # refuse --output/--compare before timing rather than after.
+        monkeypatch.setattr(bench, "HASH_SEED", "random")
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "random hash seed" in capsys.readouterr().err
+        monkeypatch.setattr(sys, "argv", ["bench", "--output", str(tmp_path / "out.json")])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "random hash seed" in capsys.readouterr().err
 
     def test_compare_refuses_when_child_cpu_uncounted(
         self, monkeypatch: pytest.MonkeyPatch
@@ -729,6 +778,23 @@ class TestMeasurement:
             bench.main()
         assert exc.value.code == 2
         assert "--compare cannot be combined with --bench" in capsys.readouterr().err
+
+    def test_output_refuses_bench_subset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``--bench NAME --output`` wrote a short report a later full
+        # ``--compare`` refused as missing workloads, so the saved file
+        # looked like a baseline while it could never gate the suite.
+        # Refuse the subset save, as ``--compare --bench`` refuses the
+        # subset verdict.
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(
+            sys, "argv", ["bench", "--output", str(tmp_path / "out.json"), "--bench", first]
+        )
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "--output cannot be combined with --bench" in capsys.readouterr().err
 
     def test_duplicate_bench_selection_refused(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

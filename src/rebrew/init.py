@@ -272,11 +272,20 @@ def _packaged_skill_files() -> dict[str, bytes]:
     """Packaged skill bytes by relative path, memoized for this process."""
     global _PACKAGED_SKILL_CACHE
     with _PACKAGED_SKILL_CACHE_LOCK:
+        cached = _PACKAGED_SKILL_CACHE
+        if cached is not None:
+            return dict(cached)
+    # Build outside the lock: the tree is ~244K across dozens of files, and
+    # holding ``_PACKAGED_SKILL_CACHE_LOCK`` across those reads starved
+    # concurrent lint scaffold checks that share this memo (same shape as
+    # walk-up / TOML cache validation).
+    built = {
+        src.relative_to(_AGENT_SKILLS_SRC).as_posix(): src.read_bytes()
+        for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC))
+    }
+    with _PACKAGED_SKILL_CACHE_LOCK:
         if _PACKAGED_SKILL_CACHE is None:
-            _PACKAGED_SKILL_CACHE = {
-                src.relative_to(_AGENT_SKILLS_SRC).as_posix(): src.read_bytes()
-                for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC))
-            }
+            _PACKAGED_SKILL_CACHE = built
         return dict(_PACKAGED_SKILL_CACHE)
 
 
@@ -404,13 +413,19 @@ def _prune_stale_scaffold(cwd: Path, stale: list[tuple[str, str]]) -> list[str]:
             kept.append(rel)
             continue
         path = cwd / rel
-        path.unlink()
+        # missing_ok: the stale scan is not locked against a concurrent
+        # refresh (or an operator delete) that already removed the file.
+        path.unlink(missing_ok=True)
         parent = path.parent
         # Reap emptied skill directories, but keep .agents/ itself.
         while parent != cwd and parent.name != ".agents" and parent.is_dir():
-            if any(parent.iterdir()):
+            try:
+                if any(parent.iterdir()):
+                    break
+                parent.rmdir()
+            except OSError:
+                # Peer refresh recreated an entry, or the dir vanished.
                 break
-            parent.rmdir()
             parent = parent.parent
     return kept
 

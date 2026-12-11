@@ -1049,11 +1049,19 @@ def _render_guid(value: Any) -> str | None:
     if isinstance(value, bytes):
         return value.hex() or None
     try:
-        octets = [int(item) for item in value]
-    except TypeError, ValueError:
+        items = list(value)
+    except TypeError:
         return None
-    if len(octets) != 16:
+    if len(items) != 16:
         return None
+    # _to_int: bare int() truncates a float octet (12.9 -> 12) and invents
+    # a GUID byte nobody wrote; non-integral / non-finite values refuse.
+    octets: list[int] = []
+    for item in items:
+        octet = _to_int(item)
+        if octet is None:
+            return None
+        octets.append(octet)
     return "".join(f"{octet & 0xFF:02x}" for octet in octets)
 
 

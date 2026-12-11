@@ -2,6 +2,7 @@
 
 import re
 import sys
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -21,13 +22,22 @@ from rebrew.app.plugin import (
 from rebrew.utils import console
 
 
+@cache
+def _fence_re(language: str) -> re.Pattern[str]:
+    """Compiled fenced-block matcher for one language; recipes re-scan the same pages."""
+    return re.compile(rf"^```{language}\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+
+
+@cache
+def _doc_text(path: Path) -> str:
+    """Documentation page body; python and text fence scans share one read."""
+    return path.read_text(encoding="utf-8")
+
+
+@cache
 def _blocks(path: Path, language: str) -> list[str]:
     """Read the fenced examples of one language from a documentation page."""
-    return re.findall(
-        rf"^```{language}\n(.*?)^```$",
-        path.read_text(encoding="utf-8"),
-        flags=re.MULTILINE | re.DOTALL,
-    )
+    return _fence_re(language).findall(_doc_text(path))
 
 
 class TestCordisTutorial:

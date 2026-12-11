@@ -314,6 +314,112 @@ class TestScoreCandidate:
             assert got.byte_score == want, (len(target), len(cand), got.byte_score, want)
             assert got.length_diff == abs(len(target) - len(cand))
 
+    def test_byte_lanes_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy byte/reloc lanes equal the scalar scores.
+
+        ``score_candidate`` routes through ``numpy_module`` so tests can
+        force each form; the random oracle above runs whichever lane the
+        process already selected, so a prologue/body split or reloc-mask
+        drift in the unused lane stays silent. Seeding the probe forces
+        each form on short and long batches with and without reloc
+        widths; under-scoring by one prologue weight is a planted fault
+        the compare must reject.
+        """
+        import rebrew.utils as utils
+
+        rng = random.Random(43)
+        cases: list[tuple[bytes, bytes, list[int] | None, dict[int, int] | None]] = [
+            (b"", b"", None, None),
+            (b"\x90" * 19, b"\x90" * 18 + b"\x00", None, None),
+            (b"\x90" * 24, b"\x90" * 20 + b"\x00" * 4, [4], None),
+            (b"\xaa" * 40, b"\xaa" * 36 + b"\xbb" * 4, [0, 16], {0: 2, 16: 4}),
+        ]
+        for _ in range(30):
+            n = rng.randint(0, 120)
+            t = bytes(rng.randrange(256) for _ in range(n))
+            c = bytearray(t)
+            for i in range(n):
+                if rng.random() < 0.3:
+                    c[i] = rng.randrange(256)
+            if rng.random() < 0.4:
+                c.extend(bytes(rng.randrange(256) for _ in range(rng.randint(0, 12))))
+            cut = rng.randint(0, len(c)) if c else 0
+            cand = bytes(c[:cut])
+            if t == cand:
+                continue
+            min_len = min(len(t), len(cand))
+            if rng.random() < 0.5 and min_len:
+                offs = [rng.randint(-1, min_len + 1) for _ in range(rng.randint(1, 4))]
+                widths = (
+                    {ro: rng.choice([1, 2, 4]) for ro in offs if ro >= 0}
+                    if rng.random() < 0.5
+                    else None
+                )
+                cases.append((t, cand, offs, widths))
+            else:
+                cases.append((t, cand, None, None))
+
+        def _scalar_byte(
+            target: bytes,
+            cand: bytes,
+            reloc_offsets: list[int] | None,
+            reloc_widths: dict[int, int] | None,
+            pointer_size: int = 4,
+        ) -> float:
+            min_len = min(len(target), len(cand))
+            prologue = min(20, min_len)
+            masked: set[int] = set()
+            if reloc_offsets is not None and min_len > 0:
+                for ro in reloc_offsets:
+                    if ro < 0 or ro >= min_len:
+                        continue
+                    width = (
+                        reloc_widths.get(ro, pointer_size)
+                        if reloc_widths is not None
+                        else pointer_size
+                    )
+                    masked.update(range(ro, min(ro + width, min_len)))
+            prologue_diffs = sum(
+                1
+                for i in range(prologue)
+                if i not in masked and target[i] != cand[i]
+            )
+            body_diffs = sum(
+                1
+                for i in range(prologue, min_len)
+                if i not in masked and target[i] != cand[i]
+            )
+            return float(prologue_diffs * 3.0 + body_diffs + abs(len(target) - len(cand)))
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for target, cand, offs, widths in cases:
+            kwargs: dict = {}
+            if offs is not None:
+                kwargs["reloc_offsets"] = offs
+            if widths is not None:
+                kwargs["reloc_widths"] = widths
+            got = score_candidate(target, cand, **kwargs)
+            want = _scalar_byte(target, cand, offs, widths)
+            assert got.byte_score == want, (len(target), len(cand), offs, widths)
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for target, cand, offs, widths in cases:
+            kwargs = {}
+            if offs is not None:
+                kwargs["reloc_offsets"] = offs
+            if widths is not None:
+                kwargs["reloc_widths"] = widths
+            got = score_candidate(target, cand, **kwargs)
+            want = _scalar_byte(target, cand, offs, widths)
+            assert got.byte_score == want, (len(target), len(cand), offs, widths)
+            # Planted fault: under-scoring by one prologue weight must fail.
+            if want >= 3.0:
+                assert got.byte_score != want - 3.0
+
     def test_different_code(self) -> None:
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"
@@ -991,6 +1097,63 @@ class TestScoreFastPaths:
         assert s.prologue_bonus == expected_bonus
         assert s.total == expected_bonus
 
+    def test_identical_bytes_matches_full_path(self) -> None:
+        """The identical-bytes shortcut must match the full computation.
+
+        A hand-built expected Score can drift from the slow path after a
+        flag or normalizer change; forcing ``_identical_fast_path=False``
+        re-runs the reference every time.
+        """
+        from rebrew.matcher.scoring import score_candidate
+
+        target = b"\x55\x8b\xec" + b"\x90" * 64
+        relocs = {8: "x", 16: "y"}
+        fast = score_candidate(target, target, relocs)
+        full = score_candidate(target, target, relocs, _identical_fast_path=False)
+        assert fast == full
+
+    def test_identical_bytes_short_matches_full_path(self) -> None:
+        from rebrew.matcher.scoring import score_candidate
+
+        target = b"\x55\x8b\xec\xc3"  # 4 bytes < _PROLOGUE_LEN
+        fast = score_candidate(target, target, {1: "x"})
+        full = score_candidate(target, target, {1: "x"}, _identical_fast_path=False)
+        assert fast == full
+
+    def test_sabotaged_identical_shortcut_fails_full_path_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A planted wrong identical shortcut must diverge from the full path.
+
+        Proves the parity assert would catch a fast path that invents metrics.
+        """
+        import rebrew.matcher.scoring as scoring
+
+        target = b"\x55\x8b\xec" + b"\x90" * 64
+        real = scoring.score_candidate
+        full = real(target, target, {}, _identical_fast_path=False)
+
+        def sabotaged(
+            target_bytes: bytes,
+            candidate_bytes: bytes,
+            *args: object,
+            _identical_fast_path: bool = True,
+            **kwargs: object,
+        ) -> object:
+            if _identical_fast_path and target_bytes == candidate_bytes:
+                return scoring.Score(0, 7.0, 0.0, 0.0, full.prologue_bonus)
+            return real(
+                target_bytes,
+                candidate_bytes,
+                *args,
+                _identical_fast_path=False,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(scoring, "score_candidate", sabotaged)
+        planted = scoring.score_candidate(target, target, {})
+        assert planted != full
+
     def test_identical_bytes_short_function(self) -> None:
         from rebrew.matcher.scoring import score_candidate
 
@@ -1050,6 +1213,16 @@ class TestScoreFastPaths:
             max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in opcodes if tag != "equal"
         )
         assert total_diffed == 0
+
+    def test_mnemonic_equal_matches_full_edits_path(self) -> None:
+        """Equal-mnemonic shortcut must match ``_mnemonic_edits`` on the same lists."""
+        from rebrew.matcher.scoring import score_candidate
+
+        a = b"\x55\x8b\xec\xb8\x10\x00\x00\x00\x5d\xc3"  # mov eax, 0x10
+        b = b"\x55\x8b\xec\xb8\x20\x00\x00\x00\x5d\xc3"  # mov eax, 0x20
+        fast = score_candidate(a, b, {})
+        full = score_candidate(a, b, {}, _mnemonic_equal_fast_path=False)
+        assert fast == full
 
     def test_mnemonic_differing_still_diffed(self) -> None:
         """The fast path must not fire when mnemonics actually differ."""
@@ -1145,6 +1318,52 @@ class TestCodeSimilarity:
         from rebrew.matcher.scoring import code_similarity
 
         assert code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A) == 100.0
+
+    def test_identical_matches_full_scorer_path(self) -> None:
+        """Byte-identical shortcut must match the Resembl scorer on the same bytes."""
+        from rebrew.matcher.scoring import code_similarity
+
+        fast = code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A)
+        full = code_similarity(
+            TestCodeSimilarity.FUNC_A,
+            TestCodeSimilarity.FUNC_A,
+            _identical_fast_path=False,
+        )
+        assert fast == full == 100.0
+
+    def test_sabotaged_identical_code_similarity_fails_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A planted wrong identical shortcut must diverge from the full scorer."""
+        import rebrew.matcher.scoring as scoring
+
+        real = scoring.code_similarity
+        full = real(
+            TestCodeSimilarity.FUNC_A,
+            TestCodeSimilarity.FUNC_A,
+            _identical_fast_path=False,
+        )
+
+        def sabotaged(
+            target_bytes: bytes,
+            candidate_bytes: bytes,
+            *args: object,
+            _identical_fast_path: bool = True,
+            **kwargs: object,
+        ) -> float:
+            if _identical_fast_path and target_bytes == candidate_bytes:
+                return 87.5
+            return real(
+                target_bytes,
+                candidate_bytes,
+                *args,
+                _identical_fast_path=False,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(scoring, "code_similarity", sabotaged)
+        planted = scoring.code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A)
+        assert planted != full
 
     def test_register_insensitive(self) -> None:
         """Register allocation differences must not tank the score."""

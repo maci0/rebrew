@@ -11,6 +11,7 @@ import json
 import pkgutil
 import re
 import sys
+from functools import cache
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 lazy from collections.abc import Generator, Iterator
@@ -37,6 +38,17 @@ from rebrew.workspace.config import find_root as workspace_find_root
 from rebrew.workspace.config import read_config as workspace_read_config
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@cache
+def _python_api_md() -> str:
+    """``docs/PYTHON_API.md``; several surface gates re-read the same guide."""
+    return (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+
+
+@cache
+def _readme_text() -> str:
+    return (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 class TestTopLevelPackageExports:
@@ -928,7 +940,7 @@ class TestDocumentedLibrarySurface:
 
     def test_documented_modules_exist(self) -> None:
         """Every ``rebrew.x`` the README and package docstring name is importable."""
-        sources = {"README.md": (ROOT / "README.md").read_text(encoding="utf-8")}
+        sources = {"README.md": _readme_text()}
         sources["rebrew/__init__.py"] = rebrew.__doc__ or ""
         missing: list[str] = []
         for label, text in sources.items():
@@ -952,7 +964,7 @@ class TestDocumentedToolchainRegistryViews:
     """
 
     def test_api_guide_names_the_two_views_and_the_json_envelope(self) -> None:
-        readme = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        readme = _python_api_md()
         assert "from rebrew.compiler.toolchain import TOOLCHAINS, get_toolchain" in readme
         assert "list_toolchains()" in readme
         assert (
@@ -1184,7 +1196,7 @@ class TestDocumentedTransportInjection:
     """
 
     def test_api_guide_names_the_introduced_stand_in_shape(self) -> None:
-        readme = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        readme = _python_api_md()
         assert "class FakeService:" in readme
         assert "def post(self, url, **kwargs)" in readme
         assert "def get(self, url, **kwargs)" in readme

@@ -1256,9 +1256,13 @@ class TestVerifyCli:
             lambda entry, config, *a, **kw: reached.append(entry.va) or _ok_result(),
         )
         result = CliRunner().invoke(app, ["--json"])
+        # The gate must both reach compile and finish cleanly: a crash after
+        # ``verify_entry`` still leaves ``reached`` non-empty and the skip
+        # strings absent.
+        assert result.exit_code == 0, result.output
         assert "future work" not in result.output
         assert "skipped" not in result.output
-        assert reached, result.output
+        assert reached == [0x1000], result.output
 
     def test_failed_exits_mismatch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.verify.cli import app
@@ -1795,7 +1799,13 @@ class TestLoadBaseline:
         monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: False)
         prev, warning = verify_cache.load_baseline(cfg)
         assert warning is None
+        # Non-None alone is not a usable gate: a truncated or swapped
+        # baseline would still compare after ageing past the racy window.
         assert prev is not None
+        assert prev["target"] == "SERVER"
+        assert prev["summary"] == {}
+        assert prev["results"] == []
+        assert prev["binary_id"] == verify_cache.binary_id(cfg)
 
     def test_a_same_stat_rewrite_is_a_different_binary(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2449,7 +2459,11 @@ class TestRunVerification:
             serial = run_verification(
                 entries, cfg, jobs=1, total=count, cached_count=0, json_output=True
             )
-            assert sorted(seen) == sorted(parallel_seen) == sorted(e.va for e in entries)
+            expected_vas = [e.va for e in entries]
+            assert sorted(seen) == sorted(parallel_seen) == sorted(expected_vas)
+            # Planted fault: dropping the first entry must fail the every-job compare.
+            if count > 1:
+                assert sorted(parallel_seen) != sorted(expected_vas[1:])
 
             def _norm(out):
                 p, f, fd, rows, deferred = out
@@ -3416,3 +3430,11 @@ class TestVerifyCacheEntryTypes:
         data = VerifyCache.from_dict({"version": 2, "entries": {"0x1000": entry}})
         assert data.entries["0x1000"].match_percent == 100
         assert data.entries["0x1000"].passed is True
+
+    @pytest.mark.parametrize("version", [True, 2.9, "x", None])
+    def test_corrupt_version_does_not_look_like_schema_2(self, version: object) -> None:
+        """``int(True)``/``int(2.9)`` must not invent CACHE_VERSION from a corrupt header."""
+        from rebrew.verify.cache import CACHE_VERSION, VerifyCache
+
+        data = VerifyCache.from_dict({"version": version, "entries": {}})
+        assert data.version != CACHE_VERSION

@@ -25,6 +25,7 @@ when the backend is ``unshare``.
 
 from __future__ import annotations
 
+import threading
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 lazy import os
@@ -71,6 +72,27 @@ lazy from rebrew.utils import (
     run_process_group,
 )
 lazy from rebrew.workspace import walk_up_to_root
+
+#: Per-prefix thread locks paired with the sidecar ``flock``. On Windows
+#: ``msvcrt.locking`` raises after a short retry instead of waiting for another
+#: thread of this process, so :func:`file_lock`'s contract requires a companion
+#: thread lock (same pairing as BinSync sync baselines). Keyed by prefix path so
+#: unrelated toolchains still compile in parallel; the map stays small (one
+#: entry per toolchain wineprefix this process has touched).
+_WINEPREFIX_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_WINEPREFIX_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _wineprefix_thread_lock(prefix: Path) -> threading.Lock:
+    """Return the in-process lock that pairs with *prefix*'s sidecar flocks."""
+    key = str(prefix)
+    with _WINEPREFIX_THREAD_LOCKS_GUARD:
+        lock = _WINEPREFIX_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _WINEPREFIX_THREAD_LOCKS[key] = lock
+        return lock
+
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -371,7 +393,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
     prefix.mkdir(parents=True, exist_ok=True)
     assert spec.image is not None  # _resolve_spec validated it
     lock_path = prefix / ".init.lock"
-    with file_lock(lock_path):
+    with _wineprefix_thread_lock(prefix), file_lock(lock_path):
         if (prefix / ".update-timestamp").exists():
             return
         name = f"rebrew-{spec.name}-wineboot-{uuid.uuid4().hex[:12]}"
@@ -649,7 +671,13 @@ def _docker_run(
 
     with _response_dir(spec, mode, args, root) as rsp_dir:
         cmd.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
-        with file_lock(prefix / ".run.lock") if prefix is not None else nullcontext():
+        # Thread lock first: on Windows the sidecar flock alone raises when
+        # another thread of this process already holds it (parallel driver
+        # threads / make -j through one long-lived process).
+        with (
+            _wineprefix_thread_lock(prefix) if prefix is not None else nullcontext(),
+            file_lock(prefix / ".run.lock") if prefix is not None else nullcontext(),
+        ):
             try:
                 r = run_process_group(
                     cmd,

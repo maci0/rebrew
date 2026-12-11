@@ -296,9 +296,10 @@ def compile_and_compare_linked(
             linked_info.data, linked_info.text_raw_offset, pad, len(target_bytes)
         )
         if len(linked_bytes) != len(target_bytes):
-            # classify_compare_result recounts mismatches with numpy; a
-            # Python per-byte loop here only re-derived the same count
-            # (and its message) at ~200x the cost on large functions.
+            # classify_compare_result recounts mismatches (NumPy lanes or
+            # the shared-probe scalar fallback); a Python per-byte loop
+            # here only re-derived the same count (and its message) at
+            # ~200x the cost on large functions.
             message = (
                 f"SIZE_MISMATCH: linked slice {len(linked_bytes)}B vs target "
                 f"{len(target_bytes)}B (linked .text too short at pad 0x{pad:x})"

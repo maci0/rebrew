@@ -238,12 +238,14 @@ class TestPreserveDisplacedConcurrency:
         dest.write_text("orig\n", encoding="utf-8")
         values = [f"current-{index}\n".encode() for index in range(8)]
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _preserve(value: bytes) -> None:
             try:
                 preserve_displaced(dest, value, 0o644)
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_preserve, args=(value,)) for value in values]
         for thread in threads:
@@ -270,7 +272,8 @@ class TestPreserveDisplacedConcurrency:
                     size=64,
                 )
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_record, args=(index,)) for index in range(8)]
         for thread in threads:
@@ -304,12 +307,14 @@ class TestPreserveDisplacedConcurrency:
         )
         database = tmp_path / DATABASE_FILENAME
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _snap() -> None:
             try:
                 preserve_sqlite_before_prune(database)
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_snap) for _ in range(4)]
         for thread in threads:
@@ -341,13 +346,15 @@ class TestPreserveDisplacedConcurrency:
             )
             (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
             errors: list[BaseException] = []
+            errors_lock = threading.Lock()
 
             def _backup(root: Path) -> None:
                 try:
                     for _ in range(5):
                         backup_ga_runs(root, handed_off)
                 except BaseException as exc:
-                    errors.append(exc)
+                    with errors_lock:
+                        errors.append(exc)
 
             threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
             for thread in threads:
@@ -1304,7 +1311,7 @@ def test_schema_v7_backup_verifies_and_restores(
     assert result.exit_code == 0, result.output
     database = restored / DATABASE_FILENAME
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
     store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
     assert store.read("test")["GAME.0x1000"]["size"] == 4
 
@@ -2429,7 +2436,8 @@ class TestRestoreDrill:
 
         receipt = tmp_path / BACKUP_RECEIPT_REL
         receipt.parent.mkdir(parents=True, exist_ok=True)
-        skew_ns = int(BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S / 2 * 1_000_000_000)
+        # Integer ns: ``/ 2 * 1e9`` goes through float and loses units past 2^53.
+        skew_ns = BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S * 1_000_000_000 // 2
         receipt.write_text(
             json.dumps(
                 {
@@ -2441,10 +2449,9 @@ class TestRestoreDrill:
         )
         near = backup_receipt_age(tmp_path)
         assert near is not None and near[1] == "toml" and near[0] < 60
-        far_ns = int(
-            (BACKUP_RECEIPT_STALE_SECONDS + BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S + 3600)
-            * 1_000_000_000
-        )
+        far_ns = (
+            BACKUP_RECEIPT_STALE_SECONDS + BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S + 3600
+        ) * 1_000_000_000
         receipt.write_text(
             json.dumps({"backend": "toml", "files": 1, "recorded_at_ns": time.time_ns() + far_ns})
         )

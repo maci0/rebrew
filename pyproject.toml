@@ -1224,4 +1224,8 @@ include = [
     "tests/test_skills.py",
     "tests/test_source_binding.py",
     "tests/test_typer_convention.py",
+    "tests/test_memory_cap.py",
+    "tests/test_pak_extract.py",
+    "tests/test_session_cache.py",
+    "tests/test_thread_util.py",
 ]

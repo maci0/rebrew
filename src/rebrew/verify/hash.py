@@ -469,6 +469,30 @@ def _write_disk_logic_hash(fp_key: str, digest: str) -> None:
         return
 
 
+def _publish_compare_logic(
+    fingerprint: tuple[tuple[str, int, int, int, int, str], ...], digest: str
+) -> str:
+    """Publish *digest* for *fingerprint*, or keep a peer's different memo.
+
+    Hashing the package can outlive a peer that already published a newer
+    fingerprint (an editable-install edit under ``verify -j``). Unconditionally
+    storing would clobber that peer's entry with an older tree's digest and
+    keep serving it until the package-stat TTL expires. Same discipline as
+    :func:`_package_source_fingerprint`: never overwrite a different peer key;
+    still return *digest* so this caller answers for the fingerprint it hashed.
+    """
+    global _COMPARE_LOGIC_MEMO
+
+    with _COMPARE_LOGIC_MEMO_LOCK:
+        memo = _COMPARE_LOGIC_MEMO
+        if memo is not None and memo[0] == fingerprint:
+            return memo[1]
+        if memo is not None and memo[0] != fingerprint:
+            return digest
+        _COMPARE_LOGIC_MEMO = (fingerprint, digest)
+        return digest
+
+
 def _compare_logic_hash() -> str:
     """Hash of the rebrew modules whose logic changes verification RESULTS.
 
@@ -479,8 +503,6 @@ def _compare_logic_hash() -> str:
     The memo uses the package's stat fingerprint so a long-lived process can
     see edits. Change time catches in-place rewrites that restore mtime and size.
     """
-    global _COMPARE_LOGIC_MEMO
-
     fingerprint = _package_source_fingerprint()
     with _COMPARE_LOGIC_MEMO_LOCK:
         memo = _COMPARE_LOGIC_MEMO
@@ -490,9 +512,7 @@ def _compare_logic_hash() -> str:
     fp_key = hashlib.sha256(repr(fingerprint).encode("utf-8", errors="surrogateescape")).hexdigest()
     disk_digest = _read_disk_logic_hash(fp_key)
     if disk_digest is not None:
-        with _COMPARE_LOGIC_MEMO_LOCK:
-            _COMPARE_LOGIC_MEMO = (fingerprint, disk_digest)
-        return disk_digest
+        return _publish_compare_logic(fingerprint, disk_digest)
 
     h = hashlib.sha256()
     # Deterministic order; only .py source (skip vendored binaries,
@@ -503,7 +523,10 @@ def _compare_logic_hash() -> str:
             h.update(b"\x00")
             continue
         try:
-            h.update(Path(path_str).read_bytes())
+            # Streamed: read_bytes() pinned each module whole only to hash it.
+            with Path(path_str).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(chunk)
         except OSError:
             # The stat succeeded but the read did not: fold the same
             # unreadable marker in rather than skipping the module.
@@ -511,9 +534,7 @@ def _compare_logic_hash() -> str:
         h.update(b"\x00")
     digest = h.hexdigest()
     _write_disk_logic_hash(fp_key, digest)
-    with _COMPARE_LOGIC_MEMO_LOCK:
-        _COMPARE_LOGIC_MEMO = (fingerprint, digest)
-    return digest
+    return _publish_compare_logic(fingerprint, digest)
 
 
 def current_compiler_image(cfg: ProjectConfig, override: str) -> str:
@@ -678,10 +699,13 @@ def headers_hash(cfg: ProjectConfig) -> str:
             _HEADERS_HASH_CACHE[stat_fp] = digest
         return digest
     finally:
+        # Set the event before releasing the lock so a timed-out waiter
+        # cannot claim leadership while this leader still holds the
+        # critical section (same order as coverage.toml's ``_ALL_INFLIGHT``).
         with _HEADERS_HASH_CACHE_LOCK:
             if _HEADERS_HASH_INFLIGHT.get(stat_fp) is event:
                 del _HEADERS_HASH_INFLIGHT[stat_fp]
-        event.set()
+            event.set()
 
 
 def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
@@ -714,6 +738,23 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
 # external-includes digest. Clear-then-store eviction holds the cache lock.
 _HEADERS_HASH_CACHE: dict[tuple[tuple[str, int, int, int, int] | str, ...], str] = {}
 _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
+
+
+def clear_headers_hash_cache() -> None:
+    """Drop every retained header-tree digest and wake in-flight waiters.
+
+    Callers that need an empty cache (tests, forced refresh) must go through
+    this helper: an unlocked ``_HEADERS_HASH_CACHE.clear()`` races the
+    clear-then-store eviction under :data:`_HEADERS_HASH_CACHE_LOCK`
+    (``KeyError``, or a torn dict under free-threading). In-flight leaders'
+    events are set so waiters are not parked on a removed claim.
+    """
+    with _HEADERS_HASH_CACHE_LOCK:
+        _HEADERS_HASH_CACHE.clear()
+        pending = list(_HEADERS_HASH_INFLIGHT.values())
+        _HEADERS_HASH_INFLIGHT.clear()
+    for event in pending:
+        event.set()
 
 
 def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, int]]:
@@ -826,24 +867,22 @@ def _source_body(
     that restores the old mtime and size.
 
     Inside the racily-clean window the whole stat identity can repeat for
-    new bytes.  A hit there is served only from this process's own bytes:
-    the annotation scan's text memo refuses its bytes in the window, so a
-    hit costs one read and is checked against the stored digest before it
-    is served (the ``_load_binary_cache`` discipline).  The re-read
-    replaces a changed entry under the same key; publishing a fresh read
-    under a fresh stat is what made the next same-tick rewrite alias it.
+    new bytes.  A hit there is never served blindly: the body is re-read
+    and checked against the stored digest (the ``_load_binary_cache``
+    discipline).  The re-read replaces a changed entry under the same key
+    so ``source_hash`` and ``entry_fingerprint`` keep one memo.
     """
     global _SOURCE_MEMO_BYTES
     key = (path_str, mtime_ns, size, ino, ctime_ns)
     # Inside the racily-clean window a same-stat rewrite can hide behind
-    # this key: never serve its hit blindly (see ``_is_racy``).  Peek only
-    # so the re-read below can replace a stale entry under the same key.
+    # this key: never serve its hit blindly (see ``_is_racy``).
     racy = _is_racy(mtime_ns)
-    with _SOURCE_MEMO_LOCK:
-        hit = _SOURCE_MEMO.get(key)
-        if hit is not None and not racy:
-            _SOURCE_MEMO.move_to_end(key)
-            return hit
+    if not racy:
+        with _SOURCE_MEMO_LOCK:
+            hit = _SOURCE_MEMO.get(key)
+            if hit is not None:
+                _SOURCE_MEMO.move_to_end(key)
+                return hit
     from rebrew.utils import cached_source_bytes
 
     # The annotation scan just read these bytes. Reuse them instead of a
@@ -853,17 +892,24 @@ def _source_body(
         data = Path(path_str).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if racy:
-        # Fresh read; never publish a new entry under a stat identity a
-        # same-tick rewrite can share.  But a changed body replaces the
-        # stale entry under the same key so no later reader validates
-        # against bytes the file no longer holds.  An unchanged body
-        # republishes nothing.
-        if hit is not None and hit[1] != digest:
-            with _SOURCE_MEMO_LOCK:
-                current = _SOURCE_MEMO.get(key)
-                if current is hit:
-                    _SOURCE_MEMO[key] = (data, digest)
-                    _SOURCE_MEMO_BYTES += len(data) - len(hit[0])
+        # Fresh read above: never serve a prior hit blindly while racy.
+        # Publish (or replace) under the lock so ``source_hash`` and
+        # ``entry_fingerprint`` share one body, and a same-tick rewrite's
+        # next racy lookup re-validates against the bytes just read rather
+        # than an older peer's entry. Blind serve stays gated on ``not racy``
+        # at the top of this function.
+        with _SOURCE_MEMO_LOCK:
+            prior = _SOURCE_MEMO.get(key)
+            if prior is not None and prior[1] == digest:
+                _SOURCE_MEMO.move_to_end(key)
+                return prior
+            if prior is not None:
+                _SOURCE_MEMO_BYTES -= len(prior[0])
+            _SOURCE_MEMO[key] = (data, digest)
+            _SOURCE_MEMO_BYTES += len(data)
+            while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
+                _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
+                _SOURCE_MEMO_BYTES -= len(evicted)
         return data, digest
     with _SOURCE_MEMO_LOCK:
         if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
@@ -883,22 +929,13 @@ def source_hash(filepath: Path) -> str:
 
     Callers already catch OSError.  A failed stat almost always means
     read_bytes would fail too — do not pretend a fallback hash exists.
+
+    Delegates to :func:`_source_body` so the racy-window re-read and the
+    memo publish stay one path: a prior split let ``source_hash`` publish
+    under a key ``_source_body`` refused to create, then an aged blind
+    serve could disagree with the next racy re-read.
     """
     st = filepath.stat()
-    if _is_racy(st.st_mtime_ns):
-        data = filepath.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
-        key = (str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-        with _SOURCE_MEMO_LOCK:
-            evicted = _SOURCE_MEMO.pop(key, None)
-            if evicted is not None:
-                globals()["_SOURCE_MEMO_BYTES"] -= len(evicted[0])
-            _SOURCE_MEMO[key] = (data, digest)
-            globals()["_SOURCE_MEMO_BYTES"] += len(data)
-            while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
-                _, (gone, _) = _SOURCE_MEMO.popitem(last=False)
-                globals()["_SOURCE_MEMO_BYTES"] -= len(gone)
-        return digest
     return _source_body(
         str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
     )[1]

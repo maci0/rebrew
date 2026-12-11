@@ -372,7 +372,7 @@ class TestSourceHash:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("version = 1\nentries = {}\n", encoding="utf-8")
         st = path.stat()
-        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - int(10 * 1e9)))
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - 10_000_000_000))
         assert load_verify_cache_raw(cfg, isolate=False)["version"] == 1
         st = path.stat()
         path.write_text("version = 9\nentries = {}\n", encoding="utf-8")
@@ -383,6 +383,35 @@ class TestSourceHash:
             vc._VERIFY_CACHE_MEMO.clear()
             vc._VERIFY_CACHE_MEMO_HASH.clear()
         assert load_verify_cache_raw(cfg, isolate=False)["version"] == 9
+
+    def test_raw_cache_clones_outside_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hit-path ``clone_plain`` must not run under ``_VERIFY_CACHE_MEMO_LOCK``.
+
+        The memo used to clone under that lock. Workers sharing it must still
+        isolate copies with cloning outside it.
+        """
+        import rebrew.utils as utils
+        import rebrew.verify.cache as vc
+
+        cfg = _make_cfg(tmp_path)
+        path = vc.cache_path_for(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("version = 1\nentries = {}\n", encoding="utf-8")
+        assert load_verify_cache_raw(cfg, isolate=True)["version"] == 1
+        held_during_clone: list[bool] = []
+        real_clone = utils.clone_plain
+
+        def _clone(value: object) -> object:
+            held_during_clone.append(vc._VERIFY_CACHE_MEMO_LOCK.locked())
+            return real_clone(value)
+
+        monkeypatch.setattr(utils, "clone_plain", _clone)
+        monkeypatch.setattr(vc, "clone_plain", _clone)
+        assert load_verify_cache_raw(cfg, isolate=True)["version"] == 1
+        assert held_during_clone
+        assert not any(held_during_clone)
 
     def test_source_body_busts_on_same_stat_same_tick_rewrite(self, tmp_path: Path) -> None:
         """``_source_body`` must not serve the old bytes inside the racy window.
@@ -541,8 +570,13 @@ class TestLoadVerifyCache:
         cache_path = _write_cache(cfg)
 
         loaded = load_verify_cache(cache_path, cfg)
+        # Version alone also passes a loader that rewrote target/hash or
+        # invented entries while still advertising schema 2.
         assert loaded is not None
         assert loaded.version == 2
+        assert loaded.target == cfg.target_name
+        assert loaded.compiler_hash == compiler_config_hash(cfg)
+        assert loaded.entries == {}
 
     def test_reject_invalid_json(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
@@ -659,9 +693,28 @@ class TestCacheIdentityAgreesAcrossReaders:
         cfg = _make_cfg(tmp_path)
         self._write(cfg)
 
-        assert load_cache_raw(cfg) is not None
-        assert len(load_verify_entries(cfg)) == 1
-        assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is not None
+        # Acceptance alone is not enough: a reader that drops the EXACT row
+        # (or rewrites passed/status) would still return a non-None document
+        # and a one-entry map of the wrong verdict, so status/todo/verify
+        # would disagree while this test stayed green.
+        raw = load_cache_raw(cfg)
+        assert raw is not None
+        assert raw["entries"]["0x00002000"]["status"] == "EXACT"
+        assert raw["entries"]["0x00002000"]["passed"] is True
+        assert raw["entries"]["0x00002000"]["name"] == "func_b"
+
+        todo = load_verify_entries(cfg)
+        assert list(todo) == ["0x00002000"]
+        assert todo["0x00002000"].status == "EXACT"
+        assert todo["0x00002000"].passed is True
+        assert todo["0x00002000"].name == "func_b"
+
+        loaded = load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg)
+        assert loaded is not None
+        assert list(loaded.entries) == ["0x00002000"]
+        assert loaded.entries["0x00002000"].status == "EXACT"
+        assert loaded.entries["0x00002000"].passed is True
+        assert loaded.entries["0x00002000"].name == "func_b"
 
     def test_foreign_compiler_hash_rejected_by_every_reader(self, tmp_path: Path) -> None:
         from rebrew.buildsys.residue import _nonmatching_from_cache
@@ -1970,7 +2023,8 @@ class TestHeadersHash:
                 with digests_lock:
                     digests.extend(local)
             except BaseException as exc:
-                errors.append(exc)
+                with digests_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(16)]
         for t in threads:
@@ -2024,22 +2078,30 @@ class TestHeadersHash:
         os.utime(header, ns=(st.st_atime_ns, time.time_ns() - 10 * 10**9))
 
         reads: list[Path] = []
+        reads_lock = threading.Lock()
         real_digest = vh._headers_digest
 
         def counted_reads(entries: Any, ext: Any) -> str:
-            reads.extend(path for path, *_rest in entries)
+            paths = [path for path, *_rest in entries]
+            with reads_lock:
+                reads.extend(paths)
             return real_digest(entries, ext)
 
         monkeypatch.setattr(vh, "_headers_digest", counted_reads)
+        from thread_util import join_all
+
         results: list[str] = []
-        threads = [
-            threading.Thread(target=lambda: results.append(headers_hash(cfg))) for _ in range(8)
-        ]
+        results_lock = threading.Lock()
+
+        def _hash_once() -> None:
+            digest = headers_hash(cfg)
+            with results_lock:
+                results.append(digest)
+
+        threads = [threading.Thread(target=_hash_once) for _ in range(8)]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join(timeout=10)
-        assert all(not thread.is_alive() for thread in threads)
+        join_all(threads, timeout=10)
         assert len(set(results)) == 1
         assert reads.count(header) == 1
 

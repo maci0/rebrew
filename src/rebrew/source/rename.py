@@ -797,18 +797,24 @@ def _plan_data(
     va_ident = _parse_va(target_ident)
     target_norm = unicodedata.normalize("NFC", target_ident)
     target_module_name = preset_module_key(getattr(cfg, "module", "") or "")
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key
+
+    identity_key = (_mod_key(identity[0]), identity[1]) if identity is not None else None
 
     def named(key: tuple[str, int], row: dict[str, Any]) -> bool:
-        if identity is not None:
-            return (preset_module_key(key[0]), key[1]) == (
-                preset_module_key(identity[0]),
-                identity[1],
-            )
+        if identity_key is not None:
+            return (_mod_key(key[0]), key[1]) == identity_key
         stored = unicodedata.normalize("NFC", str(row.get("name") or ""))
         return target_norm == stored or (va_ident is not None and key[1] == va_ident)
 
     candidates = [key for key, row in rows.items() if named(key, row)]
-    own = [key for key in candidates if preset_module_key(key[0]) == target_module_name]
+    own = [key for key in candidates if _mod_key(key[0]) == target_module_name]
     picked = own or candidates
     if len(picked) > 1:
         listed = ", ".join(f"{m}.0x{v:08x}" for m, v in picked)

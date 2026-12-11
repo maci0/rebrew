@@ -655,7 +655,10 @@ class BinaryMatchingGA:
         if resume_from is not None and resume_from.args_hash == self.args_hash:
             self.population = list(resume_from.population)
             self.best_source = resume_from.best_source
-            self.best_score = float(resume_from.best_score)
+            # Saturate like scored fitness: a hand-built or stale checkpoint
+            # with NaN/inf makes ``best_score < self.best_score`` always false,
+            # so best.c never updates (concrete: best_score=float("nan")).
+            self.best_score = _saturate_fitness(resume_from.best_score)
             self.applied_mutations = set(resume_from.applied_mutations)
             self.restarts = int(resume_from.restarts)
             self.stagnant_gens = int(resume_from.stagnant_gens)
@@ -934,9 +937,11 @@ class BinaryMatchingGA:
         obj_bytes = snapshot_obj
 
         # Size-ratio floor: reject far-too-small candidates so the GA cannot
-        # "optimize" by deleting large code blocks.
+        # "optimize" by deleting large code blocks. Compare in integers
+        # (``2 * len < target``): ``target * 0.5`` is a float, and past 2**53
+        # the half no longer lands on a whole byte.
         target_len = len(self.target_bytes)
-        if target_len > 0 and len(obj_bytes) < target_len * 0.5:
+        if target_len > 0 and len(obj_bytes) * 2 < target_len:
             _log(f"[{src_hash[:8]}] Too small: {len(obj_bytes)}B < 50% of target {target_len}B")
             return 5000000.0
 
@@ -1173,12 +1178,14 @@ class BinaryMatchingGA:
         so one refresh per run carries the same information.
 
         The stat, the re-scan and the publish sit inside
-        ``_COLLECT_PAIRS_LOCK``, the same section that appends, so the
-        fingerprint and the key set describe one generation of the file.
-        The set is also unioned with what is on disk: a sibling stub's
-        append never reaches this run's ``_pair_keys``, and publishing this
-        run's set alone would claim the corpus is missing those keys, so the
-        next stub would re-append them as duplicates.
+        ``_COLLECT_PAIRS_LOCK`` and the corpus ``.lock`` flock — the same
+        pair ``_write_pair_locked`` takes (process lock outermost) — so a
+        sibling process cannot append mid-scan and the fingerprint and key
+        set describe one generation of the file.  The set is also unioned
+        with what is on disk: a sibling stub's append never reaches this
+        run's ``_pair_keys``, and publishing this run's set alone would
+        claim the corpus is missing those keys, so the next stub would
+        re-append them as duplicates.
         """
         path = self.collect_pairs_path
         with _COLLECT_PAIRS_LOCK:
@@ -1186,20 +1193,26 @@ class BinaryMatchingGA:
             self._pair_keys_dirty = False
             if path is None or keys is None:
                 return
-            try:
-                st = path.stat()
-            except OSError:
-                return
-            _memo_pair_keys(
-                str(path),
-                (
-                    st.st_mtime_ns,
-                    st.st_size,
-                    st.st_ino,
-                    st.st_ctime_ns,
-                    frozenset(keys | _scan_pair_keys(path)),
-                ),
-            )
+            # Same lock order as ``_write_pair_locked``: process lock, then
+            # flock. Without the flock a peer process can append while this
+            # scan runs, so the published fingerprint can describe a file
+            # generation whose keys this scan never saw (duplicate appends).
+            with file_lock(Path(str(path) + ".lock")):
+                try:
+                    st = path.stat()
+                except OSError:
+                    return
+                scanned = _scan_pair_keys(path)
+                _memo_pair_keys(
+                    str(path),
+                    (
+                        st.st_mtime_ns,
+                        st.st_size,
+                        st.st_ino,
+                        st.st_ctime_ns,
+                        frozenset(keys | scanned),
+                    ),
+                )
 
     def run(
         self, deadline: float | None = None, *, clock: Callable[[], float] | None = None
@@ -1281,9 +1294,21 @@ class BinaryMatchingGA:
                     self.best_score = best_score
                     self.best_source = best_src
                     self.stagnant_gens = 0
+                    # Per-symbol champion: ``match batch -j N`` stubs that
+                    # share one ``out_dir`` (several functions in one .c)
+                    # must not overwrite each other's mid-run champion. The
+                    # unqualified ``best.c`` stays as the single-stub alias
+                    # (last writer under a parallel batch).
+                    champion = best_src
+                    atomic_write_text(
+                        self.out_dir / f"{filename_component(self.symbol)}.best.c",
+                        champion,
+                        encoding="utf-8",
+                        errors="surrogateescape",
+                    )
                     atomic_write_text(
                         self.out_dir / "best.c",
-                        best_src,
+                        champion,
                         encoding="utf-8",
                         errors="surrogateescape",
                     )

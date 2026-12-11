@@ -26,10 +26,13 @@ BOUND_WINDOW = 8
 #: ``jmp dword ptr [edx*4 + 0x12345678]`` (capstone puts the scaled index
 #: first); 64-bit: ``qword ptr [reg*8 + addr]``. 16-bit has no SIB:
 #: ``word ptr [base + addr]``, index doubled by ``add reg,reg``/``shl reg,1``.
+#: Capstone prints absolute addresses in the high half as a subtraction
+#: (``[edx*4 - 0x7edcba99]`` for table ``0x81234567``); both signs are
+#: accepted and folded to an unsigned absolute VA.
 _INDIRECT_JMP_RE = re.compile(
-    r"(dword|qword) ptr \[([a-z0-9]++)\s*+\*\s*+([48])\s*+\+\s*+0x([0-9a-fA-F]++)\]"
+    r"(dword|qword) ptr \[([a-z0-9]++)\s*+\*\s*+([48])\s*+([+-])\s*+0x([0-9a-fA-F]++)\]"
 )
-_INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]++)\s*+\+\s*+0x([0-9a-fA-F]++)\]")
+_INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]++)\s*+([+-])\s*+0x([0-9a-fA-F]++)\]")
 
 #: Bounds-check immediate (``cmp ecx, 0xb``), decimal or hex; a register supplies no bound.
 _CMP_IMM_RE = re.compile(r"(?<![a-z0-9])([a-z0-9]++),\s*+(0x[0-9a-fA-F]++|\d++)\s*+$")
@@ -54,6 +57,17 @@ def _is_index_mask(value: int) -> bool:
     return value >= 1 and (value & (value + 1)) == 0
 
 
+def _absolute_disp(sign: str, hex_digits: str, width_bits: int) -> int:
+    """Unsigned absolute VA from Capstone's ``+ 0x…`` / ``- 0x…`` displacement text.
+
+    High-half absolutes (``0x81234567``) are printed as a subtraction of a
+    positive magnitude; fold that back with a wrap of *width_bits*.
+    """
+    magnitude = int(hex_digits, 16)
+    mask = (1 << width_bits) - 1
+    return (-magnitude if sign == "-" else magnitude) & mask
+
+
 def dispatch_operand(op_str: str, entry_width: int) -> tuple[str | None, int] | None:
     """``(index register, table VA)`` of a jump-table ``jmp`` operand, else ``None``.
 
@@ -64,11 +78,14 @@ def dispatch_operand(op_str: str, entry_width: int) -> tuple[str | None, int] | 
     if m is not None:
         if int(m.group(3)) != entry_width:
             return None  # scale does not match the target arch
-        return m.group(2), int(m.group(4), 16)
+        # Scaled forms encode a 32-bit absolute even on x86-64 (disp32).
+        table_va = _absolute_disp(m.group(4), m.group(5), 32)
+        return None if table_va == 0 else (m.group(2), table_va)
     if entry_width == 2:
         b = _INDIRECT_JMP_BASE_RE.search(op_str)
         if b is not None:
-            return b.group(1), int(b.group(2), 16)
+            table_va = _absolute_disp(b.group(2), b.group(3), 16)
+            return None if table_va == 0 else (b.group(1), table_va)
     return None
 
 
@@ -81,18 +98,25 @@ def dispatch_operand_insn(insn: Any, entry_width: int) -> tuple[str | None, int]
         return dispatch_operand(insn.op_str, entry_width)
     op = ops[0]
     mem = op.mem
-    if op.size != entry_width or mem.disp <= 0:
+    if op.size != entry_width:
         return None
+    # Capstone exposes disp as signed. Absolute table VAs in the high half
+    # (e.g. 0x81234567) arrive negative; keep the low 32 bits (disp32 on
+    # both i386 and the usual x64 scaled form) or 16 bits for NE.
     if entry_width in (4, 8):
+        table_va = int(mem.disp) & 0xFFFFFFFF
+        if table_va == 0:
+            return None
         if (
             mem.base == X86_REG_INVALID
             and mem.index != X86_REG_INVALID
             and mem.scale == entry_width
         ):
-            return str(insn.reg_name(mem.index)), int(mem.disp) & ((1 << (entry_width * 8)) - 1)
+            return str(insn.reg_name(mem.index)), table_va
         return None
     if entry_width == 2 and mem.base != X86_REG_INVALID and mem.index == X86_REG_INVALID:
-        return str(insn.reg_name(mem.base)), int(mem.disp) & 0xFFFF
+        table_va = int(mem.disp) & 0xFFFF
+        return None if table_va == 0 else (str(insn.reg_name(mem.base)), table_va)
     return None
 
 

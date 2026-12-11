@@ -63,7 +63,7 @@ Measured for the 2.7.0 scope, crossover, elite, and operator fixes (guild-rebrew
 
 Tables group search operators by targeted code generation. A byte score
 measures agreement with the target; review candidate behavior before using a
-transform as a source refactor (e.g. replacing a conditional assignment with
+transform as a source refactor (for example replacing a conditional assignment with
 `&=` can change which bits survive).
 
 ### 1. Commutative & Logic Rewriting
@@ -88,7 +88,7 @@ and instruction selection.
 
 ### 2. Comparison & Boolean
 
-Comparison idiom changes that yield different instruction sequences (e.g.
+Comparison idiom changes that yield different instruction sequences (for example
 `test` vs `cmp`, `setz` vs `setnz`).
 
 | Mutation | Transform | MSVC6 Rationale |

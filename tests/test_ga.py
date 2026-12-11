@@ -951,6 +951,8 @@ class TestRunAllParallel:
         assert sorted(serial_seen) == expected
         assert banded_payload == serial_payload
         assert [r["symbol"] for r in banded_payload["results"]] == expected
+        # Planted fault: dropping the first stub must fail the every-job compare.
+        assert sorted(banded_seen) != sorted(expected[1:])
 
     def test_write_pair_dedups_across_reruns(self, tmp_path: Path) -> None:
         """Re-appending the same source/bytes/cflags/symbol must be a no-op."""
@@ -1513,7 +1515,8 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) > 2
+        # ``> 2`` also passes a truncated quick tier that dropped most pairs.
+        assert len(combos) == 192
         built: list[str] = []
 
         def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
@@ -1570,7 +1573,9 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) >= 2
+        # ``>= 2`` / ``> 3`` also pass a truncated quick tier that dropped most
+        # calling-convention × opt-level pairs while still looking "plural".
+        assert len(combos) == 192
         # Force completion in reverse flag order: each combo waits until every
         # later-sorted combo has finished.
         done: list[str] = []
@@ -1619,7 +1624,8 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) > 3
+        # ``> 3`` also passes a truncated quick tier that dropped most pairs.
+        assert len(combos) == 192
         seen: list[str] = []
         seen_lock = threading.Lock()
         worker_threads: set[int] = set()
@@ -1649,6 +1655,8 @@ class TestFlagSweepIncludeDirs:
         assert sorted(seen) == sorted(combos)
         assert len(seen) == len(combos)
         assert worker_threads - {main_thread}
+        # Planted fault: dropping the first combo must fail the every-job compare.
+        assert sorted(seen) != sorted(combos[1:])
         seen.clear()
         serial = flag_sweep(
             "int f(void){return 0;}",
@@ -2512,13 +2520,52 @@ class TestGaHistory:
         result = CliRunner().invoke(app, ["history", "--json"])
         assert result.exit_code == 0
         data = cli_payload(result)
+        from rebrew.utils import floor_pct
+
         assert data["total"] == 3  # broken line skipped
         assert data["matched"] == 1
-        assert data["matched_pct"] == round(100.0 / 3, 1)
+        # floor_pct, not round: 2/3 is 66.6, round(100*2/3, 1) is 66.7.
+        assert data["matched_pct"] == floor_pct(1, 3)
         assert data["avg_score"] == 2500.0
         assert data["best_score"] == 0.0
         assert len(data["recent"]) == 3
         assert data["recent"][0]["symbol"] == "_c"  # newest first
+
+    def test_history_matched_pct_floors_two_of_three(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """2 matched of 3 must read 66.6%, never round up to 66.7."""
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+        from rebrew.utils import floor_pct
+
+        self._setup(tmp_path, monkeypatch)
+        runs_dir = tmp_path / ".rebrew"
+        runs_dir.mkdir()
+        lines = [
+            {
+                "ts": f"2026-08-07T10:0{i}:00+00:00",
+                "target": "SERVER",
+                "va": f"0x{i}",
+                "symbol": f"_{i}",
+                "matched": i < 2,
+                "score": 0.0 if i < 2 else 100.0,
+            }
+            for i in range(3)
+        ]
+        (runs_dir / "ga_runs.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in lines),
+            encoding="utf-8",
+        )
+        result = CliRunner().invoke(app, ["history", "--json"])
+        assert result.exit_code == 0
+        data = cli_payload(result)
+        assert (data["matched"], data["total"]) == (2, 3)
+        assert data["matched_pct"] == floor_pct(2, 3) == 66.6
+        assert data["matched_pct"] != round(100.0 * 2 / 3, 1)
 
     def test_history_summary_huge_finite_scores_stay_finite(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

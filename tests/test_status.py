@@ -972,11 +972,13 @@ class TestCollectStatus:
         assert report.total_functions == 4
         assert report.covered_functions == 4
 
-        # All percentages must be <= 100%
+        from rebrew.utils import floor_pct
+
+        # All percentages must be <= 100% (floor_pct, never round-up to 100.1)
         assert report.coverage_pct <= 100.0
         assert report.matched_pct <= 100.0
         for status, count in report.status_counts.items():
-            pct = round(100.0 * count / report.total_functions, 1)
+            pct = floor_pct(count, report.total_functions)
             assert pct <= 100.0, f"{status} pct {pct} > 100%"
 
     def test_verify_overrides_annotation_status(self, tmp_path: Path) -> None:
@@ -1065,8 +1067,11 @@ class TestCollectStatus:
         assert report.status_counts.get("RELOC") == 1
         assert report.status_counts.get("NEAR_MATCHING") == 1
         assert report.status_counts.get("COMPILE_ERROR") == 1
+        from rebrew.utils import floor_pct
+
         # matched_pct should reflect only the 1 actual RELOC out of 3
-        assert report.matched_pct == round(100.0 * 1 / 3, 1)
+        # (floor_pct: 2/3 is 66.6, not round()'s 66.7)
+        assert report.matched_pct == floor_pct(1, 3)
         # The effective-status overlay is surfaced, not emergent.
         assert report.verify_overrides == 2  # func_b, func_c
         assert report.verify_missing_size == 0

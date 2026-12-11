@@ -946,6 +946,7 @@ class TestFixSourceDryRun:
         monkeypatch_patch.setattr(cm, "require_config", lambda target=None, json_mode=False: cfg)
         result = CliRunner().invoke(cm.app, ["--all", "--fix-source", "--dry-run"])
         monkeypatch_patch.undo()
+        assert result.exit_code == 0, result.output
         assert "Would update SOURCE annotations: 1" in result.output
         from rebrew.metadata.functions import get_entry
 

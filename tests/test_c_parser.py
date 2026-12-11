@@ -1276,9 +1276,10 @@ def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
 
     assert array_type_shape(nested(10)) == ("int", (4**10,))
     # Past the cap the bound is unknown and stays its text, as an over-large value does.
-    base, (bound,) = array_type_shape(nested(2000))
-    assert base == "int"
-    assert isinstance(bound, str)
+    # A bare ``isinstance(..., str)`` also passes ``""``, ``"?"``, or any other
+    # placeholder that is not the nested subscript the caller wrote.
+    deep = nested(2000)
+    assert array_type_shape(deep) == ("int", (deep[len("int[") : -1],))
 
 
 @pytest.mark.parametrize("blocks", [100, 200, 400, 800])

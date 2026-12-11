@@ -80,7 +80,11 @@ def test_alternating_targets_keeps_compare_baseline_gate_available(tmp_path: Pat
     for cfg in (gold, tl, gold):
         baseline, warning = load_baseline(cfg)
         assert warning is None
-        assert baseline is not None and baseline["target"] == cfg.target_name
+        # Target agreement alone also passes a baseline that dropped its
+        # last-good rows while still naming the right target.
+        assert baseline is not None
+        assert baseline["target"] == cfg.target_name
+        assert baseline["results"] == [{"va": "0x1000", "status": "EXACT"}]
 
 
 @pytest.mark.parametrize(
@@ -110,7 +114,13 @@ def test_matching_legacy_cache_migrates_preserved_rows_without_modifying_legacy(
     save_verify_cache(cache_path_for(legacy), legacy, rows + more, first + second)
     legacy_path = cache_path_for(legacy)
     old_bytes = legacy_path.read_bytes()
-    assert load_verify_cache(cache_path_for(gold), gold) is not None
+    # Adoption must keep both EXACT rows, not merely return a non-None shell
+    # that dropped a preserved sibling while still looking "present".
+    adopted = load_verify_cache(cache_path_for(gold), gold)
+    assert adopted is not None
+    assert list(adopted.entries) == ["0x00001000", "0x00002000"]
+    assert adopted.entries["0x00001000"].status == "EXACT"
+    assert adopted.entries["0x00002000"].status == "EXACT"
     assert cache_path_for(gold, for_read=True) == cache_path_for(legacy)
     assert not cache_path_for(gold).exists()
     save_verify_cache(cache_path_for(gold), gold, rows, first, preserve_keys={"0x00002000"})
@@ -284,7 +294,14 @@ def test_same_target_identity_changes_do_not_evict_sibling(
     else:
         gold.target_binary.write_bytes(b"different")
     assert load_verify_cache(cache_path_for(gold), gold) is None
-    assert load_verify_cache(cache_path_for(tl), tl) is not None
+    # Sibling acceptance must keep the earned EXACT row, not merely a
+    # non-None document (an emptied or rewritten sibling cache would hide
+    # eviction while still looking "present").
+    sibling = load_verify_cache(cache_path_for(tl), tl)
+    assert sibling is not None
+    assert list(sibling.entries) == ["0x00001000"]
+    assert sibling.entries["0x00001000"].status == "EXACT"
+    assert sibling.entries["0x00001000"].passed is True
 
 
 def test_save_drops_a_verdict_measured_against_a_replaced_target(tmp_path: Path) -> None:

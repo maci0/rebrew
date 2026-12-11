@@ -60,6 +60,34 @@ def test_walk_up_to_root_without_marker(tmp_path: Path) -> None:
     assert walk_up_to_root(tmp_path / "empty") is None
 
 
+def test_walk_up_validates_outside_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stamp rechecks must not run under ``_WALK_UP_LOCK``.
+
+    The hit path used to call ``_walk_up_stamp`` (a stat per ancestor) while
+    holding that lock. Workers sharing the walk memo must still converge with
+    validation outside it.
+    """
+    import rebrew.workspace.config as wc
+
+    root = tmp_path / "project"
+    write_config(root, VALID_CONFIG)
+    nested = root / "src" / "deep"
+    nested.mkdir(parents=True)
+    # Warm the memo so the next call takes the validate-hit path.
+    assert walk_up_to_root(nested) == root.resolve()
+    held_during_stamp: list[bool] = []
+    real_stamp = wc._walk_up_stamp
+
+    def _stamp(candidate: Path) -> object:
+        held_during_stamp.append(wc._WALK_UP_LOCK.locked())
+        return real_stamp(candidate)
+
+    monkeypatch.setattr(wc, "_walk_up_stamp", _stamp)
+    assert walk_up_to_root(nested) == root.resolve()
+    assert held_during_stamp
+    assert not any(held_during_stamp)
+
+
 def test_find_root_explicit_start(tmp_path: Path) -> None:
     root = tmp_path / "project"
     write_config(root, VALID_CONFIG)

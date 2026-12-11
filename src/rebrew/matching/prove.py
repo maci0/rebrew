@@ -2163,11 +2163,14 @@ def _prepare_prove_inputs(
             bases.update(observed_globals)
         elif watched_vas:
             # An interior watch still needs its allocation's DIR32 relocated.
-            bases.update(
-                base
-                for base, (_, size) in global_ranges(cfg).items()
-                if any(base <= watch < base + size for watch in watched_vas)
-            )
+            # Sorted watches once: each range used to probe every watch linearly.
+            from bisect import bisect_left
+
+            watches = sorted(watched_vas)
+            for base, (_, size) in global_ranges(cfg).items():
+                i = bisect_left(watches, base)
+                if i < len(watches) and watches[i] < base + size:
+                    bases.add(base)
         dir32_watched = _resolve_watched_dir32(obj_path, symbol, cfg, bases, name_to_va)
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir

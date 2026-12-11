@@ -96,6 +96,18 @@ class _Project:
     #: Resolved root, set on first full check so the 250ms fast path skips
     #: ``Path.resolve()`` (a filesystem walk).
     resolved_root: Path | None = None
+    #: Coherent ``(view, checked_at, config_key, resolved_root)`` published as
+    #: one tuple assign so the unlocked fast path cannot pair a fresh
+    #: ``checked_at`` with a cleared ``view`` (or the reverse) under
+    #: free-threading. ``None`` until the first publish under ``lock``.
+    _fast: (
+        tuple[ProjectCoverageView | None, float, tuple[int, int, int, int], Path | None] | None
+    ) = None
+
+
+def _publish_fast(state: _Project) -> None:
+    """Publish a coherent fast-path snapshot; call under ``state.lock``."""
+    state._fast = (state.view, state.checked_at, state.config_key, state.resolved_root)
 
 
 _PROJECTS: OrderedDict[Path, _Project] = OrderedDict()
@@ -416,18 +428,21 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             state = _PROJECTS.get(root.absolute())
         if state is not None and state.resolved_root is not None:
             _PROJECTS.move_to_end(state.resolved_root)
-    # Read outside state.lock: a rebuild under the lock may have cleared the
-    # view after a config change, and then this poll waits for it below.
-    view = state.view if state is not None else None
-    if (
-        view is not None
-        and state is not None
-        and state.resolved_root is not None
-        and state.config_key != (0, 0, 0, 0)
-        and not refresh
-        and time.monotonic() - state.checked_at < _POLL_INTERVAL
-    ):
-        return view
+    # Read the published tuple outside state.lock so a rebuild that cleared
+    # the view forces this poll to wait below, without blocking every hit on
+    # the rebuild's lock. The tuple is one assign, so free-threaded readers
+    # never pair a fresh checked_at with a cleared view.
+    fast = state._fast if state is not None else None
+    if fast is not None:
+        view, checked_at, config_key, resolved_root = fast
+        if (
+            view is not None
+            and resolved_root is not None
+            and config_key != (0, 0, 0, 0)
+            and not refresh
+            and time.monotonic() - checked_at < _POLL_INTERVAL
+        ):
+            return view
     root = root.resolve()
     with _LOCK:
         state = _PROJECTS.get(root)
@@ -447,6 +462,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             and not refresh
             and stamp - state.checked_at < _POLL_INTERVAL
         ):
+            _publish_fast(state)
             return state.view
         try:
             key = stat_identity(root / "rebrew-project.toml")
@@ -460,8 +476,10 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 state.failures = failures
                 state.refused = {}
                 state.view = None
+                _publish_fast(state)
         except _READ_ERRORS as exc:
             state.config_key = (0, 0, 0, 0)
+            _publish_fast(state)
             raise ProjectCoverageError(f"{root}: cannot read project coverage: {exc}") from exc
         changed = state.view is None
         failures = dict(state.failures)
@@ -524,6 +542,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
         state.refused = refused
         if stat_identity(root / "rebrew-project.toml") != state.config_key:
             state.config_key = (0, 0, 0, 0)
+            _publish_fast(state)
             raise ProjectCoverageError(
                 f"{root}: configuration changed while coverage was being read"
             )
@@ -551,4 +570,5 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             )
         state.checked_at = time.monotonic()
         assert state.view is not None
+        _publish_fast(state)
         return state.view

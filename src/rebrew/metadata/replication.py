@@ -221,9 +221,14 @@ class _Record:
     def clock(self) -> dict[str, int]:
         if self._clock is not None:
             return self._clock
-        cached: dict[str, int] | None = self.__dict__.get("clock")
-        if cached is not None:
-            return cached
+        # Same lock discipline as :meth:`digest` / :meth:`content_sha256`: an
+        # unlocked ``__dict__.get`` races a peer's first store under
+        # free-threaded builds. Hash work stays outside the lock (it is not
+        # reentrant), then the check-then-set re-runs under it.
+        with self._hash_lock:
+            cached: dict[str, int] | None = self.__dict__.get("clock")
+            if cached is not None:
+                return cached
         assert self._untracked_store is not None
         digest = self.digest
         with self._hash_lock:
@@ -237,17 +242,30 @@ class _Record:
     def content_sha256(self) -> str:
         with self._hash_lock:
             cached = self.__dict__.get("content_sha256")
+            if cached is not None:
+                return cached
+        computed = _content_sha256(self.content)
+        with self._hash_lock:
+            cached = self.__dict__.get("content_sha256")
             if cached is None:
-                cached = _content_sha256(self.content)
+                cached = computed
                 self.__dict__["content_sha256"] = cached
             return cached
 
     @property
     def digest(self) -> str:
+        # Hash work stays outside the lock: ``_hash_lock`` is not reentrant,
+        # and ``_digest`` can take the process digest lock / parse large
+        # stores. Same discipline as :meth:`clock`.
+        with self._hash_lock:
+            cached = self.__dict__.get("digest")
+            if cached is not None:
+                return cached
+        computed = _digest(self.content, self.deleted)
         with self._hash_lock:
             cached = self.__dict__.get("digest")
             if cached is None:
-                cached = _digest(self.content, self.deleted)
+                cached = computed
                 self.__dict__["digest"] = cached
             return cached
 
@@ -738,10 +756,10 @@ class RoutedStore:
             or factory is SqliteStore
         ):
             # These handles contain paths only. Each probe still reads the current fingerprint.
+            # Every map access stays under ``_handles_lock``: an unlocked
+            # check-then-lock races free-threaded dict resize when a peer
+            # publishes the first handle (``verify --jobs N`` / routed reads).
             index = (name, key)
-            handle = self._handles.get(index)
-            if handle is not None:
-                return handle
             with self._handles_lock:
                 handle = self._handles.get(index)
                 if handle is None:

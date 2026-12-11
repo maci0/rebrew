@@ -312,14 +312,16 @@ class TestEnumerateFunctions:
         p.write_bytes(raw)
         info = load_binary(p)
         funcs = enumerate_ne_functions(info)
-        assert len(funcs) >= 2
+        # Two planted bodies: ``>= 2`` also passes a fragmenting sweep that
+        # splits one function into many while still covering two rets.
+        assert len(funcs) == 2
         # Both functions must terminate with a ret epilog.
         import capstone
 
         from rebrew.formats.binary_loader import extract_bytes_at_va
 
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-        for f in funcs[:2]:
+        for f in funcs:
             body = extract_bytes_at_va(info, f.va, f.size, trim_padding=False) or b""
             insns = list(md.disasm(body, f.va))
             assert insns and insns[-1].mnemonic in ("ret", "retf", "retn")

@@ -93,7 +93,11 @@ def _walk_extent(
 
     Raises ``ValueError`` for a zero-fill extent past that limit.
     """
-    size = int(sec_data["size"])
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12)
+    # and invents 1 from a bool.
+    size = try_parse_int(sec_data.get("size"))
+    if size is None or size < 0:
+        size = 0
     source = info.sections.get(sec_name) if info is not None else None
     if info is None or sec_name == ".bss" or (source is not None and source.raw_size == 0):
         if size > _MAX_ZERO_FILL_BYTES:
@@ -103,7 +107,10 @@ def _walk_extent(
             )
         return size, True
     claimed = min(size, source.raw_size) if source is not None else size
-    held = len(info.data) - int(sec_data["fileOffset"])
+    file_off = try_parse_int(sec_data.get("fileOffset"))
+    if file_off is None or file_off < 0:
+        file_off = 0
+    held = len(info.data) - file_off
     return max(0, min(claimed, held)), False
 
 
@@ -119,6 +126,9 @@ _STATUS_PRIORITY = (
     ("STUB",),
 )
 _STATUS_COUNTERS = {status: group[0] for group in _STATUS_PRIORITY for status in group}
+#: Lower rank wins when several bindings share a VA; unknown statuses sort last.
+_STATUS_RANK = {status: index for index, group in enumerate(_STATUS_PRIORITY) for status in group}
+_STATUS_RANK_UNKNOWN = len(_STATUS_PRIORITY)
 
 
 def count_statuses(by_va: dict[int, list[SourceBinding]]) -> dict[str, int]:
@@ -204,12 +214,16 @@ def covered_bytes(
                 continue
             e0 = vas[0]
             e0_size = e0["size"] if type(e0) is dict else e0.size
-        canonical = sizes_get(va)
-        if not canonical:
-            canonical = e0_size
-        if not canonical or canonical < 0:
+        # try_parse_int: a bool True is truthy and ``True < 0`` is false, so
+        # ``va + True`` would claim one invented byte; a non-integral float
+        # (12.9) would mix into the span math. Corrupt/missing registry sizes
+        # fall back to the annotation size, same as a zero entry.
+        parsed = try_parse_int(sizes_get(va))
+        if parsed is None or parsed <= 0:
+            parsed = try_parse_int(e0_size)
+        if parsed is None or parsed <= 0:
             continue
-        ranges.append((va, va + canonical))
+        ranges.append((va, va + parsed))
     if not ranges:
         return 0
     return merged_span_bytes(ranges, section)
@@ -427,7 +441,9 @@ def build_coverage_data(
                 text_section is not None
                 and fields.get("section") == ".text"
                 and fields.get("storage_kind") in {"span", "literal", "object"}
-                and isinstance(extent, int)
+                # type() rejects bool: isinstance(True, int) invents a 1-byte span.
+                and type(extent) is int
+                and extent > 0
                 and text_section.va
                 <= va
                 < va + extent
@@ -516,16 +532,21 @@ def build_coverage_data(
         if len(elist) == 1:
             e = elist[0]
         else:
+            # One pass over the VA's bindings: nested group×entry scans used to
+            # re-read every status for each priority bucket.
             e = elist[0]
-            found_pri = False
-            for group in _STATUS_PRIORITY:
-                for entry in elist:
-                    if (entry["status"] if type(entry) is dict else entry.status) in group:
-                        e = entry
-                        found_pri = True
-                        break
-                if found_pri:
-                    break
+            best_rank = _STATUS_RANK.get(
+                e["status"] if type(e) is dict else e.status, _STATUS_RANK_UNKNOWN
+            )
+            status_rank_get = _STATUS_RANK.get
+            for entry in elist[1:]:
+                rank = status_rank_get(
+                    entry["status"] if type(entry) is dict else entry.status,
+                    _STATUS_RANK_UNKNOWN,
+                )
+                if rank < best_rank:
+                    e = entry
+                    best_rank = rank
 
         sec_name = ".text"
         file_off = 0
@@ -573,19 +594,29 @@ def build_coverage_data(
             e_updated_at = e.updated_at
 
         reg = reg_get(va) if reg_get is not None else None
-        canonical_size = reg.get("canonical_size", 0) if reg is not None else 0
-        if not canonical_size:
+        # try_parse_int: bool True is truthy and ``True <= 0`` is false, so a
+        # corrupt size would keep a 1-byte cell; a non-integral float would
+        # enter the span/hash arithmetic. Reject both at each candidate.
+        canonical_size = try_parse_int(reg.get("canonical_size", 0) if reg is not None else 0)
+        parsed_e_size = try_parse_int(e_size)
+        if canonical_size is None or canonical_size <= 0:
             f_entry = funcs_by_va_get(va)
-            canonical_size = f_entry["size"] if f_entry is not None else e_size
-        elif e_status in matched_statuses and e_size > canonical_size:
+            canonical_size = (
+                try_parse_int(f_entry["size"]) if f_entry is not None else parsed_e_size
+            )
+        elif (
+            parsed_e_size is not None
+            and e_status in matched_statuses
+            and parsed_e_size > canonical_size
+        ):
             # A matched annotation's size is measured by `rebrew test`; a sweep
             # size truncated by a jump-table split (srv_LogWinsockError: 40 of
             # 768) must not shorten the cell, or case bodies become "none" gaps.
-            canonical_size = e_size
+            canonical_size = parsed_e_size
 
         # Skip entries with no resolvable size (e.g. library header markers
         # not present in the function list or registry)
-        if canonical_size <= 0:
+        if canonical_size is None or canonical_size <= 0:
             continue
 
         fn_hash = ""

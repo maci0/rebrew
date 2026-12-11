@@ -1,7 +1,8 @@
 """Core matching and relocation handling logic.
 
 Provides byte-level comparison of compiled bytes against target binary bytes
-with COFF relocation masking, using NumPy vectorization for performance.
+with COFF relocation masking. NumPy lanes go through ``numpy_module`` with a
+scalar fallback so forced-probe tests keep the same bits.
 """
 
 from __future__ import annotations
@@ -17,12 +18,10 @@ lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
-lazy import numpy as np
-
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import binary_fingerprint, preset_module_key, sha256_file
+lazy from rebrew.utils import binary_fingerprint, numpy_module, preset_module_key, sha256_file
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -40,6 +39,10 @@ _R_MIPS_HI16 = 5
 _R_MIPS_LO16 = 6
 _MIPS_ELF_FORMATS = frozenset({"elf-mips", "elf-mipsel"})
 _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_LO16: "mips_lo16"}
+#: Kind names for :data:`_MIPS_LINKED_KINDS` — a frozenset so per-reloc
+#: ``kind in …values()`` / set-literal rebuilds do not allocate on every record.
+_MIPS_LINKED_KIND_NAMES = frozenset(_MIPS_LINKED_KINDS.values())
+_SUPPORTED_LINK_KINDS = frozenset({"abs32", "rel32"}) | _MIPS_LINKED_KIND_NAMES
 # GP-, GOT-, literal- and PC-relative fixups that patch an instruction's low 16
 # bits: GPREL16, LITERAL, GOT16, PC16, CALL16, GOT_DISP, GOT_PAGE, GOT_OFST,
 # GOT_HI16, GOT_LO16, CALL_HI16, CALL_LO16.
@@ -441,7 +444,10 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
     if not binary:
         return frozenset()
     thunks = tuple(
-        (va & 0xFFFFFFFF) for va in (getattr(cfg, "iat_thunks", None) or []) if isinstance(va, int)
+        # type() rejects bool: isinstance(True, int) would mask VA 1 as an IAT thunk.
+        (va & 0xFFFFFFFF)
+        for va in (getattr(cfg, "iat_thunks", None) or [])
+        if type(va) is int
     )
     return _iat_region(str(binary), thunks, binary_fingerprint(binary))
 
@@ -549,7 +555,8 @@ def build_name_to_va(
                 continue
             for field in ("name", "link_symbol"):
                 name = entry.get(field, "")
-                if isinstance(name, str) and name and isinstance(va, int):
+                # type() rejects bool: isinstance(True, int) would map a name to VA 1.
+                if isinstance(name, str) and name and type(va) is int:
                     name_to_va[name] = va
 
         # Exported symbols + annotated function names, needed by REL32 callee
@@ -558,7 +565,7 @@ def build_name_to_va(
             {
                 name: va
                 for va, name in (getattr(cfg, "dll_exports", None) or {}).items()
-                if isinstance(name, str) and name and isinstance(va, int)
+                if isinstance(name, str) and name and type(va) is int
             }
         )
         from rebrew.function_providers import select_source_bindings
@@ -733,6 +740,9 @@ def apply_coff_relocations(
     :raises NotImplementedError: Unsupported relocation type.
     """
     buf = bytearray(text)
+    # One HI16→LO16 index for the whole apply: each HI16 otherwise rescans the
+    # tail of *relocs* (O(n²) on MIPS objects with many paired halfwords).
+    mips_lo16_after = _mips_lo16_after(relocs, len(buf))
     for idx, r in enumerate(relocs):
         # A record of another format decodes by its own table, if it has one.
         coff_i386 = r.format == "coff-i386"
@@ -755,7 +765,7 @@ def apply_coff_relocations(
         if kind is None:
             raise NotImplementedError(f"reloc type 0x{r.type:04x} not supported ({rec_table})")
 
-        mips_linked = kind in _MIPS_LINKED_KINDS.values()
+        mips_linked = kind in _MIPS_LINKED_KIND_NAMES
         if mips_linked and r.local_offset is not None:
             # A symbol in the function's own section binds as smart_reloc_compare binds it.
             target_va = section_va + r.local_offset
@@ -778,7 +788,9 @@ def apply_coff_relocations(
             pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
         elif mips_linked:
-            value = _mips_linked_word(relocs, idx, buf, rec_struct, target_va)
+            value = _mips_linked_word(
+                relocs, idx, buf, rec_struct, target_va, lo16_after=mips_lo16_after
+            )
         elif kind == "ppc_rel24":
             imm26 = addend & 0x03FFFFFC
             inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
@@ -941,12 +953,34 @@ def _sign16(word: int) -> int:
     return imm - 0x10000 if imm & 0x8000 else imm
 
 
+def _mips_lo16_after(
+    records: Sequence[CoffRelocRecord], buf_len: int
+) -> list[int | None]:
+    """For each R_MIPS_HI16, index of the next in-prefix same-symbol LO16.
+
+    Built once per reloc list (backward pass): each HI16 otherwise walks
+    ``records[idx+1:]`` looking for its pair.
+    """
+    n = len(records)
+    after: list[int | None] = [None] * n
+    last_lo: dict[tuple[str, int | None], int] = {}
+    for i in range(n - 1, -1, -1):
+        rec = records[i]
+        if rec.type == _R_MIPS_LO16 and _slot_in_prefix(rec.offset, buf_len):
+            last_lo[(rec.symbol, rec.local_offset)] = i
+        elif rec.type == _R_MIPS_HI16:
+            after[i] = last_lo.get((rec.symbol, rec.local_offset))
+    return after
+
+
 def _mips_linked_word(
     records: Sequence[CoffRelocRecord],
     idx: int,
     buf: bytes | bytearray,
     rec_struct: struct.Struct,
     target_va: int,
+    *,
+    lo16_after: Sequence[int | None] | None = None,
 ) -> int:
     """The R_MIPS_26, R_MIPS_HI16 or R_MIPS_LO16 word at ``records[idx]`` linked to *target_va*."""
     rec = records[idx]
@@ -957,16 +991,20 @@ def _mips_linked_word(
     if rec.type == _R_MIPS_LO16:
         return (word & 0xFFFF0000) | ((target_va + _sign16(word) + rec.addend) & 0xFFFF)
     # R_MIPS_HI16 takes the signed AHL addend from the next R_MIPS_LO16 for the same symbol.
-    lo_addend = next(
-        (
-            _sign16(unpack(buf, paired.offset)[0])
-            for paired in records[idx + 1 :]
-            if paired.type == _R_MIPS_LO16
-            and (paired.symbol, paired.local_offset) == (rec.symbol, rec.local_offset)
-            and _slot_in_prefix(paired.offset, len(buf))
-        ),
-        0,
-    )
+    if lo16_after is not None:
+        lo_idx = lo16_after[idx]
+        lo_addend = _sign16(unpack(buf, records[lo_idx].offset)[0]) if lo_idx is not None else 0
+    else:
+        lo_addend = next(
+            (
+                _sign16(unpack(buf, paired.offset)[0])
+                for paired in records[idx + 1 :]
+                if paired.type == _R_MIPS_LO16
+                and (paired.symbol, paired.local_offset) == (rec.symbol, rec.local_offset)
+                and _slot_in_prefix(paired.offset, len(buf))
+            ),
+            0,
+        )
     ahl = ((word & 0xFFFF) << 16) + lo_addend + rec.addend
     return (word & 0xFFFF0000) | (((target_va + ahl + 0x8000) >> 16) & 0xFFFF)
 
@@ -1009,6 +1047,16 @@ def relocation_binding_evidence(
             for rec in coff_relocs or []
         ]
     evidence: list[dict[str, Any]] = []
+    mips_lo16_after: list[int | None] | None = None
+    if (
+        coff_relocs is not None
+        and not isinstance(coff_relocs, dict)
+        and bool(coff_relocs)
+        and isinstance(coff_relocs[0], CoffRelocRecord)
+    ):
+        mips_lo16_after = _mips_lo16_after(
+            cast("Sequence[CoffRelocRecord]", coff_relocs), len(obj_bytes)
+        )
     for idx, (offset, kind, symbol, record) in enumerate(records):
         row: dict[str, Any] = {
             "offset": offset,
@@ -1020,7 +1068,7 @@ def relocation_binding_evidence(
             row["status"] = "IGNORED"
         elif not _slot_in_prefix(offset, len(obj_bytes)):
             row["status"] = "OUT_OF_EXTENT"
-        elif kind not in {"abs32", "rel32", *_MIPS_LINKED_KINDS.values()}:
+        elif kind not in _SUPPORTED_LINK_KINDS:
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
@@ -1041,13 +1089,14 @@ def relocation_binding_evidence(
                 expected = (bound + addend) & 0xFFFFFFFF
                 if kind == "rel32" and section_va is not None:
                     expected = (expected - section_va - offset - _rel32_pc_bias(fmt)) & 0xFFFFFFFF
-                if kind in _MIPS_LINKED_KINDS.values():
+                if kind in _MIPS_LINKED_KIND_NAMES:
                     expected = _mips_linked_word(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
                         idx,
                         obj_bytes,
                         rec_struct,
                         bound,
+                        lo16_after=mips_lo16_after,
                     )
                 row["expected_value"] = expected
             if not _slot_in_prefix(offset, len(target_bytes)):
@@ -1162,6 +1211,96 @@ def binding_summary(evidence: list[dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
+def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int) -> int:
+    """Count equal bytes in ``left[:n]`` / ``right[:n]``.
+
+    Routes through :func:`rebrew.utils.numpy_module` so tests can force the
+    scalar lane the same way as span merge / ``ne_compare``; when the probe
+    is empty the walk stays bit-identical to the NumPy count. ``n`` is capped
+    to both buffers so a short view never raises in the NumPy lane while the
+    scalar ``zip(..., strict=True)`` rejects unequal slices.
+    """
+    n = min(n, len(left), len(right))
+    if n <= 0:
+        return 0
+    np = numpy_module()
+    if np is not None:
+        return int(
+            np.count_nonzero(
+                np.frombuffer(left, dtype=np.uint8, count=n)
+                == np.frombuffer(right, dtype=np.uint8, count=n)
+            )
+        )
+    return sum(a == b for a, b in zip(left[:n], right[:n], strict=True))
+
+
+def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
+    """Aligned zero slots in *obj_bytes* whose target dword is nonzero.
+
+    NumPy dword lanes and the scalar step walk stay bit-identical: ``min_len``
+    is capped to both buffers so a short view never raises in ``frombuffer``
+    while the scalar slice under-reads a shorter window.
+    """
+    align = _RELOC_ALIGNMENT
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
+    if min_len < align:
+        return []
+    zero_slot = b"\x00" * align
+    np = numpy_module() if align == 4 else None
+    if np is not None:
+        n_dwords = min_len // 4
+        if not n_dwords:
+            return []
+        ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
+        tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
+        return (np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist()
+    return [
+        i
+        for i in range(0, min_len - align + 1, align)
+        if obj_bytes[i : i + align] == zero_slot and target_bytes[i : i + align] != zero_slot
+    ]
+
+
+def _masked_equal_count(
+    obj_bytes: bytes,
+    target_bytes: bytes,
+    min_len: int,
+    valid_relocs: list[int],
+    width_by_offset: dict[int, int],
+) -> int:
+    """Count bytes that match or sit under a valid reloc mask.
+
+    ``min_len`` is capped to both buffers so NumPy ``frombuffer`` and the
+    scalar index walk share the same window (a short view never raises in
+    one lane while the other under-reads).
+    """
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
+    if min_len <= 0:
+        return 0
+    np = numpy_module()
+    if np is not None:
+        reloc_mask = np.zeros(min_len, dtype=bool)
+        if valid_relocs and not width_by_offset:
+            r_arr = np.asarray(valid_relocs, dtype=np.intp)
+            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+            if r_arr.size:
+                for delta in range(4):
+                    pos = r_arr + delta
+                    reloc_mask[pos[pos < min_len]] = True
+        else:
+            for r in valid_relocs:
+                if 0 <= r < min_len:
+                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
+        obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
+        target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+        return int(np.count_nonzero(reloc_mask | (obj_arr == target_arr)))
+    masked: set[int] = set()
+    for r in valid_relocs:
+        if 0 <= r < min_len:
+            masked.update(range(r, min(r + width_by_offset.get(r, 4), min_len)))
+    return sum(1 for i in range(min_len) if i in masked or obj_bytes[i] == target_bytes[i])
+
+
 def smart_reloc_compare(
     obj_bytes: bytes,
     target_bytes: bytes,
@@ -1246,20 +1385,10 @@ def smart_reloc_compare(
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
-        # numpy count (same deferral as the main path below): the Python
+        # Equal-byte count (same probe as the main path below): the Python
         # generator re-walked every resolved byte of large xtensa objects.
-
         _common = min(len(resolved), len(target_bytes))
-        count = (
-            int(
-                np.count_nonzero(
-                    np.frombuffer(resolved, dtype=np.uint8, count=_common)
-                    == np.frombuffer(target_bytes, dtype=np.uint8, count=_common)
-                )
-            )
-            if _common
-            else 0
-        )
+        count = _equal_byte_count(resolved, target_bytes, _common)
         return resolved == target_bytes, count, max(len(resolved), len(target_bytes)), [], []
 
     min_len = min(len(obj_bytes), len(target_bytes))
@@ -1290,6 +1419,9 @@ def smart_reloc_compare(
         if is_typed_seq:
             typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
             table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
+            # Index against the full object buffer: HI16 pairing reads addends
+            # from obj_bytes, not the truncated compare window.
+            mips_lo16_after = _mips_lo16_after(typed_relocs, len(obj_bytes))
             for idx, rec in enumerate(typed_relocs):
                 ppc = rec.format in _PPC_FORMATS
                 if ppc and _ppc_no_patch(rec):
@@ -1313,7 +1445,14 @@ def smart_reloc_compare(
                     linked = (
                         None
                         if bound is None or bound < 0
-                        else _mips_linked_word(typed_relocs, idx, obj_bytes, rec_struct, bound)
+                        else _mips_linked_word(
+                            typed_relocs,
+                            idx,
+                            obj_bytes,
+                            rec_struct,
+                            bound,
+                            lo16_after=mips_lo16_after,
+                        )
                     )
                     # A bound jump must reach its callee. An external callee the
                     # catalog does not name is masked below like any unbound operand.
@@ -1434,19 +1573,7 @@ def smart_reloc_compare(
         and min_len >= _RELOC_ALIGNMENT
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
-        if _RELOC_ALIGNMENT == 4:
-            n_dwords = min_len // 4
-            ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
-            tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
-            valid_relocs.extend((np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist())
-        else:
-            zero_slot = b"\x00" * _RELOC_ALIGNMENT
-            for i in range(0, min_len - _RELOC_ALIGNMENT + 1, _RELOC_ALIGNMENT):
-                if (
-                    obj_bytes[i : i + _RELOC_ALIGNMENT] == zero_slot
-                    and target_bytes[i : i + _RELOC_ALIGNMENT] != zero_slot
-                ):
-                    valid_relocs.append(i)
+        valid_relocs.extend(_infer_aligned_zero_slots(obj_bytes, target_bytes, min_len))
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
     ambiguous_offsets: set[int] = set()
@@ -1510,34 +1637,14 @@ def smart_reloc_compare(
                     z = b"\x00" * (end - r)
                     o_buf[r:end] = z
                     t_buf[r:end] = z
-        if o_buf == t_buf:
-            match_count = min_len
-        else:
-            match_count = int(
-                np.count_nonzero(
-                    np.frombuffer(o_buf, dtype=np.uint8) == np.frombuffer(t_buf, dtype=np.uint8)
-                )
-            )
+        match_count = min_len if o_buf == t_buf else _equal_byte_count(o_buf, t_buf, min_len)
     else:
-        # Vectorized comparison: build a boolean relocation mask and use NumPy
-        # for the byte-level match instead of a Python-level per-byte loop.
-        reloc_mask = np.zeros(min_len, dtype=bool)
-        if valid_relocs and not width_by_offset:
-            r_arr = np.asarray(valid_relocs, dtype=np.intp)
-            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
-            if r_arr.size:
-                for delta in range(4):
-                    pos = r_arr + delta
-                    reloc_mask[pos[pos < min_len]] = True
-        else:
-            for r in valid_relocs:
-                if 0 <= r < min_len:
-                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
-
-        obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
-        target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
-        match_mask = reloc_mask | (obj_arr == target_arr)
-        match_count = int(np.count_nonzero(match_mask))
+        # Masked compare: NumPy lanes when the shared probe is live, else the
+        # scalar walk tests force via ``numpy_module`` (same contract as
+        # span merge / ``ne_compare``).
+        match_count = _masked_equal_count(
+            obj_bytes, target_bytes, min_len, valid_relocs, width_by_offset
+        )
 
     has_mismatch = match_count < min_len
     masked_match = (

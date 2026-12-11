@@ -273,8 +273,13 @@ def read_pe_header_fields(data: bytes) -> dict[str, int] | None:
 
 def _pe_checksum(data: bytes | bytearray) -> int:
     """Compute the PE checksum per the spec: sum of all 16-bit LE words with the
-    checksum field itself treated as zero, plus the file length, folded."""
-    import numpy as np
+    checksum field itself treated as zero, plus the file length, folded.
+
+    Word summing uses :func:`rebrew.utils.numpy_module` when present; the scalar
+    walk is bit-identical and stays reachable so tests can force the plain form
+    on a machine that has the wide one.
+    """
+    from rebrew.utils import numpy_module
 
     mv = memoryview(data)
     buf_len = mv.nbytes
@@ -283,7 +288,13 @@ def _pe_checksum(data: bytes | bytearray) -> int:
     # Sum-then-fold equals fold-after-each here. Sum *data* without a
     # bytearray copy, add an odd trailing byte (zero high byte per spec), and
     # subtract the 4-byte checksum field when it lies fully in the buffer.
-    total = int(np.frombuffer(mv, dtype="<u2", count=buf_len // 2).sum(dtype=np.uint64))
+    np = numpy_module()
+    if np is not None:
+        total = int(np.frombuffer(mv, dtype="<u2", count=buf_len // 2).sum(dtype=np.uint64))
+    else:
+        total = sum(
+            int.from_bytes(mv[i : i + 2], "little") for i in range(0, buf_len - (buf_len & 1), 2)
+        )
     if buf_len & 1:
         total += mv[-1]
     if cksum_off >= 0 and cksum_off + 4 <= buf_len:

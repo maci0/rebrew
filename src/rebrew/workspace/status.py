@@ -16,6 +16,8 @@ lazy from collections.abc import Mapping, Sequence
 lazy from types import MappingProxyType
 lazy from typing import Any
 
+lazy from rebrew.utils import parse_int_literal
+
 
 @dataclass(frozen=True, slots=True)
 class TrustedVerification:
@@ -71,7 +73,11 @@ class TrustedCoverage:
             inventory[va] = size
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
-        if any(counts[va] != 1 for va in records):
+        # Every trusted VA must appear exactly once: missing keys make
+        # ``len(counts) < len(records)``; duplicates make some count > 1.
+        # Walking ``records`` with ``counts[va]`` paid a default-0 lookup per
+        # unbound trusted row.
+        if len(counts) != len(records) or any(n != 1 for n in counts.values()):
             raise ValueError("ambiguous trusted verification binding")
         for record in self.records:
             # Canonicalize first: a worker verdict may use a persisted spelling
@@ -208,6 +214,53 @@ INFRASTRUCTURE_STATUSES: tuple[str, ...] = (
     "NOT_RUN",
 )
 
+#: Membership index for the earned-work guard: tooling failures plus
+#: ``MISSING_SIZE``. Built once so :func:`effective_status` (and any sibling
+#: that used to spell ``(*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")``) does not
+#: allocate a fresh tuple on every overlay.
+INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
+    (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
+)
+
+
+def _cache_is_infrastructure_or_missing(cache: str, *, _via_tuple: bool = False) -> bool:
+    """Whether *cache* is a tooling failure or ``MISSING_SIZE``.
+
+    The hot path uses :data:`INFRASTRUCTURE_OR_MISSING_SIZE`. ``_via_tuple``
+    rebuilds ``(*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")`` so a caller can
+    prove the frozenset keeps the same membership after a status-table change.
+    """
+    if _via_tuple:
+        return cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
+    return cache in INFRASTRUCTURE_OR_MISSING_SIZE
+
+
+if __debug__:
+
+    def _check_infrastructure_or_missing_membership() -> None:
+        probes = (
+            *INFRASTRUCTURE_STATUSES,
+            "MISSING_SIZE",
+            *EARNED_STATUSES,
+            "STUB",
+            "NEAR_MATCHING",
+            "SIZE_MISMATCH",
+            "SKIP",
+            "",
+            "BOGUS",
+        )
+        for status in probes:
+            fast = _cache_is_infrastructure_or_missing(status)
+            slow = _cache_is_infrastructure_or_missing(status, _via_tuple=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"INFRASTRUCTURE_OR_MISSING_SIZE diverged from tuple reference "
+                    f"for {status!r}: frozenset={fast} tuple={slow}"
+                )
+
+    _check_infrastructure_or_missing_membership()
+
+
 # Machine verdicts meaning only "this stub has no real body yet"; a documented
 # STUB is not demoted to one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
@@ -277,7 +330,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
         return ann
-    if ann in EARNED_STATUSES and cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
+    if ann in EARNED_STATUSES and cache is not None and _cache_is_infrastructure_or_missing(cache):
         return ann
     return cache or ann or "STUB"
 
@@ -299,8 +352,12 @@ def comparison_verdict_valid(result: Mapping[str, Any], source: str, va: int, si
     counts = [_count(result, key) for key in ("match_count", "total", "obj_size", "reloc_count")]
     mismatches = result.get("mismatches")
     raw_va = result.get("va")
+    # parse_int_literal (hex): bare int(raw, 0) accepts underscores
+    # ("0x401_000" -> 0x401000) and non-ASCII digits ("١٢" -> 12), so a
+    # corrupt or hand-edited comparison row could validate against the
+    # wrong address spelling. Comparison JSON always emits 0x-hex VAs.
     try:
-        address = int(raw_va, 0) if isinstance(raw_va, str) else None
+        address = parse_int_literal(raw_va, base=16) if isinstance(raw_va, str) else None
     except ValueError:
         address = None
     if (

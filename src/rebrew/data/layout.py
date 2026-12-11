@@ -358,12 +358,14 @@ def data_symbols(
     """
     db = load_data_document(metadata)
     wanted = None if section is None else {section} if isinstance(section, str) else set(section)
+    # Fold the filter once: every row used to re-key the same target name.
+    module_key = preset_module_key(module) if module is not None else None
     return {
         str(val["name"]): va
         for row_module, va, val in iter_data_symbols(db, None)
         if val.get("name")
         and (wanted is None or val.get("section") in wanted)
-        and (module is None or preset_module_key(row_module) == preset_module_key(module))
+        and (module_key is None or preset_module_key(row_module) == module_key)
     }
 
 
@@ -1252,7 +1254,9 @@ _ARRAY_SUFFIX_RE = re.compile(r"\[\s*((?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)\s*\]")
 
 def _bound_value(bound: int | str | None) -> int | None:
     """One array dimension as a nonnegative count, or None when it is not constant."""
-    if isinstance(bound, int):
+    # type() rejects bool: isinstance(True, int) would treat a corrupt
+    # True bound as one element and invent a sized extent.
+    if type(bound) is int:
         value = bound
     elif isinstance(bound, str):
         try:
@@ -1440,7 +1444,8 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
 
 def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
     for bound in bounds:
-        if not isinstance(bound, int) or bound <= 0:
+        # type() rejects bool: isinstance(True, int) would multiply width by 1.
+        if type(bound) is not int or bound <= 0:
             return 0
         width *= bound
         if width > _MAX_ESTIMATED_BYTES:
@@ -1473,7 +1478,9 @@ def estimate_type_size(type_str: str) -> int:
             # unfoldable bound (a name, a negative, a literal past
             # signed-int range left as a string) is unknown extent, not
             # one pointer. A folded 0 keeps the one-pointer extent.
-            if not isinstance(bound, int) or bound < 0:
+            # type() rejects bool: isinstance(True, int) would multiply
+            # by 1 and invent a sized pointer array.
+            if type(bound) is not int or bound < 0:
                 return 0
             if bound > 0:
                 count *= bound
@@ -1493,7 +1500,8 @@ def estimate_type_size(type_str: str) -> int:
         # the folder could not price. Zero is the unknown answer here,
         # matching ``c_type_size`` below. A folded 0 keeps the flexible
         # ``T[0]`` one-element extent.
-        if not isinstance(bound, int) or bound < 0:
+        # type() rejects bool: isinstance(True, int) would multiply by 1.
+        if type(bound) is not int or bound < 0:
             return 0
         if bound > 0:
             count *= bound
@@ -1922,15 +1930,18 @@ def _merged_definition_line(dtyp: str, dsize: int | None, name: str, def_line: s
 def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[int, str, int]]:
     """``{name: (full VA, type, recorded SIZE or 0)}`` for the .data symbols in the metadata."""
     db = load_data_document(metadata)
+    # Same hoist as :func:`data_symbols` / pad placement: the target spelling
+    # is fixed for the pass.
+    module_key = preset_module_key(module) if module is not None else None
     return {
         str(val["name"]): (
             va,
             str(val.get("type", "int")),
-            size if isinstance(size := val.get("size"), int) and size > 0 else 0,
+            # type() rejects bool: isinstance(True, int) would treat size as 1.
+            size if type(size := val.get("size")) is int and size > 0 else 0,
         )
         for row_module, va, val in iter_data_symbols(db)
-        if val.get("name")
-        and (module is None or preset_module_key(row_module) == preset_module_key(module))
+        if val.get("name") and (module_key is None or preset_module_key(row_module) == module_key)
     }
 
 

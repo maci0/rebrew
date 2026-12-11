@@ -24,9 +24,10 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import override
+from typing import Any, override
 lazy import itertools
 lazy import struct
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 lazy import capstone
@@ -67,7 +68,15 @@ class NeHeader:
 
     @property
     def sector_size(self) -> int:
-        """Logical sector size: segments are byte-aligned to this."""
+        """Logical sector size: segments are byte-aligned to this.
+
+        Caps the shift at 16 (64 KiB sectors): a larger value is never
+        emitted by a real NE linker, and ``1 <<`` of a forged u16 would
+        dominate every ``sector_off * sector_size`` product in
+        :func:`parse_segments`.
+        """
+        if self.alignment_shift > 16:
+            raise NeParseError(f"corrupt NE alignment_shift {self.alignment_shift}")
         return 1 << self.alignment_shift
 
 
@@ -104,6 +113,15 @@ class NeSegment:
 #: startup segment begins with a chain of far calls (0x9A).
 _CODE_ANCHORS = frozenset({0x55, 0xC8, 0x9A, 0xE8, 0xEB, 0xE9})
 
+#: Capstone mnemonics the near probe treats as control flow.
+_CONTROL_FLOW_MNEMS = frozenset({"call", "jmp", "ret", "retf", "loop", "jcxz", "int"})
+
+#: Capstone mnemonics that prove a deep-pass candidate reached a return.
+_RET_MNEMS = frozenset({"ret", "retf"})
+
+#: Capstone mnemonics that end a function body in the linear sweep.
+_EPILOG_MNEMS = frozenset({"ret", "retf", "retn", "jmp"})
+
 #: Bounds the whole-segment search a near-window miss triggers: candidate
 #: count, each decoding at most PROBE_DECODE_INSTRUCTIONS instructions.
 PROBE_MAX_CANDIDATES = 512
@@ -128,6 +146,40 @@ def _looks_like_name_string(data: bytes, off: int) -> bool:
     if not (1 <= ln <= 40):
         return False
     return all(0x20 <= c < 0x7F for c in data[off + 1 : off + 1 + ln])
+
+
+def _lite_stream_has_mnems(
+    decoded: Iterable[tuple[int, int, str, str]], *, min_insns: int, mnems: frozenset[str]
+) -> bool:
+    """True when a ``disasm_lite`` stream has ≥ *min_insns* and a mnemonic in *mnems*.
+
+    Stops as soon as both conditions hold so a long window is not materialised
+    into a list only to ask ``len`` and ``any``.
+    """
+    count = 0
+    found = False
+    for _addr, _size, mnem, _op in decoded:
+        count += 1
+        if mnem in mnems:
+            found = True
+        if count >= min_insns and found:
+            return True
+    return count >= min_insns and found
+
+
+def _full_stream_has_mnems(
+    decoded: Iterable[Any], *, min_insns: int, mnems: frozenset[str]
+) -> bool:
+    """True when a ``disasm`` stream has ≥ *min_insns* and a mnemonic in *mnems*."""
+    count = 0
+    found = False
+    for insn in decoded:
+        count += 1
+        if insn.mnemonic in mnems:
+            found = True
+        if count >= min_insns and found:
+            return True
+    return count >= min_insns and found
 
 
 def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) -> bool:
@@ -166,10 +218,10 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     # existing verdicts rest on). A miss falls through to the deep pass.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
-            decoded = list(md.disasm_lite(window[i:], 0))
-            if len(decoded) >= 5 and any(
-                mnem in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int")
-                for _, _, mnem, _ in decoded
+            if _lite_stream_has_mnems(
+                md.disasm_lite(window[i:], 0),
+                min_insns=5,
+                mnems=_CONTROL_FLOW_MNEMS,
             ):
                 return True
             break
@@ -182,30 +234,27 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     use_lite = capstone.Cs.disasm.__qualname__ == "Cs.disasm"
     segment = data[content : content + max(length - (content - file_offset), 0)]
     mv = memoryview(segment)
-    tried = 0
-    for match in _DEEP_PROLOG_RE.finditer(segment, pos):
-        if tried >= PROBE_MAX_CANDIDATES:
+    for tried, match in enumerate(_DEEP_PROLOG_RE.finditer(segment, pos), start=1):
+        if tried > PROBE_MAX_CANDIDATES:
             break
-        tried += 1
         offset = match.start()
         if use_lite:
-            decoded_deep = list(
+            if _lite_stream_has_mnems(
                 md.disasm_lite(
                     mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * 15],
                     0,
                     count=PROBE_DECODE_INSTRUCTIONS,
-                )
-            )
-            if len(decoded_deep) < 8:
-                continue
-            if any(mnem in ("ret", "retf") for _, _, mnem, _ in decoded_deep):
+                ),
+                min_insns=8,
+                mnems=_RET_MNEMS,
+            ):
                 return True
-        else:
-            instructions = list(md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS))
-            if len(instructions) < 8:
-                continue
-            if any(i.mnemonic in ("ret", "retf") for i in instructions):
-                return True
+        elif _full_stream_has_mnems(
+            md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS),
+            min_insns=8,
+            mnems=_RET_MNEMS,
+        ):
+            return True
     return False
 
 
@@ -262,7 +311,7 @@ def _is_epilog(mnemonic: str) -> bool:
     runs through the next function to a distant ret (the 12KB merged spans
     seen on holiday.exe).
     """
-    return mnemonic in ("ret", "retf", "retn", "jmp")
+    return mnemonic in _EPILOG_MNEMS
 
 
 #: Entry-table bundle segment indicators: 0 = unused slots, 0xFF = movable entries (6 bytes), 0xFE = constants.
@@ -426,7 +475,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 last_mnem = ""
                 for _, _, mnem, _ in md.disasm_lite(body, prev.va):
                     last_mnem = mnem
-                if last_mnem in ("ret", "retf", "retn", "jmp"):
+                if last_mnem in _EPILOG_MNEMS:
                     prev.size = new_size
                     deduped.append(f)
                     continue
@@ -479,13 +528,23 @@ class NeExport:
 
 
 def parse_ne_header(data: bytes, ne_offset: int) -> NeHeader:
-    """Parse the NE header at *ne_offset* (the MZ ``e_lfanew``)."""
+    """Parse the NE header at *ne_offset* (the MZ ``e_lfanew``).
+
+    Rejects ``alignment_shift`` above 16 here (not only in
+    :func:`read_ne_header`): ``sector_size`` is ``1 << alignment_shift``, and
+    callers such as property fuzz that invoke :func:`parse_segments` on this
+    return value would otherwise multiply segment sector offsets by
+    ``1 << 65535`` for a forged u16 shift and hang before any later gate.
+    """
     if ne_offset < 0 or ne_offset + 0x40 > len(data):
         raise NeParseError("NE header truncated")
     if data[ne_offset : ne_offset + 2] != NE_MAGIC:
         raise NeParseError("not an NE executable")
     h = ne_offset
     try:
+        alignment_shift = u16(data, h + 0x32)
+        if alignment_shift > 16:
+            raise NeParseError(f"corrupt NE alignment_shift {alignment_shift}")
         return NeHeader(
             entry_table_offset=u16(data, h + 0x04),
             entry_table_length=u16(data, h + 0x06),
@@ -496,7 +555,7 @@ def parse_ne_header(data: bytes, ne_offset: int) -> NeHeader:
             resident_names_offset=u16(data, h + 0x26),
             module_ref_table_offset=u16(data, h + 0x28),
             imported_names_offset=u16(data, h + 0x2A),
-            alignment_shift=u16(data, h + 0x32),
+            alignment_shift=alignment_shift,
             entry_offset=u16(data, h + 0x14),
             entry_segment=u16(data, h + 0x16),
         )
@@ -676,14 +735,14 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
 
 
 def read_ne_header(data: bytes) -> tuple[int, NeHeader]:
-    """Read a validated MZ/NE header from bytes, returning its offset and fields."""
+    """Read a validated MZ/NE header from bytes, returning its offset and fields.
+
+    ``alignment_shift`` is validated inside :func:`parse_ne_header`.
+    """
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise NeParseError("NE image needs a complete MZ header")
     ne_offset = struct.unpack_from("<I", data, 0x3C)[0]
-    header = parse_ne_header(data, ne_offset)
-    if header.alignment_shift > 16:
-        raise NeParseError(f"corrupt NE alignment_shift {header.alignment_shift}")
-    return ne_offset, header
+    return ne_offset, parse_ne_header(data, ne_offset)
 
 
 def segment_file_ranges(data: bytes) -> list[tuple[int, int]]:

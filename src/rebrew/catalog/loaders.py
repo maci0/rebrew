@@ -184,6 +184,17 @@ def _parse_structure_rows(
     parsed = (tuple(rows), tuple(dropped.items()))
     cost = len(payload)
     with _structure_json_cache_lock:
+        # A peer may have published this revision while we decoded.
+        cached = _structure_json_cache.get(key)
+        if cached is not None and cached[0] == fp:
+            return cached[2]
+        # Fingerprint-then-read: a rewrite between the opening stat and the
+        # decode leaves payload that does not belong under *fp*.  Storing that
+        # pair poisons the slot until eviction (a later restore to the same
+        # identity would hit the wrong rows).  Match include-closure / derived
+        # VA caches: serve this call's decode, never memoize the mismatch.
+        if _inventory_fingerprint(key) != fp:
+            return parsed
         stale = _structure_json_cache.pop(key, None)
         if stale is not None:
             _structure_json_chars -= stale[1]
@@ -432,6 +443,14 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
                 # mtime/size would otherwise pin () until the file is rewritten.
                 return ()
     with _function_list_cache_lock:
+        cached = _function_list_cache.get(path)
+        if cached is not None and cached[0] == fp:
+            return cached[1]
+        # Same fingerprint-then-read rule as ``_parse_structure_rows``: a
+        # rewrite between ``_inventory_key`` and the decode must not publish
+        # (stale_fp, new_rows).  Derived VA slots share that gate.
+        if _inventory_fingerprint(path) != fp:
+            return funcs
         if (
             len(_function_list_cache) >= _FUNCTION_LIST_CACHE_MAX
             and path not in _function_list_cache
@@ -483,14 +502,19 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
             _bound_derived_caches_locked()
             return vas
     # Derive from the returned list. A concurrent rewrite can change the
-    # fingerprint between the initial stat and the reload.
+    # fingerprint between the initial stat and the reload: never memoize
+    # under the stale fp (that would pin another revision's VA set to this
+    # path until eviction). Match :func:`cached_sorted_function_vas` /
+    # :func:`cached_function_by_va`: store only when the list slot still
+    # carries this fp. A failed list read returns () without a list slot,
+    # so that path stays unmemoized too.
     funcs = cached_function_list(cfg)
     vas = frozenset(va for f in funcs if type(va := f.get("va")) is int)
     with _function_list_cache_lock:
-        # A failed list read returns () without a list-cache slot, so the
-        # memo below would linger unbounded without the bound sweep.
-        _function_vas_cache[path] = (fp, vas)
-        _bound_derived_caches_locked()
+        listed = _function_list_cache.get(path)
+        if listed is not None and listed[0] == fp:
+            _function_vas_cache[path] = (fp, vas)
+            _bound_derived_caches_locked()
     return vas
 
 
@@ -718,7 +742,60 @@ def scan_reversed_dir(
     # Header paths carry no target, so keep only this target's module rows
     # (read_source_bindings above scopes sources).
     target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
-    from rebrew.function_providers import bind_compiled_source, compiled_source_annotations
+    from rebrew.function_providers import (
+        bind_compiled_row,
+        compiled_source_annotations,
+        compiled_source_binder_context,
+        compiled_suffix,
+    )
+
+    bind_row = None
+    if cfg is not None:
+        # Roots and display prefixes once for every library/compiled bind below:
+        # bind_compiled_source re-resolved them per row and dominated large scans.
+        binder_root, binder_meta, binder_rev, binder_parents, binder_facts = (
+            compiled_source_binder_context(cfg, metadata_dir=metadata_root)
+        )
+        filepath_cache: dict[tuple[bool, str], str] = {}
+
+        def bind_row(entry: SourceBinding) -> SourceBinding:
+            meta = metadata.get((entry.module, entry.va), {})
+            stored = str(meta.get("file", ""))
+            kind = meta.get("kind", entry.kind)
+            # Only compiled identities derive filepath from *stored*; caching a
+            # non-compiled hit would paste one row's pre-bind filepath onto another.
+            cache_key = (kind == "LIBRARY", stored) if stored and compiled_suffix(stored) else None
+            if cache_key is not None:
+                cached_rel = filepath_cache.get(cache_key)
+                if cached_rel is not None:
+                    entry.filepath = cached_rel
+                    entry.symbol = str(meta.get("symbol") or entry.symbol)
+                    entry.status = str(meta.get("status") or "STUB")
+                    return entry
+            bound = bind_compiled_row(
+                cfg,
+                entry,
+                meta,
+                root=binder_root,
+                metadata_base=binder_meta,
+                reversed_dir=binder_rev,
+                real_parents=binder_parents,
+                base_facts=binder_facts,
+            )
+            if cache_key is not None:
+                filepath_cache[cache_key] = bound.filepath
+            return bound
+
+    # Module keys repeat across library headers and inventory rows; fold once.
+    mod_key_cache: dict[str, str] = {}
+
+    def _module_kept(module: str) -> bool:
+        if not target_module_name:
+            return True
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key in ("", target_module_name)
 
     for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree):
         parsed = library_bindings_for_file(
@@ -729,31 +806,18 @@ def scan_reversed_dir(
         )
         # One filter pass: binding then re-testing the same predicate below
         # re-normalized every kept row's module for nothing.
-        kept = [
-            entry
-            for entry in parsed
-            if not target_module_name
-            or preset_module_key(entry.module or "") in ("", target_module_name)
-        ]
-        if cfg:
-            kept = [
-                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                for entry in kept
-            ]
+        kept = [entry for entry in parsed if _module_kept(entry.module or "")]
+        if bind_row is not None:
+            kept = [bind_row(entry) for entry in kept]
         entries.extend(kept)
 
     seen = {(entry.module, entry.va) for entry in entries}
-    if cfg and metadata_root is not None:
+    if cfg and metadata_root is not None and bind_row is not None:
         for entry in library_inventory_bindings(
             metadata_root, reversed_dir, function_entries=metadata
         ):
-            if (
-                not target_module_name
-                or preset_module_key(entry.module or "") in ("", target_module_name)
-            ) and (entry.module, entry.va) not in seen:
-                entries.append(
-                    bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                )
+            if _module_kept(entry.module or "") and (entry.module, entry.va) not in seen:
+                entries.append(bind_row(entry))
                 seen.add((entry.module, entry.va))
         for entry in compiled_source_annotations(cfg, metadata=metadata):
             if (entry.module, entry.va) not in seen:

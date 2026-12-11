@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     file_lock,
     read_json_text,
     run_process_group,
+    try_parse_int,
 )
 
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
@@ -130,6 +131,14 @@ DISCOVERER_ENTRY_POINT_GROUP = "rebrew.discoverers"
 Discoverer = Callable[[Path], list[tuple[int, int, str]]]
 
 logger = logging.getLogger(__name__)
+
+
+class PaddingReadError(ValueError):
+    """A padding check could not read the bytes between a ``ret`` and the next start.
+
+    Distinct from other refine failures so callers can refuse oversized gap
+    sizes without treating every refine exception as fatal.
+    """
 
 
 @dataclass(slots=True)
@@ -329,24 +338,66 @@ def _discover_eh_frame(binary: Path) -> list[tuple[int, int, str]]:
 
 
 def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
-    """Defined ELF function symbols in executable sections, excluding linkage stubs."""
+    """Defined ELF function symbols in executable sections, excluding linkage stubs.
+
+    One ``ELF.parse`` serves both the symbol table and the executable-section
+    filter: a preceding ``load_binary`` only re-read and re-parsed the same
+    image for section flags already available on the LIEF object.
+    """
 
     from rebrew.formats.binary_loader import decode_binary_name
 
     try:
-        info = load_binary(binary)
-        if info.format != "elf":
-            return []
-        elf = lief.ELF.parse(str(binary))
+        path = Path(binary)
+        if not path.exists():
+            raise FileNotFoundError(f"Binary not found: {path}")
+        elf = lief.ELF.parse(str(path))
         if elf is None:
             return []
-        sections = [
-            s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")
-        ]
-        containing = _ranges_containing([(s.va, s.va + s.size) for s in sections])
+        # ELF PF_X / LIEF Segment.FLAGS.X; same bit load_binary uses for
+        # sectionless images that still expose executable PT_LOAD spans.
+        exec_flag = int(lief.ELF.Section.FLAGS.EXECINSTR)
+        pf_x = 1
+        code_ranges: list[tuple[int, int]] = []
+        for section in elf.sections:
+            raw_name = section.name
+            if not raw_name:
+                continue
+            name = decode_binary_name(raw_name)
+            if name.startswith(".plt") or not (int(section.flags) & exec_flag):
+                continue
+            size = int(section.size)
+            if size <= 0:
+                continue
+            va = int(section.virtual_address)
+            code_ranges.append((va, va + size))
+        if not code_ranges:
+            # Match load_binary: sstripped / sectionless images keep code in
+            # executable PT_LOAD segments when section headers say none.
+            for segment in elf.segments:
+                if segment.type != lief.ELF.Segment.TYPE.LOAD:
+                    continue
+                if not int(getattr(segment, "flags", 0)) & pf_x:
+                    continue
+                size = int(getattr(segment, "physical_size", 0) or 0)
+                if not size:
+                    continue
+                va = int(segment.virtual_address)
+                vsize = int(getattr(segment, "virtual_size", size) or size)
+                code_ranges.append((va, va + vsize))
+        if not code_ranges:
+            return []
+        containing = _ranges_containing(code_ranges)
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
-            va, size, name = int(symbol.value), int(symbol.size), decode_binary_name(symbol.name)
+            # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
+            # would keep a signed-negative st_size (LIEF surfacing a high-bit
+            # unsigned extent) as a "function" that extends backward from VA.
+            va = try_parse_int(getattr(symbol, "value", None))
+            size = try_parse_int(getattr(symbol, "size", None))
+            if va is None or size is None or size < 0:
+                continue
+            name = decode_binary_name(symbol.name)
             if symbol.type != lief.ELF.Symbol.TYPE.FUNC or not symbol.shndx or not name:
                 continue
             if not any(not size or va + size <= hi for _lo, hi in containing(va)):
@@ -373,7 +424,9 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
     config = lief.PE.ParserConfig()
     config.parse_exceptions = True
     try:
-        pe = lief.PE.parse(str(binary), config) if lief.is_pe(str(binary)) else None
+        # PE.parse returns None for a non-PE; a preceding is_pe only re-reads
+        # the header bytes (same shape as fingerprints._parse_pe).
+        pe = lief.PE.parse(str(binary), config)
     except (OSError, ValueError) as exc:
         logger.warning("pdata discoverer: cannot parse %s: %s", binary, exc)
         return []
@@ -497,6 +550,11 @@ def discoverer_map() -> dict[str, Discoverer]:
 
 
 _DISCOVERERS_LOCK = threading.Lock()
+#: Serializes inventory publishes in-process; paired with the per-destination
+#: ``file_lock`` in the CLI writer so Windows threads wait instead of raising
+#: after ``msvcrt.locking``'s retry window (same shape as stock digests /
+#: signature install / vendor).
+_DISCOVER_OUTPUT_LOCK = threading.Lock()
 
 
 def refresh_discoverers() -> dict[str, Discoverer]:
@@ -589,23 +647,27 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
 
 
 def _is_padding(info: Any, va: int, end: int) -> bool:
-    """True when [va, end) disassembles to nothing but padding bytes."""
+    """True when [va, end) disassembles to nothing but padding bytes.
+
+    A read failure raises: treating it as ``False`` ("not padding") selects the
+    full gap as the function size and swallows every start between ``ret`` and
+    the next candidate, which then ships as a validated inventory.
+    """
     from rebrew.binary.analysis import extract_bytes
 
     try:
         raw = extract_bytes(info, va, end - va)
     except Exception as exc:
-        # As in `_function_start`, False covers both "could not read" and
-        # "not padding"; report a read failure once per run, not at DEBUG.
         _report_prologue_read_failed(
             "could not read %d bytes at 0x%x for a padding test (%s); "
-            "failures here are treated as 'not padding', so a systematic "
-            "read problem looks like a missing boundary",
+            "refusing to size functions without the padding check",
             end - va,
             va,
             exc,
         )
-        return False
+        raise PaddingReadError(
+            f"could not read {end - va} bytes at 0x{va:x} for a padding test ({exc})"
+        ) from exc
     return is_x86_padding_bytes(raw)
 
 
@@ -1055,13 +1117,16 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     # output: start all three, then merge in the order below. Cap the pool at
     # the CPUs this process may run on (``utils.available_cpus``): a pinned
     # process must not spawn provider threads past its affinity.
+    # Submit stays inside the shutdown finally: a raise while building
+    # ``started`` (BrokenThreadPool, cancel during interpreter shutdown)
+    # previously leaked the pool and its in-flight workers.
     pool = ThreadPoolExecutor(max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus()))
-    started = {
-        name: pool.submit(providers[name], binary)
-        for name in _CONCURRENT_PROVIDERS
-        if name in providers
-    }
     try:
+        started = {
+            name: pool.submit(providers[name], binary)
+            for name in _CONCURRENT_PROVIDERS
+            if name in providers
+        }
         return _merge_discovered(binary, d, providers, plugins, started, min_size)
     finally:
         pool.shutdown(wait=True)
@@ -1148,9 +1213,13 @@ def _merge_discovered(
         funcs = _validate_and_refine(
             info, funcs, vouched=frozenset(unwind) | frozenset(symbols), thunks=thunks
         )
+    except PaddingReadError:
+        # A failed padding read used to select the full gap and swallow starts
+        # between ret and the next candidate; refuse instead of shipping that.
+        raise
     except Exception as exc:
-        # Unvalidated gap-based sizes are still emitted, but the user must
-        # know the refine pass was skipped.
+        # Unvalidated gap-based sizes are still emitted for other refine
+        # failures, but the user must know the refine pass was skipped.
         logger.warning("size refine step failed (emitting unvalidated sizes): %s", exc)
 
     funcs = [
@@ -1221,7 +1290,10 @@ def main(
     selected_fields = _requested_function_fields(fields, json_mode=json_output)
     bin_path = resolve_binary_arg(binary, target=target, json_mode=json_output)
 
-    d = discover_functions(bin_path, min_size=min_size)
+    try:
+        d = discover_functions(bin_path, min_size=min_size)
+    except PaddingReadError as exc:
+        error_exit(str(exc), json_mode=json_output)
     total = len(d.functions)
     paged = d.functions[offset_val:]
     if limit_val is not None:
@@ -1235,7 +1307,14 @@ def main(
         destination = Path(output)
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with file_lock(destination.with_suffix(destination.suffix + ".lock")):
+            # Thread lock pairs with the sidecar ``file_lock``: on Windows
+            # ``msvcrt.locking`` raises after its retry window, so concurrent
+            # in-process writers (ops workers, parallel discover) must wait
+            # on a process lock instead of failing the inventory publish.
+            with (
+                _DISCOVER_OUTPUT_LOCK,
+                file_lock(destination.with_suffix(destination.suffix + ".lock")),
+            ):
                 if destination.exists():
                     import msgspec
 

@@ -18,7 +18,6 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 lazy import json
-lazy import math
 lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Generator
@@ -45,6 +44,7 @@ lazy from rebrew.coverage.db import (
     normalize_cell_row,
     parse_int,
     positive_int_or,
+    strict_unit_interval,
 )
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
@@ -465,10 +465,13 @@ def _merge_history(
     """
     old_statuses: dict[Any, Any] = {}
     if isinstance(previous_functions, list):
+        # Reject bool: True is an int subclass and would key history as VA 1.
         old_statuses = {
             row["va"]: row["status"]
             for row in previous_functions
-            if isinstance(row, dict) and isinstance(row.get("va"), int)
+            if isinstance(row, dict)
+            and isinstance(row.get("va"), int)
+            and not isinstance(row.get("va"), bool)
         }
     # Canonicalize like _function_rows so "exact" vs "EXACT" is not a transition.
     for va, status in old_statuses.items():
@@ -640,7 +643,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
         return {}
 
 
-#: Per-target thread locks complement the file lock in _coverage_write_lock.
+#: Per flock-path thread locks complement the file lock in _coverage_write_lock.
 #: Refcounts discard entries when the final writer releases them.
 @dataclass(slots=True)
 class _WriteLock:
@@ -663,21 +666,25 @@ def _coverage_write_lock(root_dir: Path, target_name: str) -> Generator[None]:
     output, rewritten whole from the catalog, and shares no file with
     ``rebrew-functions.toml`` or ``rebrew-data.toml``.
     """
+    # Key on the flock path: a multi-root process (dashboard, batch) must not
+    # share one thread lock across unrelated projects that reuse a target name.
+    flock_path = root_dir / ".rebrew" / f"coverage-{target_name}.toml.lock"
+    lock_key = str(flock_path)
     with _COVERAGE_WRITE_LOCKS_LOCK:
-        entry = _COVERAGE_WRITE_LOCKS.get(target_name)
+        entry = _COVERAGE_WRITE_LOCKS.get(lock_key)
         if entry is None:
             entry = _WriteLock(threading.Lock())
-            _COVERAGE_WRITE_LOCKS[target_name] = entry
+            _COVERAGE_WRITE_LOCKS[lock_key] = entry
         entry.count += 1
         lock = entry.lock
     try:
-        with lock, file_lock(root_dir / ".rebrew" / f"coverage-{target_name}.toml.lock"):
+        with lock, file_lock(flock_path):
             yield
     finally:
         with _COVERAGE_WRITE_LOCKS_LOCK:
             entry.count -= 1
             if entry.count == 0:
-                del _COVERAGE_WRITE_LOCKS[target_name]
+                del _COVERAGE_WRITE_LOCKS[lock_key]
 
 
 # ---------------------------------------------------------------------------
@@ -1113,17 +1120,6 @@ def _opt_int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _opt_float(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        out = float(value)
-    except OverflowError:
-        # A TOML int past float range is not a usable similarity.
-        return None
-    return out if math.isfinite(out) else None
-
-
 def _str_tuple(value: Any) -> tuple[str, ...]:
     if isinstance(value, list | tuple):
         return tuple(str(item) for item in value)
@@ -1182,6 +1178,23 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
     )
 
 
+def _normalize_verify_result(row: dict[str, Any]) -> dict[str, Any]:
+    """Keep ``verify_results.similarity`` on the document's ``[0, 1]`` scale.
+
+    A hand-edited percent (``85.5``) must not survive as an out-of-range score
+    that sorts and displays as if it were 8550%. Absent / refused → ``""``.
+    """
+    raw = row.get("similarity", "")
+    if raw == "":
+        return row
+    scored = strict_unit_interval(raw)
+    if scored == raw:
+        return row
+    out = dict(row)
+    out["similarity"] = scored if scored is not None else ""
+    return out
+
+
 def _function(row: dict[str, Any], path: Path) -> Function:
     return Function(
         va=_int(row.get("va"), 0),
@@ -1206,7 +1219,9 @@ def _function(row: dict[str, Any], path: Path) -> Function:
         blocker=_text(row.get("blocker")),
         blockerDelta=_opt_int(row.get("blockerDelta")),
         size_reason=_text(row.get("size_reason")),
-        similarity=_opt_float(row.get("similarity")),
+        # Document contract is ``[0, 1]``; refuse a percent-scale hand-edit
+        # (``85.5``) instead of treating it as a score or clipping to ``1.0``.
+        similarity=strict_unit_interval(row.get("similarity")),
         updated_by=_text(row.get("updated_by")),
         updated_at=_text(row.get("updated_at")),
     )
@@ -1305,7 +1320,8 @@ def snapshot_from_document(path: Path, doc: dict[str, Any], target: str) -> Cove
     )
     globals_ = tuple(_global(row) for row in _table_rows(doc.get("globals", []), "globals", path))
     verify_results = tuple(
-        _freeze(row) for row in _table_rows(doc.get("verify_results", []), "verify_results", path)
+        _freeze(_normalize_verify_result(row))
+        for row in _table_rows(doc.get("verify_results", []), "verify_results", path)
     )
     history = tuple(_freeze(row) for row in _table_rows(doc.get("history", []), "history", path))
     metadata = _table(doc.get("metadata", {}), "metadata", path)

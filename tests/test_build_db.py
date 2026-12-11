@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from rebrew.coverage.build_db import app
 from rebrew.coverage.db import KNOWN_CELL_STATES
+from rebrew.coverage.toml import _TOML_VERSION
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -203,7 +204,9 @@ class TestBuildDbCommand:
         assert path.name in "".join(result.output.split())
         doc = _document(project_root, "testbin")
         assert doc["target"] == "testbin"
-        assert isinstance(doc["version"], int)
+        # Pin the on-disk schema version: ``isinstance(..., int)`` also passes a
+        # drifted constant that ``load_coverage`` would refuse.
+        assert doc["version"] == _TOML_VERSION
         # The snapshot's facts are all in the file: no db/coverage.db exists.
         assert not (project_root / "db" / "coverage.db").exists()
         assert sorted(doc) == [

@@ -48,6 +48,7 @@ from rebrew.ops.core import (
     PROGRESS_MEDIA_TYPE,
     PROGRESS_VAR,
     REPLY_HEADERS_VAR,
+    RETRY_AFTER_MAX_SECONDS,
     SLOW_REQUEST_MS,
     SOCKET_TIMEOUT_SECONDS,
     TIMEOUT_HEADER,
@@ -108,12 +109,16 @@ _MAX_LATENCY_MS = 1e302
 
 
 def _finite_count(value: Any) -> int:
-    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises."""
+    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises.
+
+    Negatives read as 0: a torn or hand-edited per-op map must not export a
+    negative Prometheus counter (monotonic counters only increase).
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value.is_integer() else 0
-    return value
+        return int(value) if math.isfinite(value) and value.is_integer() and value >= 0 else 0
+    return max(value, 0)
 
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
@@ -273,6 +278,10 @@ class OpsServer(ThreadingHTTPServer):
             self._latency_ns_total = 0
             self._latency_ms_max = 0.0
             self._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
+            # Requests whose elapsed_ms was non-finite or negative: still
+            # counted, but their 0.0 stand-in must not decide an avg/max
+            # without a label (``latency_figures_decide_nothing``).
+            self._unmeasured_latency_count = 0
             self._started_at = ops_binding("time", time).monotonic()
             self._busy_refusals = 0
             # Answered requests at or over SLOW_REQUEST_MS.  ``latency_ms_max``
@@ -511,8 +520,11 @@ class OpsServer(ThreadingHTTPServer):
         # A non-finite or negative latency poisons every aggregate (NaN
         # average is invalid JSON and Prometheus text, ``max`` keeps NaN
         # by argument order, a negative lands in the first bucket): count
-        # the request, drop the measurement.
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+        # the request, drop the measurement. The 0.0 stand-in still enters
+        # the avg/buckets, so bump ``_unmeasured_latency_count`` and let
+        # ``metrics_snapshot`` publish ``latency_figures_decide_nothing``.
+        unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+        if unmeasured:
             elapsed_ms = 0.0
         # A finite sample past float-max ns still counts (buckets/max
         # keep it), but ``round(elapsed_ms * 1e6)`` would overflow to inf
@@ -526,15 +538,20 @@ class OpsServer(ThreadingHTTPServer):
         elapsed_ns = round(elapsed_for_ns * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
+            if unmeasured:
+                self._unmeasured_latency_count += 1
+            # Integer counters: float ``count += 1`` stops advancing past
+            # 2**53 on a long-lived serve, so Prometheus/JSON under-count
+            # while the top-level int totals keep growing.
             entry = self._per_op.setdefault(
                 op,
                 {
-                    "count": 0.0,
-                    "server_errors": 0.0,
-                    "client_errors": 0.0,
+                    "count": 0,
+                    "server_errors": 0,
+                    "client_errors": 0,
                     "latency_ns": 0,
                     "latency_ms_max": 0.0,
-                    "slow_requests": 0.0,
+                    "slow_requests": 0,
                 },
             )
             entry["count"] += 1
@@ -655,30 +672,40 @@ class OpsServer(ThreadingHTTPServer):
             # non-finite or backwards clock step would otherwise serve
             # inf/NaN uptime to /health (msgspec nulls it) and /metrics
             # (bare ``inf``/``nan`` gauges), reading as unmeasured 0.0.
+            # Publish ``uptime_decides_nothing`` so that 0.0 is not read
+            # as a just-started server.
             uptime = ops_binding("time", time).monotonic() - self._started_at
-            if not math.isfinite(uptime) or uptime < 0:
+            uptime_unreliable = not math.isfinite(uptime) or uptime < 0
+            if uptime_unreliable:
                 uptime = 0.0
             latency_ms_total = telemetry.latency_ms_from_ns(self._latency_ns_total)
+            snapshot: dict[str, float | int] = {
+                "request_count": self._request_count,
+                "error_count": self._error_count,
+                "server_error_count": self._server_error_count,
+                "client_error_count": self._client_error_count,
+                "latency_ms_total": latency_ms_total,
+                "latency_ms_max": self._latency_ms_max,
+                "latency_ms_avg": (latency_ms_total / self._request_count)
+                if self._request_count
+                else 0.0,
+                "in_flight": active,
+                "connections": connections,
+                "draining": int(draining),
+                "busy_refusals": self._busy_refusals,
+                "slow_requests": self._slow_requests,
+                "unhandled_errors": self._unhandled_errors,
+                "timeouts": self._timeouts,
+                "uptime_seconds": uptime,
+            }
+            if uptime_unreliable:
+                snapshot["uptime_decides_nothing"] = 1
+            if self._unmeasured_latency_count:
+                # Avg/max/buckets mix real samples with 0.0 stand-ins.
+                snapshot["latency_figures_decide_nothing"] = 1
+                snapshot["unmeasured_latency_count"] = self._unmeasured_latency_count
             return (
-                {
-                    "request_count": self._request_count,
-                    "error_count": self._error_count,
-                    "server_error_count": self._server_error_count,
-                    "client_error_count": self._client_error_count,
-                    "latency_ms_total": latency_ms_total,
-                    "latency_ms_max": self._latency_ms_max,
-                    "latency_ms_avg": (latency_ms_total / self._request_count)
-                    if self._request_count
-                    else 0.0,
-                    "in_flight": active,
-                    "connections": connections,
-                    "draining": int(draining),
-                    "busy_refusals": self._busy_refusals,
-                    "slow_requests": self._slow_requests,
-                    "unhandled_errors": self._unhandled_errors,
-                    "timeouts": self._timeouts,
-                    "uptime_seconds": uptime,
-                },
+                snapshot,
                 list(self._latency_ms_buckets),
                 {
                     op: {
@@ -768,7 +795,18 @@ class ProgressStream:
         """Write the last line: the call's status, its ``Retry-After`` seconds when named, and its reply."""
         head: dict[str, Any] = {"status": status}
         if (retry := headers.get("Retry-After")) is not None:
-            head["retry_after"] = int(retry)
+            # Writers emit digit strings, but a corrupt or float spelling
+            # (``"1.5"``, ``""``) must not raise before the reply is written:
+            # ``int(retry)`` would abort finish and leave the idempotency
+            # entry unset after the op already answered. Cap like every
+            # other Retry-After path so a 20-digit wait cannot park a client.
+            text = retry.strip() if isinstance(retry, str) else ""
+            if text.isascii() and text.isdecimal():
+                significant = text.lstrip("0") or "0"
+                if len(significant) <= 20:
+                    seconds = int(significant)
+                    if seconds > 0:
+                        head["retry_after"] = min(seconds, RETRY_AFTER_MAX_SECONDS)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
         with self._lock:
             self._handler._complete_idempotency(status, reply, headers)
@@ -797,6 +835,8 @@ class OpsHandler(BaseHTTPRequestHandler):
     #: disagree across the slow-request threshold. ``None`` until measured.
     _answer_elapsed_ms: float | None = None
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
+    #: Mutated only under ``OpsServer._idle`` so the claim/free check-then-clear
+    #: cannot double-release the BoundedSemaphore under free-threaded builds.
     _holds_slot: bool = False
     #: The ``(key, entry)`` this request claimed, until its reply publishes it.
     _idempotency_claim: tuple[str, _IdempotencyEntry] | None = None
@@ -808,6 +848,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         self._answer_elapsed_ms = None
         self.request_id = next_request_id()
         self._idempotency_claim = None
+        self._holds_slot = False
         self.path = ""
         stamp_request(self.request_id)
         super().handle_one_request()
@@ -1240,10 +1281,15 @@ class OpsHandler(BaseHTTPRequestHandler):
         A caller that has read its answer and calls again at once must find the
         slot free; freed after the write, the next call raced this thread to it.
         """
-        if not self._holds_slot:
-            return
-        self._holds_slot = False
-        typing.cast("OpsServer", self.server).slots.release()
+        server = typing.cast("OpsServer", self.server)
+        # Claim/clear under ``_idle`` (same lock as admit): ProgressStream.finish
+        # and ``_post``'s finally both free, and an unlocked check-then-clear
+        # double-releases the BoundedSemaphore under free-threaded builds.
+        with server._idle:
+            if not self._holds_slot:
+                return
+            self._holds_slot = False
+        server.slots.release()
 
     def _cross_origin_browser_post(self) -> bool:
         """Check for nonblank Origin, or nonblank Referer when Origin is absent.
@@ -1517,7 +1563,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 # Readiness distinct from liveness: a draining server refuses
                 # new ops calls 503, so a probe must not keep routing to it
                 # on a hardcoded "up" (its in-flight calls still drain).
-                payload = {
+                payload: dict[str, object] = {
                     "status": "draining" if snapshot.get("draining") else "up",
                     "requests": snapshot["request_count"],
                     "errors": snapshot["error_count"],
@@ -1536,6 +1582,16 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "trace_spans_dropped": _export_stats["dropped"],
                     "trace_spans_failed": _export_stats["failed"],
                 }
+                # Unmeasured stand-ins (bad clock / bad elapsed) keep their
+                # numeric zeros for compatibility; these flags say the zeros
+                # decide nothing about age or latency.
+                if snapshot.get("uptime_decides_nothing"):
+                    payload["uptime_decides_nothing"] = True
+                if snapshot.get("latency_figures_decide_nothing"):
+                    payload["latency_figures_decide_nothing"] = True
+                    payload["unmeasured_latency_count"] = int(
+                        snapshot.get("unmeasured_latency_count", 0)
+                    )
                 body = msgspec.json.encode(payload)
                 # Draining answers 503, not 200: probes read the status
                 # code, so a 200 would keep routing new calls to a server
@@ -1570,6 +1626,15 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_uptime_seconds Seconds since the server started.",
                 "# TYPE rebrew_ops_uptime_seconds gauge",
                 f"rebrew_ops_uptime_seconds {snapshot['uptime_seconds']:.3f}",
+                "# HELP rebrew_ops_uptime_decides_nothing 1 when uptime_seconds is an unmeasured stand-in (bad clock) and must not decide server age.",
+                "# TYPE rebrew_ops_uptime_decides_nothing gauge",
+                f"rebrew_ops_uptime_decides_nothing {int(snapshot.get('uptime_decides_nothing', 0))}",
+                "# HELP rebrew_ops_latency_figures_decide_nothing 1 when latency avg/max/buckets include unmeasured 0.0 stand-ins and must not decide latency.",
+                "# TYPE rebrew_ops_latency_figures_decide_nothing gauge",
+                f"rebrew_ops_latency_figures_decide_nothing {int(snapshot.get('latency_figures_decide_nothing', 0))}",
+                "# HELP rebrew_ops_unmeasured_latency_count Answered requests whose elapsed_ms was non-finite or negative (counted as 0.0 stand-ins).",
+                "# TYPE rebrew_ops_unmeasured_latency_count counter",
+                f"rebrew_ops_unmeasured_latency_count {int(snapshot.get('unmeasured_latency_count', 0))}",
                 "# HELP rebrew_ops_concurrency Configured number of calls answered at once.",
                 "# TYPE rebrew_ops_concurrency gauge",
                 f"rebrew_ops_concurrency {server.concurrency}",
@@ -1646,7 +1711,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
-                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0.0))}'
+                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0))}'
                     for op, entry in _sorted_per_op
                 ),
             ]

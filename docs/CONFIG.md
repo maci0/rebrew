@@ -9,7 +9,7 @@ such as `[metadata]` and `address_comments` fail.
 
 - [Target settings and defaults](#what-the-config-loader-provides)
 - [Compiler](#compiler-configuration), [linker](#linker-settings-link), and [cache](#compile-cache-backend)
-- [Metadata storage](#metadata-storage) and [lint style](#lint-style-project-lint)
+- [Metadata storage](#metadata-storage) and [lint style](#lint-style-projectlint)
 - [Environment variables](#environment-variables) and [configuration editor](#config-editor-rebrew-cfg)
 
 ## `rebrew-project.toml` (Project Root)
@@ -311,7 +311,7 @@ Other profiles carry their own axis sets (`msvc-1.52` 16-bit, `watcom-2.0-win32`
 15-axis `msvc-7.0` set. Any other profile takes the default set of its spec's `flags_style`:
 the `msvc-6.0` axes for MSVC style, the GCC axes for posix style (but `rebrew match flags`
 refuses a posix profile with no registered flag set; see
-[`rebrew.flag_sets`](TOOLCHAIN.md#extending-the-registry-third-party-project-local-toolchains)).
+[`rebrew.flag_sets`](TOOLCHAIN.md#extending-the-registry-third-party--project-local-toolchains)).
 
 Flag axes are synced from [decomp.me](https://github.com/decompme/decomp.me) via `tools/sync_decomp_flags.py`.
 See [flag sweep tiers](FLAG_SWEEP_TIERS.md) for search sizes and defaults.
@@ -795,8 +795,8 @@ rebrew receives.
   `/proc/<pid>/environ` to find the same file for an orphaned server instead
   of trusting any Xvfb it finds on that display.  An unreadable or missing
   value is ignored (the server is not reused); do not set it yourself.
-  `rebrew cfg effective` additionally reports a relative value, which can
-  never name that file.
+  `rebrew cfg effective` reports a relative value as an error: it can never
+  name that file.
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
   Default: `rebrew-<toolchain>-wineprefix` under the user cache directory

@@ -113,10 +113,15 @@ def main() -> None:
         print(f"{len(generated)} fixtures up to date")
         return
 
+    # Atomic replace per fixture: an in-place write left a torn binary that
+    # ``--check`` and the suite then treated as the canonical fixture.
+    from rebrew.utils import atomic_write_bytes
+
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
     for name, data in sorted(generated.items()):
-        (FIXTURES_DIR / name).write_bytes(data)
-        print(f"wrote {FIXTURES_DIR / name} ({len(data)} bytes)")
+        path = FIXTURES_DIR / name
+        atomic_write_bytes(path, data)
+        print(f"wrote {path} ({len(data)} bytes)")
 
 
 if __name__ == "__main__":

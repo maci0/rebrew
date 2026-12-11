@@ -49,21 +49,26 @@ def _copy_length_or_none(solver: Any, n: Any) -> int | None:
     the model uses the solver's maximum as a concrete length. This can write
     bytes that a shorter admissible length would leave untouched.
     """
-    from angr import claripy
-
     if not n.symbolic:
         length = int(solver.eval(n, 1)[0])
-        if length > _MEMCPY_MAX_LEN:
+        # A negative length is not a copy size: honouring it as "copy
+        # nothing" (``if length > 0`` below) would equate both sides on an
+        # empty write while the real memcpy used a huge unsigned size.
+        if length < 0 or length > _MEMCPY_MAX_LEN:
             # Only the prefix fits the model; the tail would be left
             # unconstrained on both sides (the unsound-prefix case).
             return None
         return length
+    from angr import claripy
+
     try:
         hi = int(solver.max(n))
     except Exception as exc:
         # A solver blow-up must not read as the modelled "unbounded" case:
         # both fail closed, but only one of them is a proof-time bug.
         log.warning("solver cannot bound the copy length: %s", exc, exc_info=True)
+        return None
+    if hi < 0:
         return None
     if hi > _MEMCPY_MAX_LEN and solver.satisfiable(
         extra_constraints=(claripy.UGT(n, _MEMCPY_MAX_LEN),)
@@ -88,10 +93,14 @@ def _raise_unbounded_copy() -> Never:
 
 
 def get_win32_simprocs() -> dict[str, type]:
-    """Build and cache the Win32 SimProcedure registry (requires angr)."""
+    """Build and cache the Win32 SimProcedure registry (requires angr).
+
+    Hold the lock for the read too: an unlocked outer ``None`` check is a
+    data race under free threading, and two missers would both run
+    ``_build_win32_simprocs`` (angr class construction) before one store
+    won. Same discipline as lint's ``_LazyPathSet`` and binsync's query map.
+    """
     global _WIN32_SIMPROCS
-    if _WIN32_SIMPROCS is not None:
-        return _WIN32_SIMPROCS
     with _SIMPROCS_LOCK:
         if _WIN32_SIMPROCS is not None:
             return _WIN32_SIMPROCS

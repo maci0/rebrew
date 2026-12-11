@@ -17,15 +17,66 @@ lazy from rebrew.data.pair import pair_data_operands, plan_pairs
 
 
 def _data_predicate(info: Any) -> Any:
-    spans = [(s.va, s.va + s.size) for s in info.sections.values() if not s.is_code_section]
-    return lambda va: any(lo <= va < hi for lo, hi in spans)
+    from bisect import bisect_right
+
+    # Sorted once: each operand VA used to walk every data section linearly.
+    spans = sorted(
+        (
+            (int(s.va), int(s.va) + int(s.size))
+            for s in info.sections.values()
+            if not s.is_code_section and int(s.size) > 0
+        ),
+        key=lambda item: item[0],
+    )
+    starts = [lo for lo, _hi in spans]
+
+    def pred(
+        va: int, *, _starts: list[int] = starts, _spans: list[tuple[int, int]] = spans
+    ) -> bool:
+        if not _spans:
+            return False
+        idx = bisect_right(_starts, va) - 1
+        while idx >= 0:
+            lo, hi = _spans[idx]
+            if lo <= va < hi:
+                return True
+            if idx == 0 or _spans[idx - 1][1] <= va:
+                break
+            idx -= 1
+        return False
+
+    return pred
 
 
 def _section_name(info: Any) -> Any:
-    def name(va: int) -> str | None:
-        for s in info.sections.values():
-            if not s.is_code_section and s.va <= va < s.va + s.size:
-                return str(s.name)
+    from bisect import bisect_right
+
+    spans = sorted(
+        (
+            (int(s.va), int(s.va) + int(s.size), str(s.name))
+            for s in info.sections.values()
+            if not s.is_code_section and int(s.size) > 0
+        ),
+        key=lambda item: item[0],
+    )
+    starts = [lo for lo, _hi, _name in spans]
+
+    def name(
+        va: int,
+        *,
+        _starts: list[int] = starts,
+        _spans: list[tuple[int, int, str]] = spans,
+    ) -> str | None:
+        if not _spans:
+            return None
+        idx = bisect_right(_starts, va) - 1
+        while idx >= 0:
+            lo, hi, sec_name = _spans[idx]
+            if lo <= va < hi:
+                return sec_name
+            if idx == 0 or _spans[idx - 1][1] <= va:
+                break
+            idx -= 1
         return None
 
     return name
@@ -69,17 +120,22 @@ def pair(
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
     from rebrew.metadata.data import DATA_METADATA_FILENAME, record_data_rows
     from rebrew.metadata.functions import load_metadata
-    from rebrew.utils import parse_int_literal
+    from rebrew.utils import parse_int_literal, try_parse_int
 
     cfg_b = require_config(target=target, json_mode=json_output)
     cfg_a = require_config(target=from_target, json_mode=json_output)
     a_va, b_va = parse_int_literal(va_a), parse_int_literal(va_b)
     mod_a, mod_b = target_module(cfg_a), target_module(cfg_b)
     if size is None:
-        size = int(
-            load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
-            .get((mod_a, a_va), {})
-            .get("size")
+        # try_parse_int: bare int() truncates a hand-edited float size
+        # (12.9 -> 12) onto a shorter extract, and invents size 1 from bool.
+        size = (
+            try_parse_int(
+                load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
+                .get((mod_a, a_va), {})
+                .get("size")
+                or 0
+            )
             or 0
         )
     if size <= 0:

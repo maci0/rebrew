@@ -101,19 +101,29 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
     return sorted(blockers)
 
 
-def _global_name_map(cfg: Any) -> dict[int, str]:
-    """Build a VA → global-name map (inverse of build_name_to_va)."""
-    from rebrew.compare.coff_reloc import build_name_to_va
+def _global_name_map(
+    cfg: Any, name_to_va: dict[str, int] | None = None
+) -> dict[int, str]:
+    """Build a VA → global-name map (inverse of build_name_to_va).
 
-    try:
-        return {v: n for n, v in build_name_to_va(cfg).items() if v}
-    except Exception:  # best-effort name resolution
-        # Diffs still render without names; log so a CatalogScanError or
-        # config bug is not mistaken for unresolved addresses.
-        logging.getLogger(__name__).debug(
-            "global name map unavailable for diff; addresses stay numeric", exc_info=True
-        )
-        return {}
+    Pass *name_to_va* when the caller already paid for :func:`build_name_to_va`
+    (``run_diff`` builds it for reloc checks): inverting that map is enough
+    and avoids a second full source/catalog scan on every reloc-bearing diff.
+    """
+    if name_to_va is None:
+        from rebrew.compare.coff_reloc import build_name_to_va
+
+        try:
+            name_to_va = build_name_to_va(cfg)
+        except Exception:  # best-effort name resolution
+            # Diffs still render without names; log so a CatalogScanError or
+            # config bug is not mistaken for unresolved addresses.
+            logging.getLogger(__name__).debug(
+                "global name map unavailable for diff; addresses stay numeric",
+                exc_info=True,
+            )
+            return {}
+    return {v: n for n, v in name_to_va.items() if v}
 
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
@@ -132,7 +142,8 @@ def _annotate_candidate_relocations(
     by_offset: dict[int, dict[str, Any]] = {}
     for binding in bindings:
         offset = binding.get("offset")
-        if isinstance(offset, int):
+        # type() rejects bool: isinstance(True, int) would attach at offset 1.
+        if type(offset) is int:
             by_offset[offset] = binding
     if not by_offset:
         return
@@ -162,13 +173,25 @@ def _annotate_candidate_relocations(
         offset += byte_count
 
 
-def _resolve_global_names(instructions: list[dict[str, Any]], cfg: Any) -> None:
+def _resolve_global_names(
+    instructions: list[dict[str, Any]],
+    cfg: Any,
+    *,
+    name_to_va: dict[str, int] | None = None,
+) -> None:
     """Rewrite absolute addresses in the diff disasm to global names in place.
 
     ``mov eax, dword ptr [0x10034640]`` → ``mov eax, dword ptr [g_stat1]``
     when the data scan knows the global — makes diffs far more readable.
+
+    *name_to_va* is the map already built for reloc comparison when present;
+    otherwise this path builds it once.
     """
-    name_by_va = _global_name_map(cfg)
+    # One-arg call when unused: tests patch ``_global_name_map`` as
+    # ``lambda cfg: …``; a always-passed second positional breaks them.
+    name_by_va = (
+        _global_name_map(cfg, name_to_va) if name_to_va is not None else _global_name_map(cfg)
+    )
     if not name_by_va:
         return
 
@@ -248,7 +271,7 @@ def _write_blocker(
     ``len(obj_bytes)`` for callers that never clipped.
     """
     from rebrew.metadata.bindings import read_source_bindings
-    from rebrew.metadata.functions import remove_field, set_fields
+    from rebrew.metadata.functions import remove_fields_batch, set_fields
 
     if obj_size is None:
         obj_size = len(obj_bytes)
@@ -303,10 +326,17 @@ def _write_blocker(
         if not json_output:
             console.print("  Would clear BLOCKER (no structural diffs)")
     else:
-        deleted_b = remove_field(metadata_dir, va, "blocker", module=module)
-        deleted_d = remove_field(metadata_dir, va, "blocker_delta", module=module)
-        outcome["cleared"] = bool(deleted_b or deleted_d)
-        if (deleted_b or deleted_d) and not json_output:
+        # One store rewrite for the pair: two remove_field calls parsed and
+        # rewrote the whole metadata store twice (mirrors set_fields above).
+        cleared = (
+            remove_fields_batch(
+                metadata_dir,
+                [{"module": module, "va": va, "keys": ("blocker", "blocker_delta")}],
+            )
+            > 0
+        )
+        outcome["cleared"] = cleared
+        if cleared and not json_output:
             console.print("  Cleared BLOCKER (no structural diffs)")
     return outcome
 
@@ -354,6 +384,9 @@ def run_diff(
     bindings: list[dict[str, Any]] = []
     reloc_offsets: dict[int, str] | list[int] | None = [] if is_xtensa else res.reloc_offsets
     relocs = None if is_xtensa else (getattr(res, "typed_relocs", None) or res.reloc_offsets)
+    # Shared across reloc compare and disasm name annotation: each call
+    # rescans sources/catalog (near_diag documents the same cost).
+    names: dict[str, int] | None = None
     if relocs:
         from rebrew.compare.coff_reloc import (
             build_iat_region,
@@ -436,7 +469,7 @@ def run_diff(
         )
 
     if isinstance(summary, dict) and summary.get("instructions"):
-        _resolve_global_names(summary["instructions"], p.cfg)
+        _resolve_global_names(summary["instructions"], p.cfg, name_to_va=names)
         if bindings:
             _annotate_candidate_relocations(summary, bindings)
     missing_globals = _missing_global_hints(
@@ -446,9 +479,8 @@ def run_diff(
     has_structural = False
     if summary:
         blockers = classify_blockers(summary)
-        # Reuse the display summary when it was built register-aware (the
-        # default-off flag changes the reg counts) — else fall back to the
-        # internal summary_only re-run.
+        # Xtensa already has the correct boundaries and no x86 register mask.
+        # Other targets can reuse a register-aware or invalid-reloc summary.
         sim = structural_similarity(
             p.target_bytes,
             obj_bytes,
@@ -457,7 +489,7 @@ def run_diff(
             cs_mode=cs_mode,
             pointer_size=ptr_size,
             reloc_widths=reloc_widths,
-            _summary=summary if register_aware or invalid_relocs else None,
+            _summary=summary if is_xtensa or register_aware or invalid_relocs else None,
         )
 
         # Short-candidate triage: target instructions with no compiled

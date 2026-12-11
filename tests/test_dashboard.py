@@ -27,7 +27,7 @@ from typing import Any, override
 lazy from collections.abc import Generator, Iterator, Mapping
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, cli_reference_text
 from typer.testing import CliRunner
 
 from rebrew.coverage import dashboard as dashboard_module
@@ -61,6 +61,9 @@ from rebrew.coverage.toml import (
     snapshot_from_document,
 )
 from rebrew.status_style import STATUS_HEX
+
+#: Access/error log stamp shape; compile once for the UTC-stamp contract test.
+_UTC_LOG_STAMP = re.compile(r"(\d{2}):(\d{2}):(\d{2}) UTC")
 
 
 @pytest.fixture(autouse=True)
@@ -3023,7 +3026,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11151), ("br", 9940), ("gzip", None)],
+        [("zstd", 11227), ("br", 10013), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3072,8 +3075,10 @@ class TestEncodingNegotiation:
         A 500-row step with 50-row slices, and later a 250-row step, still
         recorded a long task on every narrow 4×-CPU sample
         (docs/PERFORMANCE.md). The wire copy keeps the 100-row step (same as
-        the first page) and 25-row slice so a later edit cannot silently undo
-        that.
+        the first page) and 25-row cold slice so a later edit cannot silently
+        undo that. Growing tables shrink the slice (15 at 200 rows, 10 at
+        400) and yield once before the first insert so the Show-more loading
+        label paints instead of sharing the click task with layout.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
@@ -3082,6 +3087,10 @@ class TestEncodingNegotiation:
         assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
         assert "const PAGE_STEP=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
+        assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
+        assert "existingCount>=400" in APP_JS_WIRE
+        assert "existingCount>=200" in APP_JS_WIRE
+        assert "existing>0) await yieldForPaint()" in APP_JS_WIRE
         assert "async function yieldForPaint()" in APP_JS_WIRE
         assert "scheduler.yield" in APP_JS_WIRE
 
@@ -4026,6 +4035,9 @@ class TestHostValidation:
         assert "credentials:" not in js
         assert "Promise.all([loadSummary()," in js
         assert "loadFunctions()" in js
+        # Bootstrap reuses the functionsLoad slot so chunked inserts are awaited
+        # with summary/view (a bare renderFunctions call would float).
+        assert "functionsLoad=renderFunctions(boot.functions," in js
         assert "loadCurrentView(true)" in js
         assert "renderSummary" in js
         assert "renderFunctions" in js
@@ -4144,7 +4156,6 @@ class TestHostValidation:
         A summer Europe/Warsaw host is +02:00; localtime stamps would put the
         streams an hour apart and repeat one on a fall-back night.
         """
-        import re
         from datetime import UTC, datetime, timedelta
         from io import StringIO
 
@@ -4184,11 +4195,10 @@ class TestHostValidation:
                 os.environ["TZ"] = previous_tz
             time.tzset()
 
-        stamp = re.compile(r"(\d{2}):(\d{2}):(\d{2}) UTC")
         now = datetime.now(UTC)
         instants = []
         for rendered, level in ((access_out.getvalue(), "INFO"), (error_out.getvalue(), "ERROR")):
-            match = stamp.search(rendered)
+            match = _UTC_LOG_STAMP.search(rendered)
             assert match is not None, rendered
             assert f" {level}" in rendered
             hh, mm, ss = (int(part) for part in match.groups())
@@ -6854,9 +6864,10 @@ size = 16
 _DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
+@cache
 def _cli_dashboard_section() -> str:
     """The `rebrew coverage serve` section of ``CLI.md``, from its heading to the next one."""
-    text = (_DOCS / "CLI.md").read_text(encoding="utf-8")
+    text = cli_reference_text()
     start = text.index("### `rebrew coverage serve`")
     end = text.index("\n## ", start)
     return text[start:end]
@@ -6987,6 +6998,7 @@ size = 16
         assert payload["functions"] is not None
 
 
+@cache
 def _coverage_note_block() -> str:
     """The block-quoted note under the endpoint table in ``COVERAGE_DOCUMENT.md``."""
     lines = (_DOCS / "COVERAGE_DOCUMENT.md").read_text(encoding="utf-8").splitlines()

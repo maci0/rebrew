@@ -48,6 +48,7 @@ lazy from rebrew.utils import (
     read_source_text,
     run_process_group,
     safe_shlex_split,
+    try_parse_int,
 )
 
 lazy from .core import EXACT_SCORE_THRESHOLD, BuildResult
@@ -67,8 +68,11 @@ def _sweep_scoring_params(cfg: Any) -> tuple[int, int, int]:
     from rebrew.formats.binary_loader import capstone_target_config
 
     cs_arch, cs_mode = capstone_target_config(cfg)
-    pointer_size = getattr(cfg, "pointer_size", 4) or 4
-    return cs_arch, cs_mode, int(pointer_size)
+    # try_parse_int: bare int() truncates 8.5 to 8 and reads True as 1,
+    # which would mask the wrong reloc width while scoring the sweep.
+    parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 4))
+    pointer_size = parsed_ptr if parsed_ptr is not None and parsed_ptr > 0 else 4
+    return cs_arch, cs_mode, pointer_size
 
 
 def _filter_wine_stderr(text: str) -> str:
@@ -351,10 +355,13 @@ def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) 
 #: :func:`docker_backed_profiles`.
 _DOCKER_BACKED_PROFILES: frozenset[str] | None = None
 
-#: Held across the resolve-and-publish of :data:`_DOCKER_BACKED_PROFILES`.  The
-#: GA pool calls :func:`docker_backed_profiles` per candidate compile, and
-#: :func:`refresh_docker_backed_profiles` can drop the memo while those workers
-#: run, so the read, the registry walk, and the store have to be one section.
+#: Held across every read and the resolve-and-publish of
+#: :data:`_DOCKER_BACKED_PROFILES`.  The GA pool calls
+#: :func:`docker_backed_profiles` per candidate compile, and
+#: :func:`refresh_docker_backed_profiles` rebinds the memo while those workers
+#: run, so the load, the registry walk, and the store have to be one section:
+#: an unlocked warm-path load has no acquire barrier after a refresh publish
+#: and can keep routing image-backed profiles through the host ``cl.exe`` path.
 _DOCKER_BACKED_PROFILES_LOCK = threading.Lock()
 
 
@@ -365,13 +372,16 @@ def docker_backed_profiles() -> frozenset[str]:
     ``rebrew.compiler.toolchain`` may still be initializing, and pinning the empty set
     from a transient failure would route every shipped ``msvc-*`` profile to a
     host ``cl.exe`` subprocess for the rest of the process.  Only a successful
-    resolution is memoized, and :func:`refresh_docker_backed_profiles` drops
+    resolution is memoized, and :func:`refresh_docker_backed_profiles` rebinds
     the memo when the toolchain registry is rebuilt.
+
+    Every load takes :data:`_DOCKER_BACKED_PROFILES_LOCK` (same shape as
+    :func:`numpy_module` / :func:`_flag_set_snapshot`): the unlocked
+    ``if cached is not None: return cached`` fast path is intentionally
+    absent so a post-refresh publish is visible to every worker, not only
+    to the thread that held the lock during the store.
     """
     global _DOCKER_BACKED_PROFILES
-    cached = _DOCKER_BACKED_PROFILES
-    if cached is not None:
-        return cached
     with _DOCKER_BACKED_PROFILES_LOCK:
         cached = _DOCKER_BACKED_PROFILES
         if cached is not None:
@@ -380,7 +390,7 @@ def docker_backed_profiles() -> frozenset[str]:
 
         cached = frozenset(n for n, s in TOOLCHAINS.items() if s.image is not None)
         _DOCKER_BACKED_PROFILES = cached
-    return cached
+        return cached
 
 
 def refresh_docker_backed_profiles() -> frozenset[str]:
@@ -391,9 +401,17 @@ def refresh_docker_backed_profiles() -> frozenset[str]:
     long-lived process routes through its image instead of the host path.
     """
     global _DOCKER_BACKED_PROFILES
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    # Build then publish under the lock (same shape as ``refresh_flag_sets``):
+    # clearing to ``None`` first opened a window where a concurrent
+    # ``docker_backed_profiles`` reader rebuilt from a mid-refresh registry
+    # view.  Readers always acquire the lock, so this store is the barrier
+    # that makes the new set visible to every GA / sweep worker.
+    cached = frozenset(n for n, s in TOOLCHAINS.items() if s.image is not None)
     with _DOCKER_BACKED_PROFILES_LOCK:
-        _DOCKER_BACKED_PROFILES = None
-    return docker_backed_profiles()
+        _DOCKER_BACKED_PROFILES = cached
+    return cached
 
 
 try:
@@ -440,6 +458,67 @@ def _flags_to_axes(flags: Flags, tier_ids: list[str] | None = None) -> list[list
         elif isinstance(item, Checkbox):
             axes.append([item.flag, ""])
     return axes
+
+
+def _flag_combo_string(combo: tuple[str, ...] | list[str]) -> str:
+    """Join non-empty axis choices the way a compiler command line expects."""
+    return " ".join(flag for flag in combo if flag)
+
+
+def _product_combo_at(axes: list[list[str]], index: int) -> list[str]:
+    """Decode *index* into the ``itertools.product(*axes)`` tuple (rightmost fastest).
+
+    Empty axis choices are dropped so the result matches
+    ``" ".join(f for f in combo if f)`` over the product tuple.
+    """
+    remaining = index
+    parts: list[str] = []
+    for axis in reversed(axes):
+        remaining, choice = divmod(remaining, len(axis))
+        flag = axis[choice]
+        if flag:
+            parts.append(flag)
+    parts.reverse()
+    return parts
+
+
+def _sample_flag_product_strings(axes: list[list[str]], step: int, total: int) -> set[str]:
+    """Every *step*-th product combo via mixed-radix indexing (no odometer walk)."""
+    combos: set[str] = set()
+    for index in range(0, total, step):
+        combos.add(_flag_combo_string(_product_combo_at(axes, index)))
+    return combos
+
+
+def _sample_flag_product_islice(axes: list[list[str]], step: int) -> set[str]:
+    """Reference sample: ``islice(product(...), step)`` — same set, slower on large products.
+
+    Kept so a caller (or the ``__debug__`` check below) can prove the mixed-radix
+    path still selects the same combinations after a compiler or flag-table change.
+    """
+    return {
+        _flag_combo_string(combo)
+        for combo in itertools.islice(itertools.product(*axes), None, None, step)
+    }
+
+
+if __debug__:
+    # Tiny axes only: proves the decode matches product order without paying for
+    # a thorough/full tier walk on every import of this module.
+    def _check_flag_product_sample_matches_islice() -> None:
+        axes = [["a", "b", "c"], ["", "x"], ["1", "2", "3", "4"]]
+        total = math.prod(len(axis) for axis in axes)
+        for step in (1, 2, 3, 5, 7):
+            fast = _sample_flag_product_strings(axes, step, total)
+            slow = _sample_flag_product_islice(axes, step)
+            if fast != slow:
+                raise AssertionError(
+                    f"flag product sample diverged from islice reference at step={step}: "
+                    f"only_fast={sorted(fast - slow)[:5]!r} "
+                    f"only_islice={sorted(slow - fast)[:5]!r}"
+                )
+
+    _check_flag_product_sample_matches_islice()
 
 
 def _run_compiler(
@@ -511,7 +590,12 @@ def _get_pe_symbol_size(exe_path: Path, symbol: str) -> int | None:
         return None
 
 
-def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0") -> list[str]:
+def generate_flag_combinations(
+    tier: str = "targeted",
+    profile: str = "msvc-6.0",
+    *,
+    _sample_via_islice: bool = False,
+) -> list[str]:
     """Generate flag combinations for the given compiler profile.
 
     Args:
@@ -519,6 +603,9 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
               Controls how many flag axes are included.
         profile: Compiler profile name — a registry toolchain (e.g. "msvc-6.0",
             "gcc-14.2.0") or a sweep-plugin profile.
+        _sample_via_islice: When True, sample large products with the
+            ``islice(product, step)`` reference instead of mixed-radix
+            indexing so a caller can prove the fast path keeps the same set.
 
     """
     # Packaged/plugin flag sets first; a profile without one takes axes that
@@ -538,7 +625,10 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
     tier_ids = tiers[tier]  # None = all axes
     axes = _flags_to_axes(flags, tier_ids)
 
-    # Sample large products deterministically without materializing them.
+    # Sample large products deterministically without walking every tuple:
+    # ``islice(product(...), step)`` still advances the odometer through the
+    # discarded slots, so a 10M-combo full tier paid for all 10M yields before
+    # keeping ~100k. Mixed-radix indexing jumps straight to every *step*-th.
     total = math.prod(len(a) for a in axes)
     if total > _MAX_SWEEP_COMBOS:
         # Integer ceil: ``total / MAX`` in float raises OverflowError once
@@ -551,10 +641,10 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
             axis_lcm = axis_lcm * len(_axis) // math.gcd(axis_lcm, len(_axis))
         while math.gcd(step, axis_lcm) != 1:
             step += 1
-        combos = set()
-        for combo in itertools.islice(itertools.product(*axes), None, None, step):
-            flags_str = " ".join(f for f in combo if f)
-            combos.add(flags_str)
+        if _sample_via_islice:
+            combos = _sample_flag_product_islice(axes, step)
+        else:
+            combos = _sample_flag_product_strings(axes, step, total)
         warnings.warn(
             f"Flag sweep tier '{tier}' produces {total:,} combinations; "
             f"sampling every {step}th combination down to {len(combos):,} "
@@ -563,10 +653,7 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
             stacklevel=2,
         )
     else:
-        combos = set()
-        for combo in itertools.product(*axes):
-            flags_str = " ".join(f for f in combo if f)
-            combos.add(flags_str)
+        combos = {_flag_combo_string(combo) for combo in itertools.product(*axes)}
 
     return sorted(combos)
 

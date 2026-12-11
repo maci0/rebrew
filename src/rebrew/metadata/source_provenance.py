@@ -669,16 +669,17 @@ def load_source_files(directory: Path) -> tuple[SourceFilePurpose, ...]:
 def set_source_file(directory: Path, file: str, module: str, purpose: str) -> None:
     """Record a support file's purpose under the shared metadata lock."""
     path = directory / SOURCE_PROVENANCE_FILENAME
-    entry = {file: {preset_module_key(module): {"purpose": purpose}}}
+    module_key = preset_module_key(module)
+    entry = {file: {module_key: {"purpose": purpose}}}
     validate_source_files(entry)
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
         nfc_source_section(doc)
         modules = doc["files"].setdefault(file, {})
-        if modules.get(preset_module_key(module)) == {"purpose": purpose}:
+        if modules.get(module_key) == {"purpose": purpose}:
             return
-        modules[preset_module_key(module)] = {"purpose": purpose}
+        modules[module_key] = {"purpose": purpose}
         validate_source_metadata(doc)
         metadata_store(path).write(store, "function metadata")
 

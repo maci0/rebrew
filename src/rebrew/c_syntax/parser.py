@@ -108,31 +108,34 @@ def _get_parser() -> tuple[Any, Any]:
 
     The language is initialised once under a lock; each thread then gets its
     own Parser instance (tree-sitter's TSParser is per-thread state).
+    The language reference is taken under the lock too: an unlocked outer
+    ``None`` check is a data race under free threading (same discipline as
+    lint's ``_LazyPathSet``).
     """
     global _language
-    if _language is None:
-        with _parser_lock:
-            if _language is None:
-                try:
-                    import tree_sitter_c
-                    from tree_sitter import Language
-                except ImportError as exc:
-                    # Core dependencies: ``uv pip install`` never reaches a
-                    # ``uv tool`` venv. Pinned like README's install.
-                    raise ImportError(
-                        "tree-sitter and tree-sitter-c are required.  "
-                        "Reinstall rebrew so its core dependencies install: "
-                        f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
-                    ) from exc
-                _language = Language(tree_sitter_c.language())
+    with _parser_lock:
+        if _language is None:
+            try:
+                import tree_sitter_c
+                from tree_sitter import Language
+            except ImportError as exc:
+                # Core dependencies: ``uv pip install`` never reaches a
+                # ``uv tool`` venv. Pinned like README's install.
+                raise ImportError(
+                    "tree-sitter and tree-sitter-c are required.  "
+                    "Reinstall rebrew so its core dependencies install: "
+                    f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
+                ) from exc
+            _language = Language(tree_sitter_c.language())
+        language = _language
 
     tls_parser = getattr(_tls, "parser", None)
     if tls_parser is None:
         from tree_sitter import Parser
 
-        tls_parser = Parser(_language)
+        tls_parser = Parser(language)
         _tls.parser = tls_parser
-    return tls_parser, _language
+    return tls_parser, language
 
 
 def get_ts_parser() -> tuple[Any, Any] | None:
@@ -190,6 +193,7 @@ def clear_parse_caches() -> None:
         "function_trees_memo",
         "comments_literals_mask_memo",
         "function_definitions_memo",
+        "function_definition_spans_memo",
         "extern_function_names_memo",
         "extern_definition_memo",
         "extern_variable_memo",
@@ -2241,7 +2245,18 @@ def _blank_top_level_bodies_inplace(source: str) -> str | None:
 
 
 def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
-    """Return name and byte extent of each unambiguous parsed C definition."""
+    """Return name and byte extent of each unambiguous parsed C definition.
+
+    Memoized per thread like :func:`find_c_function_definitions`: recommend's
+    twins lane and ``_definition_bodies`` re-read the same file, and lint /
+    match splice both walk extents after another extractor already paid for
+    the trees.
+    """
+    if not source or not source.strip():
+        return []
+    cached = recall_source_value("function_definition_spans_memo", source)
+    if cached is not None:
+        return list(cached)
     parse_input = _blank_top_level_bodies_inplace(source) if len(source) > 512 else None
     trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
@@ -2251,7 +2266,7 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
     ):
         trees = list(_function_trees(source))
         parse_input = None
-    spans = []
+    spans: list[tuple[str, int, int]] = []
     for tree, parsed, _regions in trees:
         for node in _iter_function_defs(tree.root_node):
             declarator = node.child_by_field_name("declarator")
@@ -2265,7 +2280,9 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
                 name = find_function_name_in_node(declarator, parsed) if declarator else None
                 if name:
                     spans.append((name, node.start_byte, node.end_byte))
-    return sorted(set(spans), key=lambda item: item[1])
+    found = sorted(set(spans), key=lambda item: item[1])
+    store_source_value("function_definition_spans_memo", source, tuple(found))
+    return found
 
 
 def find_extern_function_names(source: str) -> list[str]:
@@ -3054,10 +3071,11 @@ def _ident_query() -> Any:
     """Thread-local native query matching C identifiers."""
     query = getattr(_tls, "ident_query", None)
     if query is None:
-        import tree_sitter_c
-        from tree_sitter import Language, Query
+        from tree_sitter import Query
 
-        query = Query(Language(tree_sitter_c.language()), "(identifier) @id")
+        # Reuse the process Language from _get_parser; a second Language()
+        # paid the same C binding cost on every cold TLS slot.
+        query = Query(_get_parser()[1], "(identifier) @id")
         _tls.ident_query = query
     return query
 

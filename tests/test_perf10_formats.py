@@ -14,6 +14,20 @@ from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--json``/``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first under a bare pytest whose ambient
+    seed is ``random``; that would hide every other check these tests pin.
+    ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+
+
 def test_digest_keys_match_workload_names() -> None:
     # A digest-only or name-only drift lets a dropped scenario pass a
     # plain run (validate_current would only see the measured subset).
@@ -28,28 +42,51 @@ def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> Non
         bench._measure(lambda: None, 1)
 
 
+def _stub_row(
+    workload: str,
+    *,
+    digest: str,
+    cpu_median: float,
+    cpu_samples: list[float],
+    wall_median: float | None = None,
+    wall_samples: list[float] | None = None,
+) -> dict[str, object]:
+    # Child samples stay present and zero so a refusal asserts its named
+    # cause (median / pin / name), not a missing child-clock field that
+    # validate_current also refuses.
+    samples = list(cpu_samples)
+    walls = list(wall_samples) if wall_samples is not None else list(samples)
+    return {
+        "workload": workload,
+        "cpu_median_seconds": cpu_median,
+        "cpu_samples_seconds": samples,
+        "wall_median_seconds": wall_median if wall_median is not None else cpu_median,
+        "wall_samples_seconds": walls,
+        "child_cpu_samples_seconds": [0.0] * len(samples),
+        "output_sha256": digest,
+        "cache_state": "cold: test stub",
+        "inputs": {"members": 1},
+    }
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fake(work: Path) -> dict[str, object]:
-        return {
-            "workload": "archive_members",
-            "cpu_median_seconds": 0.01,
-            "cpu_samples_seconds": [10.0, 10.0, 10.0],
-            "wall_median_seconds": 0.01,
-            "wall_samples_seconds": [10.0, 10.0, 10.0],
-            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
-            "cache_state": "cold: test stub",
-            "inputs": {"members": 1},
-        }
+        return _stub_row(
+            "archive_members",
+            digest=bench.EXPECTED_DIGEST["archive_members"],
+            cpu_median=0.01,
+            cpu_samples=[10.0, 10.0, 10.0],
+        )
 
     def fake_omf16(work: Path) -> dict[str, object]:
-        row = fake(work)
-        row["workload"] = "omf16_relocs"
-        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
-        row["cpu_median_seconds"] = 10.0
-        row["wall_median_seconds"] = 10.0
-        return row
+        return _stub_row(
+            "omf16_relocs",
+            digest=bench.EXPECTED_DIGEST["omf16_relocs"],
+            cpu_median=10.0,
+            cpu_samples=[10.0, 10.0, 10.0],
+        )
 
     monkeypatch.setattr(bench, "_bench_archive", fake)
     monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
@@ -66,22 +103,20 @@ def test_main_refuses_renamed_workload_row(
     # A renamed row emitted a short, misnamed plain report (exit 0) and
     # a later ``--compare`` crashed on the missing baseline key.
     def fake(work: Path) -> dict[str, object]:
-        return {
-            "workload": "archive_members_typo",
-            "cpu_median_seconds": 1.0,
-            "cpu_samples_seconds": [0.9, 1.0, 1.1],
-            "wall_median_seconds": 1.0,
-            "wall_samples_seconds": [0.9, 1.0, 1.1],
-            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
-            "cache_state": "cold: test stub",
-            "inputs": {"members": 1},
-        }
+        return _stub_row(
+            "archive_members_typo",
+            digest=bench.EXPECTED_DIGEST["archive_members"],
+            cpu_median=1.0,
+            cpu_samples=[0.9, 1.0, 1.1],
+        )
 
     def fake_omf16(work: Path) -> dict[str, object]:
-        row = fake(work)
-        row["workload"] = "omf16_relocs"
-        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
-        return row
+        return _stub_row(
+            "omf16_relocs",
+            digest=bench.EXPECTED_DIGEST["omf16_relocs"],
+            cpu_median=1.0,
+            cpu_samples=[0.9, 1.0, 1.1],
+        )
 
     monkeypatch.setattr(bench, "_bench_archive", fake)
     monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
@@ -92,26 +127,46 @@ def test_main_refuses_renamed_workload_row(
     assert "differ from" in capsys.readouterr().err
 
 
+def test_main_refuses_duplicate_workload_names(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two rows with the same name collapse to one result: fewer results
+    # than cases, which a gate reading exit 0 would take as a pass.
+    def fake(work: Path) -> dict[str, object]:
+        return _stub_row(
+            "archive_members",
+            digest=bench.EXPECTED_DIGEST["archive_members"],
+            cpu_median=1.0,
+            cpu_samples=[0.9, 1.0, 1.1],
+        )
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake)
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "duplicate workload name" in capsys.readouterr().err
+
+
 def test_main_refuses_unpinned_current_output(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fake(work: Path) -> dict[str, object]:
-        return {
-            "workload": "archive_members",
-            "cpu_median_seconds": 1.0,
-            "cpu_samples_seconds": [0.9, 1.0, 1.1],
-            "wall_median_seconds": 1.0,
-            "wall_samples_seconds": [0.9, 1.0, 1.1],
-            "output_sha256": "deadbeef",
-            "cache_state": "cold: test stub",
-            "inputs": {"members": 1},
-        }
+        return _stub_row(
+            "archive_members",
+            digest="deadbeef",
+            cpu_median=1.0,
+            cpu_samples=[0.9, 1.0, 1.1],
+        )
 
     def fake_omf16(work: Path) -> dict[str, object]:
-        row = fake(work)
-        row["workload"] = "omf16_relocs"
-        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
-        return row
+        return _stub_row(
+            "omf16_relocs",
+            digest=bench.EXPECTED_DIGEST["omf16_relocs"],
+            cpu_median=1.0,
+            cpu_samples=[0.9, 1.0, 1.1],
+        )
 
     monkeypatch.setattr(bench, "_bench_archive", fake)
     monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)

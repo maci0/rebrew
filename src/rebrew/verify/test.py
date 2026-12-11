@@ -1005,9 +1005,12 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
         diff: list[str] = []
         n = len(target_bytes)
+        np = None
         if n >= 4096 and not inv_reloc_set:
-            import numpy as np
+            from rebrew.utils import numpy_module
 
+            np = numpy_module()
+        if np is not None:
             ta = np.frombuffer(target_bytes, dtype=np.uint8)
             oa = np.frombuffer(obj_bytes, dtype=np.uint8)
             for idx in np.flatnonzero(ta != oa):
@@ -1074,7 +1077,8 @@ def _name_map_identity(cfg: ProjectConfig) -> str:
         sorted(
             (va, name)
             for va, name in exports.items()
-            if isinstance(name, str) and name and isinstance(va, int)
+            # Reject bool: True is an int subclass and would hash as VA 1.
+            if isinstance(name, str) and name and isinstance(va, int) and not isinstance(va, bool)
         )
     )
     raw_modules = getattr(cfg, "target_modules", None) or ()

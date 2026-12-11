@@ -17,7 +17,6 @@ writes their stubs and metadata using text from ``blocker_reason``.
 from __future__ import annotations
 
 lazy import re
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -34,7 +33,8 @@ lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import target_module
 lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
-lazy from rebrew.source.discovery import files_with_ext, iter_sources
+lazy from rebrew.metadata.document import nfc_module
+lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 lazy from rebrew.utils import try_parse_int
 
 app = typer.Typer(
@@ -63,8 +63,10 @@ _PROFILE_FAMILY: dict[str, str] = {
 def _documented_vas(src_dir: Path, cfg: Any) -> set[int]:
     """VAs already covered by a stub file or a FUNCTION/STUB binding."""
     documented: set[int] = set()
+    # Binding scan and stub-stem scan share one walk of *src_dir*.
+    tree = scan_files(src_dir)
     for _path, anns in iter_source_bindings(
-        iter_sources(src_dir, cfg),
+        iter_sources(src_dir, cfg, scanned=tree),
         target=target_module(cfg),
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
@@ -77,7 +79,7 @@ def _documented_vas(src_dir: Path, cfg: Any) -> set[int]:
     # count too, so match the trailing ``fcn_<8 hex>`` in either shape.
     # files_with_ext folds suffix case/NFD; glob("fcn_*.c") misses FCN_*.C
     # on case-sensitive filesystems.
-    for stub in files_with_ext(src_dir, {".c"}):
+    for stub in files_with_ext(src_dir, {".c"}, scanned=tree):
         if "fcn_" not in stub.name.casefold():
             continue
         m = _FCN_STEM_RE.search(stub.stem)
@@ -131,11 +133,14 @@ def main(
         metadata = load_metadata(cfg.metadata_dir, deepcopy=False)
         for va, info in existing.items():
             module = info.get("module") or cfg.module
-            entry = metadata.get((unicodedata.normalize("NFC", module), va)) or {}
+            entry = metadata.get((nfc_module(module), va)) or {}
             if info.get("status") == "STUB" and not entry.get("blocker"):
                 # try_parse_int: bare int() truncates 12.9->12 / True->1 and
                 # raises OverflowError on inf; a corrupt size is unknown.
-                size = try_parse_int(info.get("size") or 0) or 0
+                # ``or 0`` keeps a negative (truthy) size; clamp so a
+                # corrupt catalog row does not seed a negative SIZE write.
+                parsed_size = try_parse_int(info.get("size"))
+                size = max(parsed_size, 0) if parsed_size is not None else 0
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}
                 # Same self-heal as classify_all: a blocker for a size-less
                 # stub is incomplete; record the binary-derived size so

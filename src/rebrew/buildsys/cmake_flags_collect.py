@@ -23,7 +23,7 @@ lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_source_strs
 lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
-    posix_child,
+    posix_dir_prefix,
     preset_module_key,
     resolved_path,
 )
@@ -50,16 +50,6 @@ CODE_KINDS = {"FUNCTION", "STUB", "LIBRARY"}
 def extract_defines(cflags: str) -> set[str]:
     """Return ``/D...`` and ``-D...`` tokens present in *cflags*."""
     return {t for t in cflags.split() if t.startswith(("/D", "-D"))}
-
-
-def _rel_nfc(path_str: str, base_str: str) -> str:
-    child = posix_child(path_str, base_str)
-    rel = (
-        (child or ".")
-        if child is not None
-        else os.path.relpath(path_str, base_str).replace(os.sep, "/")
-    )
-    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
 
 
 def collect_str(
@@ -188,15 +178,6 @@ def collect_str(
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
 
-    def _dir_rel(res_parent_str: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent_str)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent_str, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent_str] = prefix
-        return prefix
-
     override_cache: dict[tuple[str, str | None, str | None, str], str] = {}
     flag_strip_cache: dict[str, tuple[set[str], str]] = {}
 
@@ -309,7 +290,9 @@ def collect_str(
                 continue
 
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
-            meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = (
+                posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            )
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append((src_str, parent_str, res_src_str))
@@ -317,7 +300,8 @@ def collect_str(
                 code_rows = code_index_get(meta_rel)
             else:
                 proj_rel = (
-                    _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+                    posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache)
+                    + fname_nfc
                 )
                 in_meta = meta_rel in indexed_files
                 in_proj = proj_rel in indexed_lib_files

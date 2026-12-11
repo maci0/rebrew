@@ -100,6 +100,7 @@ lazy from rebrew.ops.staging import (
     address_va,
     binary_file,
     checked_coverage_input,
+    config_pointer_width,
     confined_dir,
     confined_snapshot_config,
     inside_dir,
@@ -419,7 +420,7 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
             *iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
             *iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned),
         ]
-        pointer_width = int(getattr(cfg, "pointer_size", 4) or 4)
+        pointer_width = config_pointer_width(cfg)
         code = apply_known_names(code, existing_structs(sources), pointer_width=pointer_width).code
     return {"code": code, "backend": backend}
 

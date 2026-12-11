@@ -46,12 +46,13 @@ lazy from rebrew.utils import (
     fold_ident,
     preset_module_key,
     rel_display_path,
+    try_parse_int,
 )
 lazy from rebrew.utils import (
     clip_span as clip_span,
 )
 lazy from rebrew.utils import (
-    posix_child as _posix_child,
+    posix_dir_prefix as _posix_dir_prefix,
 )
 lazy from rebrew.utils import (
     resolved_path as _resolved_path,
@@ -147,7 +148,10 @@ def detect_unmatchable(
     # Scan only the function's OWN bytes: `raw` is padded to `max(size, 8)` so
     # a short prologue decodes, and scanning the padding let the FOLLOWING
     # function's first instruction (e.g. `bt`) mark ordinary C unmatchable.
-    scan = raw[:size] if size else raw
+    # ``size == 0`` (unknown extent) must not fall back to the padded buffer:
+    # ``if size else raw`` re-opened the padding window and falsely flagged
+    # the next function's ``bt``/``bts`` as this one's.
+    scan = raw[:size] if size > 0 else b""
     for insn in md.disasm(scan, va):
         mnem = insn.mnemonic
         if mnem in ("bt", "bts"):
@@ -203,11 +207,15 @@ def normalize_name(name: str) -> str:
 # Byte delta parsing
 # ---------------------------------------------------------------------------
 
-# Patterns for extracting byte delta from BLOCKER annotations
+# Patterns for extracting byte delta from BLOCKER annotations.
+# ASCII ``[0-9]`` only: ``re`` ``\d`` matches Arabic-Indic digits, and
+# ``int("٢")`` is 2, so a hand-edited ``٢B diff`` would invent a 2-byte delta.
 # Matches: "2B diff", "24B diff:", "1B diff:", "(2B diff)"
-_DELTA_PATTERN_DIFF = re.compile(r"(?<!\d)(\d++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE)
+_DELTA_PATTERN_DIFF = re.compile(
+    r"(?<![0-9])([0-9]++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE
+)
 # Matches: "XB vs YB" → delta = abs(X - Y)
-_DELTA_PATTERN_VS = re.compile(r"(?<!\d)(\d++)\s*+B\s*+vs\s*+(\d++)\s*+B", re.IGNORECASE)
+_DELTA_PATTERN_VS = re.compile(r"(?<![0-9])([0-9]++)\s*+B\s*+vs\s*+([0-9]++)\s*+B", re.IGNORECASE)
 #: No real function extent exceeds 2**63 bytes; checking digit count first
 #: keeps ``int()`` off unbounded strings (it raises past the interpreter limit
 #: on a hand-edited blocker annotation).
@@ -216,8 +224,8 @@ _MAX_DELTA_DIGITS = len(str(_MAX_DELTA))
 
 
 def _bounded_int(digits: str) -> int | None:
-    """``int(digits)`` when it fits a signed 64-bit byte count, else None."""
-    if len(digits) > _MAX_DELTA_DIGITS:
+    """``int(digits)`` when it fits a signed 64-bit ASCII byte count, else None."""
+    if not digits.isascii() or not digits.isdigit() or len(digits) > _MAX_DELTA_DIGITS:
         return None
     value = int(digits)
     return value if value <= _MAX_DELTA else None
@@ -435,28 +443,10 @@ def load_data(
     )
     same_roots = project_root_str == metadata_root_str
 
-    def _rel_nfc(path_str: str, base_str: str) -> str:
-        child = _posix_child(path_str, base_str)
-        rel = (
-            (child or ".")
-            if child is not None
-            else _os.path.relpath(path_str, base_str).replace(_os.sep, "/")
-        )
-        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
-
     sep = _os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
-
-    def _dir_rel(res_parent_str: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent_str)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent_str, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent_str] = prefix
-        return prefix
 
     def _resolve_parent_str(path_str: str) -> tuple[str, str]:
         parent_str, _, fname = path_str.rpartition(sep)
@@ -569,13 +559,14 @@ def load_data(
         from rebrew.source.discovery import iter_source_strs
 
         unindexed: list[str] = []
-        known_statuses = KNOWN_STATUSES
         data_kinds = DATA_KINDS
         source_vas_add = source_vas.add
         for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
             res_parent_str, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
-            meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = (
+                _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            )
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile_str)
@@ -583,7 +574,8 @@ def load_data(
                 rows = file_index_get(meta_rel)
             else:
                 proj_rel = (
-                    _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+                    _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache)
+                    + fname_nfc
                 )
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile_str)
@@ -605,60 +597,20 @@ def load_data(
             for module, va, entry in rows:
                 if va < floor:
                     continue
-                eget = entry.get
-                kind = eget("kind", "FUNCTION")
+                kind = entry.get("kind", "FUNCTION")
                 kind_str = kind if type(kind) is str else str(kind)
                 if kind_str != "FUNCTION" and (
                     kind_str in data_kinds or kind_str.upper() in data_kinds
                 ):
                     continue
-                raw_size = eget("size")
-                if type(raw_size) is int:
-                    size_str = str(raw_size)
-                elif raw_size is None:
-                    size_str = "0"
-                else:
-                    try:
-                        size_str = str(as_metadata_int(raw_size))
-                    except ValueError, TypeError:
-                        size_str = "0"
-                raw_status = eget("status")
-                if raw_status is None:
-                    status_str = ""
-                elif type(raw_status) is str and raw_status in known_statuses:
-                    status_str = raw_status
-                else:
-                    status_str = canonical_status(str(raw_status))
-                blocker = eget("blocker", "")
-                raw_delta = eget("blocker_delta")
-                if raw_delta is None:
-                    delta_str = ""
-                elif type(raw_delta) is int:
-                    delta_str = str(raw_delta)
-                else:
-                    try:
-                        delta_str = str(as_metadata_int(raw_delta))
-                    except ValueError, TypeError:
-                        delta_str = ""
-                symbol = eget("symbol", "")
-                source = eget("source", "")
-                existing[va] = {
-                    "filename": rel_name,
-                    "size": size_str,
-                    "status": status_str,
-                    "module": module or "",
-                    "kind": kind_str,
-                    "blocker": blocker if type(blocker) is str else str(blocker),
-                    "blocker_delta": delta_str,
-                    "symbol": symbol if type(symbol) is str else str(symbol),
-                    "source": source if type(source) is str else str(source),
-                }
+                existing[va] = _row_from_raw(rel_name, module, entry)
                 covered_vas[va] = rel_name
                 if not target_key or module == module_name or _mod_key(module or "") == target_key:
                     source_vas_add(va)
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))
+            from rebrew.config import address_comments_for_file
             from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE, parse_address_anchors
 
             anchored_unindexed: list[Path] = []
@@ -676,8 +628,6 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
-                from rebrew.config import address_comments_for_file
-
                 cfile = Path(cfile_str)
                 try:
                     anchors = parse_address_anchors(
@@ -732,11 +682,14 @@ def load_data(
         for hfile_str in lib_headers:
             res_parent_str, fname = _resolve_parent_str(hfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            proj_rel = _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+            proj_rel = (
+                _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+            )
             lib_rows = lib_file_index.get(proj_rel)
             if not same_roots:
                 meta_rel = (
-                    _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                    _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache)
+                    + fname_nfc
                 )
                 extra = lib_file_index.get(meta_rel)
                 if lib_rows and extra:
@@ -859,20 +812,12 @@ def inside_annotated_vas(
         for va, info in existing.items():
             if va > hi_p:
                 continue
-            raw_size = info.get("size")
-            if type(raw_size) is str:
-                if raw_size.isdecimal():
-                    size = int(raw_size)
-                else:
-                    s = raw_size.strip()
-                    if not s.isdecimal():
-                        continue
-                    size = int(s)
-            else:
-                s = str(raw_size or "").strip()
-                if not s.isdecimal():
-                    continue
-                size = int(s)
+            # try_parse_int: ``isdecimal`` admits non-ASCII digits ``int()``
+            # accepts as a silent wrong extent (e.g. Arabic-Indic ``١٢`` -> 12),
+            # and bare int() truncates a hand-edited float size (12.9 -> 12).
+            size = try_parse_int(info.get("size"))
+            if size is None or size <= 0:
+                continue
             end = va + size
             if end <= lo_p or end <= va:
                 continue
@@ -884,9 +829,9 @@ def inside_annotated_vas(
     from rebrew.metadata.bindings import span_contains_factory
 
     spans = [
-        (va, va + int(s))
+        (va, va + size)
         for va, info in existing.items()
-        if (s := str(info.get("size") or "").strip()).isdecimal()
+        if (size := try_parse_int(info.get("size"))) is not None and size > 0
     ]
     if not spans:
         return set()

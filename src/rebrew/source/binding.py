@@ -43,6 +43,7 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
     file_bytes_equal,
+    numpy_module,
     preset_module_key,
     read_json_text,
     read_source_text,
@@ -146,7 +147,6 @@ def _is_call_target(binary: Path, va: int) -> bool:
     Non-x86 or unreadable images answer False.
     """
     import capstone
-    import numpy as np
 
     from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for, load_binary
@@ -164,6 +164,9 @@ def _is_call_target(binary: Path, va: int) -> bool:
     va_masked = va & addr_mask
     md = capstone_handle(cs_arch, cs_mode, detail=False)
     chunk_size = 65536
+    # Prefilter lanes are optional: without numpy the disasm scan alone is the
+    # scalar reference. Route through the shared probe so tests can force either.
+    np = None if is_16 else numpy_module()
 
     for section in info.sections.values():
         if not section.is_code_section:
@@ -172,19 +175,26 @@ def _is_call_target(binary: Path, va: int) -> bool:
         if sec_len < 3:
             continue
         data = info.data[section.file_offset : section.file_offset + sec_len]
-        if not is_16:
-            if sec_len < 5:
-                continue
-            arr = np.frombuffer(data, dtype=np.uint8)
-            e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
-            if e8_pos.size == 0:
-                continue
-            # Compute rel32 target for every 0xE8 byte in C/NumPy.
-            rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
-            rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
-            targets = (section.va + e8_pos.astype(np.int64) + 5 + rels) & addr_mask
-            if not np.any(targets == va_masked):
-                continue
+        if np is not None:
+            # Skip hint only: a 64-bit all-ones Python mask overflows
+            # ``int64 & mask``, and a VA outside int64 must not abort the scan.
+            try:
+                if sec_len < 5:
+                    continue
+                arr = np.frombuffer(data, dtype=np.uint8)
+                e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
+                if e8_pos.size == 0:
+                    continue
+                # rel32 targets for every 0xE8; mask in uint64 so x86-64 works.
+                rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
+                rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
+                targets = (section.va + e8_pos.astype(np.int64) + 5 + rels).astype(
+                    np.uint64
+                ) & np.uint64(addr_mask)
+                if not np.any(targets == np.uint64(va_masked)):
+                    continue
+            except (OverflowError, ValueError, TypeError):
+                pass
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
         # An undecodable byte ends the section's scan, as one md.disasm pass
         # would: past it no instruction boundary is known (a false-negative limit).
@@ -443,6 +453,10 @@ def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
         if resolved_path(source) == resolved:
             continue
         text, _ = read_source_text(source)
+        # Most TUs never include another source: skip the include walker when
+        # the literal token cannot appear (same gate as rebase_includes).
+        if "include" not in text:
+            continue
         if any(names_it(spelling) for _kind, spelling in include_specs(text)):
             return True
     return False
@@ -565,10 +579,16 @@ def _change(
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
+            mod_key_cache: dict[str, str] = {}
             for (other_module, other_va), other in load_metadata(
                 cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
-                if other_va == va or preset_module_key(other_module) != module_key:
+                if other_va == va:
+                    continue
+                other_key = mod_key_cache.get(other_module)
+                if other_key is None:
+                    other_key = mod_key_cache[other_module] = preset_module_key(other_module)
+                if other_key != module_key:
                     continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue

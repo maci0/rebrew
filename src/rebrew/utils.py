@@ -32,6 +32,7 @@ groups its commonly used helpers by purpose.
 - **Host environment**: ``available_cpus``, ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
   ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
+  ``posix_child`` / ``posix_rel_nfc`` / ``posix_dir_prefix``,
   ``rel_display_path``
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
@@ -92,10 +93,11 @@ logger = logging.getLogger(__name__)
 
 _NUMPY_CHECKED = False
 _NUMPY_MOD: Any = None
-#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair: publishing the flag before
-#: the module (or racing two probes) would leave a peer on the pure-Python
-#: lane for the process life, so the probe and both assignments are one
-#: section. Tests may preset the pair to force a lane.
+#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair on every read and write:
+#: publishing the flag before the module (or racing two probes) would leave
+#: a peer on the pure-Python lane for the process life, and an unlocked
+#: check-then-read of the pair has the same failure under free-threading.
+#: Tests may preset the pair to force a lane.
 _NUMPY_PROBE_LOCK = threading.Lock()
 
 
@@ -105,10 +107,15 @@ def numpy_module() -> Any:
     Imported lazily on first call (numpy costs ~70ms) and probed once;
     a non-``ImportError`` failure propagates without caching, so a later
     call retries instead of freezing the failure for the process life.
+
+    The unlocked ``if _NUMPY_CHECKED: return _NUMPY_MOD`` fast path is
+    intentionally absent: under free-threading that check-then-read can
+    observe ``CHECKED=True`` before ``_NUMPY_MOD`` is visible and pin the
+    pure-Python lane for the process life. Reading both under the probe
+    lock is the barrier; after the first probe the critical section is
+    two loads.
     """
     global _NUMPY_CHECKED, _NUMPY_MOD
-    if _NUMPY_CHECKED:
-        return _NUMPY_MOD
     with _NUMPY_PROBE_LOCK:
         if not _NUMPY_CHECKED:
             try:
@@ -118,25 +125,26 @@ def numpy_module() -> Any:
             else:
                 _NUMPY_MOD = np
             _NUMPY_CHECKED = True
-    return _NUMPY_MOD
+        return _NUMPY_MOD
 
 
 #: Connect-stage ``httpx`` failures, built on first use: resolving the
 #: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
 #: startup, including commands that never touch the network.
 _NEVER_SENT_HTTP_CACHE: tuple[type[BaseException], ...] | None = None
-#: Serializes the lazy build in :func:`_never_sent_http`: parallel workers
-#: (LLM seeding, decomp.me retries) all reach it before any of them caches,
-#: and an unlocked check-then-set publishes racing tuples. Harmless today
-#: (identical values); locked so the memo stays one object under free-threading.
+#: Guards every read and the lazy build in :func:`_never_sent_http`: parallel
+#: workers (LLM seeding, decomp.me retries) all reach it before any of them
+#: caches, and an unlocked check-then-set publishes racing tuples. The lock
+#: is also the free-threading acquire barrier after the first publish: an
+#: unlocked warm-path load can observe the reference before the tuple body
+#: is visible.
 _NEVER_SENT_HTTP_LOCK = threading.Lock()
 
 
 def _never_sent_http() -> tuple[type[BaseException], ...]:
     global _NEVER_SENT_HTTP_CACHE
-    cached = _NEVER_SENT_HTTP_CACHE
-    if cached is not None:
-        return cached
+    # No unlocked warm path (same shape as :func:`numpy_module`): the lock
+    # release that publishes the tuple is the barrier every reader needs.
     with _NEVER_SENT_HTTP_LOCK:
         if _NEVER_SENT_HTTP_CACHE is None:
             _NEVER_SENT_HTTP_CACHE = (
@@ -549,18 +557,20 @@ if TYPE_CHECKING:
 
 
 _TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
-#: Guards the lazy class publish: verify/GA/ops workers materialize the
-#: shared stderr console concurrently, and an unlocked check-then-store
-#: races under free-threaded builds (two class objects published).
+#: Guards every read and the lazy class publish: verify/GA/ops workers
+#: materialize the shared stderr console concurrently, and an unlocked
+#: check-then-store races under free-threaded builds (two class objects
+#: published). The lock is also the acquire barrier after the first
+#: publish: an unlocked warm-path load can observe the class reference
+#: before its body is visible.
 _TARGET_SAFE_CONSOLE_CLS_LOCK = threading.Lock()
 
 
 def _get_target_safe_console_cls() -> type[Any]:
     """Build ``_TargetSafeConsole`` on first use so importing ``utils`` avoids ``rich.console``."""
     global _TARGET_SAFE_CONSOLE_CLS
-    cached = _TARGET_SAFE_CONSOLE_CLS
-    if cached is not None:
-        return cached
+    # No unlocked warm path (same shape as :func:`numpy_module`): the lock
+    # release that publishes the class is the barrier every reader needs.
     with _TARGET_SAFE_CONSOLE_CLS_LOCK:
         if _TARGET_SAFE_CONSOLE_CLS is not None:
             return _TARGET_SAFE_CONSOLE_CLS
@@ -935,6 +945,10 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
     n = len(vas)
     if n == 0:
         return []
+    if len(sizes) != n:
+        # Match the scalar ``zip(..., strict=True)`` contract before the
+        # NumPy path can raise a less specific IndexError on a boolean index.
+        raise ValueError("vas and sizes must have the same length")
     if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
         np = numpy_module()
         if np is not None:
@@ -1598,6 +1612,33 @@ def _is_absolute_runtime_path(runtime: str) -> bool:
     ):
         return True
     return Path(runtime).is_absolute()
+
+
+def posix_rel_nfc(path_str: str, base_str: str) -> str:
+    """POSIX-relative path of *path_str* under *base_str*, NFC-normalized.
+
+    Uses :func:`posix_child` when *path_str* is under *base_str*; otherwise
+    falls back to ``os.path.relpath``. Non-ASCII results are NFC-normalized so
+    metadata keys match across NFD/NFC volumes.
+    """
+    child = posix_child(path_str, base_str)
+    rel = (
+        (child or ".")
+        if child is not None
+        else os.path.relpath(path_str, base_str).replace(os.sep, "/")
+    )
+    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+
+def posix_dir_prefix(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
+    """Cached ``rel/`` prefix for a resolved parent directory under *root_str*."""
+    cached = cache.get(res_parent)
+    if cached is not None:
+        return cached
+    rel = posix_rel_nfc(res_parent, root_str)
+    prefix = "" if rel == "." else f"{rel}/"
+    cache[res_parent] = prefix
+    return prefix
 
 
 def posix_child(text: str, root: str) -> str | None:
@@ -2291,29 +2332,36 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
     if fingerprint is not None:
         with _TOML_CACHE_LOCK:
             hit = _TOML_CACHE.get(path)
-            if hit is not None and hit[0] == fingerprint:
-                if not is_racy_stat(fingerprint[1]):
-                    isolated: dict[str, Any] = clone_plain(hit[2])
-                    return isolated
-                # Racily clean: the fingerprint cannot distinguish a
-                # same-size rewrite; only the bytes can.
-                if (
-                    hashlib.sha256(
-                        read_toml_text(path).encode("utf-8", errors="surrogateescape")
-                    ).hexdigest()
-                    == hit[1]
-                ):
-                    isolated = clone_plain(hit[2])
-                    assert isinstance(isolated, dict)
-                    return isolated
+            cached = hit if hit is not None and hit[0] == fingerprint else None
+        if cached is not None:
+            # Clone and (on a racy stamp) re-hash outside the lock:
+            # ``clone_plain`` walks the whole document and a content-hash
+            # re-read is I/O; holding ``_TOML_CACHE_LOCK`` across either
+            # starved ``verify -j`` / status workers that share this memo
+            # (same shape as the library-metadata cache).
+            if not is_racy_stat(fingerprint[1]):
+                isolated: dict[str, Any] = clone_plain(cached[2])
+                return isolated
+            # Racily clean: the fingerprint cannot distinguish a
+            # same-size rewrite; only the bytes can.
+            if (
+                hashlib.sha256(
+                    read_toml_text(path).encode("utf-8", errors="surrogateescape")
+                ).hexdigest()
+                == cached[1]
+            ):
+                isolated = clone_plain(cached[2])
+                assert isinstance(isolated, dict)
+                return isolated
     text = read_toml_text(path)
     result = tomllib.loads(text)
     if fingerprint is not None and _toml_fingerprint(path) == fingerprint:
         digest = hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
+        stored = clone_plain(result)
         with _TOML_CACHE_LOCK:
             if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
                 _TOML_CACHE.popitem(last=False)
-            _TOML_CACHE[path] = (fingerprint, digest, clone_plain(result))
+            _TOML_CACHE[path] = (fingerprint, digest, stored)
     return result
 
 

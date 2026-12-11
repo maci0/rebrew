@@ -402,12 +402,16 @@ class TestGAConcurrentFitness:
         shared = BuildResult(ok=True, score=_score(), obj_bytes=b"x" * len(_TARGET))
         calls: list[float] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _worker() -> None:
             try:
-                calls.append(ga._compute_fitness(shared, "h", _SOURCE))
+                fitness = ga._compute_fitness(shared, "h", _SOURCE)
+                with observed_lock:
+                    calls.append(fitness)
             except BaseException as exc:
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         import rebrew.matching.ga as ga_mod
 

@@ -14,6 +14,8 @@ selected this member: identical bodies and masked wrappers can overlap.
 
 from __future__ import annotations
 
+lazy import bisect
+lazy import math
 lazy from fractions import Fraction
 lazy from operator import eq as _eq
 lazy from pathlib import Path
@@ -35,6 +37,37 @@ from rebrew.cli import (
 lazy from rebrew.data.layout import obj_text_symbol_offsets
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.library.gen_flirt_pat import parse_coff_obj
+
+
+def _require_presence_ratio(min_ratio: float) -> Fraction:
+    """Exact decimal threshold for presence, or raise on a non-finite / out-of-range value.
+
+    ``--min-ratio nan`` / ``inf`` used to reach ``Fraction(str(...))`` and crash
+    the command; a negative ratio made every match with enough fixed bytes
+    read present (``matched * den >= negative * total``).
+    """
+    if isinstance(min_ratio, bool) or not isinstance(min_ratio, (int, float)):
+        raise ValueError("min_ratio must be a finite number in [0, 1]")
+    try:
+        if not math.isfinite(min_ratio):
+            raise ValueError("min_ratio must be a finite number in [0, 1]")
+    except OverflowError as exc:
+        raise ValueError("min_ratio must be a finite number in [0, 1]") from exc
+    if not 0.0 <= float(min_ratio) <= 1.0:
+        raise ValueError("min_ratio must be a finite number in [0, 1]")
+    return Fraction(str(float(min_ratio)))
+
+
+def _require_presence_fixed(min_fixed: int) -> int:
+    """Non-negative fixed-byte floor, or raise.
+
+    ``--min-fixed -1`` used to disable the absolute floor: every ratio-passing
+    body then read present.
+    """
+    if isinstance(min_fixed, bool) or not isinstance(min_fixed, int) or min_fixed < 0:
+        raise ValueError("min_fixed must be a non-negative int")
+    return min_fixed
+
 
 #: Minimum reloc-free anchor used to find a body inside the image.
 ANCHOR_BYTES = 24
@@ -64,11 +97,17 @@ def _body_reloc_slots(body: bytes, relocs: set[int]) -> list[int]:
     return [i for i in relocs if 0 <= i < len(body)]
 
 
-def _anchor(body: bytes, relocs: set[int]) -> tuple[int, bytes] | None:
-    """First reloc-free window of *body*, short bodies use a narrower one."""
+def _anchor(body: bytes, reloc_slots: list[int]) -> tuple[int, bytes] | None:
+    """First reloc-free window of *body*, short bodies use a narrower one.
+
+    *reloc_slots* are the in-body reloc offsets (see :func:`_body_reloc_slots`);
+    sorted once so each window is a bisect, not ``width`` set probes.
+    """
     width = min(ANCHOR_BYTES, max(8, len(body)))
+    ordered = sorted(reloc_slots)
     for start in range(0, max(0, len(body) - width) + 1, 4):
-        if any(i in relocs for i in range(start, start + width)):
+        i = bisect.bisect_left(ordered, start)
+        if i < len(ordered) and ordered[i] < start + width:
             continue
         window = body[start : start + width]
         if window.count(0) >= 10:
@@ -86,13 +125,14 @@ def locate_body(
     reloc_slots: list[int] | None = None,
 ) -> dict[str, Any] | None:
     """Best masked match of *body* in *text*: located offset and fixed-byte ratio."""
+    min_fixed = _require_presence_fixed(min_fixed)
     # Reloc slots inside *body* once: every window hit used to re-filter the
     # full reloc set, which paid O(|relocs|) per candidate on large objects.
     slots = reloc_slots if reloc_slots is not None else _body_reloc_slots(body, relocs)
     total = len(body) - len(slots)
     if total < min_fixed or len(body) < 8:
         return None
-    anchor = _anchor(body, relocs)
+    anchor = _anchor(body, slots)
     if anchor is None:
         return None
     start, window = anchor
@@ -133,6 +173,8 @@ def classify(
     ``tested`` is false when the body has too few fixed bytes to search for;
     a searched body with no candidate at all counts as absent.
     """
+    ratio = _require_presence_ratio(min_ratio)
+    min_fixed = _require_presence_fixed(min_fixed)
     if not tested:
         return "unknown"
     if best is None:
@@ -149,7 +191,6 @@ def classify(
         # Cross-multiply in integers against the threshold's exact decimal
         # value: float division can round a just-below share up to
         # float(0.85) at huge denominators.
-        ratio = Fraction(str(min_ratio))
         present = (
             fixed_matched >= min_fixed
             and fixed_matched * ratio.denominator >= ratio.numerator * fixed_total
@@ -159,7 +200,8 @@ def classify(
         # No exact counts: ``ratio`` is the 4dp-rounded stored value, which
         # can read exactly at the threshold from just below it. Only a
         # strictly-above reading proves present; at-threshold stays unknown.
-        present = best["ratio"] > min_ratio and fixed_matched >= min_fixed
+        threshold = float(ratio)
+        present = best["ratio"] > threshold and fixed_matched >= min_fixed
         clearly_absent = best["ratio"] < 0.5
     if present:
         return "present"
@@ -177,6 +219,8 @@ def audit_object(
     min_fixed: int = PRESENT_MIN_FIXED,
 ) -> list[dict[str, Any]]:
     """Per-symbol presence rows for one object, sorted by verdict then VA."""
+    _require_presence_ratio(min_ratio)
+    min_fixed = _require_presence_fixed(min_fixed)
     rows: list[dict[str, Any]] = []
     try:
         symbols = parse_coff_obj(object_path.read_bytes())
@@ -241,6 +285,13 @@ def main(
         if limit is not None
         else None
     )
+    min_fixed = require_non_negative(
+        option_default(min_fixed, PRESENT_MIN_FIXED), "--min-fixed", json_mode=json_output
+    )
+    try:
+        _require_presence_ratio(min_ratio)
+    except ValueError as exc:
+        error_exit(f"--min-ratio: {exc}", json_mode=json_output, kind="usage")
     image_path = binary or Path(cfg.target_binary)
     if not image_path.is_absolute():
         image_path = Path(cfg.root) / image_path

@@ -17,6 +17,8 @@ test means renaming its entry in ``include`` and this tuple in the same change.
 from __future__ import annotations
 
 import tomllib
+from collections import Counter
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -359,14 +361,20 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_toolchain_roundtrip.py",
         "test_toolchain_withdrawn.py",
         "test_vendor.py",
+        "test_memory_cap.py",
+        "test_pak_extract.py",
+        "test_session_cache.py",
+        "test_thread_util.py",
     }
 )
 
 
-def _ty_files() -> list[str]:
+@cache
+def _ty_files() -> tuple[str, ...]:
+    """``[tool.ty.src] include`` paths; several ty-scope tests re-read pyproject."""
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     files: list[str] = config["tool"]["ty"]["src"]["include"]
-    return files
+    return tuple(files)
 
 
 class TestTyScope:
@@ -395,7 +403,7 @@ class TestTyScope:
     def test_no_duplicate_files_entries(self) -> None:
         """Each module is listed once, so a rename or deletion edits one entry."""
         files = _ty_files()
-        dupes = sorted({f for f in files if files.count(f) > 1})
+        dupes = sorted(path for path, n in Counter(files).items() if n > 1)
         assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
 
     def test_ty_rules_keep_default_severities(self) -> None:

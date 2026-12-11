@@ -442,13 +442,15 @@ class TestNativeToolchainId:
         monkeypatch.setattr("rebrew.compiler.compile.shutil.which", _which)
         _native_binary_cache.clear()
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _worker(i: int) -> None:
             try:
                 tid = _native_toolchain_id(self._spec(f"cc{i % len(paths)}"))
                 assert tid.startswith("native:cc")
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, args=(i,), daemon=True) for i in range(64)]
         for t in threads:
@@ -883,6 +885,7 @@ class TestInvalidateToolchainDigest:
 
         monkeypatch.setattr(toolchain_mod, "run_process_group", _ok)
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _worker(i: int) -> None:
             try:
@@ -890,7 +893,8 @@ class TestInvalidateToolchainDigest:
                 assert cached_image_digest(tag) == image_id
                 assert image_present(tag) is True
             except BaseException as exc:  # collect; fail outside threads
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         # 80 distinct tags against caps of 64, so both caches evict.
         threads = [threading.Thread(target=_worker, args=(i,), daemon=True) for i in range(80)]

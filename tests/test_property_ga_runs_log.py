@@ -295,13 +295,17 @@ def test_entry_from_record_optional_coercions_are_exact() -> None:
 
 def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
     """Concurrent first touch shares one memo build, not N racing builds."""
+    from thread_util import join_all
+
     from rebrew.matcher import solutions as solutions_mod
 
     calls: list[int] = []
+    calls_lock = threading.Lock()
     orig_fields = dataclasses.fields
 
     def counting_fields(cls: Any) -> Any:
-        calls.append(1)
+        with calls_lock:
+            calls.append(1)
         return orig_fields(cls)
 
     monkeypatch.setattr(dataclasses, "fields", counting_fields)
@@ -323,8 +327,7 @@ def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
     threads = [threading.Thread(target=worker) for _ in range(8)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    join_all(threads)
     assert len(calls) <= 1
 
 

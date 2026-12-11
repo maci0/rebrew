@@ -107,7 +107,8 @@ directory if that cache is not). The edit-test loop:
 
 ```bash
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop (bare `make test-one` refuses; empty T never runs the suite)
-make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # narrow with any pytest flag
+make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # narrow with any pytest flag (quotes required: bare FLAGS=-k eats the next word as a make goal)
+make test-one T=tests/test_annotation_roundtrip.py FLAGS='-k "single_value or multi_target"'  # -k with spaces: nest quotes so make keeps one argv
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value[STATUS-EXACT]'  # one parametrized case (quote the brackets)
 make test-failed              # rerun only the failures from the last make test/test-one run

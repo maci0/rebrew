@@ -230,10 +230,13 @@ def main() -> int:
             )
             return 1
         return 0
-    # newline="": keep LF on Windows, or a direct run outside an eol=lf
-    # checkout emits different bytes than the check.
-    WORKER_SCHEMA.write_text(rendered, encoding="utf-8", newline="")
-    SCHEMA.write_text(rendered, encoding="utf-8", newline="")
+    # Atomic replace: a crash mid-write left a torn schema that ``--check``
+    # and the worker digest then treated as authoritative.  ``atomic_write_text``
+    # encodes without newline translation (same as write_text newline="").
+    from rebrew.utils import atomic_write_text
+
+    atomic_write_text(WORKER_SCHEMA, rendered, encoding="utf-8")
+    atomic_write_text(SCHEMA, rendered, encoding="utf-8")
     return 0
 
 

@@ -205,6 +205,89 @@ class TestStats:
         assert "7" in r.output
         assert "no lookups this session" in r.output
 
+    def test_disabled_store_stats_decide_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A dead store's zeros and session misses must not read as a hit-rate.
+
+        ``CompileCache`` that failed to open still yields ``stats()`` with
+        empty volume and a miss for every ``get``. Printing those as an
+        ordinary session (``N hits, M misses, R% hit rate``) or as proof
+        the cache is empty-and-healthy decides a cache verdict from a
+        counter that never touched disk. The text path must say the
+        figures decide nothing and must not print an attributable session;
+        ``--json`` must still warn on stderr so a piped report cannot
+        silently treat the zeros as a measured empty cache.
+        """
+        (tmp_path / ".rebrew" / "compile_cache").mkdir(parents=True)
+        _patch_cfg(monkeypatch, tmp_path)
+
+        def fake_cache(
+            _root: Path, backend: str = "diskcache", size_limit: int = 0
+        ) -> SimpleNamespace:
+            return SimpleNamespace(
+                is_open=lambda: False,
+                stats=lambda: {
+                    "entries": 0,
+                    "volume_mib": 0.0,
+                    "size_limit_mib": 500.0,
+                    "session_hits": 0,
+                    "session_misses": 4,
+                    "session_hit_rate_pct": 0.0,
+                },
+                close=lambda: None,
+            )
+
+        monkeypatch.setattr(cache_cli, "get_compile_cache", fake_cache)
+        r = runner.invoke(cache_cli.app, ["stats"])
+        assert r.exit_code == 0, r.output
+        assert "decide nothing" in r.output
+        assert "Store:           disabled" in r.output
+        assert "not attributable" in r.output
+        # Session misses against a dead store must not print as a hit rate
+        # (the warning may say "disk hits"; the Session line must not).
+        session_line = next(
+            line for line in r.output.splitlines() if line.startswith("Session:")
+        )
+        assert "hit rate" not in session_line.lower()
+        assert "misses" not in session_line.lower()
+        assert "0 hits" not in r.output
+
+        json_r = runner.invoke(cache_cli.app, ["stats", "--json"])
+        assert json_r.exit_code == 0, json_r.output
+        assert "decide nothing" in json_r.stderr
+        payload = cli_payload(json_r)
+        assert payload["entries"] == 0
+        assert payload["session_misses"] == 4
+        # stdout alone still carries the raw zeros; the stderr label is
+        # what stops a silent fallback from deciding a hit-rate verdict.
+
+    def test_corrupt_on_disk_store_stats_decide_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """End-to-end: a corrupt SQLite dir through ``cache stats`` labels itself.
+
+        Faking ``is_open`` alone can drift from the real open-fail path.
+        A non-SQLite ``cache.db`` is how production disables the store;
+        the CLI must still say the figures decide nothing.
+        """
+        from rebrew.compiler.cache import close_all_caches
+
+        cache_dir = tmp_path / ".rebrew" / "compile_cache"
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "cache.db").write_bytes(b"this is not sqlite\x00\x01\x02")
+        _patch_cfg(monkeypatch, tmp_path)
+        close_all_caches()
+        try:
+            r = runner.invoke(cache_cli.app, ["stats"])
+        finally:
+            close_all_caches()
+        assert r.exit_code == 0, r.output
+        assert "decide nothing" in r.output
+        assert "Store:           disabled" in r.output
+        assert "not attributable" in r.output
+        assert "0 hits" not in r.output
+
 
 class TestClear:
     def test_no_cache_dir_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

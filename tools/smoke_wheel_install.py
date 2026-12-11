@@ -24,6 +24,7 @@ files, else 1 naming the missing path on stderr.
 
 from __future__ import annotations
 
+lazy import os
 lazy import subprocess
 lazy import sys
 lazy import tomllib
@@ -73,17 +74,6 @@ def missing_skill_manifests(package: Path) -> list[str]:
     ]
 
 
-def _in_package(path: Path, source: Path) -> bool:
-    """True when every directory from *path*'s parent up to *source* is a package."""
-    directory = path.parent
-    while True:
-        if not (directory / "__init__.py").is_file():
-            return False
-        if directory == source:
-            return True
-        directory = directory.parent
-
-
 def _wheel_globs(source: Path) -> tuple[list[str], list[str]]:
     """(package-data, exclude-package-data) globs from ``pyproject.toml``."""
     data = tomllib.loads((source.parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
@@ -93,23 +83,62 @@ def _wheel_globs(source: Path) -> tuple[list[str], list[str]]:
     )
 
 
-def declared_installed_files(source: Path) -> set[str]:
+def _iter_package_files(root: Path) -> list[Path]:
+    """Regular files under *root*, pruning ``__pycache__`` during the walk.
+
+    ``Path.rglob`` still descends into every bytecode tree and filters after;
+    pruning keeps those directories off the path list entirely.
+    """
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files:
+            if name.endswith(".pyc"):
+                continue
+            found.append(Path(dirpath) / name)
+    return found
+
+
+def declared_installed_files(
+    source: Path, *, globs: tuple[list[str], list[str]] | None = None
+) -> set[str]:
     """Files the wheel rules declare, from ``pyproject.toml`` globs.
 
     Every ``.py`` under a package directory plus every non-``.py`` matching
     ``package-data``, minus ``exclude-package-data``. Derived from the
     globs, not the source tree, which would also declare stray files.
     """
-    patterns, excluded = _wheel_globs(source)
+    patterns, excluded = _wheel_globs(source) if globs is None else globs
     declared: set[str] = set()
-    for path in source.rglob("*"):
-        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
+    # Walk once: record dirs that hold ``__init__.py`` so package membership
+    # is set lookup, not a chain of ``is_file`` stats per ``.py``.
+    init_dirs: set[Path] = set()
+    files: list[Path] = []
+    for dirpath, dirs, names in os.walk(source):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        directory = Path(dirpath)
+        if "__init__.py" in names:
+            init_dirs.add(directory)
+        for name in names:
+            if name.endswith(".pyc"):
+                continue
+            files.append(directory / name)
+
+    def _packaged(path: Path) -> bool:
+        directory = path.parent
+        while True:
+            if directory not in init_dirs:
+                return False
+            if directory == source:
+                return True
+            directory = directory.parent
+
+    for path in files:
         rel = PurePosixPath(path.relative_to(source).as_posix())
         if any(rel.full_match(pattern) for pattern in excluded):
             continue
         if path.suffix == ".py":
-            if _in_package(path, source):
+            if _packaged(path):
                 declared.add(rel.as_posix())
         elif any(rel.full_match(pattern) for pattern in patterns):
             declared.add(rel.as_posix())
@@ -128,13 +157,12 @@ def unexpected_installed_files(package: Path) -> list[str]:
     ``__pycache__``/``.pyc`` residue.
     """
     source = Path(__file__).resolve().parent.parent / "src" / "rebrew"
-    declared = declared_installed_files(source)
-    _, excluded = _wheel_globs(source)
+    globs = _wheel_globs(source)
+    declared = declared_installed_files(source, globs=globs)
+    _, excluded = globs
     installed = set()
-    for p in package.rglob("*"):
-        if not p.is_file() or "__pycache__" in p.parts or p.suffix == ".pyc":
-            continue
-        rel = PurePosixPath(p.relative_to(package).as_posix())
+    for path in _iter_package_files(package):
+        rel = PurePosixPath(path.relative_to(package).as_posix())
         # Editable installs hold exclude-package-data docs; the wheel test owns the AGENTS.md ban.
         if any(rel.full_match(pattern) for pattern in excluded):
             continue

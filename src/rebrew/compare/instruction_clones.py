@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 lazy import difflib
 lazy import hashlib
+lazy import heapq
 lazy from types import SimpleNamespace
 lazy from typing import Any
 
@@ -66,6 +67,7 @@ from rebrew.binary.analysis import (
     normalized_operands,
     resolve_capstone,
 )
+lazy from rebrew.matcher.scoring import X86_32_GRP1_MNEMS, X86_32_JCC_MNEMS
 lazy from rebrew.utils import try_parse_int
 
 #: Shortest common instruction run reported by sub-function matching.  A run
@@ -94,14 +96,7 @@ _IMMEDIATE_RE = re.compile(r"\b(?:0x[0-9a-fA-F]+|\d+)\b")
 
 @dataclass(frozen=True, slots=True)
 class NormalizedInsn:
-    """One instruction in both its readable and its comparison form.
-
-    Attributes:
-        va: Instruction address.
-        size: Encoded length in bytes.
-        text: Disassembly as ``"mnemonic op_str"``.
-        key: Normalized comparison key (registers and immediates masked).
-    """
+    """One instruction as readable ``text`` and comparison-normalized ``key``."""
 
     va: int
     size: int
@@ -111,14 +106,7 @@ class NormalizedInsn:
 
 @dataclass(frozen=True, slots=True)
 class MatchRun:
-    """A maximal common run of normalized instructions.
-
-    Attributes:
-        left_va: Address of the run's first instruction in the left function.
-        right_va: Same for the right function.
-        length: Instruction count (always >= the requested minimum).
-        instructions: The matched instruction text, left side, in order.
-    """
+    """Maximal common run of normalized instructions (``length`` meets the requested minimum)."""
 
     left_va: int
     right_va: int
@@ -128,14 +116,7 @@ class MatchRun:
 
 @dataclass(frozen=True, slots=True)
 class FunctionUnit:
-    """A function's normalized instruction stream.
-
-    Attributes:
-        va: Function start VA.
-        size: Function byte size from the catalog.
-        name: Catalog name (``list_name``), may be empty.
-        instructions: Normalized instructions in address order.
-    """
+    """A function's normalized instruction stream (``size`` from the catalog)."""
 
     va: int
     size: int
@@ -145,15 +126,7 @@ class FunctionUnit:
 
 @dataclass(frozen=True, slots=True)
 class DuplicateCluster:
-    """Functions whose normalized instruction sequence is identical.
-
-    Attributes:
-        signature: Hex digest of the shared instruction sequence.
-        members: Function VAs in the group, ascending.
-        size: Member count (the group's size).
-        instruction_count: Length of the shared sequence.
-        names: Catalog names, parallel to ``members``.
-    """
+    """Functions whose normalized instruction sequence is identical."""
 
     signature: str
     members: list[int]
@@ -168,25 +141,6 @@ class DuplicateCluster:
 
 
 _REG32: tuple[str, ...] = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
-_JCC_MNEMS: tuple[str, ...] = (
-    "jo",
-    "jno",
-    "jb",
-    "jae",
-    "je",
-    "jne",
-    "jbe",
-    "ja",
-    "js",
-    "jns",
-    "jp",
-    "jnp",
-    "jl",
-    "jge",
-    "jle",
-    "jg",
-)
-_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
 _MODRM_REG_RM_OPS: dict[int, tuple[str, bool]] = {
     # opcode -> (mnemonic, reg_is_dst)
     0x01: ("add", False),
@@ -250,8 +204,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     append = out.append
     insn_cls = NormalizedInsn
     reg32 = _REG32
-    jcc_mnems = _JCC_MNEMS
-    grp1_mnems = _GRP1_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
     norm_ops = normalize_operands
     pos = 0
@@ -591,6 +545,45 @@ def function_unit(
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
 
 
+def _select_eligible_by_va(
+    candidates: list[tuple[int, int, str]],
+    limit: int,
+    *,
+    _via_full_sort: bool = False,
+) -> tuple[list[tuple[int, int, str]], int]:
+    """Keep the lowest-*limit* VAs from *candidates*; report how many were cut.
+
+    The hot path uses ``heapq.nsmallest`` so a registry larger than *limit*
+    does not pay a full ``sorted`` of every eligible row. ``_via_full_sort``
+    forces the ``sorted(...)[:limit]`` reference so a caller can prove the
+    heap selection keeps the same rows (and order) after a change.
+    """
+    if limit <= 0:
+        return [], len(candidates)
+    if len(candidates) <= limit:
+        return sorted(candidates, key=lambda row: row[0]), 0
+    skipped = len(candidates) - limit
+    if _via_full_sort:
+        return sorted(candidates, key=lambda row: row[0])[:limit], skipped
+    return heapq.nsmallest(limit, candidates, key=lambda row: row[0]), skipped
+
+
+if __debug__:
+
+    def _check_eligible_va_selection_matches_full_sort() -> None:
+        rows = [(va, 16, f"f{va:x}") for va in (0x5000, 0x1000, 0x3000, 0x2000, 0x4000)]
+        for limit in (0, 1, 2, 5, 9):
+            fast, fast_skipped = _select_eligible_by_va(rows, limit)
+            slow, slow_skipped = _select_eligible_by_va(rows, limit, _via_full_sort=True)
+            if fast != slow or fast_skipped != slow_skipped:
+                raise AssertionError(
+                    f"eligible VA selection diverged from sorted reference at limit={limit}: "
+                    f"fast={fast!r} slow={slow!r} skipped=({fast_skipped}, {slow_skipped})"
+                )
+
+    _check_eligible_va_selection_matches_full_sort()
+
+
 def load_function_units(
     cfg: Any, limit: int = MAX_CLUSTER_CANDIDATES
 ) -> tuple[list[FunctionUnit], int]:
@@ -605,18 +598,19 @@ def load_function_units(
     # Collect the eligible functions first, then read their bytes in one
     # batch: per-function extract_raw_bytes re-resolved and re-scanned the
     # section table for every function in the pass.
-    eligible: list[tuple[int, int, str]] = []
-    skipped = 0
-    for va, entry in sorted(registry.items()):
+    #
+    # Filter without sorting the whole registry, then take the lowest-*limit*
+    # VAs: a full ``sorted(registry)`` then truncating paid O(n log n) even
+    # when only ``MAX_CLUSTER_CANDIDATES`` (4000) units are kept.
+    candidates: list[tuple[int, int, str]] = []
+    for va, entry in registry.items():
         if entry.get("is_thunk"):
             continue
         size = try_parse_int(entry.get("canonical_size", 0)) or 0
         if size <= 0:
             continue
-        if len(eligible) >= limit:
-            skipped += 1
-            continue
-        eligible.append((va, size, str(entry.get("list_name") or "")))
+        candidates.append((va, size, str(entry.get("list_name") or "")))
+    eligible, skipped = _select_eligible_by_va(candidates, limit)
     from rebrew.formats.binary_loader import extract_bytes_many
 
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])

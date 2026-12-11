@@ -627,7 +627,12 @@ class TestMatchGlobalsByContent:
             off = 100 + idx * 1500 + (idx % 7)
             buf[off : off + len(needles[va])] = needles[va]
         spans = [(0x2000, bytes(buf))]
-        assert match_globals_by_content(needles, spans) == _scalar(needles, spans)
+        got = match_globals_by_content(needles, spans)
+        want = _scalar(needles, spans)
+        assert got == want
+        # Planted fault: dropping the first mapped VA must fail the lane compare.
+        first_mapped = next(iter(want))
+        assert {va: dst for va, dst in got.items() if va != first_mapped} != want
 
         # A second copy of one needle makes it (and only it) unmapped.
         dup = bytearray(buf)

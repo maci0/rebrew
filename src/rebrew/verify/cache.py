@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     read_toml_text,
     resolved_path,
     sha256_file,
+    try_parse_int,
 )
 lazy from rebrew.verify.hash import (
     compiler_config_hash,
@@ -232,6 +233,9 @@ _VERIFY_CACHE_MEMO: LRUCache[tuple[str, int, int, int, int], dict[str, Any] | No
 _VERIFY_CACHE_MEMO_LOCK = threading.Lock()
 #: Content hash per memo key, only trusted inside the racy window below.
 _VERIFY_CACHE_MEMO_HASH: dict[tuple[str, int, int, int, int], str | None] = {}
+#: Sentinel for ``load_verify_cache_raw``'s hit path: the memo stores
+#: ``None`` for an absent/corrupt cache, so a miss cannot be ``None``.
+_VERIFY_CACHE_MEMO_MISS = object()
 
 
 @atexit.register
@@ -452,15 +456,25 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # a cached parse was made from.  Validate by content hash on every read;
     # the hash is what tells the two apart.
     content_hash = _content_hash(cache_path)
+    hit: object = _VERIFY_CACHE_MEMO_MISS
     with _VERIFY_CACHE_MEMO_LOCK:
         if key in _VERIFY_CACHE_MEMO:
             if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
-                cached = _VERIFY_CACHE_MEMO[key]
-                return clone_plain(cached) if isolate and cached is not None else cached
-            # Same stat, different (or unreadable) bytes: drop the stale
-            # memo entry; the read below re-parses and re-memoizes.
-            _VERIFY_CACHE_MEMO.pop(key, None)
-            _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+                hit = _VERIFY_CACHE_MEMO[key]
+            else:
+                # Same stat, different (or unreadable) bytes: drop the stale
+                # memo entry; the read below re-parses and re-memoizes.
+                _VERIFY_CACHE_MEMO.pop(key, None)
+                _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+    # Hit-path clone outside the lock: ``clone_plain`` walks every nested
+    # entry of a large cache, and holding ``_VERIFY_CACHE_MEMO_LOCK`` across
+    # it starved ``verify -j`` workers that share this memo (same shape as
+    # the TOML / metadata-doc caches).  A memoized ``None`` (absent/corrupt
+    # cache) is still a hit and must not fall through to another parse.
+    if hit is not _VERIFY_CACHE_MEMO_MISS:
+        cached = hit
+        assert cached is None or isinstance(cached, dict)
+        return clone_plain(cached) if isolate and cached is not None else cached
     raw = _read_verify_json(cache_path, st, content_hash)
     if raw is None:
         try:
@@ -491,19 +505,20 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         # Another thread may have filled the same key while we decoded.
         if key in _VERIFY_CACHE_MEMO:
             cached = _VERIFY_CACHE_MEMO[key]
-            return clone_plain(cached) if isolate and cached is not None else cached
-        # Drop prior fingerprints for this path before storing — otherwise each
-        # verify rewrite orphans a full decoded dict under the old mtime key.
-        _drop_memo_for(path_key)
-        _VERIFY_CACHE_MEMO[key] = raw
-        _VERIFY_CACHE_MEMO_HASH[key] = content_hash
-        # The memo is an LRU of 8 paths; its eviction does not reach the hash
-        # dict, so prune hashes whose memo entry fell out — otherwise a
-        # long-lived process touching many roots retains one orphan per
-        # evicted fingerprint forever.
-        for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
-            _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
-    return clone_plain(raw) if isolate and raw is not None else raw
+        else:
+            # Drop prior fingerprints for this path before storing — otherwise each
+            # verify rewrite orphans a full decoded dict under the old mtime key.
+            _drop_memo_for(path_key)
+            _VERIFY_CACHE_MEMO[key] = raw
+            _VERIFY_CACHE_MEMO_HASH[key] = content_hash
+            # The memo is an LRU of 8 paths; its eviction does not reach the hash
+            # dict, so prune hashes whose memo entry fell out — otherwise a
+            # long-lived process touching many roots retains one orphan per
+            # evicted fingerprint forever.
+            for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
+                _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
+            cached = raw
+    return clone_plain(cached) if isolate and cached is not None else cached
 
 
 #: A row's byte counts, as ``rebrew test --json`` names them; null when the
@@ -683,7 +698,10 @@ class VerifyCacheEntry:
 
         The cache is a hand-editable file, so a field whose value has another
         type than its annotation raises ``TypeError``; every reader treats
-        that as a corrupt cache.
+        that as a corrupt cache.  ``match_percent`` is saturated into
+        ``[0.0, 100.0]`` after the type check so a hand-edited ``10**400``
+        (or ``nan``) becomes a finite rank key for status/todo instead of
+        raising later in ``float(entry.match_percent)``.
         """
         names = (
             _entry_field_names()
@@ -701,6 +719,8 @@ class VerifyCacheEntry:
                     f"verify cache field {name!r} holds {type(value).__name__}, "
                     f"not {' | '.join(kind.__name__ for kind in kinds[name])}"
                 )
+            if name == "match_percent" and value is not None:
+                values[name] = _clamp_percent(value)
         return cls(**values)
 
     def result_row(self) -> dict[str, Any]:
@@ -731,8 +751,11 @@ class VerifyCache:
         raw_entries = d.get("entries", {})
         if not isinstance(raw_entries, dict):
             raw_entries = {}
+        # try_parse_int: bare int() turns True into 1 and truncates 2.9 to 2,
+        # so a corrupt cache header would look like a current schema version.
+        version = try_parse_int(d.get("version", 0)) or 0
         return cls(
-            version=int(d.get("version", 0)),
+            version=version,
             compiler_hash=str(d.get("compiler_hash", "")),
             target=str(d.get("target", "")),
             headers_hash=str(d.get("headers_hash", "")),
@@ -1315,6 +1338,16 @@ def save_verify_cache(
     # `previous = {}` would erase preserved VAs. Carry over only compatible rows: the
     # root-scoped cache can hold a sibling target, an old compiler or binary, and restamping
     # those would let stale verdicts pass identity checks.
+    #
+    # Header-tree digest and entry-shape tables are computed before the write
+    # lock: ``headers_hash`` walks every header under the source root, and
+    # holding ``_VERIFY_CACHE_LOCK`` across that I/O parked every concurrent
+    # patch/save (``verify -j`` workers finishing, ``test`` promotions) behind
+    # one process-wide mutex for the whole walk.
+    measured_headers_hash = headers_hash(cfg)
+    entry_names = _entry_field_names()
+    entry_kinds = _entry_field_types(VerifyCacheEntry)
+    entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with _verify_cache_write_lock(cache_path):
         if (
@@ -1365,9 +1398,6 @@ def save_verify_cache(
                 if key not in cache_entries and isinstance(kept, dict):
                     cache_entries[key] = kept
 
-        entry_names = _entry_field_names()
-        entry_kinds = _entry_field_types(VerifyCacheEntry)
-        entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
         serialized_entries: dict[str, dict[str, Any]] = {}
         for k, raw_entry in cache_entries.items():
             row_dict: dict[str, Any] = {}
@@ -1389,7 +1419,7 @@ def save_verify_cache(
         cache_dict = {
             "version": CACHE_VERSION,
             "compiler_hash": current_compiler_hash,
-            "headers_hash": headers_hash(cfg),
+            "headers_hash": measured_headers_hash,
             "target": cfg.target_name,
             "binary_id": current_binary_id,
             "entries": serialized_entries,

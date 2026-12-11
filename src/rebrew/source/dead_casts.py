@@ -28,7 +28,8 @@ lazy from rebrew.compiler.compile import effective_compile_flags
 lazy from rebrew.compiler.image_headers import ImageHeaders
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import ProjectConfig, load_config, target_module
-lazy from rebrew.metadata.functions import identity_file, load_metadata
+lazy from rebrew.metadata.bindings import function_rows_for_file
+lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.rewrite_gate import (
     apply_verified_rewrite,
     reviewed_link_check,
@@ -40,6 +41,7 @@ lazy from rebrew.utils import (
     detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
+    parse_c_integer_literal,
     resolved_path,
     run_process_group,
 )
@@ -485,7 +487,19 @@ def _enum_values(ast: dict[str, Any]) -> dict[str, str]:
             if not initializer:
                 previous = previous + 1 if previous is not None else None
             elif initializer[0].get("kind") == "ConstantExpr":
-                previous = int(initializer[0]["value"])
+                # Clang may spell the evaluated constant with a C suffix
+                # (``1U``) or hex form; bare int() raises and aborts the
+                # whole dead-cast fingerprint for that translation unit.
+                raw = initializer[0].get("value")
+                try:
+                    if type(raw) is str:
+                        previous = parse_c_integer_literal(raw)
+                    elif type(raw) is int:
+                        previous = raw
+                    else:
+                        previous = None
+                except TypeError, ValueError:
+                    previous = None
             else:
                 previous = None
             if previous is not None:
@@ -800,13 +814,18 @@ def _plan(
         # any() avoids resolving every file to build a set discarded at once.
         if not any(resolved_source == resolved_path(file) for file in files):
             continue
-        rel = identity_file(source, cfg.metadata_dir)
+        # File-indexed rows: scanning the whole store for one relative path
+        # paid O(functions) per configured target on every cast review.
+        metadata = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         rows = [
             row
-            for (owner, _), row in load_metadata(
-                cfg.metadata_dir, deepcopy=False, slim=True
-            ).items()
-            if owner == module and row.get("file") == rel
+            for owner, _va, row in function_rows_for_file(
+                source,
+                cfg.metadata_dir,
+                metadata,
+                project_root=getattr(cfg, "root", None),
+            )
+            if owner == module
         ]
         overrides = {
             resolve_compile_overrides(
@@ -1090,7 +1109,17 @@ def _review(
                         required_functions=plan.required,
                     )
                 elif edits:
-                    atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
+                    # Same project lock as skeleton/inline-strings/split: the
+                    # digest guard above is unlocked, so a concurrent
+                    # coordinated writer can land between that check and this
+                    # publish; without the lock the rename would silently
+                    # drop their edit.  Re-check the bytes under the lock.
+                    from rebrew.metadata.locking import file_transaction
+
+                    with file_transaction(Path(project.root).resolve(), "rebrew-project.toml"):
+                        if not file_bytes_equal(source, raw):
+                            raise ValueError("review input or candidate changed")
+                        atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
                 applied = bool(edits)
         # Line numbers: one newline-offset scan answers every cast/copy
         # instead of rescanning ``raw`` from byte zero per item.

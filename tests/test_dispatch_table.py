@@ -4,6 +4,7 @@ import re
 import struct
 lazy from pathlib import Path
 
+import pytest
 from source_util import write_source
 
 from rebrew.data.scan import DispatchEntry, DispatchTable, find_dispatch_tables
@@ -396,6 +397,87 @@ class TestDispatchTableNumpyLanes:
         )
         want = sorted((slot * ptr_size, va) for slot, va in hits.items())
         assert self._flat(tables, 0x2000, ptr_size) == want
+
+    def test_forced_vector_and_fallback_match_scalar_slot_rule(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy scalar lanes equal the slot rule exactly.
+
+        ``find_dispatch_tables`` routes large sections through
+        ``numpy_module`` so tests can force each form; the random and
+        chunked cases above run whichever lane the process already
+        selected, so a mask or rebase drift in the unused lane stays
+        silent. Seeding the probe forces each form on a short large
+        buffer with boundary hits and a short tail; dropping the first
+        hit is a planted fault the compare must reject.
+        """
+        import random
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+
+        rng = random.Random(37)
+        text_va, text_size = 0x1000, 0x400
+        ptr_size = 4
+        n_slots = 16384 // ptr_size + 17
+        vals: list[int] = []
+        for i in range(n_slots):
+            kind = i % 7
+            if kind == 0:
+                vals.append(text_va)
+            elif kind == 1:
+                vals.append(text_va + text_size - 1)
+            elif kind == 2:
+                vals.append(text_va - 1)
+            elif kind == 3:
+                vals.append(text_va + text_size)
+            elif kind == 4:
+                vals.append(rng.randrange(text_va, text_va + text_size))
+            else:
+                vals.append(rng.randrange(1 << 32))
+        for slot in (0, 1, n_slots - 2, n_slots - 1):
+            vals[slot] = text_va + 4
+        data = b"".join(struct.pack("<I", v & 0xFFFFFFFF) for v in vals) + b"\xaa\xbb\xcc"
+        sections = {
+            ".text": {"va": text_va, "size": text_size, "file_offset": 0, "raw_size": 0},
+            ".data": {
+                "va": 0x2000,
+                "size": len(data),
+                "file_offset": 0,
+                "raw_size": len(data),
+            },
+        }
+        info = SimpleNamespace(
+            format="elf",
+            arch="x86",
+            endian="little",
+            pointer_size=ptr_size,
+            ne_segments=(),
+        )
+        want = [
+            (i * ptr_size, v)
+            for i, v in enumerate(vals)
+            if text_va <= (v & 0xFFFFFFFF) < text_va + text_size
+        ]
+
+        def _scan() -> list[tuple[int, int]]:
+            tables = find_dispatch_tables(
+                data, sections, {}, min_entries=1, ptr_size=ptr_size, info=info
+            )
+            return self._flat(tables, 0x2000, ptr_size)
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = _scan()
+        assert scalar == want
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        vector = _scan()
+        assert vector == want
+        assert vector == scalar
+        # Planted fault: dropping the first hit must fail the lane compare.
+        assert vector[1:] != scalar
 
 
 class TestNeDispatchTables:

@@ -31,8 +31,12 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
     require_source_arg,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.config import ProjectConfig
@@ -50,18 +54,30 @@ app = typer.Typer(
         "  rebrew diagnose config src/f.c --json\n\n"
         "  # Trace a specific target's resolution\n"
         "  rebrew diagnose config src/f.c -t mygame\n\n"
+        "  # Page a directory of sources\n"
+        "  rebrew diagnose config src/ --offset 20 --limit 10 --json\n\n"
         "[dim]The trace names every step in order: per-function TOOLCHAIN/CFLAGS, the nearest rebrew-libraries.toml, the matching per-module cflags_presets, then project defaults and fallbacks.[/dim]"
     ),
 )
 
 
-def _warnings_for(steps: list[dict[str, Any]], effective_toolchain: str | None) -> list[str]:
+def _warnings_for(
+    steps: list[dict[str, Any]],
+    effective_toolchain: str | None,
+    *,
+    presets: dict[str, Any] | None = None,
+    known_toolchains: str | None = None,
+) -> list[str]:
     """Validate the declarations in a resolution chain.
 
     Returns human-readable warnings; an empty list means the declarations
     are consistent.  Unknown toolchain names, a library preset contradicted
     by the resolved toolchain, and a per-function toolchain whose family
-    disagrees with the enclosing library's are each reported."""
+    disagrees with the enclosing library's are each reported.
+
+    *presets* / *known_toolchains* let a multi-function walk load the registry
+    once instead of once per function.
+    """
     warnings: list[str] = []
     from rebrew.compiler.toolchain import TOOLCHAINS
     from rebrew.metadata.functions import all_library_presets
@@ -71,19 +87,17 @@ def _warnings_for(steps: list[dict[str, Any]], effective_toolchain: str | None) 
 
     func_tc = (func_step or {}).get("toolchain") or ""
     lib_tc = (lib_step or {}).get("toolchain") or ""
+    known = known_toolchains if known_toolchains is not None else ", ".join(sorted(TOOLCHAINS))
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
-            warnings.append(
-                f"{label} declares unknown toolchain {name!r} "
-                f"(known: {', '.join(sorted(TOOLCHAINS))})"
-            )
+            warnings.append(f"{label} declares unknown toolchain {name!r} (known: {known})")
 
     if lib_step and lib_step.get("presets"):
-        presets = all_library_presets()
+        preset_table = presets if presets is not None else all_library_presets()
         resolved = effective_toolchain or ""
         for preset_raw in lib_step["presets"]:
             preset = str(preset_raw)
-            expected = presets.get(preset, {}).get("toolchain", "")
+            expected = preset_table.get(preset, {}).get("toolchain", "")
             if expected and resolved and resolved != expected:
                 warnings.append(
                     f"library preset {preset!r} expects toolchain {expected!r} but the "
@@ -110,6 +124,8 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     A file with no annotations still reports the project-default chain."""
     from rebrew.buildsys.check import target_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
+    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.metadata.functions import all_library_presets
 
     annos = read_source_bindings(
         source, metadata_dir=cfg.metadata_dir, project_root=getattr(cfg, "root", None)
@@ -117,11 +133,24 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     # The CMake per-file pin, as `rebrew test` reads it (`verify/test.py`
     # `_cmake_pin_for`): it fills in what the metadata leaves unset.
     pin_toolchain, pin_cflags = target_file_pin(source, cfg)
+    # One registry load for every function in this source (not once per VA).
+    preset_table = all_library_presets()
+    known_toolchains = ", ".join(sorted(TOOLCHAINS))
+
+    # Same (module, toolchain, cflags) share one parent-walk result; a multi-
+    # function TU otherwise re-walks rebrew-libraries.toml per annotation.
+    override_cache: dict[tuple[str, str, str], tuple[str | None, str, list[dict[str, Any]]]] = {}
 
     def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
-        toolchain, cflags, steps = resolve_overrides_steps(
-            cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
-        )
+        key = (module, fn_toolchain, fn_cflags)
+        cached = override_cache.get(key)
+        if cached is None:
+            cached = resolve_overrides_steps(
+                cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
+            )
+            override_cache[key] = cached
+        toolchain, cflags, base_steps = cached
+        steps = list(base_steps)
         if pin_toolchain or pin_cflags:
             steps = [
                 *steps,
@@ -139,7 +168,9 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
                 "toolchain": toolchain or getattr(cfg, "compiler_profile", ""),
                 "cflags": cflags,
             },
-            "warnings": _warnings_for(steps, toolchain),
+            "warnings": _warnings_for(
+                steps, toolchain, presets=preset_table, known_toolchains=known_toolchains
+            ),
         }
 
     functions = [
@@ -219,11 +250,23 @@ def main(
     source_arg: str = typer.Argument(
         ..., metavar="source", help="Source file, directory, symbol name, or hex VA (0x…)"
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum sources to diagnose (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many sources before diagnosing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Print the toolchain+flags resolution chain for one or more functions."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    # option_default first: a direct callback call leaks OptionInfo for an
+    # omitted --limit, and ``is not None`` would coerce it to 0 and diagnose
+    # no sources.
+    limit = option_default(limit, None)
+    limit_val = (
+        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
+    )
     p = Path(source_arg)
     if p.is_dir():
         sources = sorted(iter_sources(p, cfg))
@@ -232,10 +275,35 @@ def main(
     else:
         resolved = require_source_arg(cfg, source_arg, json_mode=json_output)
         sources = [resolved]
-    results = [diagnose_source(cfg, src) for src in sources]
+    total = len(sources)
+    paged = sources[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
+    # Diagnose only the page: a directory walk can name thousands of sources,
+    # and each one re-reads bindings and library overrides.
+    results = [diagnose_source(cfg, src) for src in paged]
     if json_output:
-        json_print({"sources": results})
+        json_print(
+            {
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "sources": results,
+            }
+        )
         return
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
     for entry in results:
         _print_trace(entry)
 

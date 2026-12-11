@@ -14,6 +14,7 @@ from rebrew.compiler import cache as cache_module
 from rebrew.compiler.cache import (
     CACHE_SCHEMA_VERSION,
     DEFAULT_CACHE_BACKEND,
+    DEFAULT_CACHE_SIZE_LIMIT_MIB,
     CompileCache,
     close_all_caches,
     compile_cache_key,
@@ -22,8 +23,10 @@ from rebrew.compiler.cache import (
     get_project_cache,
     header_dependency_hash,
     include_fingerprint,
+    mib_or_zero,
 )
 from rebrew.config import ProjectConfig
+from rebrew.utils import BYTES_PER_MIB
 
 
 def _compile_cfg(tmp_path: Path) -> Any:
@@ -665,7 +668,8 @@ class TestIncludeFingerprint:
                 with lock:
                     digests.extend(local)
             except BaseException as exc:
-                errors.append(exc)
+                with lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
         for thread in threads:
@@ -2490,8 +2494,13 @@ class TestCacheDegradation:
         cache_dir.mkdir()
         # A non-SQLite file where diskcache expects its DB header.
         (cache_dir / "cache.db").write_bytes(b"this is not sqlite\x00\x01\x02")
-        cache = CompileCache(cache_dir)  # must not raise
+        # Custom cap: a disabled store must still report the configured
+        # budget, not 0 MiB (which reads as "no budget" rather than
+        # "store dead"; entries/volume/session still decide nothing).
+        cap = 42 * BYTES_PER_MIB
+        cache = CompileCache(cache_dir, size_limit=cap)  # must not raise
         assert cache._cache is None
+        assert not cache.is_open()
         assert cache.get("k") is None  # miss, not raise
         assert cache.misses == 1
         cache.put("k", b"\x01")  # skip, not raise
@@ -2500,7 +2509,38 @@ class TestCacheDegradation:
         cache.clear()  # no-op, not raise
         stats = cache.stats()
         assert stats["entries"] == 0
+        assert stats["volume_mib"] == 0.0
+        assert stats["size_limit_mib"] == mib_or_zero(cap)
+        assert stats["size_limit_mib"] != 0.0
+        # Session misses against a dead store are not disk-cache work:
+        # callers that surface them (``rebrew cache stats``) must say so.
+        assert stats["session_misses"] == 1
+        assert stats["session_hits"] == 0
         cache.close()  # no-op, not raise
+
+    def test_closed_store_stats_keep_configured_size_limit(self, tmp_path: Path) -> None:
+        """After ``close()``, ``stats`` must not report a 0 MiB budget.
+
+        A store that opened then closed nulls the live handle; reading
+        ``size_limit`` only from that handle reported 0 MiB and read as
+        "no budget" while entries/volume were also zero — the same
+        misleading empty-and-healthy shape as a never-opened corrupt
+        store. Keep the constructor cap.
+        """
+        cap = 17 * BYTES_PER_MIB
+        cache = CompileCache(tmp_path / "cc", size_limit=cap)
+        assert cache.is_open()
+        assert cache.stats()["size_limit_mib"] == mib_or_zero(cap)
+        cache.close()
+        assert not cache.is_open()
+        stats = cache.stats()
+        assert stats["entries"] == 0
+        assert stats["size_limit_mib"] == mib_or_zero(cap)
+        assert stats["size_limit_mib"] == float(17)
+        # Default-cap path: same preservation when the caller omitted size_limit.
+        defaulted = CompileCache(tmp_path / "cc-default")
+        defaulted.close()
+        assert defaulted.stats()["size_limit_mib"] == float(DEFAULT_CACHE_SIZE_LIMIT_MIB)
 
     def test_corrupt_entry_degrades_to_miss(self, tmp_path: Path) -> None:
         """An entry whose stored value fails validation is a plain miss."""

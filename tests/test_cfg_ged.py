@@ -605,9 +605,11 @@ class TestCfgSimilarity:
             ),
         ]
         for target_code, candidate_code in cases:
-            assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
-                target_code, candidate_code, 0x1000
-            )
+            got = cfg_similarity(target_code, candidate_code, 0x1000)
+            want = _scalar(target_code, candidate_code, 0x1000)
+            assert got == want
+            # Planted fault: dropping one reported field must fail the compare.
+            assert {k: v for k, v in got.items() if k != "overall"} != want
 
         # Varied large graphs (>16 blocks/side, the vector branch) with
         # several block shapes: identical blocks alone cannot catch a

@@ -5,7 +5,8 @@ import random
 import pytest
 
 from rebrew.compiler.compile import (
-    NEAR_MATCH_THRESHOLD,
+    NEAR_MATCH_DEN,
+    NEAR_MATCH_NUM,
     UNCLASSIFIED_DIFF,
     CompareResult,
     classify_compare_result,
@@ -168,7 +169,9 @@ class TestClassifyCompareResult:
         inclusive (>=), so a `>` here demotes a still-close function to
         STUB with no test else catching it."""
         total = 10
-        count = int(NEAR_MATCH_THRESHOLD * total)
+        # Integer share (NUM/DEN), not ``int(0.60 * total)``: 0.60 is not
+        # exactly 3/5 in binary, and the classifier gates on the fraction.
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
         r = classify_compare_result(
             False,
             "diff",
@@ -176,12 +179,12 @@ class TestClassifyCompareResult:
             b"\x00" * count + b"\x02" * (total - count),
             None,
         )
-        assert r.match_percent == NEAR_MATCH_THRESHOLD * 100
+        assert r.match_percent == (NEAR_MATCH_NUM / NEAR_MATCH_DEN) * 100
         assert r.status == "NEAR_MATCHING"
 
     def test_just_below_threshold_is_stub(self) -> None:
         total = 10
-        count = int(NEAR_MATCH_THRESHOLD * total) - 1
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
         r = classify_compare_result(
             False,
             "diff",
@@ -273,6 +276,81 @@ class TestClassifyCompareResult:
             assert result.match_percent == want_percent, (target, obj, relocs, size_delta)
             assert result.delta == want_delta, (target, obj, relocs, size_delta)
             assert result.match_count == want_count, (target, obj, relocs, size_delta)
+        # Planted fault: under-counting matches by one must fail the exact compare.
+        last = cases[-1]
+        last_result = classify_compare_result(
+            False, "diff", last[0], last[1], last[2], size_delta=last[3]
+        )
+        want_percent, want_delta, want_count = _scalar(last[0], last[1], last[2], last[3])
+        planted_count = want_count - 1 if want_count else 1
+        assert (last_result.match_percent, last_result.delta, last_result.match_count) != (
+            want_percent,
+            want_delta,
+            planted_count,
+        )
+
+    def test_count_compare_mismatches_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy reloc masks equal the scalar mismatch count.
+
+        ``_count_compare_mismatches`` routes through ``numpy_module`` so
+        tests can force each form; the lane-for-lane classify cases above
+        run whichever probe the process already selected, so a slice-clip
+        or negative-index drift in the unused lane stays silent. Seeding
+        the probe forces each form on truncated sides, straddling relocs,
+        and empty buffers; under-counting mismatches by one is a planted
+        fault the compare must reject.
+        """
+        import rebrew.utils as utils
+        from rebrew.compiler.result import _count_compare_mismatches
+
+        rng = random.Random(47)
+
+        def _scalar(target: bytes, obj: bytes, relocs: list[int]) -> tuple[int, int]:
+            cmp_len = min(len(target), len(obj))
+            if cmp_len == 0:
+                return 0, 0
+            masked: set[int] = set()
+            for r in relocs:
+                if 0 <= r < cmp_len:
+                    masked.update(range(r, min(r + 4, cmp_len)))
+            mismatches = sum(
+                1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked
+            )
+            return mismatches, cmp_len
+
+        cases: list[tuple[bytes, bytes, list[int]]] = [
+            (b"", b"", []),
+            (b"\x01\x02\x03\x04\x05", b"\x01\x02\x09\x04\x05", [2]),
+            (b"\x01\x02\x03\x04", b"\x09\x02\x03\x09", [-1, 4, 3]),
+            (b"\x01\x02", b"\x01\x02\x03\x04", [1]),
+            (b"\xaa" * 6, b"\xbb" * 6, [0, 0, 5, -4, 99]),
+        ]
+        for _ in range(40):
+            n = rng.choice([0, 1, 2, 5, 17, 64])
+            m = max(0, n + rng.choice([-3, -1, 0, 0, 1, 5]))
+            target = bytes(rng.randrange(256) for _ in range(n))
+            obj = bytes(rng.randrange(256) for _ in range(m))
+            relocs = [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 5))]
+            cases.append((target, obj, relocs))
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for target, obj, relocs in cases:
+            assert _count_compare_mismatches(target, obj, relocs) == _scalar(
+                target, obj, relocs
+            )
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for target, obj, relocs in cases:
+            want = _scalar(target, obj, relocs)
+            got = _count_compare_mismatches(target, obj, relocs)
+            assert got == want
+            # Planted fault: under-counting mismatches by one must fail.
+            if want[0]:
+                assert got != (want[0] - 1, want[1])
 
     def test_reloc_slots_masked_in_percent(self) -> None:
         # Masking the differing byte at relocation offset 1 leaves a zero delta.
@@ -463,13 +541,13 @@ class TestClassifyMatchStatus:
     def test_at_threshold_is_near_matching(self) -> None:
         # Exactly at the threshold counts as NEAR_MATCHING (>=, not >).
         total = 100
-        count = int(NEAR_MATCH_THRESHOLD * total)
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
         status = classify_match_status(False, count, total)
         assert status == "NEAR_MATCHING"
 
     def test_just_below_threshold_is_stub(self) -> None:
         total = 100
-        count = int(NEAR_MATCH_THRESHOLD * total) - 1
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
         status = classify_match_status(False, count, total)
         assert status == "STUB"
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+lazy import mmap
+lazy import os
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -99,14 +101,26 @@ def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
     skipped. COFF NUL-terminated and GNU ``/\n``-terminated long names are
     resolved before yielding their object bodies.  A malformed header, size,
     long-name reference or truncated member raises :class:`ValueError`.
+
+    The file is memory-mapped rather than ``read_bytes``'d: a multi-hundred-MB
+    ``.lib`` stays in the page cache instead of a second contiguous Python
+    allocation, and a caller that stops early never materializes later members.
     """
-    return parse_archive_bytes(Path(lib_path).read_bytes(), lib_path)
+    path = Path(lib_path)
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size == 0:
+            # mmap refuses a zero-length mapping; an empty file is not ``!<arch>``.
+            raise ValueError(f"{lib_path} is not a valid archive")
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            yield from parse_archive_bytes(mapped, lib_path)
 
 
-def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes]]:
+def parse_archive_bytes(data: bytes | mmap.mmap, lib_path: str) -> Iterator[tuple[str, bytes]]:
     """Read members from the same archive bytes a caller can fingerprint."""
 
-    if not data.startswith(b"!<arch>\n"):
+    # Slice compare: ``mmap.mmap`` has no ``startswith``.
+    if data[:8] != b"!<arch>\n":
         raise ValueError(f"{lib_path} is not a valid archive")
 
     pos = 8

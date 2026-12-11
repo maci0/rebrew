@@ -50,6 +50,7 @@ lazy import json
 lazy import os
 lazy import shutil
 lazy import subprocess
+lazy import uuid
 lazy from pathlib import Path, PureWindowsPath
 
 import typer
@@ -59,7 +60,7 @@ from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.pe_symbols import KIND_FUNC, pe_symbols
 lazy from rebrew.symbol_addrs import SymbolRow, function_symbol_rows, merge_pe_symbols
-lazy from rebrew.utils import argv_operand, run_process_group, untrusted_ident
+lazy from rebrew.utils import argv_operand, run_process_group, try_parse_int, untrusted_ident
 
 app = typer.Typer(
     help="Write a synthetic PDB for the target binary from rebrew's symbols.",
@@ -224,17 +225,26 @@ def read_debug_identity(pe: Any, image: bytes) -> DebugIdentity:
             continue
         signature = entry.cv_signature
         if signature == lief.PE.CodeView.SIGNATURES.PDB_70:
+            # try_parse_int: bare int() truncates a float stamp/age and
+            # OverflowError on ±inf would abort the whole export.
+            stamp = try_parse_int(getattr(pe.header, "time_date_stamps", None))
+            age = try_parse_int(getattr(entry, "age", None))
+            if stamp is None or age is None or stamp < 0 or age < 0:
+                continue
             return DebugIdentity(
                 kind="rsds",
                 guid="{" + str(entry.guid).upper() + "}",
-                signature=int(pe.header.time_date_stamps),
-                age=int(entry.age),
+                signature=stamp,
+                age=age,
                 pdb_name=_pdb_basename(str(entry.filename)),
             )
         if signature == lief.PE.CodeView.SIGNATURES.PDB_20:
-            offset = int(entry.pointerto_rawdata)
+            offset = try_parse_int(getattr(entry, "pointerto_rawdata", None))
+            sizeof_data = try_parse_int(getattr(entry, "sizeof_data", None))
+            if offset is None or sizeof_data is None or offset <= 0:
+                continue
             end = offset + _NB10_HEADER.size
-            if offset <= 0 or int(entry.sizeof_data) < _NB10_HEADER.size or end > len(image):
+            if sizeof_data < _NB10_HEADER.size or end > len(image):
                 continue
             magic, _cv_offset, nb10_signature, age = _NB10_HEADER.unpack_from(image, offset)
             if magic != _NB10:
@@ -695,7 +705,10 @@ def write_pdb(document: dict[str, Any], output: Path) -> None:
     exit or missing output is an error carrying its stderr.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
-    partial = output.with_name(f".{output.name}.{os.getpid()}.tmp")
+    # Per-call unique name: a pid-only suffix let two threads in one process
+    # (ops workers, parallel export) share one partial and corrupt each other's
+    # yaml2pdb output before replace (same shape as stock extract staging).
+    partial = output.with_name(f".{output.name}.{uuid.uuid4().hex}.tmp")
     try:
         result = _run_pdbutil(
             ["yaml2pdb", f"-pdb={partial}", "-"], label="yaml2pdb", input_text=json.dumps(document)
@@ -747,17 +760,32 @@ def _load_target(binary: Path) -> tuple[Any, bytes]:
 
 
 def _sections(pe: Any) -> list[Section]:
-    return [
-        Section(
-            name=str(s.name),
-            virtual_address=int(s.virtual_address),
-            virtual_size=int(s.virtual_size),
-            raw_size=int(s.sizeof_raw_data),
-            raw_pointer=int(s.pointerto_raw_data),
-            characteristics=int(s.characteristics),
+    sections: list[Section] = []
+    for s in pe.sections:
+        # try_parse_int: bare int() truncates a float VA/size from a corrupt
+        # binding and would invent a wrong section contribution in the PDB.
+        va = try_parse_int(getattr(s, "virtual_address", None))
+        vsize = try_parse_int(getattr(s, "virtual_size", None))
+        raw_size = try_parse_int(getattr(s, "sizeof_raw_data", None))
+        raw_ptr = try_parse_int(getattr(s, "pointerto_raw_data", None))
+        chars = try_parse_int(getattr(s, "characteristics", None))
+        # Explicit `is None` checks (not `None in (...)`) so ty narrows each
+        # field to int before the signedness gate and Section construction.
+        if va is None or vsize is None or raw_size is None or raw_ptr is None or chars is None:
+            raise PdbExportError("PE section table has a non-integer address or size field")
+        if va < 0 or vsize < 0 or raw_size < 0 or raw_ptr < 0:
+            raise PdbExportError("PE section table has a negative address or size field")
+        sections.append(
+            Section(
+                name=str(s.name),
+                virtual_address=va,
+                virtual_size=vsize,
+                raw_size=raw_size,
+                raw_pointer=raw_ptr,
+                characteristics=chars,
+            )
         )
-        for s in pe.sections
-    ]
+    return sections
 
 
 @app.callback(invoke_without_command=True)
@@ -806,10 +834,13 @@ def main(
             rows, pe_collisions = merge_pe_symbols(rows, table)
             collisions += pe_collisions
         pointer_size = 8 if machine == "Amd64" else 4
+        image_base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
+        if image_base is None or image_base < 0:
+            raise PdbExportError("PE optional header ImageBase is not a non-negative integer")
         plan = build_plan(
             identity,
             machine,
-            int(pe.optional_header.imagebase),
+            image_base,
             _sections(pe),
             rows,
             kept_data,

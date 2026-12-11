@@ -470,12 +470,13 @@ class TestConcurrentCompilesReportTheirOwn:
             if name == "second":
                 second_done.set()
 
+        from thread_util import join_all
+
         first = threading.Thread(target=verify, args=("first", bundled, "f"), name="first")
         first.start()
         second = threading.Thread(target=verify, args=("second", plain, "g"), name="second")
         second.start()
-        first.join(60)
-        second.join(60)
+        join_all([first, second], timeout=60)
         assert [item["path"] for item in reports["first"]["includes"]] == [
             "include/nested.h",
             "include/shared.h",

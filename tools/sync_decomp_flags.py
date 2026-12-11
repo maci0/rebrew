@@ -392,8 +392,11 @@ def main() -> None:
             print(f"\n{output_path} matches {source_desc}")
         else:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            # newline="": keep LF on Windows.
-            output_path.write_text(source, encoding="utf-8", newline="")
+            # Atomic replace: a crash mid-write left a torn flag_data.py that
+            # import and --check then treated as the synced source.
+            from rebrew.utils import atomic_write_text
+
+            atomic_write_text(output_path, source, encoding="utf-8")
             print(f"\nWrote {output_path}")
 
 

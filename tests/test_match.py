@@ -446,6 +446,8 @@ class TestGAReplay:
                 # a dropped or doubled submission breaks the count.
                 assert len(compiled) == len(serial_compiled)
                 assert sorted(compiled) == sorted(serial_compiled)
+                # Planted fault: dropping the first compile must fail the every-job compare.
+                assert sorted(compiled) != sorted(serial_compiled[1:])
                 assert snapshots[1] == snapshots[0]
 
         # Sanity: the serial run really wrote artifacts (else both snapshots trivial).
@@ -1093,9 +1095,15 @@ class TestRunAllBatch:
             monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
             cfg = self._cfg(tmp_path)
             parallel = self._run(cfg, jobs=3, json_output=True)
+            parallel_seen = list(seen)
+            seen.clear()
             serial = self._run(cfg, jobs=1, json_output=True)
             assert parallel == serial
-            assert sorted(seen) == sorted([s.symbol for s in stubs] * 2)
+            expected = [s.symbol for s in stubs]
+            assert sorted(parallel_seen) == sorted(seen) == sorted(expected)
+            # Planted fault: dropping the first stub must fail the every-job compare.
+            if count > 1:
+                assert sorted(parallel_seen) != sorted(expected[1:])
             seen.clear()
             if count > 1:
                 # The threaded run really used worker threads, so the equality
@@ -2279,13 +2287,15 @@ class TestMutationFocusWeights:
     category (register / equivalent / structural), or auto via the blocker."""
 
     def test_explicit_category_weights_its_operators(self) -> None:
-        from rebrew.matching.cli import mutation_focus_weights
+        from rebrew.compare.near_analysis import mutation_suggestions
+        from rebrew.matching.cli import MUTATION_FOCUS_WEIGHT, mutation_focus_weights
 
-        weights = mutation_focus_weights("register")
-        assert weights
-        # All register-category suggestions get the focus weight.
-        assert all(w == 6.0 for w in weights.values())
-        assert len(weights) >= 5
+        # ``assert weights`` / ``len >= 5`` / ``all(...== 6)`` also pass a
+        # truncated register list that dropped half the operators while still
+        # scoring the survivors at the focus weight.
+        assert mutation_focus_weights("register") == dict.fromkeys(
+            mutation_suggestions("register"), MUTATION_FOCUS_WEIGHT
+        )
 
     def test_reloc_returns_none(self) -> None:
         from rebrew.matching.cli import mutation_focus_weights
@@ -2298,13 +2308,14 @@ class TestMutationFocusWeights:
         assert mutation_focus_weights(None) is None
 
     def test_auto_with_blocker(self) -> None:
-        from rebrew.matching.cli import mutation_focus_weights
+        from rebrew.compare.near_analysis import mutation_suggestions
+        from rebrew.matching.cli import MUTATION_FOCUS_WEIGHT, mutation_focus_weights
 
-        weights = mutation_focus_weights(
+        # Presence of ``mut_swap_if_else`` alone also passes a one-op map that
+        # dropped every other structural suggestion named by the verdict.
+        assert mutation_focus_weights(
             "auto", "NEAR_MATCHING — STRUCTURAL (100% of delta) — try: mut_swap_if_else"
-        )
-        assert weights
-        assert "mut_swap_if_else" in weights
+        ) == dict.fromkeys(mutation_suggestions("structural"), MUTATION_FOCUS_WEIGHT)
 
     def test_auto_without_blocker(self) -> None:
         from rebrew.matching.cli import mutation_focus_weights
@@ -2846,11 +2857,12 @@ class TestBatchWriteLock:
                 with lock_mod.metadata_write_lock(tmp_path, name):
                     total += 1
 
+        from thread_util import join_all
+
         threads = [threading.Thread(target=_work) for _ in range(8)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(60)
+        join_all(threads, timeout=60)
         assert total == 200
         # Reentrant: the GA batch holds the lock across update_stub_to_matched,
         # whose STATUS promotion locks the same file again.  The entry is

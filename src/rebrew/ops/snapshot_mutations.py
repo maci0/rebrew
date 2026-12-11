@@ -128,7 +128,12 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 or hashlib.sha256(candidate).hexdigest() != req.candidate_sha256
             ):
                 raise invalid("candidate does not match its digest")
-            source.write_bytes(candidate)
+            # Atomic publish: an in-place write_bytes leaves a torn file for
+            # a crash between truncate and close (same discipline as staging
+            # and apply_candidate).
+            from rebrew.utils import atomic_write_bytes
+
+            atomic_write_bytes(source, candidate, durable=False)
             if req.operation == "variants":
                 # A variant search compiles the snapshot: the gate every retained compile takes.
                 ops.refuse_compiler_not_offered(cfg)

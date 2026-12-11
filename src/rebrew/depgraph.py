@@ -31,6 +31,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     require_config,
     require_non_negative,
 )
@@ -46,6 +47,11 @@ log = logging.getLogger(__name__)
 
 # Pre-compiled regex for graph node ID sanitization.
 _NODE_ID_RE = re.compile(r"[^a-zA-Z0-9_]")
+
+#: Text form of ``ADDRESS_BYTES_MODULE_RE`` so the unindexed-source probe can
+#: go through :func:`read_source_text` (and its mtime memo) instead of a raw
+#: ``read_bytes`` that forces ``_parse_one`` to hit the disk again.
+_ADDRESS_MODULE_RE = re.compile(r"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
 
 # Mermaid init directive, so a graph opened in any viewer is painted the report
 # chrome rather than Mermaid's stock theme (Trebuchet labels, its own edge
@@ -338,6 +344,7 @@ def build_graph(
     from rebrew.utils import (
         is_racy_stat,
         posix_child,
+        posix_dir_prefix,
         preset_module_key,
         rel_display_path,
         resolved_path,
@@ -443,24 +450,6 @@ def build_graph(
     metadata_root_str = ""
     project_root_str = ""
 
-    def _rel_nfc(path_str: str, base_str: str) -> str:
-        child = posix_child(path_str, base_str)
-        rel = (
-            (child or ".")
-            if child is not None
-            else os.path.relpath(path_str, base_str).replace(sep, "/")
-        )
-        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
-
-    def _dir_rel(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent] = prefix
-        return prefix
-
     def _resolve_parent_str(path_str: str) -> tuple[str, str]:
         parent_str, _, fname = path_str.rpartition(sep)
         res_parent = dir_cache.get(parent_str)
@@ -523,14 +512,18 @@ def build_graph(
             cfile_str = os.fspath(cfile)
             res_parent, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = (
+                posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            )
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile)
                     continue
                 rows = file_index.get(meta_rel)
             else:
-                proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                proj_rel = (
+                    posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                )
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile)
                     continue
@@ -555,21 +548,21 @@ def build_graph(
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))
-            from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE
 
             anchored_unindexed: list[Path] = []
             for cfile in unindexed:
+                # Prefer read_source_text so the later _parse_one pass hits the
+                # path+mtime memo instead of paying a second full-file read.
                 try:
-                    raw = cfile.read_bytes()
+                    text = read_source_text(cfile)[0]
                 except OSError:
                     continue
                 if not custom_syntax:
-                    if b"ADDRESS:" not in raw:
+                    if "ADDRESS:" not in text:
                         continue
                     if target_key and not any(
-                        (mod_s := m.group(1).decode("utf-8", errors="replace")) == target
-                        or _mod_key(mod_s) == target_key
-                        for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
+                        (mod_s := m.group(1)) == target or _mod_key(mod_s) == target_key
+                        for m in _ADDRESS_MODULE_RE.finditer(text)
                     ):
                         continue
                 anchored_unindexed.append(cfile)
@@ -714,10 +707,14 @@ def build_graph(
             existing_header_rels.add(header_rel)
             existing_header_names.add(fname)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            proj_rel = (
+                posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            )
             lib_rows = lib_file_index.get(proj_rel)
             if not same_roots:
-                meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                meta_rel = (
+                    posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                )
                 extra = lib_file_index.get(meta_rel)
                 if lib_rows and extra:
                     seen_keys = {(r[0], r[1]) for r in lib_rows}
@@ -1112,6 +1109,7 @@ _EPILOG = (
     "  rebrew source graph --focus _my_func --depth 2\n\n"
     "  rebrew source graph --output graph.md  # Write output to file\n\n"
     "  rebrew source graph --cu-map  # Compilation unit boundary map\n\n"
+    "  rebrew source graph --cu-map --offset 20 --limit 10 --json\n\n"
     "  # Fold dispatch-table edges into the graph\n"
     "  rebrew source graph --include-dispatch\n\n"
     "  # Require ≥5 entries per table\n"
@@ -1175,6 +1173,14 @@ def main(
         help="Output file (default: stdout); excludes --cu-map",
         metavar="<path>",
     ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Maximum --cu-map clusters to list (0 = none; omitted = unlimited)",
+    ),
+    offset: int = typer.Option(
+        0, "--offset", help="Skip this many --cu-map clusters before listing"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1191,6 +1197,19 @@ def main(
     # range(-1) walks zero rounds, so a negative depth prints the focus node
     # alone under exit 0 and reads as "nothing calls it".
     depth = require_non_negative(depth, "--depth", json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    # option_default first: a direct callback call leaks OptionInfo for an
+    # omitted --limit, and ``is not None`` would coerce it to 0.
+    limit = option_default(limit, None)
+    limit_val = (
+        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
+    )
+    if (limit is not None or offset_val) and not cu_map:
+        error_exit(
+            "--offset / --limit apply only with --cu-map",
+            json_mode=json_output,
+            kind="usage",
+        )
 
     if cu_map:
         from rebrew.cu_map_cli import report_cu_map
@@ -1201,7 +1220,13 @@ def main(
                 "report prints to stdout; redirect it instead)",
                 json_mode=json_output,
             )
-        report_cu_map(cfg, json_output=json_output)
+        # Default --cu-map keeps the two-arg call so older callers/mocks that
+        # only accept (cfg, json_output=) still bind; a non-default page passes
+        # the paging kwargs.
+        if offset_val or limit_val is not None:
+            report_cu_map(cfg, json_output=json_output, offset=offset_val, limit=limit_val)
+        else:
+            report_cu_map(cfg, json_output=json_output)
         return
 
     reversed_dir = cfg.reversed_dir

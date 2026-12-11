@@ -146,11 +146,29 @@ def _as_finite_float(value: Any) -> float | None:
 
 
 def clamp_unit_interval(value: Any) -> float | None:
-    """Return a float in ``[0.0, 1.0]``, or ``None`` when *value* is absent/unusable."""
+    """Return a float in ``[0.0, 1.0]``, or ``None`` when *value* is absent/unusable.
+
+    Out-of-range finite values are clipped (writer sanitization for catalog
+    rows). Readers of stored documents that must refuse a percent-scale
+    hand-edit use :func:`strict_unit_interval` instead.
+    """
     parsed = _as_finite_float(value)
     if parsed is None:
         return None
     return max(0.0, min(1.0, parsed))
+
+
+def strict_unit_interval(value: Any) -> float | None:
+    """Return a float in ``[0.0, 1.0]``, or ``None`` when absent or out of range.
+
+    Unlike :func:`clamp_unit_interval`, values outside the interval are
+    refused rather than clipped: a hand-edited coverage document with
+    ``similarity = 85.5`` (percent scale) must not read as a perfect ``1.0``.
+    """
+    parsed = _as_finite_float(value)
+    if parsed is None or parsed < 0.0 or parsed > 1.0:
+        return None
+    return parsed
 
 
 def _clamp_verify_similarity(value: Any) -> float | None:

@@ -220,6 +220,22 @@ class GLiteralResult:
     skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
 
 
+@dataclass(slots=True)
+class NamedInline:
+    """The outcome of :func:`inline_named_strings` for one file."""
+
+    inlined: dict[str, int] = field(default_factory=dict)  # name -> use sites rewritten
+    skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
+
+
+def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> None:
+    """Print per-name inlined counts and skip reasons for one file."""
+    for name, n in result.inlined.items():
+        console.print(f"  {path}: {name} inlined at {n} use(s)")
+    for name, why in result.skipped.items():
+        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+
+
 def _rel_of(metadata_dir: Any, path: Path) -> str:
     """Metadata-root-relative POSIX path for *path* (matches data_rows_for_path)."""
     import os
@@ -344,7 +360,8 @@ def inline_g_literal_uses(
             continue
         _mod, va, row = scoped[0]
         size = row.get("size")
-        size_int = size if isinstance(size, int) and size > 0 else None
+        # type() rejects bool: isinstance(True, int) would bound a 1-byte read.
+        size_int = size if type(size) is int and size > 0 else None
         key = (va, size_int)
         if key not in cache:
             cache[key] = _string_at_bounded(orig, va, data_base, size_int)
@@ -403,10 +420,7 @@ def inline_g_literal_uses(
         parts.append(text[pos:])
         out = "".join(parts)
         _pass_write(path, out, encoding, dry_run, preview)
-        for name, n in result.inlined.items():
-            console.print(f"  {path}: {name} inlined at {n} use(s)")
-    for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+    _report_inline_result(path, result)
     return result
 
 
@@ -553,14 +567,6 @@ class _ParsedSource:
     #: Guards the lazy ``code_counts`` build and its query counter, which
     #: concurrent readers of one cached parse would otherwise race.
     _counts_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
-
-
-@dataclass(slots=True)
-class NamedInline:
-    """The outcome of :func:`inline_named_strings` for one file."""
-
-    inlined: dict[str, int] = field(default_factory=dict)  # name -> use sites rewritten
-    skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
 
 
 def _parse_source(text: str, prefix: str) -> tuple[Any, _ParsedSource]:
@@ -897,10 +903,7 @@ def inline_named_strings(
             out[start:end] = repl
         new_text = bytes(out).decode("utf-8", "surrogateescape")
         atomic_write_text(path, new_text, encoding=encoding, errors="surrogateescape")
-    for name, n in result.inlined.items():
-        console.print(f"  {path}: {name} inlined at {n} use(s)")
-    for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+    _report_inline_result(path, result)
     return result
 
 
@@ -1115,12 +1118,24 @@ def inline_raw_addresses(
                 uses[va] += 1
 
     image = load_binary(cfg.target_binary)
-    owned = sorted(
-        # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
-        (va, va + (try_parse_int(row.get("size") or 1) or 1))
-        for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
-        if module_visible_to_target(module, cfg) and row.get("storage_kind") != "span"
-    )
+    # Missing size defaults to 1 (unknown extent, refuse the VA). A real
+    # size of 0 must stay empty: ``row.get("size") or 1`` invented a 1-byte
+    # claim and hid strings that start at that VA. Negative/non-integral
+    # sizes claim nothing (corrupt row), not a forged one-byte span.
+    # try_parse_int: bare int() truncates a hand-edited float (12.9 -> 12).
+    owned_ranges: list[tuple[int, int]] = []
+    for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+        if not module_visible_to_target(module, cfg) or row.get("storage_kind") == "span":
+            continue
+        parsed = try_parse_int(row.get("size"))
+        if parsed is None:
+            extent = 1
+        elif parsed < 0:
+            continue
+        else:
+            extent = parsed
+        owned_ranges.append((va, va + extent))
+    owned = sorted(owned_ranges)
     owned_starts = [start for start, _ in owned]
     # Prefix max end: va (with all starts <= va at indices <= i) is owned iff
     # some interval ending past va starts at or before va, i.e. pref[i] > va.
@@ -1262,14 +1277,42 @@ def main(
 
     src_dir = source_dir if source_dir is not None else cfg.reversed_dir
     # Shared sources carry string tokens too; an explicit --source-dir scans
-    # only that directory.
-    if source_dir is None:
+    # only that directory.  ``--named`` also needs every header in those
+    # trees, so keep each walk and filter .c / .h from it instead of walking
+    # again for headers.
+    dir_trees: dict[Path, list[Path]] = {}
+    shared_dir: Path | None = None
+    if named:
+        from rebrew.source.discovery import scan_files as scan_tree
+
+        dirs: list[Path] = []
+        if src_dir.is_dir():
+            dirs.append(src_dir)
+        if source_dir is None:
+            shared_dir = getattr(cfg, "shared_dir", None)
+            if shared_dir is not None:
+                try:
+                    is_same = resolved_path(shared_dir) == resolved_path(src_dir)
+                except OSError:
+                    is_same = False
+                if not is_same and shared_dir.is_dir():
+                    dirs.append(shared_dir)
+        for directory in dirs:
+            dir_trees[directory] = scan_tree(directory)
+        scanned: list[Path] = []
+        seen: set[Path] = set()
+        for directory, tree in dir_trees.items():
+            for path in files_with_ext(directory, {".c"}, scanned=tree):
+                key = resolved_path(path)
+                if key not in seen:
+                    seen.add(key)
+                    scanned.append(path)
+    elif source_dir is None:
         from rebrew.data.layout import scan_files
 
         shared_dir = getattr(cfg, "shared_dir", None)
         scanned = scan_files(src_dir, shared_dir)
     else:
-        shared_dir = None
         # files_with_ext folds suffix case/NFD; rglob("*.c") misses GAME.C
         # on case-sensitive filesystems.
         scanned = files_with_ext(src_dir, {".c"})
@@ -1296,9 +1339,8 @@ def main(
         # Every source and header in the scanned trees can reference a name,
         # whatever --files selects for rewriting.
         others = list(scanned)
-        for d in (src_dir, shared_dir):
-            if d is not None and d.is_dir():
-                others.extend(files_with_ext(d, {".h"}))
+        for directory, tree in dir_trees.items():
+            others.extend(files_with_ext(directory, {".h"}, scanned=tree))
         _run_named(cfg, targets, others, token_prefix, dry_run, json_output)
         return
 
@@ -1333,39 +1375,53 @@ def main(
         )
     token_re = re.compile(rf"\b{re.escape(token_prefix)}[A-Za-z0-9_]+_([0-9a-fA-F]{{6,8}})\b")
 
-    cache: dict[int, bytes | None] = {}
-    # Under --dry-run each pass previews on the text the one before would write.
-    preview: Preview = {}
-    total = 0
-    for f in targets:
-        total += inline_string_uses(f, orig, data_base, token_re, cache, dry_run, preview=preview)
+    # Non-dry runs hold the project lock across every token/g-literal/
+    # define pass (same lock ``_run_named`` takes): each pass reads a
+    # file, decides, then replaces it whole, so a second inline-strings
+    # process — or any rebrew writer under the lock — landing between a
+    # read and its replace would be silently overwritten by a rewrite
+    # built from the older bytes.
+    txn = (
+        contextlib.nullcontext()
+        if dry_run
+        else file_transaction(Path(cfg.root).resolve(), "rebrew-project.toml")
+    )
+    with txn:
+        cache: dict[int, bytes | None] = {}
+        # Under --dry-run each pass previews on the text the one before would write.
+        preview: Preview = {}
+        total = 0
+        for f in targets:
+            total += inline_string_uses(
+                f, orig, data_base, token_re, cache, dry_run, preview=preview
+            )
 
-    g_cache: dict[tuple[int, int | None], bytes | None] = {}
-    g_inlined: dict[str, int] = {}
-    g_skipped: dict[str, str] = {}
-    # One data-store snapshot for the whole pass, shared across target files.
-    g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
-    for f in targets:
-        res = inline_g_literal_uses(
-            f,
-            orig,
-            data_base,
-            cfg.metadata_dir,
-            cfg,
-            dry_run,
-            cache=g_cache,
-            preview=preview,
-            literal_rows_by_name=g_rows,
-        )
-        g_inlined.update(res.inlined)
-        g_skipped.update(res.skipped)
-    total += sum(g_inlined.values())
+        g_cache: dict[tuple[int, int | None], bytes | None] = {}
+        g_inlined: dict[str, int] = {}
+        g_skipped: dict[str, str] = {}
+        # One data-store snapshot for the whole pass, shared across target files.
+        g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
+        for f in targets:
+            res = inline_g_literal_uses(
+                f,
+                orig,
+                data_base,
+                cfg.metadata_dir,
+                cfg,
+                dry_run,
+                cache=g_cache,
+                preview=preview,
+                literal_rows_by_name=g_rows,
+            )
+            g_inlined.update(res.inlined)
+            g_skipped.update(res.skipped)
+        total += sum(g_inlined.values())
 
-    defined = 0
-    if not inline_only:
-        defined = define_remaining_strings(
-            targets, orig, data_base, token_re, dry_run, preview=preview
-        )
+        defined = 0
+        if not inline_only:
+            defined = define_remaining_strings(
+                targets, orig, data_base, token_re, dry_run, preview=preview
+            )
 
     if json_output:
         payload: dict[str, Any] = {

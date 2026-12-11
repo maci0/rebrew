@@ -82,7 +82,6 @@ lazy from rebrew.utils import (
     c_comment_safe,
     fold_ident,
     is_safe_c_ident,
-    parse_int_literal,
     preset_module_key,
     strip_body,
     try_parse_int,
@@ -155,12 +154,15 @@ def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[st
         if value in (None, ""):
             continue
         if field == "size":
-            try:
-                value = parse_int_literal(str(value))
-            except ValueError:
-                raise ValueError(f"BinSync size {value!r} is not an integer") from None
-            if value <= 0:
-                raise ValueError(f"BinSync size {value} is not a positive byte count")
+            # try_parse_int: str(16.0) then parse_int_literal rejects an
+            # integral float that TOML/JSON sometimes carries, and bare
+            # int() would truncate 12.9 -> 12 into a wrong global size.
+            parsed = try_parse_int(value)
+            if parsed is None:
+                raise ValueError(f"BinSync size {value!r} is not an integer")
+            if parsed <= 0:
+                raise ValueError(f"BinSync size {parsed} is not a positive byte count")
+            value = parsed
         if normalize_sync_value(field, value, kind="global") != normalize_sync_value(
             field, record.get(field), kind="global"
         ):
@@ -188,7 +190,12 @@ def _member_renames(
         out: dict[int, tuple[str, str]] = {}
         for member, fields in definition.items():
             if isinstance(fields, dict) and "offset" in fields:
-                out[int(fields["offset"])] = (str(member), _member_key(fields.get("type")))
+                # try_parse_int: bare int() truncates 12.9->12 and accepts True as 1,
+                # so a corrupt remote offset would rename the wrong member.
+                offset = try_parse_int(fields["offset"])
+                if offset is None:
+                    continue
+                out[offset] = (str(member), _member_key(fields.get("type")))
         return out
 
     left, right = by_offset(local), by_offset(remote)
@@ -623,11 +630,13 @@ def import_state(
     wanted_module = preset_module_key(module) if module else None
     module_selected = module_predicate(wanted_module)
 
-    funcs_by_va, globals_by_va = load_binsync_state(state_dir)
+    # comments.toml once: provenance fold in load_binsync_state and the
+    # comment import path share the same map (no second disk read).
+    comments_by_addr = load_binsync_comments(state_dir)
+    funcs_by_va, globals_by_va = load_binsync_state(state_dir, comments=comments_by_addr)
     structs_by_name = load_binsync_structs(state_dir)
     enums_by_name = load_binsync_enums(state_dir)
     typedefs_by_name = load_binsync_typedefs(state_dir)
-    comments_by_addr = load_binsync_comments(state_dir)
 
     if (
         not funcs_by_va
@@ -1168,6 +1177,8 @@ def import_state(
             structs_by_name.pop(name, None)
 
     # --- Structs / enums / typedefs: unknown definitions into a local header ---
+    # One tree walk + type-block parse for all three kinds (not once per kind).
+    type_files, type_names = type_definition_scan(cfg)
     type_applied = {"struct": applied_members, "enum": 0, "typedef": 0}
     for kind, definitions in (
         ("struct", structs_by_name),
@@ -1182,6 +1193,8 @@ def import_state(
                 proposed=proposed,
                 update_names=type_updates[kind],
                 skipped_details=skipped_details,
+                files=type_files,
+                local_names=type_names,
             )
     applied_structs = type_applied["struct"]
     applied_enums = type_applied["enum"]
@@ -1292,11 +1305,13 @@ def import_state(
             ):
                 fields["prototype"] = incoming_sync[key]["prototype"]
         acknowledge_sync(cfg, state_dir, after_sync, incoming_sync)
+        # Import never writes the BinSync state dir: reuse the remote map
+        # already built above instead of re-reading every artifact.
         health = sync_health(
             cfg,
             state_dir,
             after_sync,
-            remote_sync_records(cfg, state_dir, local=after_sync),
+            incoming_sync,
             peer=peer,
         )
 
@@ -1543,6 +1558,16 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
     return names
 
 
+def type_definition_scan(cfg: ProjectConfig) -> tuple[list[Path], set[str]]:
+    """Local definition files and type names for a multi-kind type import.
+
+    Callers that import structs, enums, and typedefs in one run share this
+    scan so the tree is walked and parsed once.
+    """
+    files = _definition_files(cfg)
+    return files, _local_type_names(cfg, files=files)
+
+
 def _definition_kind(entry: dict[str, object]) -> str:
     """``"enum"`` / ``"typedef"`` / ``"struct"`` from the entry's shape."""
     if "members" in entry:
@@ -1683,6 +1708,8 @@ def import_type_definitions(
     proposed: list[dict[str, str]],
     update_names: set[str] | None = None,
     skipped_details: list[dict[str, str]] | None = None,
+    files: list[Path] | None = None,
+    local_names: set[str] | None = None,
 ) -> int:
     """Write unknown BinSync type definitions into ``binsync_types.h``.
 
@@ -1691,14 +1718,18 @@ def import_type_definitions(
     definition is validated through the shared type model; an unparseable one
     imports as a comment instead of compile-breaking code.  Returns the
     applied count (dry-run counts without writing).
+
+    Pass *files* / *local_names* when the caller imports several kinds in one
+    run so the tree is walked and parsed once; names written here are added
+    to *local_names* so a later kind does not re-import them.
     """
-    files = _definition_files(cfg)
-    local_names = _local_type_names(cfg, files=files)
+    scan_files = files if files is not None else _definition_files(cfg)
+    names = local_names if local_names is not None else _local_type_names(cfg, files=scan_files)
     rewritten = 0
     if update_names:
         from rebrew.c_syntax.struct_parser import replace_type_definition
 
-        files_with_key = [(path, str(path)) for path in files]
+        files_with_key = [(path, str(path)) for path in scan_files]
         edits: dict[str, tuple[Path, str, str]] = {}
         file_texts: dict[str, tuple[str, str]] = {}
         for name in sorted(update_names):
@@ -1754,7 +1785,7 @@ def import_type_definitions(
         if not dry_run:
             for path, text, encoding in edits.values():
                 atomic_write_text(path, text, encoding=encoding)
-    new = {name: entry for name, entry in definitions.items() if name not in local_names}
+    new = {name: entry for name, entry in definitions.items() if name not in names}
     if not new:
         return rewritten
     if dry_run:
@@ -1763,6 +1794,7 @@ def import_type_definitions(
             proposed.append(
                 {kind: name, "field": f"{kind}_definition", "local": "", "binsync": name}
             )
+        names.update(new)
         return rewritten + len(new)
 
     reversed_dir = Path(cfg.reversed_dir)
@@ -1777,6 +1809,7 @@ def import_type_definitions(
         " * Regenerate/extend via: rebrew binsync import\n */\n\n"
     ]
     written = 0
+    landed_names: set[str] = set()
     # ``landed`` includes blocks appended in this call so two keys that emit
     # the same text cannot both land.  A type the header already declares is
     # out of ``new`` (``local_names`` parses this header too); a substring
@@ -1800,11 +1833,13 @@ def import_type_definitions(
         block = definition + "\n\n"
         blocks.append(block)
         landed += block
+        landed_names.add(name)
         written += 1
 
     if written == 0:
         return rewritten
     atomic_write_text(header, "".join(blocks), encoding=header_encoding, lenient=True)
+    names.update(landed_names)
     return rewritten + written
 
 

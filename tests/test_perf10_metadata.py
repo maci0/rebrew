@@ -15,6 +15,20 @@ from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_
 from tools import bench_perf10_metadata as bench
 
 
+@pytest.fixture(autouse=True)
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--json``/``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first under a bare pytest whose ambient
+    seed is ``random``; that would hide every other check these tests pin.
+    ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr(bench, "HASH_SEED", "0")
+    monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+
+
 def test_digest_keys_match_benches() -> None:
     # A digest-only or bench-only drift lets a dropped scenario pass a
     # plain run (validate_current would only see the measured subset).
@@ -34,11 +48,14 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 ) -> None:
     def fake(digest: str) -> Any:
         def _fake() -> dict[str, Any]:
+            # Child samples stay present and zero so this asserts the
+            # median recompute refusal, not a missing child-clock field.
             return {
                 "cpu_seconds_median": 0.01,
                 "cpu_samples": [10.0, 10.0, 10.0],
                 "wall_seconds_median": 0.01,
                 "wall_samples": [10.0, 10.0, 10.0],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
                 "output_sha256": digest,
             }
 
@@ -73,6 +90,7 @@ def test_main_refuses_unpinned_current_output(
                 "cpu_samples": [0.9, 1.0, 1.1],
                 "wall_seconds_median": 1.0,
                 "wall_samples": [0.9, 1.0, 1.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
                 "output_sha256": digest,
             }
 

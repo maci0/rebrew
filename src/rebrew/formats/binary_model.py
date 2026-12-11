@@ -162,34 +162,39 @@ class BinaryInfo:
         instance reads the whole target binary itself, spiking peak memory
         to N copies of the file for no benefit.
         """
-        if self._data is None:
-            with _data_load_lock:
-                # Re-check: another thread may have filled it while we waited.
-                if self._data is None:
-                    expected = (
-                        self._cache_mtime_ns,
-                        self._cache_ctime_ns,
-                        self._cache_fsize,
-                        self._cache_ino,
-                    )
-                    bound = any(expected)
-                    with self.path.open("rb") as stream:
-                        opened = os.fstat(stream.fileno())
-                        if bound and _stat_identity(opened) != expected:
-                            raise ValueError(f"Binary changed after it was loaded: {self.path}")
-                        if opened.st_size > MAX_BINARY_SIZE:
-                            # Integer ceiling: float ``:.0f`` printed 512.5 MiB
-                            # as "512 MiB" (under the cap it exceeded) and lost
-                            # whole MiB past 2**53 bytes.
-                            mib = -(-opened.st_size // BYTES_PER_MIB)
-                            raise ValueError(f"Binary file too large ({mib} MiB): {self.path}")
-                        raw = stream.read(opened.st_size + 1)
-                        if len(raw) > opened.st_size or (
-                            bound and _stat_identity(os.fstat(stream.fileno())) != expected
-                        ):
-                            raise ValueError(f"Binary changed after it was loaded: {self.path}")
-                    self._data = raw
-        return self._data
+        loaded = self._data
+        if loaded is not None:
+            return loaded
+        with _data_load_lock:
+            # Re-check: another thread may have filled it while we waited.
+            # Return under the lock so a free-threaded reader cannot observe
+            # a torn publish of the attribute beside an incomplete fill.
+            if self._data is not None:
+                return self._data
+            expected = (
+                self._cache_mtime_ns,
+                self._cache_ctime_ns,
+                self._cache_fsize,
+                self._cache_ino,
+            )
+            bound = any(expected)
+            with self.path.open("rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if bound and _stat_identity(opened) != expected:
+                    raise ValueError(f"Binary changed after it was loaded: {self.path}")
+                if opened.st_size > MAX_BINARY_SIZE:
+                    # Integer ceiling: float ``:.0f`` printed 512.5 MiB
+                    # as "512 MiB" (under the cap it exceeded) and lost
+                    # whole MiB past 2**53 bytes.
+                    mib = -(-opened.st_size // BYTES_PER_MIB)
+                    raise ValueError(f"Binary file too large ({mib} MiB): {self.path}")
+                raw = stream.read(opened.st_size + 1)
+                if len(raw) > opened.st_size or (
+                    bound and _stat_identity(os.fstat(stream.fileno())) != expected
+                ):
+                    raise ValueError(f"Binary changed after it was loaded: {self.path}")
+            self._data = raw
+            return raw
 
 
 def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:

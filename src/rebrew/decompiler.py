@@ -148,6 +148,11 @@ _RE_PROJECT_INFLIGHT: dict[tuple[str, str], threading.Event] = {}
 #: atexit sweep armed once, with the first cached project dir (registering at
 #: import would run work at module load before any dir exists).
 _RE_PROJECT_ATEXIT_REGISTERED = False
+#: Bumped only by the atexit wrapper.  A leader that claimed before the bump
+#: must not republish after the sweep (the dir would leak: atexit already
+#: ran).  Live clears leave the generation alone so a late publish after a
+#: test-hook clear still lands.
+_RE_PROJECT_SWEEP_GEN = 0
 
 
 def _re_project_key(binary: Path, tool: str) -> tuple[str, str]:
@@ -316,7 +321,9 @@ def _re_cached_digest_ok(
 
     ``tool_digest`` and ``bin_fp`` are computed by the caller, outside
     :data:`_RE_PROJECT_DIRS_LOCK`: hashing the tool binary is a multi-MB read,
-    and the lock is process-wide.
+    and the lock is process-wide.  Callers must also invoke this helper
+    outside that lock: the marker read itself would otherwise serialize every
+    other binary's decompile on one filesystem wait.
     """
     try:
         lines = Path(proj_dir, "rebrew_tool.sha256").read_text(encoding="utf-8").splitlines()
@@ -348,7 +355,12 @@ def _re_discard_locked(proj_dir: str) -> str | None:
 def _re_release_project(proj_dir: str) -> None:
     """Drop the borrow taken on *proj_dir*, deleting it if it was retired."""
     with _RE_PROJECT_DIRS_LOCK:
-        held = _RE_PROJECT_BORROWS.get(proj_dir, 0) - 1
+        held = _RE_PROJECT_BORROWS.get(proj_dir, 0)
+        # A double release (or release without borrow) must not treat a missing
+        # count as "last borrower" and delete a dir still in RETIRED for a peer.
+        if held <= 0:
+            return
+        held -= 1
         if held > 0:
             _RE_PROJECT_BORROWS[proj_dir] = held
             return
@@ -383,26 +395,45 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
     bin_fp = binary_fingerprint(binary)
     while True:
         stale: str | None = None
+        # Snapshot under the lock; re-read the marker *outside* it.  Holding
+        # ``_RE_PROJECT_DIRS_LOCK`` across ``_re_cached_digest_ok`` (a marker
+        # file read) starved every other binary's decompile that shares this
+        # map (same shape as walk-up / TOML cache validation).
         with _RE_PROJECT_DIRS_LOCK:
             cached = _RE_PROJECT_DIRS.get(key)
-            if cached is not None:
-                if _re_cached_digest_ok(cached, tool, tool_digest, binary, bin_fp):
-                    _re_borrow_locked(cached)
-                    return cached
-                # A tool upgrade invalidates the analysis; remove the old project dir
-                # (a full rizin database) instead of orphaning it; only the entries
-                # still in the map get cleaned at exit.
-                del _RE_PROJECT_DIRS[key]
-                stale = _re_discard_locked(cached)
+        if cached is not None:
+            if _re_cached_digest_ok(cached, tool, tool_digest, binary, bin_fp):
+                with _RE_PROJECT_DIRS_LOCK:
+                    # Peer may have replaced or dropped this dir while we
+                    # re-read the marker outside the lock.
+                    if _RE_PROJECT_DIRS.get(key) == cached:
+                        _re_borrow_locked(cached)
+                        return cached
+                continue
+            with _RE_PROJECT_DIRS_LOCK:
+                # Drop only the stale entry we rejected; leave a peer's
+                # fresher publish for the next lookup.
+                if _RE_PROJECT_DIRS.get(key) == cached:
+                    del _RE_PROJECT_DIRS[key]
+                    stale = _re_discard_locked(cached)
+            # Unlinked from the map, so no new caller can reach it, and removed
+            # without the lock: a rizin database is thousands of files, and every
+            # other binary's decompile serializes on that lock.  A dir a peer is
+            # still querying is left for its own release.
+            if stale is not None:
+                _re_remove_project_dir(stale)
+
+        claim_gen = 0
+        with _RE_PROJECT_DIRS_LOCK:
+            # A peer may have published while we validated or discarded;
+            # prefer that entry over starting ``aaa``.
+            if key in _RE_PROJECT_DIRS:
+                continue
             leader = key not in _RE_PROJECT_INFLIGHT
             event = _RE_PROJECT_INFLIGHT.setdefault(key, threading.Event())
-
-        # Unlinked from the map, so no new caller can reach it, and removed
-        # without the lock: a rizin database is thousands of files, and every
-        # other binary's decompile serializes on that lock.  A dir a peer is
-        # still querying is left for its own release.
-        if stale is not None:
-            _re_remove_project_dir(stale)
+            # Snapshot under the lock with the claim: an atexit sweep that
+            # lands during ``aaa`` bumps the generation, and publish compares.
+            claim_gen = _RE_PROJECT_SWEEP_GEN
 
         if not leader:
             # A leader is already running ``aaa`` for this key.  Wait for it
@@ -420,16 +451,35 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
             if proj_dir is None:
                 return None
             superseded: list[str | None] = []
-            with _RE_PROJECT_DIRS_LOCK:
-                existing = _RE_PROJECT_DIRS.get(key)
+            published: str | None = None
+            while published is None:
+                with _RE_PROJECT_DIRS_LOCK:
+                    existing = _RE_PROJECT_DIRS.get(key)
                 if existing is not None and _re_cached_digest_ok(
                     existing, tool, tool_digest, binary, bin_fp
                 ):
-                    superseded.append(_re_discard_locked(proj_dir))
-                    published = existing
-                else:
-                    if existing is not None:
-                        superseded.append(_re_discard_locked(existing))
+                    with _RE_PROJECT_DIRS_LOCK:
+                        if _RE_PROJECT_DIRS.get(key) == existing:
+                            superseded.append(_re_discard_locked(proj_dir))
+                            published = existing
+                            _re_borrow_locked(published)
+                            break
+                    continue
+                with _RE_PROJECT_DIRS_LOCK:
+                    # atexit emptied the map after we claimed; publishing now
+                    # would leave a dir nobody sweeps (the handler already
+                    # ran).  Live clears leave the generation alone.
+                    if claim_gen != _RE_PROJECT_SWEEP_GEN:
+                        superseded.append(_re_discard_locked(proj_dir))
+                        break
+                    current = _RE_PROJECT_DIRS.get(key)
+                    if current is not None and current != existing:
+                        # Peer published a different dir during the marker
+                        # check; re-validate that entry instead of overwriting.
+                        continue
+                    if current is not None:
+                        del _RE_PROJECT_DIRS[key]
+                        superseded.append(_re_discard_locked(current))
                     # Evict oldest insertion when at capacity so batch decomp of many
                     # binaries does not retain every analysis DB until process exit.
                     # A dir a peer is querying is skipped; if every cached dir is in
@@ -445,10 +495,10 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                     _RE_PROJECT_DIRS[key] = proj_dir
                     global _RE_PROJECT_ATEXIT_REGISTERED
                     if not _RE_PROJECT_ATEXIT_REGISTERED:
-                        atexit.register(_clear_re_projects)
+                        atexit.register(_atexit_clear_re_projects)
                         _RE_PROJECT_ATEXIT_REGISTERED = True
                     published = proj_dir
-                _re_borrow_locked(published)
+                    _re_borrow_locked(published)
             # Same reason as the stale drop above: the removals are already
             # unlinked from the map, and rmtree-ing a database under the lock
             # stalls every other binary's decompile for its duration.
@@ -489,16 +539,22 @@ def _re_drop_project(binary: Path, tool: str, proj_dir: str | None = None) -> No
         _re_remove_project_dir(dropped)
 
 
-def _clear_re_projects() -> None:
+def _clear_re_projects(*, shutting_down: bool = False) -> None:
     """Remove every cached rizin/radare2 project dir (test hook + atexit).
 
     Wakes any caller waiting on an in-flight singleflight so a forced clear
     (or an atexit sweep) cannot leave a waiter blocked for the full analysis
     timeout on a project that no longer exists.  A dir a caller is still
     querying survives until that caller releases it.
+
+    *shutting_down* is True only for the atexit wrapper: it bumps
+    :data:`_RE_PROJECT_SWEEP_GEN` so a late ``aaa`` cannot republish.
     """
+    global _RE_PROJECT_SWEEP_GEN
     _re_flush_unremoved()
     with _RE_PROJECT_DIRS_LOCK:
+        if shutting_down:
+            _RE_PROJECT_SWEEP_GEN += 1
         dirs = [_re_discard_locked(d) for d in _RE_PROJECT_DIRS.values()]
         _RE_PROJECT_DIRS.clear()
         events = list(_RE_PROJECT_INFLIGHT.values())
@@ -510,6 +566,11 @@ def _clear_re_projects() -> None:
     for proj_dir in dirs:
         if proj_dir is not None:
             _re_remove_project_dir(proj_dir)
+
+
+def _atexit_clear_re_projects() -> None:
+    """atexit entry: bump the sweep generation so a late ``aaa`` cannot republish."""
+    _clear_re_projects(shutting_down=True)
 
 
 def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:

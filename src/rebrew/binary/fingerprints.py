@@ -43,7 +43,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -391,7 +391,11 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     """Per-section entropy directly from an already-parsed LIEF PE."""
     from rebrew.formats.binary_loader import decode_binary_name
 
-    image_base = int(pe.optional_header.imagebase)
+    # try_parse_int: bare int() truncates a float ImageBase/VA/size and would
+    # invent wrong section layout in the fingerprint bundle.
+    image_base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
+    if image_base is None or image_base < 0:
+        return []
     out: list[dict[str, object]] = []
     for sec in pe.sections:
         try:
@@ -407,13 +411,51 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
             entropy = floor_places(raw_entropy, 4)
         else:
             entropy = None
+        va = try_parse_int(getattr(sec, "virtual_address", None))
+        vsize = try_parse_int(getattr(sec, "virtual_size", None))
+        raw_size = try_parse_int(getattr(sec, "sizeof_raw_data", None))
+        if va is None or vsize is None or raw_size is None or va < 0 or vsize < 0 or raw_size < 0:
+            continue
         out.append(
             {
                 "name": decode_binary_name(sec.name).rstrip("\x00"),
-                "va": image_base + int(sec.virtual_address),
-                "vsize": int(sec.virtual_size),
-                "raw_size": int(sec.sizeof_raw_data),
+                "va": image_base + va,
+                "vsize": vsize,
+                "raw_size": raw_size,
                 "entropy": entropy,
+            }
+        )
+    return out
+
+
+def _section_entropies_from_loader(path: Path) -> list[dict[str, object]]:
+    """Per-section entropy via the generic binary loader (non-PE formats)."""
+    from rebrew.formats.binary_loader import load_binary
+
+    try:
+        info = load_binary(path)
+        raw = info.data
+    except Exception as exc:
+        # A readable file LIEF did not recognize as a PE still owes an
+        # explanation when the generic loader rejects it too; "no sections"
+        # is the answer for a format with no sections, not for a failed read.
+        log.warning("section_entropies: cannot load %s: %s", path, exc)
+        return []
+    out: list[dict[str, object]] = []
+    for name, section in info.sections.items():
+        start = section.file_offset
+        end = min(start + section.raw_size, len(raw))
+        chunk = raw[start:end] if 0 <= start < end else b""
+        # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
+        # section one ulp short of uniform, like every gated percent.
+        raw_entropy = _shannon_entropy(chunk)
+        out.append(
+            {
+                "name": name,
+                "va": section.va,
+                "vsize": section.size,
+                "raw_size": section.raw_size,
+                "entropy": floor_places(raw_entropy, 4),
             }
         )
     return out
@@ -434,35 +476,7 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
     pe = _parse_pe_or_raise(p)
     if pe is not None:
         return _section_entropies_from_pe(pe)
-    from rebrew.formats.binary_loader import load_binary
-
-    try:
-        info = load_binary(p)
-        raw = info.data
-    except Exception as exc:
-        # A readable file LIEF did not recognize as a PE still owes an
-        # explanation when the generic loader rejects it too; "no sections"
-        # is the answer for a format with no sections, not for a failed read.
-        log.warning("section_entropies: cannot load %s: %s", p, exc)
-        return []
-    out: list[dict[str, object]] = []
-    for name, section in info.sections.items():
-        start = section.file_offset
-        end = min(start + section.raw_size, len(raw))
-        chunk = raw[start:end] if 0 <= start < end else b""
-        # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
-        # section one ulp short of uniform, like every gated percent.
-        raw_entropy = _shannon_entropy(chunk)
-        out.append(
-            {
-                "name": name,
-                "va": section.va,
-                "vsize": section.size,
-                "raw_size": section.raw_size,
-                "entropy": floor_places(raw_entropy, 4),
-            }
-        )
-    return out
+    return _section_entropies_from_loader(p)
 
 
 def _optional_backend(module: str) -> Any | None:
@@ -566,7 +580,11 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
         "imphash": None if pe is None else _imphash_from_pe(pe),
         "export_hash": None if pe is None else _export_hash_from_pe(pe),
         "rich_header_hash": rich_hash,
-        "section_entropies": section_entropies(p) if pe is None else _section_entropies_from_pe(pe),
+        # Reuse the PE already parsed above; for non-PE skip a second
+        # PE.parse probe and go straight to the generic loader.
+        "section_entropies": (
+            _section_entropies_from_pe(pe) if pe is not None else _section_entropies_from_loader(p)
+        ),
     }
     bundle.update(_fuzzy_hashes(p))
     return bundle

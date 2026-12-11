@@ -83,11 +83,18 @@ jobs:
           # Full ambient scrub, as every Makefile recipe: dropping only
           # PYTHONOPTIMIZE left PYTHONPATH/GIT_*/UV_*/CFLAGS able to change
           # the interpreter or verdict bytes while the step recorded the pin.
+          # Do not leave RUSTFLAGS / wrappers / CCACHE_DISABLE unset: unset
+          # re-enables $HOME/.cargo/config.toml and ccache/sccache under one
+          # recorded pin (same posture as tools/ci_uv_sync.sh — scrub, then
+          # force the constant remap / empty wrappers / cache-off pins).
           unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH
           unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH
           unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS
-          unset LDFLAGS CXXFLAGS CCACHE_DISABLE
-          unset RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+          unset LDFLAGS CXXFLAGS CCACHE_DISABLE SCCACHE_DISABLE
+          unset CC CXX CPP AR LD NM RANLIB
+          unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
+          unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS
+          unset CARGO_ENCODED_RUSTFLAGS
           unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
           unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE
           unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
@@ -112,6 +119,12 @@ jobs:
           unset UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS
           unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
           export UV_NO_CONFIG=1  # pin off uv.toml discovery (see Makefile)
+          export CCACHE_DISABLE=1 SCCACHE_DISABLE=1
+          export ZERO_AR_DATE=1
+          export BUILD_PATH_PREFIX_MAP="$PWD=."
+          export RUSTFLAGS="--remap-path-prefix=$PWD=."
+          export RUSTC_WRAPPER=
+          export RUSTC_WORKSPACE_WRAPPER=
           # Read the pin from .python-version (the single pin site, as
           # tools/ci_uv_sync.sh does) instead of spelling the patch here: a
           # literal copy drifts silently on a patch bump, so the nightly

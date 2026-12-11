@@ -1008,7 +1008,9 @@ def _build_probe_code() -> tuple[bytes, dict[str, int]]:
     blob = b"Hello World\x00" + b"Game Boys\x00" + b"\x00" + b"W\x00i\x00d\x00e\x00\x00\x00"
 
     def patch(at: int, value: int, imm_off: int = 1) -> None:
-        pre[at + imm_off : at + imm_off + 4] = struct.pack("<I", value)
+        # Mask so a signed rel32 (e.g. a backward call) packs; bare ``<I``
+        # raises on negatives and would leave the imm as zeros.
+        pre[at + imm_off : at + imm_off + 4] = struct.pack("<I", value & 0xFFFFFFFF)
 
     # 1-byte opcodes: imm starts at +1.  Two-byte opcodes (opcode+modrm):
     # imm starts at +2.
@@ -1072,8 +1074,13 @@ def _iat_slots(pe_bytes: bytes, names: Sequence[str]) -> list[int]:
 
 
 def le32(value: int) -> str:
-    """*value* as the hex text of a little-endian 32-bit operand."""
-    return value.to_bytes(4, "little").hex()
+    """*value* as the hex text of a little-endian 32-bit operand.
+
+    Accepts signed immediates (``le32(-5)`` → ``fbffffff``). Bare
+    ``to_bytes`` raised ``OverflowError`` on negatives, so a relative
+    displacement could not be assembled through this helper.
+    """
+    return (value & 0xFFFFFFFF).to_bytes(4, "little").hex()
 
 
 def make_import_call_pe(

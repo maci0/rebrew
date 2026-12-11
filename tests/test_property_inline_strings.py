@@ -12,6 +12,7 @@ rewriting entry points end to end over fuzzed payloads.
 from __future__ import annotations
 
 import re
+from functools import cache
 lazy from pathlib import Path
 
 import pytest
@@ -20,6 +21,12 @@ from hypothesis import strategies as st
 
 from rebrew.c_syntax.parser import get_ts_parser
 from rebrew.source.inline_strings import c_literal, define_remaining_strings, inline_string_uses
+
+
+@cache
+def _token_re(safe: str) -> re.Pattern[str]:
+    """Token matcher for one sanitized name; property examples reuse prefixes."""
+    return re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
 
 #: Bytes the encoder must escape, including double quotes, backslashes,
 #: and control characters.
@@ -132,7 +139,7 @@ def test_inline_string_uses_writes_compilable_source(  # type: ignore[misc]
 
     safe = re.sub(r"[^A-Za-z0-9_]", "_", name) or "s"
     va = 0x10027000
-    token_re = re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
+    token_re = _token_re(safe)
     src = f"int f(void) {{ return s_{safe}_{va:08x}[0]; }}\n"
     path = work_dir / "a.c"
     path.write_text(src, encoding="utf-8")
@@ -164,7 +171,7 @@ def test_define_remaining_strings_keeps_declaration_shape(  # type: ignore[misc]
     path.write_text(src, encoding="utf-8")
     # The token regex carries the VA as group 1; that is how the function
     # resolves the address of the extern it is about to define.
-    token_re = re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
+    token_re = _token_re(safe)
     assert define_remaining_strings([path], payload + b"\x00", va, token_re, dry_run=False) == 1
     decl = path.read_text(encoding="utf-8").splitlines()[0]
     assert decl.startswith(f"char {tok}[{len(payload) + 1}] = ")

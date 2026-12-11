@@ -210,7 +210,8 @@ class TestLibraryOverrideRouting:
                     with results_lock:
                         results.append(flags)
             except BaseException as exc:
-                errors.append(exc)
+                with results_lock:
+                    errors.append(exc)
 
         with batch_override_scope():
             threads = [threading.Thread(target=worker) for _ in range(8)]

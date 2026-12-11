@@ -37,7 +37,7 @@ from typer.testing import CliRunner
 
 from rebrew.app.main import app
 from rebrew.coverage.db import FUNCTION_DB_STATUSES, write_coverage
-from rebrew.coverage.toml import load_coverage_from
+from rebrew.coverage.toml import _TOML_VERSION, load_coverage_from
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -126,11 +126,13 @@ class TestRecoverageContract:
         doc = _document(root)
         # The target is written twice (top level and filename) from one value,
         # and the reader refuses the document when the two disagree.
-        assert isinstance(doc["version"], int)
+        # Pin the schema version itself: ``isinstance(..., int)`` plus equality
+        # to the reader would still agree if both sides drifted together.
+        assert doc["version"] == _TOML_VERSION
         assert doc["target"] == "SERVER"
         snapshot = load_coverage_from(root / "db", "SERVER")
         assert snapshot.target == "SERVER"
-        assert snapshot.version == doc["version"]
+        assert snapshot.version == _TOML_VERSION
 
     def test_sections_carry_their_cells(self, tmp_path, monkeypatch) -> None:
         """Cells come from the real binary parse, not a hand-written fixture."""

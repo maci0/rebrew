@@ -154,19 +154,13 @@ def _read_words(data: bytes, offset: int, count: int) -> list[int]:
     return list(struct.unpack_from(f"<{count}H", data, offset))
 
 
-def lzexe_version(path: str | Path) -> int | None:
-    """Return the LZEXE version (90 or 91) if *path* is LZEXE-packed, else None.
+def _lzexe_version_from_parts(head: bytes, size: int, sig: bytes) -> int | None:
+    """Classify LZEXE 90/91 from a header window, file size, and stub bytes.
 
-    Check the MZ/ZM header for ``lfarlc == 0x1c`` and ``ovno == 0``. At CS:IP,
-    skip an optional leading ``push ax`` and compare the first 25 stub bytes.
+    *head* is the first 0x40 bytes; *sig* is the stub at CS:IP (or empty when
+    that range was not read). Shared by the path and in-memory classifiers so
+    ``unpack_lzexe`` does not reopen a file it already holds in memory.
     """
-    path = Path(path)
-    # Read only the header and the stub the signature check needs: the entry
-    # at (cparhdr + e_cs)*16 + e_ip is often deep in the file but within the
-    # header-derived bound for a stub-bearing LZEXE.
-    with open(path, "rb") as fh:
-        head = fh.read(0x40)
-        size = fh.seek(0, 2)
     if len(head) < 0x40:
         return None
     ihead = _read_words(head, 0, 0x10)
@@ -175,11 +169,12 @@ def lzexe_version(path: str | Path) -> int | None:
     if ihead[0x0D] != 0 or ihead[0x0C] != 0x1C:
         return None  # not the LZEXE header shape
     entry = (ihead[4] + ihead[0x0B]) * 16 + ihead[0x0A]
-    if entry + _SIGLEN > size:
+    # Reject a negative CS:IP (corrupt header): a bytes slice would index
+    # from the end, and a path seek would leave the probe undefined.
+    if entry < 0 or entry + _SIGLEN > size:
         return None
-    with open(path, "rb") as fh:
-        fh.seek(entry)
-        sig = fh.read(_SIGLEN)
+    if len(sig) < _SIGLEN:
+        return None
     # The stub differs across releases (patched 0.91 adds a leading
     # ``push ax`` (0x50) and another chunk-copy loop), so match a 25-byte
     # prefix stable across variants that still splits 0.90 from 0.91 (byte
@@ -191,6 +186,45 @@ def lzexe_version(path: str | Path) -> int | None:
     if sig[:0x19] == SIG91[:0x19]:
         return 91
     return None
+
+
+def _lzexe_version_from_bytes(data: bytes) -> int | None:
+    """Return the LZEXE version when *data* is a packed MZ image, else None."""
+    if len(data) < 0x40:
+        return None
+    ihead = _read_words(data, 0, 0x10)
+    entry = (ihead[4] + ihead[0x0B]) * 16 + ihead[0x0A]
+    sig = data[entry : entry + _SIGLEN] if entry >= 0 else b""
+    return _lzexe_version_from_parts(data[:0x40], len(data), sig)
+
+
+def lzexe_version(path: str | Path) -> int | None:
+    """Return the LZEXE version (90 or 91) if *path* is LZEXE-packed, else None.
+
+    Check the MZ/ZM header for ``lfarlc == 0x1c`` and ``ovno == 0``. At CS:IP,
+    skip an optional leading ``push ax`` and compare the first 25 stub bytes.
+    """
+    path = Path(path)
+    # Read only the header and the stub the signature check needs: the entry
+    # at (cparhdr + e_cs)*16 + e_ip is often deep in the file but within the
+    # header-derived bound for a stub-bearing LZEXE. One open covers both
+    # ranges so a version probe does not reopen the packed image.
+    with open(path, "rb") as fh:
+        head = fh.read(0x40)
+        size = fh.seek(0, 2)
+        if len(head) < 0x40:
+            return None
+        ihead = _read_words(head, 0, 0x10)
+        if ihead[0] not in (0x5A4D, 0x4D5A):
+            return None  # not MZ/ZM
+        if ihead[0x0D] != 0 or ihead[0x0C] != 0x1C:
+            return None  # not the LZEXE header shape
+        entry = (ihead[4] + ihead[0x0B]) * 16 + ihead[0x0A]
+        if entry < 0 or entry + _SIGLEN > size:
+            return None
+        fh.seek(entry)
+        sig = fh.read(_SIGLEN)
+    return _lzexe_version_from_parts(head, size, sig)
 
 
 class _BitReader:
@@ -372,7 +406,9 @@ def unpack_lzexe(path: str | Path) -> LzexeResult:
     data = path.read_bytes()
     if len(data) < 0x40:
         raise NotLzexeError(f"not an LZEXE file (too small): {path}")
-    version = lzexe_version(path)
+    # Classify from the bytes already in memory: lzexe_version(path) would
+    # reopen the packed image (header + stub) after this full read.
+    version = _lzexe_version_from_bytes(data)
     if version is None:
         raise NotLzexeError(f"not an LZEXE file (no LZ90/LZ91 stub): {path}")
 

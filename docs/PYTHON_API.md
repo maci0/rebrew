@@ -23,7 +23,7 @@ for path in iter_sources(cfg):  # a bare path works too: iter_sources("src/game"
     print(path)
 
 try:
-    get_toolchain(cfg.compiler_profile)  # e.g. "msvc-6.0"
+    get_toolchain(cfg.compiler_profile)  # for example "msvc-6.0"
 except ToolchainError as exc:
     # Branch on exc.kind / exc.name / exc.retryable, not message substrings.
     raise

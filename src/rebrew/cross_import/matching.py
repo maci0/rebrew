@@ -26,6 +26,7 @@ __all__ = [
     "library_vas",
     "matched_source_bytes",
     "merge_sizeless_warning",
+    "range_contains_factory",
     "rank_source_candidates",
     "registry",
     "same_va_preview_rows",
@@ -99,7 +100,7 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
         return False
     try:
         return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
-    except (OverflowError, ValueError, ArithmeticError):
+    except OverflowError, ValueError, ArithmeticError:
         return False
 
 
@@ -408,8 +409,33 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     return out
 
 
+def range_contains_factory(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
+    """O(log n) membership for half-open ``[start, end)`` spans (start included).
+
+    Unlike :func:`rebrew.metadata.bindings.span_contains_factory`, a probe equal
+    to a span start is inside. Empty / inverted spans are dropped.
+    """
+    from bisect import bisect_right
+
+    ordered = sorted((start, end) for start, end in spans if end > start)
+    starts = [start for start, _end in ordered]
+    prefix_max_end = [0] * (len(ordered) + 1)
+    for i, (_start, end) in enumerate(ordered):
+        prefix_max_end[i + 1] = max(prefix_max_end[i], end)
+
+    def contains(probe: int) -> bool:
+        i = bisect_right(starts, probe)
+        return i > 0 and prefix_max_end[i] > probe
+
+    return contains
+
+
 def _in_external_range(va: int, ranges: list[tuple[int, int]]) -> bool:
-    """True when *va* falls in a band the binary fills from a linked library."""
+    """True when *va* falls in a band the binary fills from a linked library.
+
+    Bands are inclusive ``[lo, hi]`` (config contract). Prefer
+    :func:`_destination_eligibility` when probing many VAs — it indexes once.
+    """
     return any(lo <= va <= hi for lo, hi in ranges)
 
 
@@ -417,12 +443,14 @@ def _destination_eligibility(cfg: ProjectConfig) -> Callable[[int], bool]:
     statuses = annotations_by_va(cfg)
     library = library_vas(cfg)
     bands = list(getattr(cfg, "external_ranges", None) or [])
+    # Inclusive config bands -> half-open for the indexed probe.
+    in_band = range_contains_factory([(lo, hi + 1) for lo, hi in bands])
 
     def eligible(va: int) -> bool:
         return (
             statuses.get(va, ("", ""))[0] not in MATCHED_STATUSES
             and va not in library
-            and not _in_external_range(va, bands)
+            and not in_band(va)
         )
 
     return eligible

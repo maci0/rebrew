@@ -342,13 +342,20 @@ def _sidecar_identity(path: Path) -> tuple[int, int, int, int] | None:
     return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
+#: Nested pause of cyclic GC while decoding large JSON sidecars. Own lock:
+#: must not share :data:`_METADATA_DOC_CACHE_LOCK`, or a data-scan decode
+#: that reuses these helpers would contend with every doc-cache lookup, and
+#: an unlocked disable/enable pair races a peer's nest count (one worker
+#: re-enables GC while another is still inside a pause).
+_GC_PAUSE_LOCK = threading.Lock()
 _GC_PAUSE_DEPTH = 0
 _GC_WAS_ENABLED = False
 
 
-def _gc_pause_enter() -> None:
+def pause_cyclic_gc() -> None:
+    """Disable cyclic GC for a nested critical section (process-wide)."""
     global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
-    with _METADATA_DOC_CACHE_LOCK:
+    with _GC_PAUSE_LOCK:
         if _GC_PAUSE_DEPTH == 0:
             _GC_WAS_ENABLED = gc.isenabled()
             if _GC_WAS_ENABLED:
@@ -356,13 +363,22 @@ def _gc_pause_enter() -> None:
         _GC_PAUSE_DEPTH += 1
 
 
-def _gc_pause_exit() -> None:
+def resume_cyclic_gc() -> None:
+    """Undo one :func:`pause_cyclic_gc`; re-enable GC when the nest unwinds."""
     global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
-    with _METADATA_DOC_CACHE_LOCK:
+    with _GC_PAUSE_LOCK:
         _GC_PAUSE_DEPTH -= 1
         if _GC_PAUSE_DEPTH == 0 and _GC_WAS_ENABLED:
             _GC_WAS_ENABLED = False
             gc.enable()
+
+
+def _gc_pause_enter() -> None:
+    pause_cyclic_gc()
+
+
+def _gc_pause_exit() -> None:
+    resume_cyclic_gc()
 
 
 def _read_doc_cache(
@@ -650,14 +666,22 @@ def load_metadata_doc(
         with _METADATA_DOC_CACHE_LOCK:
             publish_seq = _METADATA_DOC_PUBLISH_SEQ
             cached = cache.get(path)
-            if cached is not None and cached[0] == cache_key and digest is not None:
-                # Deep copy: callers mutate entries (merge overlays, status
-                # promotion); aliasing would corrupt the cache.
-                return clone_plain(cached[1]) if deepcopy else cached[1]
-            if use_slim:
+            hit = (
+                cached[1]
+                if cached is not None and cached[0] == cache_key and digest is not None
+                else None
+            )
+            if hit is None and use_slim:
                 slim_cached = _SLIM_DOC_CACHE.get(path)
                 if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
-                    return clone_plain(slim_cached[1]) if deepcopy else slim_cached[1]
+                    hit = slim_cached[1]
+        if hit is not None:
+            # Deep copy outside the lock: callers mutate entries (merge
+            # overlays, status promotion); aliasing would corrupt the cache,
+            # and ``clone_plain`` walks the whole document so holding
+            # ``_METADATA_DOC_CACHE_LOCK`` across it starved verify/status
+            # workers that share this memo (same shape as the TOML cache).
+            return clone_plain(hit) if deepcopy else hit
         if use_slim:
             slim_result = _read_doc_cache(
                 path,
@@ -710,6 +734,16 @@ def load_metadata_doc(
     return clone_plain(published) if deepcopy else published
 
 
+def nfc_module(module: str) -> str:
+    """Return *module* in NFC; skip the normalize call when it is already ASCII.
+
+    Metadata keys are almost always ASCII (``SERVER``, ``GAME``). Hot lookups
+    used to call ``unicodedata.normalize`` on every probe; ASCII modules are
+    already NFC, so the call is pure overhead on the common path.
+    """
+    return module if module.isascii() else unicodedata.normalize("NFC", module)
+
+
 def qualified_key(module: str | None, va: int) -> str:
     """Return the canonical TOML key for *(module, va)*. An empty module raises ValueError.
 
@@ -724,7 +758,7 @@ def qualified_key(module: str | None, va: int) -> str:
     """
     va_hex = f"0x{va:08x}"
     if module:
-        return f"{unicodedata.normalize('NFC', module)}.{va_hex}"
+        return f"{nfc_module(module)}.{va_hex}"
     raise ValueError("metadata identities require a non-empty target module")
 
 
@@ -751,7 +785,7 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
     # must not resolve to a VA other readers skip.
     if not digits or digits.strip("0123456789abcdefABCDEF"):
         return None
-    return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(digits, 16)
+    return nfc_module(module), int(digits, 16)
 
 
 def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:
@@ -796,7 +830,7 @@ def resolve_metadata_key(
     single-entry write.
     """
     if module:
-        module = unicodedata.normalize("NFC", module)
+        module = nfc_module(module)
     canonical = qualified_key(module, va)
     want = (module, va)
     if index is None:
@@ -819,8 +853,11 @@ def delete_metadata_entries(
     key_index = build_metadata_key_index(doc)
     removed = 0
     for module, va in targets:
-        va_int = int(va)
-        norm_mod = unicodedata.normalize("NFC", str(module))
+        # type() rejects bool: int(True) is 1 and would delete MODULE.0x1.
+        if type(va) is not int:
+            raise ValueError(f"delete target VA must be an int, got {va!r}")
+        va_int = va
+        norm_mod = nfc_module(str(module))
         toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
         if toml_key not in doc:
             continue
@@ -900,7 +937,9 @@ def canonical_va_key(va: Any) -> Any:
                 return int(va, 16)
             except ValueError:
                 pass
-    elif isinstance(va, int):
+    elif type(va) is int:
+        # type() rejects bool: isinstance(True, int) is true and would
+        # collapse a corrupt JSON ``true`` onto VA 1 alongside a real 0x1.
         return va
     elif not isinstance(va, str):
         return str(va)

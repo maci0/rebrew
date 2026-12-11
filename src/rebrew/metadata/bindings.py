@@ -19,7 +19,7 @@ lazy from typing import Any, ClassVar, Final
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
-lazy from rebrew.metadata.document import copy_file_index
+lazy from rebrew.metadata.document import copy_file_index, nfc_module
 lazy from rebrew.utils import (
     fold_ident,
     is_library_header_name,
@@ -167,6 +167,8 @@ def report_skipped_records() -> Generator[None]:
     """Around a CLI command: write the records its reads skipped to :data:`SKIPPED_RECORDS_ENV`."""
     import json
 
+    from rebrew.utils import atomic_write_text
+
     target = os.environ.get(SKIPPED_RECORDS_ENV)
     if not target:
         yield
@@ -175,8 +177,13 @@ def report_skipped_records() -> Generator[None]:
         try:
             yield
         finally:
-            Path(target).write_text(
-                json.dumps(sorted([m, va] for m, va in skipped)), encoding="utf-8", newline=""
+            # Temp+rename: a child killed mid-write must not leave a truncated
+            # JSON file the parent then parses (or fails to) as skipped keys.
+            atomic_write_text(
+                Path(target),
+                json.dumps(sorted([m, va] for m, va in skipped)),
+                encoding="utf-8",
+                durable=False,
             )
 
 
@@ -427,13 +434,14 @@ class SourceBinding:
     def __contains__(self, key: str) -> bool:
         """Return True if *key* (or its alias) is a field of this SourceBinding."""
         attr = _FIELD_ALIASES.get(key, key)
-        names = SourceBinding._field_names.get(type(self))
-        if names is None:
-            with SourceBinding._field_names_lock:
-                names = SourceBinding._field_names.get(type(self))
-                if names is None:
-                    names = frozenset(f.name for f in fields(type(self)))
-                    SourceBinding._field_names[type(self)] = names
+        # Map get and publish under one lock: an unlocked ``.get`` races a
+        # peer's first ``__setitem__`` under free-threaded builds (lint /
+        # match / verify workers share the class-level cache).
+        with SourceBinding._field_names_lock:
+            names = SourceBinding._field_names.get(type(self))
+            if names is None:
+                names = frozenset(f.name for f in fields(type(self)))
+                SourceBinding._field_names[type(self)] = names
         return attr in names
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -560,7 +568,6 @@ class SourceBinding:
         if not self.is_data and self.size <= 0:
             errors.append(f"Invalid SIZE: {self.size}")
 
-        # Validate CFLAGS if present (optional; falls back to the target default)
         if self.cflags.strip():
             flags = self.cflags.strip().split()
             warnings.extend(
@@ -827,13 +834,17 @@ _METADATA_FILE_INDEX_LOCK = threading.Lock()
 
 def clear_metadata_indexes() -> None:
     """Drop the file/module indexes; next lookups re-index the cached stores."""
-    global _LAST_FILE_INDEX
+    global _LAST_FILE_INDEX, _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
     with _METADATA_FILE_INDEX_LOCK:
         _METADATA_FILE_INDEX.clear()
         _METADATA_FILE_INDEX_OWNER.clear()
         _METADATA_MODULE_INDEX.clear()
         _METADATA_MODULE_INDEX_OWNER.clear()
         _LAST_FILE_INDEX = (None, {})
+    with _BH_CACHE_LOCK:
+        _BH_CACHE_ROWS.clear()
+        _BH_CACHE_OWNER_ID = 0
+        _BH_CACHE_OWNER_REF = None
 
 
 def _module_index_copy(
@@ -1285,9 +1296,16 @@ def _data_annotations_from_metadata(
         rows = data_rows_for_path(metadata_dir, filepath)
     rel = rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
+    # Match the function synthesis filter: skip the fold when the raw
+    # spelling already equals the target name.
     target_key = preset_module_key(target_name) if target_name else ""
     for module, va, entry in rows:
-        if target_key and module and preset_module_key(module) != target_key:
+        if (
+            target_key
+            and module
+            and module != target_name
+            and preset_module_key(module) != target_key
+        ):
             continue
         raw_kind = entry.get("kind")
         if raw_kind:
@@ -1305,7 +1323,7 @@ def _data_annotations_from_metadata(
         )
         if "size" in entry:
             try:
-                ann.size = as_metadata_int(entry["size"])
+                parsed_size = as_metadata_int(entry["size"])
             except (TypeError, ValueError) as exc:
                 logger.warning(
                     "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
@@ -1315,6 +1333,19 @@ def _data_annotations_from_metadata(
                     entry["size"],
                     exc,
                 )
+            else:
+                # Writers refuse negatives; a hand-edited row must not become
+                # a back-facing extent in placement / pair / BSS consumers.
+                if parsed_size < 0:
+                    logger.warning(
+                        "rebrew-data.toml size for %s[0x%x] is negative (%r); "
+                        "leaving the synthesized annotation's size at 0",
+                        module or "?",
+                        va,
+                        entry["size"],
+                    )
+                else:
+                    ann.size = parsed_size
         if section := entry.get("section"):
             ann.section = str(section)
         if note := entry.get("note"):
@@ -1364,16 +1395,26 @@ def _check_stored_rows(
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
         raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
-    rows = {(preset_module_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
+    # Fold each annotation's module once: the rows map, data-name map, and
+    # the keep pass used to re-key the same bindings.
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str, *, _cache: dict[str, str] = mod_key_cache) -> str:
+        key = _cache.get(module)
+        if key is None:
+            key = _cache[module] = preset_module_key(module)
+        return key
+
+    rows = {(_mod_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
     data_names: dict[tuple[str, int], set[str]] = {}
     for ann in annos:
         if ann.is_data:
-            data_names.setdefault((preset_module_key(ann.module), ann.va), set()).add(ann.name)
+            data_names.setdefault((_mod_key(ann.module), ann.va), set()).add(ann.name)
     target_key = preset_module_key(target) if target else ""
     named: dict[tuple[str, int], str] = {}
     unrowed = False
     for anchor in anchors:
-        key = (preset_module_key(anchor.module), anchor.va)
+        key = (_mod_key(anchor.module), anchor.va)
         if target_key and key[0] != target_key:
             continue
         if anchor.kind != "FUNCTION":
@@ -1407,7 +1448,7 @@ def _check_stored_rows(
         return None
     kept: list[SourceBinding] = []
     for ann in annos:
-        anchored = None if ann.is_data else named.get((preset_module_key(ann.module), ann.va))
+        anchored = None if ann.is_data else named.get((_mod_key(ann.module), ann.va))
         if anchored is not None and ann.name and anchored != ann.name:
             _record_conflict(ann.module, ann.va)
             if _STRICT_BINDINGS.get():
@@ -1785,7 +1826,7 @@ def _binding_inputs(
     for anchor in anchors:
         if anchor.kind == "DATA":
             anchored.append(
-                data_entries.get((unicodedata.normalize("NFC", anchor.module), anchor.va))
+                data_entries.get((nfc_module(anchor.module), anchor.va))
             )
             continue
         stored = function_entries.get((anchor.module, anchor.va))
@@ -1946,7 +1987,13 @@ def _fast_binding_history_for_anchor(
     functions: dict[tuple[str, int], dict[str, Any]] | None,
     validated_history_fn: Any,
 ) -> list[dict[str, Any]]:
-    """Read-only validated binding_history for *stored*, cached per *functions* snapshot."""
+    """Read-only validated binding_history for *stored*, cached per *functions* snapshot.
+
+    Returns a fresh list each call: ``verify --jobs N`` workers share one
+    ``deepcopy=False`` store snapshot, and aliasing the row's live
+    ``binding_history`` (or a single cached list) would let one worker's
+    mutation poison peers or the memo.
+    """
     global _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
     row_id = id(stored)
     if functions is not None:
@@ -1955,12 +2002,12 @@ def _fast_binding_history_for_anchor(
             if fn_id == _BH_CACHE_OWNER_ID and _BH_CACHE_OWNER_REF is functions:
                 cached = _BH_CACHE_ROWS.get(row_id)
                 if cached is not None:
-                    return cached
+                    return list(cached)
     raw_hist = stored.get("binding_history")
     if isinstance(raw_hist, list) and _bh_fast_valid(raw_hist):
-        result: list[dict[str, Any]] = raw_hist
+        result: list[dict[str, Any]] = list(raw_hist)
     else:
-        result = validated_history_fn(stored)
+        result = list(validated_history_fn(stored))
     if functions is not None:
         fn_id = id(functions)
         with _BH_CACHE_LOCK:
@@ -1969,7 +2016,7 @@ def _fast_binding_history_for_anchor(
                 _BH_CACHE_OWNER_ID = fn_id
                 _BH_CACHE_OWNER_REF = functions
             _BH_CACHE_ROWS[row_id] = result
-    return result
+    return list(result)
 
 
 def source_bindings(
@@ -2240,7 +2287,7 @@ def source_bindings(
         elif is_data:
             if data_entries is None:
                 data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            stored = data_entries.get((unicodedata.normalize("NFC", anchor.module), anchor.va), {})
+            stored = data_entries.get((nfc_module(anchor.module), anchor.va), {})
         if is_data:
             from rebrew.metadata.data import merge_into_data_binding
 
@@ -2339,7 +2386,7 @@ def set_function_extents(directory: Path, sizes: dict[int, int], *, module: str)
     # validates its fingerprint by content digest). The batch write below
     # is the only write, and it happens after every comparison.
     entries = load_metadata(directory, deepcopy=False)
-    module_key = unicodedata.normalize("NFC", module)
+    module_key = nfc_module(module)
     updates = [
         {"module": module, "va": va, "fields": {"size": size}, "updated_by": "fix-sizes"}
         for va, size in sorted(sizes.items())
@@ -2354,7 +2401,6 @@ def set_binding_field(
 ) -> bool:
     """Write one canonical metadata field; source comments are never writers."""
     from rebrew.metadata.functions import (
-        get_entry,
         is_metadata_key,
         update_field,
         update_source_status,
@@ -2368,9 +2414,10 @@ def set_binding_field(
         return update_source_status(
             directory, new_value, module, va, clear_blockers=new_value in MATCHED_STATUSES
         )
-    before = get_entry(directory, va, module=module).get(key.casefold())
-    update_field(directory, va, key.casefold(), new_value, module=module)
-    return get_entry(directory, va, module=module).get(key.casefold()) != before
+    # update_field already short-circuits same-value writes and returns whether
+    # the store changed. A before/after get_entry pair re-parsed the whole
+    # document after the write invalidated the doc cache.
+    return update_field(directory, va, key.casefold(), new_value, module=module)
 
 
 def remove_binding_field(

@@ -30,7 +30,13 @@ def md():
 
 
 def _jmp_rel8(delta: int) -> bytes:
-    """``jmp rel8`` -- 2 bytes, displacement relative to the next instruction."""
+    """``jmp rel8`` -- 2 bytes, displacement relative to the next instruction.
+
+    *delta* must fit a signed byte. Masking a wider value (``200 & 0xFF``)
+    used to assemble a jump to the wrong target without complaint.
+    """
+    if not -128 <= delta <= 127:
+        raise ValueError(f"rel8 displacement out of range: {delta}")
     return bytes([0xEB, delta & 0xFF])
 
 
@@ -39,6 +45,16 @@ def _nops(n: int) -> bytes:
 
 
 class TestBranchTargets:
+    def test_rel8_helper_refuses_out_of_range_deltas(self) -> None:
+        # 200 & 0xFF is 0xC8 (-56 as signed): a silent wrap would target
+        # the wrong landmark and invent a drift window.
+        with pytest.raises(ValueError, match="out of range"):
+            _jmp_rel8(200)
+        with pytest.raises(ValueError, match="out of range"):
+            _jmp_rel8(-129)
+        assert _jmp_rel8(-128) == bytes([0xEB, 0x80])
+        assert _jmp_rel8(127) == bytes([0xEB, 0x7F])
+
     def test_finds_forward_jump(self, md):
         # rel8 is relative to the next instruction: 0 + 2 + 3 = 5
         code = _jmp_rel8(3) + _nops(3) + b"\xc3"
@@ -268,6 +284,32 @@ class TestDriftCommand:
         assert result.exit_code == 0, result.output
         assert "object 9 (+2)" in result.output
         assert "1 branch pair(s) measuring drift" in result.output
+
+    def test_fractional_size_metadata_is_refused(self, tmp_path, monkeypatch) -> None:
+        # bare int("12.9") fails; bare int(12.9) would truncate to 12 and
+        # measure the wrong span. A hand-edited float SIZE must error.
+        from typer.testing import CliRunner
+
+        from rebrew.compare import drift_cli
+
+        src = self._project(tmp_path, monkeypatch, our=_jmp_rel8(4) + _nops(4) + b"\xc3")
+        monkeypatch.setattr(
+            drift_cli,
+            "read_function_fields",
+            lambda *_a, **_k: {
+                "FUNCTION": "0x10001000",
+                "SIZE": "12.9",
+                "SYMBOL": "_f",
+            },
+        )
+        # Empty bindings so ``--va`` supplies the address without a stored
+        # integer size that would short-circuit the SIZE metadata path.
+        monkeypatch.setattr(drift_cli, "read_source_bindings", lambda *_a, **_k: [])
+        result = CliRunner().invoke(drift_cli.app, ["--va", "0x10001000", "--json", str(src)])
+        assert result.exit_code != 0
+        error = cli_payload(result)["error"]
+        assert "12.9" in error
+        assert "invalid" in error.lower()
 
     def test_unknown_va_in_annotated_file_errors(self, tmp_path, monkeypatch) -> None:
         """--va naming no annotation must not borrow the first function's SIZE/SYMBOL."""

@@ -748,13 +748,23 @@ def _reserve_token_budget(ceiling: int) -> bool:
     :data:`_spent_tokens` still read zero, and the process then billed up to N
     times ``REBREW_LLM_MAX_TOKENS``.
 
+    The resolved ceiling is read under ``_token_lock`` with ``_budget_lock``
+    innermost, so a concurrent :func:`_publish_budget` cannot hand this
+    admission a stale limit from outside the reservation.
+
     Callers that reserve and then never send must release the ceiling with
     :func:`_release_token_budget`.
     """
     global _reserved_tokens
-    limit = _max_tokens()
     amount = max(0, ceiling)
     with _token_lock:
+        with _budget_lock:
+            resolved = _resolved_max_tokens
+        limit = (
+            resolved
+            if resolved is not None
+            else llm_max_tokens(os.environ.get("REBREW_LLM_MAX_TOKENS", ""))
+        )
         if limit != 0 and _spent_tokens + _reserved_tokens + amount > limit:
             return False
         _reserved_tokens += amount
@@ -805,8 +815,18 @@ def _request_timeout() -> float:
 def _consume_request_slot() -> bool:
     """True when this process may still bill the LLM; False when budget exhausted."""
     global _request_count
-    limit = _max_requests()
+    # Resolve the ceiling inside ``_request_lock`` with ``_budget_lock``
+    # innermost (same nesting as :func:`_reserve_token_budget`): a publish
+    # between an unlocked read and this increment admitted one call under a
+    # ceiling that was already replaced.
     with _request_lock:
+        with _budget_lock:
+            resolved = _resolved_max_requests
+        limit = (
+            resolved
+            if resolved is not None
+            else llm_max_requests(os.environ.get("REBREW_LLM_MAX_REQUESTS", ""))
+        )
         if _request_count >= limit:
             return False
         _request_count += 1
@@ -1156,9 +1176,12 @@ def _cache_key(
 
 def _cached_seeds(key: str) -> list[str] | None:
     """The retained outcome for an identical billed request, or None when absent."""
+    # Copy under the lock: a peer eviction can drop the entry after get, and
+    # under free threading an unlocked ``list(cached)`` races the publisher's
+    # replacement of the value for the same key.
     with _cache_lock:
         cached = _seed_cache.get(key)
-    return list(cached) if cached is not None else None
+        return list(cached) if cached is not None else None
 
 
 def _claim_seed_request(key: str) -> bool | None:

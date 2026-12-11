@@ -1077,19 +1077,21 @@ class TestConcurrentWrites:
         from rebrew.metadata.functions import load_metadata, update_field
 
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _writer(i: int) -> None:
             try:
                 update_field(tmp_path, 0x1000 + i, "note", f"n{i}", "T")
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
+
+        from thread_util import join_all
 
         threads = [threading.Thread(target=_writer, args=(i,)) for i in range(8)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=30)
-            assert not t.is_alive(), "a writer deadlocked on the module lock"
+        join_all(threads)
         assert errors == []
 
         md = load_metadata(tmp_path)
@@ -1100,9 +1102,12 @@ class TestConcurrentWrites:
         """update_field + remove_field racing on the same file."""
         import threading
 
+        from thread_util import join_all
+
         from rebrew.metadata.functions import load_metadata, remove_field, update_field
 
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _writer(i: int) -> None:
             try:
@@ -1114,14 +1119,13 @@ class TestConcurrentWrites:
                     _set_field(tmp_path, 0x4000 + i, "note", f"x{i}", "T")
                     remove_field(tmp_path, 0x4000 + i, "note", "T")
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_writer, args=(i,)) for i in range(9)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=30)
-            assert not t.is_alive(), "a writer deadlocked on the module lock"
+        join_all(threads)
         assert errors == []
 
         md = load_metadata(tmp_path)

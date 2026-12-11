@@ -750,12 +750,14 @@ class TestNamedMode:
         monkeypatch.setattr(inline_strings._OtherSourceCache, "text", slow_text)
         cfg = SimpleNamespace(root=tmp_path, metadata_dir=tmp_path)
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def run_named() -> None:
             try:
                 inline_strings._run_named(cfg, [a], [other], "s_", False, True)
             except BaseException as exc:  # failure surfaces via errors below
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         def competitor() -> None:
             try:
@@ -765,7 +767,8 @@ class TestNamedMode:
                         encoding="utf-8",
                     )
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         driver = threading.Thread(target=run_named, name="named-driver")
         rival = threading.Thread(target=competitor, name="rival-writer")
@@ -871,8 +874,12 @@ class TestOccurrenceIndex:
             "int f( { s_a + é s_aé + é_s_a + $s_b;\n"
         )
         _, parsed = _parse_source(text, "s_")
-        for name in ("s_a", "s_b", "s_a", "s_b", "s_a_extra", "s_a1", "a-b"):
-            pattern = re.compile(rb"\b" + re.escape(name.encode()) + rb"\b")
+        names = ("s_a", "s_b", "s_a", "s_b", "s_a_extra", "s_a1", "a-b")
+        patterns = {
+            name: re.compile(rb"\b" + re.escape(name.encode()) + rb"\b") for name in set(names)
+        }
+        for name in names:
+            pattern = patterns[name]
             expected = 0
             for match in pattern.finditer(parsed.data):
                 i = bisect_right(parsed.non_code, match.start(), key=lambda span: span[0]) - 1
@@ -943,6 +950,7 @@ class TestOtherSourceCacheConcurrent:
             files.append(f)
         cache = inline_strings._OtherSourceCache("g_")
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def worker(index: int) -> None:
             try:
@@ -952,7 +960,8 @@ class TestOtherSourceCacheConcurrent:
                         assert inline_strings._code_occurrences(parsed, "g_foo_1") == 150
                     cache.invalidate(files[index % len(files)])
             except BaseException as exc:  # surfaced via errors below
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
         for t in threads:

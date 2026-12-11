@@ -23,6 +23,7 @@ Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery
 
 ## Gotchas
 
+- **Single-VA registry lookup**: `lookup_registry_entry` applies the same IAT / `case.` / `r2_bogus_vas` filters as `build_function_registry` to one indexed inventory row. Do not rebuild the full registry for a solitary `.get(va)` (skeleton single-VA path).
 - **Lazy binary parse**: `build_coverage_data` parses once (`_bin_info`) per run; other tools call `load_binary()` themselves.
 - **Multi-function files**: read every function row whose metadata `file` names the `.c` file. Optional `ADDRESS: MODULE 0xVA` comments bind the next declaration through the AST; classification and state stay in the format-3 function store. No legacy block reader.
 - **Library headers**: `library_bindings_for_file` reads LIBRARY identities from `rebrew-functions.toml`; headers carry no inventory state. Module is the row's, not the filename's; add no filter there. `scan_reversed_dir` keeps a row only when its module is empty or this target's (`preset_module_key(target_module(cfg))`): a shared header has no path affinity, and other targets' rows must not enter this registry. Compiled library providers use their managed source-file and symbol identities.

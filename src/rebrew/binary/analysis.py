@@ -45,6 +45,7 @@ lazy from rebrew.formats.binary_loader import (
     capstone_handle as capstone_handle,
 )
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
+lazy from rebrew.utils import numpy_module
 
 
 class CapstoneUnavailable(RebrewError, RuntimeError):
@@ -416,10 +417,13 @@ def _op_constants() -> tuple[Any, Any, Any]:
     """Return ``(CS_OP_REG, CS_OP_IMM, CS_OP_MEM)`` from capstone (cached).
 
     ``_classify_insn`` runs per disassembled instruction over whole code
-    sections, so the import machinery must not run per call."""
+    sections, so the import machinery must not run per call.
+
+    No unlocked warm path (same shape as :func:`rebrew.utils.numpy_module`):
+    the lock release that publishes the tuple is the free-threading acquire
+    barrier every reader needs.
+    """
     global _OP_CONSTANTS
-    if _OP_CONSTANTS is not None:
-        return _OP_CONSTANTS
     with _OP_CONSTANTS_LOCK:
         if _OP_CONSTANTS is None:
             try:
@@ -1048,8 +1052,10 @@ def _classify_insn(
     mnemonic = insn.mnemonic
     op_reg, op_imm, op_mem = _op_constants()
     if include_indexed and info.arch in {"x86_32", "x86_64"}:
+        # Capstone's disp is signed; absolute scaled forms use a 32-bit
+        # address, so high-half VAs (0x81234567) must not stay negative.
         indexed = tuple(
-            ("indexed_mem", from_va, int(op.mem.disp))
+            ("indexed_mem", from_va, int(op.mem.disp) & 0xFFFFFFFF)
             for op in ops
             if op.type == op_mem and op.mem.base == 0 and op.mem.index != 0
         )
@@ -1085,7 +1091,9 @@ def _classify_insn(
                     # Autodata_segment is NE's one-based segment number; the
                     # flat VA space is zero-based.
                     return ((mnemonic, from_va, (data_seg - 1) << 16 | disp),)
-        # Absolute [imm16] operands: a1/a3 (mov), and generic [abs] memory ops
+        # Absolute [imm16] operands: a1/a3 (mov), and generic [abs] memory ops.
+        # Capstone may report offsets >= 0x8000 as signed negatives on some
+        # encodings; keep the low 16 bits as the segment offset.
         for op in ops:
             if (
                 op.type == op_mem
@@ -1093,14 +1101,13 @@ def _classify_insn(
                 and op.mem.index == 0
                 and op.mem.disp is not None
             ):
-                disp = int(op.mem.disp)
-                if 0 <= disp <= 0xFFFF:
-                    autodata = getattr(info, "ne_header", None)
-                    data_seg = autodata.autodata_segment if autodata is not None else 1
-                    # Convert the one-based segment number into the zero-based VA space.
-                    to_va = ((data_seg - 1) << 16) | disp
-                    kind = "mov_mem" if mnemonic == "mov" else f"{mnemonic}_mem"
-                    return ((kind, from_va, to_va),)
+                disp = int(op.mem.disp) & 0xFFFF
+                autodata = getattr(info, "ne_header", None)
+                data_seg = autodata.autodata_segment if autodata is not None else 1
+                # Convert the one-based segment number into the zero-based VA space.
+                to_va = ((data_seg - 1) << 16) | disp
+                kind = "mov_mem" if mnemonic == "mov" else f"{mnemonic}_mem"
+                return ((kind, from_va, to_va),)
         return ()
 
     # Non-x86 direct calls and unconditional branches.  The address is in
@@ -1345,7 +1352,9 @@ class _RegisterImportCalls:
                 mem = op.mem if op.type == self._op_mem else None
                 if mem is None or not (mem.base or mem.index):
                     continue
-                disp = int(mem.disp)
+                # Capstone's disp is signed; absolute table VAs in the high
+                # half arrive negative and would miss every image range.
+                disp = int(mem.disp) & 0xFFFFFFFF
                 if not _inside_ranges(self._starts, self._ends, disp):
                     continue
                 if (
@@ -1502,9 +1511,15 @@ _NUMPY_STRING_SCAN_MIN_BYTES = 16 * 1024
 def _scan_ascii_and_utf16_numpy(
     raw: bytes, va: int, section: str, min_len: int, out: list[StringEntry]
 ) -> None:
-    """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks."""
-    import numpy as np
+    """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks.
 
+    Caller must have a live :func:`rebrew.utils.numpy_module` probe; the
+    shared probe (not a bare ``import``) lets tests force the scalar path
+    the same way as ``ne_compare`` / fingerprints.
+    """
+    np = numpy_module()
+    if np is None:
+        return
     n = len(raw)
     if n < min_len:
         return
@@ -1592,7 +1607,11 @@ def iter_strings(
             continue
         va, size = rng
         raw = extract_bytes(info, va, size)
-        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES:
+        # Prefer NumPy lanes on large sections; fall back to the regex
+        # scanners when the shared probe has no numpy so string inventory
+        # still matches the scalar reference (same contract as
+        # ``ne_compare`` / fingerprints / ``data.scan``).
+        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and numpy_module() is not None:
             _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings)
         else:
             strings.extend(_scan_ascii(raw, va, name, min_len))

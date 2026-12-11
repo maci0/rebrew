@@ -46,8 +46,10 @@ functions take precedence and exit 2.
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from threading import Lock
 lazy import json
 lazy import logging
+lazy import math
 lazy import re
 lazy import subprocess
 lazy import uuid
@@ -72,12 +74,18 @@ from rebrew.cli import (
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.archives import stock_lib_cache as stock_lib_cache
 lazy from rebrew.formats.archives import stock_lib_valid as stock_lib_valid
-lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes
+lazy from rebrew.formats.binary_loader import (
+    decode_binary_name,
+    extract_bytes_at_va,
+    extract_raw_bytes,
+    load_binary,
+)
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases, parse_coff_obj
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    file_lock,
     read_json_text,
     run_process_group,
     sha256_file,
@@ -89,6 +97,33 @@ MIN_FIXED_FRACTION = 0.5
 PREFIX_BYTES = 32
 
 Index = dict[str, list[tuple[str, bytes, set[int]]]]
+
+
+def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:
+    """True when *fixed_count* / *total* meets *fraction* without float thresholds.
+
+    ``fixed_count >= fraction * total`` used a binary float product: a
+    non-dyadic fraction (``0.85``) can sit just below or above the exact
+    decimal cut at large *total*, and ``0.5 * total`` is a float compared
+    to an int. Cross-multiply in integers against the caller's decimal
+    fraction (same shape as ``library.presence.classify``).
+    """
+    if total <= 0:
+        return False
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        return False
+    try:
+        if not math.isfinite(fraction) or fraction < 0.0:
+            return False
+    except OverflowError:
+        return False
+    if fraction <= 0.0:
+        return True
+    from fractions import Fraction
+
+    ratio = Fraction(str(float(fraction)))
+    return fixed_count * ratio.denominator >= ratio.numerator * total
+
 
 _FO_OUTPUT_RE = re.compile(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))')
 
@@ -169,7 +204,7 @@ def _record_match(
 
 
 def _matches_fixed(
-    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, min_fixed: float
+    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, fraction: float
 ) -> bool:
     """True when *data* equals *body* under *relocs* with enough fixed bytes.
 
@@ -185,7 +220,7 @@ def _matches_fixed(
         return False
     fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
     # A mostly-relocation table trivially matches anything.
-    return fixed_count >= min_fixed
+    return _enough_fixed_bytes(fixed_count, len(data), fraction)
 
 
 def match_bytes(
@@ -207,7 +242,6 @@ def match_bytes(
         return matches
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
             if len(body) < n_data:
@@ -216,13 +250,13 @@ def match_bytes(
                 if body[:n_data] == data:
                     _record_match(matches, seen, (sym, obj_name))
                 continue
-            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction):
                 _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
 def _body_matches_complete(
-    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, min_fixed: float
+    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, fraction: float
 ) -> bool:
     """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
     if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
@@ -231,7 +265,7 @@ def _body_matches_complete(
         return False
     if not relocs:
         return body[:n_data] == data
-    return _matches_fixed(body, relocs, data, d0, d1, min_fixed)
+    return _matches_fixed(body, relocs, data, d0, d1, fraction)
 
 
 def match_complete_body(
@@ -249,12 +283,11 @@ def match_complete_body(
     seen: set[tuple[str, str]] = set()
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj, body, relocs in entries:
             if not (n_data <= len(body) <= n_data + 15):
                 continue
-            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
+            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed_fraction):
                 _record_match(matches, seen, (sym, obj))
     return matches
 
@@ -300,7 +333,8 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
                     continue
                 if not _equal_under_mask(data, body, relocs):
                     continue
-                matched = n - sum(1 for i in relocs if 0 <= i < n) >= MIN_FIXED_FRACTION * n
+                fixed = n - sum(1 for i in relocs if 0 <= i < n)
+                matched = _enough_fixed_bytes(fixed, n, MIN_FIXED_FRACTION)
             else:
                 matched = body == data[:n]
             if matched:
@@ -345,13 +379,21 @@ def resolve_native_callees(
     for path in objects:
         if path.name in needed_owners:
             contents.setdefault(path.name, []).append(path.read_bytes())
+    # One LIEF COFF parse per owner: several matches often share a member, and
+    # re-parsing the same bytes for each symbol was pure N+1 work.
+    loaded_by_owner: dict[str, Any] = {}
+    for owner, blobs in contents.items():
+        loaded_by_owner[owner] = load_coff(blobs[0]) if len(blobs) == 1 else None
+    # One target load for every REL32 site and callee body: extract_raw_bytes
+    # re-enters the binary cache per call, and a wrapper can have dozens of
+    # call sites each with multiple eligible callees.
+    binary_info = load_binary(binary)
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
         calls: list[dict[str, Any]] = []
         record: dict[str, Any] = {"symbol": symbol, "object": owner, "calls": calls}
-        blobs = contents.get(owner, [])
-        loaded = load_coff(blobs[0]) if len(blobs) == 1 else None
+        loaded = loaded_by_owner.get(owner)
         if loaded is None:
             record["status"] = "unresolved"
         else:
@@ -382,7 +424,9 @@ def resolve_native_callees(
                         0xE9,
                     ):
                         continue
-                    reference = extract_raw_bytes(binary, va + offset, 4)
+                    reference = (
+                        extract_bytes_at_va(binary_info, va + offset, 4, trim_padding=False) or b""
+                    )
                     addend = int.from_bytes(
                         body[reloc.address : reloc.address + 4], "little", signed=True
                     )
@@ -402,21 +446,35 @@ def resolve_native_callees(
                         for obj, code, masks in index.get(callee, [])
                         if len(code) >= MIN_BYTES
                         and " -> " not in obj
-                        and len(code) - sum(1 for i in masks if 0 <= i < len(code))
-                        >= MIN_FIXED_FRACTION * len(code)
+                        and _enough_fixed_bytes(
+                            len(code) - sum(1 for i in masks if 0 <= i < len(code)),
+                            len(code),
+                            MIN_FIXED_FRACTION,
+                        )
                     ]
                     if eligible and destination != va and callee != symbol:
                         outcomes: list[bool | None] = []
+                        # One native window covers every eligible length at
+                        # this destination; extract_bytes_at_va clamps to the
+                        # file-backed span so a longer request still yields
+                        # the shorter bytes a per-size read would have.
+                        need = max(len(code) for _, code, _ in eligible)
+                        try:
+                            native_window = (
+                                extract_bytes_at_va(
+                                    binary_info, destination, need, trim_padding=False
+                                )
+                                or b""
+                            )
+                        except OSError, ValueError:
+                            native_window = None
                         for obj, code, masks in eligible:
-                            try:
-                                native = extract_raw_bytes(binary, destination, len(code))
-                            except OSError, ValueError:
+                            if native_window is None or len(native_window) < len(code):
                                 outcomes.append(None)
                                 continue
+                            native = native_window[: len(code)]
                             outcomes.append(
                                 bool(match_bytes({callee: [(obj, code, masks)]}, native))
-                                if len(native) == len(code)
-                                else None
                             )
                         if any(outcome is True for outcome in outcomes):
                             call["status"] = "supported"
@@ -534,13 +592,14 @@ def _findings(
             seen_hits: set[tuple[str, str]] = set()
             d0 = data[0] if n_data >= 1 else -1
             d1 = data[1] if n_data >= 2 else -1
-            min_fixed = MIN_FIXED_FRACTION * n_data
             for blen in range(n_data, n_data + 16):
                 bucket = by_len.get(blen)
                 if not bucket:
                     continue
                 for sym, obj, body, relocs in bucket:
-                    if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
+                    if _body_matches_complete(
+                        body, relocs, data, n_data, d0, d1, MIN_FIXED_FRACTION
+                    ):
                         _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(
@@ -734,6 +793,12 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     A fresh extraction is staged beside *dest* and renamed over it, so a
     killed copy never becomes the cached archive in the first place.
 
+    Concurrent misses serialize on a thread lock plus a per-destination
+    ``file_lock``: without that, every waiter runs its own container extract
+    into the same cache dir and the digest sidecar RMW races the peer publish.
+    The fast path (already current) stays unlocked; the lock section rechecks
+    so a waiter that lost the race reuses the peer's archive.
+
     Returns False when the container runtime is unavailable, which is how a
     machine without it skips the check instead of failing the gate.  A copy
     that fails with the runtime present is an error rather than a skip: it
@@ -749,54 +814,61 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     image, lib_dir = stock_lib_dir(profile, name)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
-    try:
-        result = _run_stock_lib_container(
-            runtime,
-            prefix="rebrew-libext",
-            mount_dir=dest.parent,
-            readonly=False,
-            image=image,
-            shell_tail='cp "$found" "/out/$3"',
-            lib_dir=lib_dir,
-            name=name,
-            out_name=staging.name,
-        )
-    except subprocess.TimeoutExpired as exc:
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(
-            f"extracting {name} from {image} timed out", kind="invocation", retryable=True
-        ) from exc
-    except BaseException:
-        staging.unlink(missing_ok=True)
-        raise
-    if result.returncode != 0 or not stock_lib_valid(staging):
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(
-            f"cannot extract {name} from {image}: "
-            f"{result.stderr.strip() or 'no complete archive was written'}",
-            kind="invocation",
-        )
-    try:
-        staging.replace(dest)
-    except OSError as exc:
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(f"cannot publish {name} to {dest}: {exc}", kind="invocation") from exc
-    # Record the extracted bytes under the current image id, so the next run
-    # can prove this copy is the current image's stock (and a retag, which
-    # changes the id, reads as a sidecar miss and re-extracts).  Unreadable
-    # identity simply leaves the structural-only path in place.
-    image_id = _stock_image_id(runtime, image)
-    if image_id:
+    with _STOCK_EXTRACT_LOCK, file_lock(Path(str(dest) + ".lock")):
+        if stock_lib_current(dest, profile=profile, name=name):
+            return True
+        staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
         try:
-            digest = sha256_file(dest)
-        except OSError:
-            digest = ""
-        if digest:
-            _store_stock_digest(
-                dest.parent / STOCK_DIGEST_CACHE, f"{image_id}|{lib_dir}|{name}", digest
+            result = _run_stock_lib_container(
+                runtime,
+                prefix="rebrew-libext",
+                mount_dir=dest.parent,
+                readonly=False,
+                image=image,
+                shell_tail='cp "$found" "/out/$3"',
+                lib_dir=lib_dir,
+                name=name,
+                out_name=staging.name,
             )
-    return True
+        except subprocess.TimeoutExpired as exc:
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"extracting {name} from {image} timed out", kind="invocation", retryable=True
+            ) from exc
+        except BaseException:
+            staging.unlink(missing_ok=True)
+            raise
+        if result.returncode != 0 or not stock_lib_valid(staging):
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"cannot extract {name} from {image}: "
+                f"{result.stderr.strip() or 'no complete archive was written'}",
+                kind="invocation",
+            )
+        try:
+            staging.replace(dest)
+        except OSError as exc:
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"cannot publish {name} to {dest}: {exc}", kind="invocation"
+            ) from exc
+        # Record the extracted bytes under the current image id, so the next run
+        # can prove this copy is the current image's stock (and a retag, which
+        # changes the id, reads as a sidecar miss and re-extracts).  Unreadable
+        # identity simply leaves the structural-only path in place.
+        # Digest store takes ``_STOCK_DIGEST_LOCK`` (never held here), so the
+        # acquisition order stays extract-then-digest with no inversion.
+        image_id = _stock_image_id(runtime, image)
+        if image_id:
+            try:
+                digest = sha256_file(dest)
+            except OSError:
+                digest = ""
+            if digest:
+                _store_stock_digest(
+                    dest.parent / STOCK_DIGEST_CACHE, f"{image_id}|{lib_dir}|{name}", digest
+                )
+        return True
 
 
 def _run_stock_lib_container(
@@ -872,12 +944,16 @@ def assert_library_is_stock(
     image_id = _stock_image_id(runtime, image)
     cache_path = path.parent / STOCK_DIGEST_CACHE
     cache_key = f"{image_id}|{lib_dir}|{name}"
-    cached = _stock_digests(cache_path).get(cache_key) if image_id else None
-    if cached is not None:
-        local = sha256_file(path)
-        if local != cached:
-            _stock_mismatch(path, name, image, json_mode)
-        return
+    dest_lock = Path(str(path) + ".lock")
+    # Cache read + local hash share ensure_stock_lib's extract lock and
+    # per-dest file_lock: an unlocked fast path hashed a peer's freshly
+    # replaced archive against the pre-replace sidecar entry and false-failed.
+    with _STOCK_EXTRACT_LOCK, file_lock(dest_lock):
+        cached = _stock_digests(cache_path).get(cache_key) if image_id else None
+        if cached is not None:
+            if sha256_file(path) != cached:
+                _stock_mismatch(path, name, image, json_mode)
+            return
 
     try:
         result = _run_stock_lib_container(
@@ -903,8 +979,16 @@ def assert_library_is_stock(
             json_mode=json_mode,
             code=EXIT_ERROR,
         )
+    # digests[0] is the image, digests[1] the local copy at container time.
+    # Re-check under the extract lock: a peer ensure_stock_lib may have
+    # replaced *path* during the run, so digests[1] can be stale.
     if digests[0] != digests[1]:
-        _stock_mismatch(path, name, image, json_mode)
+        with _STOCK_EXTRACT_LOCK, file_lock(dest_lock):
+            local = sha256_file(path)
+            # Unchanged divergent copy, or a peer replace that still does not
+            # match the image digest the container reported.
+            if local == digests[1] or local != digests[0]:
+                _stock_mismatch(path, name, image, json_mode)
     if image_id:
         _store_stock_digest(cache_path, cache_key, digests[0])
 
@@ -912,6 +996,14 @@ def assert_library_is_stock(
 #: Image digests of stock archives, beside the cached copies; see
 #: :func:`assert_library_is_stock`.
 STOCK_DIGEST_CACHE = ".stock-digests.json"
+#: Thread lock for :func:`_store_stock_digest` (Windows ``msvcrt.locking``
+#: fails after a short retry window; the process lock waits instead).
+_STOCK_DIGEST_LOCK = Lock()
+#: Serializes :func:`ensure_stock_lib` extract-and-publish for one process;
+#: paired with a per-destination ``file_lock`` so concurrent misses (ops
+#: workers, parallel match) wait on one container extract instead of
+#: stampeding the same archive and racing the digest sidecar write.
+_STOCK_EXTRACT_LOCK = Lock()
 
 
 def _stock_image_id(runtime: str, image: str) -> str | None:
@@ -959,9 +1051,16 @@ def _stock_digests(cache_path: Path) -> dict[str, str]:
 
 
 def _store_stock_digest(cache_path: Path, key: str, digest: str) -> None:
-    digests = {**_stock_digests(cache_path), key: digest}
+    """Merge one digest into the sidecar under a thread + cross-process lock.
+
+    Concurrent ``ensure_stock_lib`` / ``assert_library_is_stock`` writers
+    otherwise interleave unlocked read-modify-writes and drop peer keys
+    (same shape as ``rebrew.verify.cache._verify_cache_write_lock``).
+    """
     try:
-        atomic_write_text(cache_path, json.dumps(digests, sort_keys=True), encoding="utf-8")
+        with _STOCK_DIGEST_LOCK, file_lock(Path(str(cache_path) + ".lock")):
+            digests = {**_stock_digests(cache_path), key: digest}
+            atomic_write_text(cache_path, json.dumps(digests, sort_keys=True), encoding="utf-8")
     except OSError as exc:
         logging.getLogger(__name__).debug(
             "cannot cache stock archive digest in %s: %s", cache_path, exc
@@ -1106,8 +1205,15 @@ def main(
 
         size = native_sizes(cfg).get(va_int, 0)
         if not size:
-            size = int(
-                (get_entry(cfg.metadata_dir, va_int, target_module(cfg)) or {}).get("size") or 0
+            # try_parse_int: bare int() truncates a hand-edited float size
+            # (12.9 -> 12) and invents size 1 from bool True.
+            from rebrew.utils import try_parse_int
+
+            size = (
+                try_parse_int(
+                    (get_entry(cfg.metadata_dir, va_int, target_module(cfg)) or {}).get("size") or 0
+                )
+                or 0
             )
         if not size:
             error_exit(

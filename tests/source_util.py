@@ -1,5 +1,6 @@
 """Build source fixtures with address anchors and explicit canonical metadata."""
 
+import threading
 from typing import Any, Self, SupportsIndex, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
@@ -20,18 +21,23 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _pytest_basetemp: Path | None = None
+#: ``write_source`` can run from worker threads while the session fixture
+#: publishes or clears the boundary; keep the global pair atomic.
+_pytest_basetemp_lock = threading.Lock()
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _source_fixture_boundary(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Confine inferred metadata to the actual pytest temporary tree."""
     global _pytest_basetemp
-    previous = _pytest_basetemp
-    _pytest_basetemp = tmp_path_factory.getbasetemp()
+    with _pytest_basetemp_lock:
+        previous = _pytest_basetemp
+        _pytest_basetemp = tmp_path_factory.getbasetemp()
     try:
         yield
     finally:
-        _pytest_basetemp = previous
+        with _pytest_basetemp_lock:
+            _pytest_basetemp = previous
 
 
 def write_source(
@@ -55,11 +61,11 @@ def write_source(
         source_parent = path.parent.absolute()
         project = walk_up_to_root(source_parent)
         fixture_root = None
-        if _pytest_basetemp is not None and source_parent.is_relative_to(_pytest_basetemp):
-            fixture_parts = source_parent.relative_to(_pytest_basetemp).parts
-            fixture_root = (
-                _pytest_basetemp / fixture_parts[0] if fixture_parts else _pytest_basetemp
-            )
+        with _pytest_basetemp_lock:
+            basetemp = _pytest_basetemp
+        if basetemp is not None and source_parent.is_relative_to(basetemp):
+            fixture_parts = source_parent.relative_to(basetemp).parts
+            fixture_root = basetemp / fixture_parts[0] if fixture_parts else basetemp
         if (
             project is not None
             and fixture_root is not None
@@ -86,6 +92,14 @@ def write_source(
     identities = {(a.module, a.va): a for a in anchors}
     for address in anchors:
         rows.setdefault(f"{address.module}.0x{address.va:08x}", {})
+    relative = identity_file(path, metadata_dir)
+    # Collect every row first, then one store rewrite per document. A per-row
+    # writer rewrote rebrew-functions.toml / rebrew-data.toml once per VA;
+    # multi-function fixtures paid that N times for the same text write.
+    data_identity_rows: list[dict[str, Any]] = []
+    data_field_updates: list[dict[str, Any]] = []
+    status_updates: list[dict[str, Any]] = []
+    function_rows: list[dict[str, Any]] = []
     for qualified, raw in rows.items():
         parsed = parse_metadata_key(qualified)
         if parsed is None:
@@ -112,55 +126,49 @@ def write_source(
             "symbol", derive_c_symbol(name, anchor.prototype if anchor is not None else "")
         )
         status = fields.pop("status", "STUB")
-        relative = identity_file(path, metadata_dir)
         if kind in {"DATA", "GLOBAL", "STRING", "VTABLE"}:
-            record_data_rows(
-                metadata_dir,
-                [
-                    {
-                        "module": module,
-                        "va": va,
-                        "identity": {"file": relative, "name": name, "kind": kind},
-                    }
-                ],
+            data_identity_rows.append(
+                {
+                    "module": module,
+                    "va": va,
+                    "identity": {"file": relative, "name": name, "kind": kind},
+                }
             )
-            if fields:
-                set_data_fields_batch(
-                    metadata_dir, [{"module": module, "va": va, "fields": fields}]
-                )
+            merged_fields = dict(fields)
             if "status" in raw:
-                set_data_fields_batch(
-                    metadata_dir, [{"module": module, "va": va, "fields": {"status": status}}]
-                )
+                merged_fields["status"] = status
+            if merged_fields:
+                data_field_updates.append({"module": module, "va": va, "fields": merged_fields})
         else:
             prior = get_entry(metadata_dir, va, module=module)
             identity = {"file": relative, "symbol": symbol, "name": name, "kind": kind}
-            # One store edit. Three writers (identity, fields, STATUS) each
-            # rewrote the whole document, and a fixture loop paid that three
-            # times per source. STATUS still goes through the batch so a caller
-            # that omitted it cannot clobber an earned verdict.
+            # STATUS still goes through the batch so a caller that omitted it
+            # cannot clobber an earned verdict.
             if "status" not in prior or "status" in raw:
-                update_statuses_batch(
-                    metadata_dir,
-                    [
-                        {
-                            "module": module,
-                            "va": va,
-                            "new_status": status,
-                            "clear_blockers": False,
-                            "force": True,
-                            "identity": identity,
-                            "overwrite_name": True,
-                            "fields": fields,
-                        }
-                    ],
+                status_updates.append(
+                    {
+                        "module": module,
+                        "va": va,
+                        "new_status": status,
+                        "clear_blockers": False,
+                        "force": True,
+                        "identity": identity,
+                        "overwrite_name": True,
+                        "fields": fields,
+                    }
                 )
             else:
-                record_function_rows(
-                    metadata_dir,
-                    [{"module": module, "va": va, "identity": identity, "fields": fields}],
-                    overwrite_name=True,
+                function_rows.append(
+                    {"module": module, "va": va, "identity": identity, "fields": fields}
                 )
+    if data_identity_rows:
+        record_data_rows(metadata_dir, data_identity_rows)
+    if data_field_updates:
+        set_data_fields_batch(metadata_dir, data_field_updates)
+    if status_updates:
+        update_statuses_batch(metadata_dir, status_updates)
+    if function_rows:
+        record_function_rows(metadata_dir, function_rows, overwrite_name=True)
     return written
 
 

@@ -2006,10 +2006,13 @@ def decomp_dev_report(
                 try:
                     pct = float(mp)
                 except OverflowError:
-                    # Huge-int percent past float range: compare exactly.
-                    if isinstance(mp, bool) or mp <= 0:
+                    # Huge-int percent past float range: every positive int that
+                    # overflows float is already >= 100, so clamp to 100.0.
+                    # Re-calling ``float(mp)`` for a notional mid-range value
+                    # would raise again; negatives are unusable.
+                    if isinstance(mp, bool) or not isinstance(mp, int) or mp <= 0:
                         continue
-                    cached_pct[va_key] = 100.0 if mp >= 100 else float(mp)
+                    cached_pct[va_key] = 100.0
                     continue
                 except TypeError, ValueError:
                     continue
@@ -2140,7 +2143,9 @@ def decomp_dev_report(
         for name in (".data", ".rdata", ".bss"):
             sec = info.sections.get(name)
             if sec is not None:
-                data_size += int(getattr(sec, "size", 0) or 0)
+                # try_parse_int: bare int() truncates a corrupt float size
+                # (12.9 -> 12) and invents 1 from a bool into the decomp.dev totals JSON.
+                data_size += try_parse_int(getattr(sec, "size", 0) or 0) or 0
     except (ImportError, OSError, KeyError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)
 

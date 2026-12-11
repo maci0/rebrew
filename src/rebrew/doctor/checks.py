@@ -7,6 +7,7 @@ lazy import shlex
 lazy import shutil
 lazy import subprocess
 lazy import sys
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -988,8 +989,13 @@ def _touch_fix(paths: list[Path]) -> str:
     return "Create with: touch " + " ".join(shlex.quote(str(path)) for path in paths)
 
 
-def check_source_files(cfg: ProjectConfig) -> CheckResult:
-    """Check that at least one source file exists in reversed_dir."""
+def check_source_files(cfg: ProjectConfig, *, scanned: Sequence[Path] | None = None) -> CheckResult:
+    """Check that at least one source file exists in reversed_dir.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; ``run_doctor`` shares one walk with
+    :func:`check_function_bindings`.
+    """
     reversed_dir: Path = cfg.reversed_dir
     if not reversed_dir.exists():
         return CheckResult(
@@ -1001,7 +1007,7 @@ def check_source_files(cfg: ProjectConfig) -> CheckResult:
 
     from rebrew.source.discovery import iter_sources
 
-    sources = iter_sources(reversed_dir, cfg)
+    sources = iter_sources(reversed_dir, cfg, scanned=scanned)
     if not sources:
         ext = getattr(cfg, "source_ext", ".c")
         return CheckResult(
@@ -1018,11 +1024,16 @@ def check_source_files(cfg: ProjectConfig) -> CheckResult:
     )
 
 
-def check_function_bindings(cfg: ProjectConfig) -> CheckResult:
+def check_function_bindings(
+    cfg: ProjectConfig, *, scanned: Sequence[Path] | None = None
+) -> CheckResult:
     """Report function records whose source's address anchor names another function.
 
     Every read skips such a record, so its function is missing from coverage, status and
     verification until the record and the source agree.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; ``run_doctor`` shares one walk with :func:`check_source_files`.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import binding_conflicts, iter_source_bindings
@@ -1033,7 +1044,7 @@ def check_function_bindings(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(name=name, status=SKIP, message="No source directory")
     with binding_conflicts() as conflicts:
         iter_source_bindings(
-            iter_sources(cfg.reversed_dir, cfg),
+            iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
             target=target_module(cfg),
             metadata_dir=cfg.metadata_dir,
             inventory_only=True,

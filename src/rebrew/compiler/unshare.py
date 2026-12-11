@@ -1378,6 +1378,16 @@ class _SessionPool:
             self._changed.wait_for(
                 lambda: not self._busy and not self._starting, _SESSION_STOP_TIMEOUT_S
             )
+            # A stuck run can outlive the wait: claim leftovers here so
+            # ``serve_sessions`` cannot ``remove_temp_dir`` the session root
+            # while those helpers still hold bundle files under it. A peer
+            # ``release`` that lost the race finds ``was_busy`` false and
+            # skips a second stop.
+            leftover = list(self._busy)
+            self._busy.clear()
+        for worker in leftover:
+            with contextlib.suppress(Exception):
+                worker.stop()
 
 
 def _answer(connection: socket.socket, pool: _SessionPool) -> None:

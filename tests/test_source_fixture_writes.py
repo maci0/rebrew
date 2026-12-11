@@ -63,6 +63,38 @@ class TestWriteSourceOneEdit:
         assert kept["symbol"] == entry["symbol"]
         assert kept["file"] == entry["file"]
 
+    def test_multi_function_source_shares_one_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """N function rows must not rewrite the store N times."""
+        writes: list[Path] = []
+        real = atomic_write_locked
+
+        def spy(filepath: Path | str, text: str, encoding: str = "utf-8") -> None:
+            writes.append(Path(filepath))
+            real(filepath, text, encoding=encoding)
+
+        monkeypatch.setattr("rebrew.metadata.files.atomic_write_locked", spy)
+        source = tmp_path / "pair.c"
+        text = (
+            "/* ADDRESS: SERVER 0x10003000 */\n\nint extra(void) { return 0; }\n\n"
+            "/* ADDRESS: SERVER 0x10004000 */\n\nint other(void) { return 1; }\n"
+        )
+        write_source(
+            source,
+            text,
+            metadata_fields={
+                "SERVER.0x10003000": {"kind": "FUNCTION", "size": 16},
+                "SERVER.0x10004000": {"kind": "FUNCTION", "size": 24},
+            },
+        )
+        assert len(_store_writes(writes)) == 1
+        meta = load_metadata(tmp_path)
+        assert meta[("SERVER", 0x10003000)]["size"] == 16
+        assert meta[("SERVER", 0x10004000)]["size"] == 24
+        assert meta[("SERVER", 0x10003000)]["status"] == "STUB"
+        assert meta[("SERVER", 0x10004000)]["status"] == "STUB"
+
 
 @pytest.mark.parametrize("custom_basetemp", [False, True])
 def test_fixture_metadata_cannot_escape_into_an_ancestor_project(

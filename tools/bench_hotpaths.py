@@ -23,6 +23,7 @@ cache state.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 lazy import argparse
 lazy import gc
@@ -83,6 +84,25 @@ def refuse_optimized_mode(parser: argparse.ArgumentParser, build_mode: str = BUI
         parser.error(OPTIMIZED_REFUSAL)
 
 
+def refuse_random_hash_seed(parser: argparse.ArgumentParser, *, saving: bool) -> None:
+    """Refuse a saved or compared report under a per-process random hash seed.
+
+    ``hash_seed='random'`` labels a draw that no later run can match, so a
+    baseline written under it can never verdict (``validate_compare_baseline``
+    refuses ``random`` even against itself). Plain tables and ``--json`` to
+    stdout still print; ``--output`` / ``--compare`` must run with
+    ``PYTHONHASHSEED=0``. Runners whose only output is a saveable JSON
+    report (``bench_source_scans``) pass ``saving=True`` on every run.
+    """
+    if not saving or HASH_SEED != "random":
+        return
+    parser.error(
+        "refusing to save or compare under a random hash seed "
+        f"(hash_seed={HASH_SEED!r}); a 'random' label is a per-process draw "
+        "and cannot verdict equal workloads; re-run with PYTHONHASHSEED=0"
+    )
+
+
 #: Hash randomization as this process measured it. Set iteration order
 #: differs between processes under randomization, and several workloads
 #: time code whose cost follows that order; a baseline timed under a
@@ -103,7 +123,8 @@ HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZ
 
 #: Minimum timed samples for a baseline that may verdict. A one-sample
 #: median recomputes trivially and carries no spread, so it cannot
-#: distinguish a code change from noise; every runner here takes nine.
+#: distinguish a code change from noise. Perf10 / source-scan runners
+#: take nine; hotpaths workloads take five or more (default seven).
 MIN_COMPARE_SAMPLES = 3
 
 #: Verdicts require a measurable shift, not merely a shift outside the
@@ -485,7 +506,37 @@ def apply_compare_verdicts(
     cpu_median: Callable[[dict[str, Any]], Any],
     verdict_keys: tuple[str, str, str, str],
 ) -> None:
-    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift."""
+    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift.
+
+    Callers normally validate the baseline first; this helper still refuses
+    a short or misnamed pair of maps and an uncounted child-CPU host so a
+    future caller that skips ``validate_compare_baseline`` cannot stamp a
+    gate verdict over fewer cases than the baseline (or over a self-only
+    clock that would read off-process work as a speedup).
+    """
+    if not results:
+        parser.error(
+            "compare measured no workloads; refusing an empty report a gate would read as a pass"
+        )
+    if set(saved) != set(results):
+        missing = sorted(set(saved) - set(results))
+        extra = sorted(set(results) - set(saved))
+        parser.error(
+            "compare workload sets differ"
+            f" (baseline-only {missing or '-'}; current-only {extra or '-'});"
+            " refusing a short or misnamed report (fewer results than cases)"
+        )
+    if not _child_cpu_counted():
+        # Same refusal ``validate_compare_baseline`` makes: two self-only
+        # reports compare cleanly while neither saw child work, so a
+        # subprocess move still reads as a speedup. Do not stamp a
+        # verdict the deciding clock cannot see.
+        parser.error(
+            "comparison refused: child CPU is not counted on this host"
+            " (child_cpu_counted=False); timings decide nothing about work"
+            " handed to subprocesses — off-process work would read as a"
+            " speedup. Re-measure on a host with RUSAGE_CHILDREN."
+        )
     for name, row in results.items():
         if saved[name].get("output_sha256") != row.get("output_sha256"):
             parser.error(
@@ -535,27 +586,37 @@ def check_timed_medians(
 # claiming the same clock, so the fallback warns once (to stderr, keeping
 # stdout JSON clean) and every report labels ``child_cpu_counted`` False.
 _child_cpu_counted_cache: bool | None = None
+#: Guards the probe: an unlocked check-then-act races a concurrent first
+#: probe under free-threaded Python, and two workers would both print the
+#: unavailable warning.
+_child_cpu_counted_lock = threading.Lock()
 
 
 def _child_cpu_counted() -> bool:
-    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once)."""
-    global _child_cpu_counted_cache
-    if _child_cpu_counted_cache is not None:
-        return _child_cpu_counted_cache
-    try:
-        import resource
+    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once).
 
-        resource.getrusage(resource.RUSAGE_CHILDREN)
-    except ImportError, OSError, ValueError, AttributeError:
-        _child_cpu_counted_cache = False
-        print(
-            "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
-            " timings decide nothing about work handed to subprocesses",
-            file=sys.stderr,
-        )
-        return False
-    _child_cpu_counted_cache = True
-    return True
+    Every access takes :data:`_child_cpu_counted_lock`: an unlocked fast-path
+    read races a concurrent first probe under free-threaded Python (3.15 can
+    run with the GIL disabled), and the lock is uncontended after init.
+    """
+    global _child_cpu_counted_cache
+    with _child_cpu_counted_lock:
+        if _child_cpu_counted_cache is not None:
+            return _child_cpu_counted_cache
+        try:
+            import resource
+
+            resource.getrusage(resource.RUSAGE_CHILDREN)
+        except ImportError, OSError, ValueError, AttributeError:
+            _child_cpu_counted_cache = False
+            print(
+                "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
+                " timings decide nothing about work handed to subprocesses",
+                file=sys.stderr,
+            )
+            return False
+        _child_cpu_counted_cache = True
+        return True
 
 
 _CHILD_CPU_AVAILABLE = _child_cpu_counted()
@@ -706,8 +767,12 @@ def measure(
             f"too few timed samples ({repeat} < {MIN_COMPARE_SAMPLES});"
             " refusing to report a rate a gate cannot verdict"
         )
+    # Single-slot sink: keep the last return so a pure timed call cannot be
+    # treated as dead (DoNotOptimize). One slot, not a growing list: large
+    # workload returns must not accumulate across samples under ``_GcFrozen``.
+    kept: list[Any] = [None]
     with _GcFrozen():
-        fn()
+        kept[0] = fn()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -717,10 +782,11 @@ def measure(
             w0 = time.perf_counter_ns()
             c0 = _self_cpu_ns()
             k0 = _child_cpu_ns()
-            fn()
+            kept[0] = fn()
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+    del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative
     # counter's delta attributes by reap time, so one late wait moved
@@ -2077,38 +2143,6 @@ def validate_current_rows(
         # Require the field regardless, as ``validate_compare_baseline``
         # does of saved rows.
         _check_workload_labels(name, row)
-        # Mirror ``validate_compare_baseline``'s child refusal on the
-        # current side: a candidate that hands work to children (and
-        # waits, or does not) drops self CPU while the child samples
-        # beside it carry the moved work, so crediting its self median
-        # reads off-process work as a speedup. Every real runner's row
-        # carries a child field. A present field must be usable and all
-        # zero, as a baseline's must be, or the row cannot verdict nor
-        # become a baseline; absence is refused after the timing checks
-        # below.
-        _child_samples = None
-        for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
-            if _key in row:
-                _child_samples = row[_key]
-                break
-        if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
-            _child_samples = row["child_cpu_ns"].get("samples")
-        if _child_samples is not None:
-            if not isinstance(_child_samples, list) or any(
-                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
-                for s in _child_samples
-            ):
-                raise ValueError(
-                    f"{name}: current row carries no usable child_cpu_samples;"
-                    " refusing to report a rate over an unlabelled clock"
-                )
-            if any(s > 0 for s in _child_samples):
-                raise ValueError(
-                    f"{name}: current samples carry reaped-child CPU"
-                    f" ({_child_samples!r}); refusing to verdict off-process work"
-                    " on the self-CPU figure — re-measure with the timed"
-                    " region waiting for its own children inside the window"
-                )
         if not row.get("output_sha256"):
             raise ValueError(f"{name}: workload carries no output_sha256 proof")
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
@@ -2168,7 +2202,10 @@ def validate_current_rows(
         # in-process, and nonzero child samples are off-process work the
         # self figure cannot verdict. Rows without timing never reach
         # here (refused above); timed rows from every runner carry one
-        # of these spellings (see the perf10 timing loops).
+        # of these spellings (see the perf10 timing loops). A candidate
+        # that hands work to children drops self CPU while the child
+        # samples beside it carry the moved work, so crediting its self
+        # median would read off-process work as a speedup.
         _child_samples = None
         for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
             if _key in row:
@@ -2457,6 +2494,7 @@ def main() -> int:
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_random_hash_seed(parser, saving=bool(args.compare or args.output))
     if args.bench and len(args.bench) != len(set(args.bench)):
         # A repeated name collapses in the results dict: the report carries
         # fewer results than cases requested, so a reader counting cases
@@ -2476,6 +2514,19 @@ def main() -> int:
             "--compare cannot be combined with --bench: a subset verdict "
             "would exit 0 over regressions in the unselected workloads; "
             "run without --bench to verdict the whole table"
+        )
+    if args.output and args.bench:
+        # A subset ``--output`` writes a short report whose later
+        # ``--compare`` (which always verdicts every pinned workload)
+        # refuses whole as missing cases. Saving that short table lets a
+        # reader treat it as a baseline while it can never gate the full
+        # suite; refuse the save, as ``--compare --bench`` refuses the
+        # subset verdict. ``--bench`` alone (or with ``--json`` to stdout)
+        # stays a measurement subset.
+        parser.error(
+            "--output cannot be combined with --bench: a subset report "
+            "carries fewer results than cases and cannot baseline a full "
+            "compare; run without --bench to save the whole table"
         )
     fingerprint = _runner_fingerprint()
     extract = lambda row: (  # ruff: ignore[lambda-assignment] -- bench timing keeps a lambda, not a def
@@ -2541,7 +2592,17 @@ def main() -> int:
     ).stdout.splitlines()
     for relpath in sorted(untracked):
         diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
-    results = {name: _BENCHES[name]() for name in args.bench or list(_BENCHES)}
+    selected = args.bench or list(_BENCHES)
+    results = {name: _BENCHES[name]() for name in selected}
+    # Full-suite runs (no ``--bench``) must cover every registered case:
+    # a short table from a mid-suite mutation of ``_BENCHES`` would
+    # otherwise pass ``validate_current`` (no pinned case list) and, when
+    # saved, become a baseline that never gates the dropped workloads.
+    if not args.bench and set(results) != set(_BENCHES):
+        parser.error(
+            f"measured {sorted(results)} of registered cases {sorted(_BENCHES)};"
+            " refusing a short or misnamed report (fewer results than cases)"
+        )
     validate_current(parser, results, extract=extract)
     for name, row in results.items():
         ops = row.get("ops")
@@ -2595,7 +2656,11 @@ def main() -> int:
     }
     rendered = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if args.output:
-        args.output.write_text(rendered, encoding="utf-8")
+        # Atomic replace: a crash mid-write left a torn benchmark report that
+        # ``--compare`` then treated as the baseline.
+        from rebrew.utils import atomic_write_text
+
+        atomic_write_text(args.output, rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
     # Measurement-only runs decide nothing about a baseline: exit 0

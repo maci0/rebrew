@@ -17,6 +17,7 @@ from functools import lru_cache
 lazy import hashlib
 lazy import json
 lazy import os
+lazy import threading
 lazy import tomllib
 lazy import unicodedata
 lazy import warnings
@@ -101,8 +102,62 @@ def containing_va(candidates: list[tuple[int, int]], addr: int) -> int | None:
     return None
 
 
+def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
+    """Load ``comments.toml`` as ``{addr: {"comment", "func_addr"}}``."""
+    from rebrew.binsync import serial
+
+    out: dict[int, dict[str, Any]] = {}
+    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
+        if comment.addr is None:
+            continue
+        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12)
+        # into the wrong comment slot, and raises OverflowError on inf.
+        addr = try_parse_int(comment.addr)
+        if addr is None:
+            continue
+        func_addr = (
+            try_parse_int(comment.func_addr) if comment.func_addr is not None else None
+        )
+        out[addr] = {
+            "comment": comment.comment or "",
+            "func_addr": func_addr,
+        }
+    return out
+
+
+def _fold_provenance_comments(
+    funcs: dict[int, dict[str, Any]], comments: Mapping[int, Mapping[str, Any]]
+) -> None:
+    """Fold ``[rebrew:note]`` / ``[rebrew:ghidra]`` comments into *funcs* in place.
+
+    Provenance travels as prefixed comments at ``va+1`` (note) / ``va+2``
+    (ghidra), tagged with the owning function's addr. Callers that already
+    loaded ``comments.toml`` pass that map so the file is not read again.
+    """
+    for addr, comment in comments.items():
+        text = str(comment.get("comment") or "")
+        raw_func = comment.get("func_addr")
+        if raw_func is None:
+            func_addr = int(addr) - 1
+        else:
+            # try_parse_int: bare int() truncates a corrupt float owner (12.9 -> 12).
+            parsed_func = try_parse_int(raw_func)
+            if parsed_func is None:
+                continue
+            func_addr = parsed_func
+        func_entry = funcs.get(func_addr)
+        if func_entry is None:
+            continue
+        if text.startswith(_NOTE_PREFIX):
+            func_entry["note"] = text[len(_NOTE_PREFIX) :].strip()
+        elif text.startswith(_GHIDRA_PREFIX):
+            func_entry["ghidra"] = text[len(_GHIDRA_PREFIX) :].strip()
+
+
 def load_binsync_state(
     state_dir: Path,
+    *,
+    comments: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """Load a declib-backed BinSync state directory.
 
@@ -111,6 +166,10 @@ def load_binsync_state(
     provenance comments (kept at ``va+1``/``va+2`` in ``comments.toml``) are
     folded back in as ``note``/``ghidra``.  Foreign declib state dirs load the
     same way.
+
+    Pass *comments* when the caller already loaded ``comments.toml`` (for
+    example via :func:`load_binsync_comments`) so that file is not read twice
+    on the import/diff path that also needs the full comment map.
     """
     from rebrew.binsync import serial
 
@@ -135,6 +194,10 @@ def load_binsync_state(
                     addr = int(toml_path.stem, 16)
                 except ValueError:
                     continue
+            # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
+            parsed_addr = try_parse_int(addr)
+            if parsed_addr is None:
+                continue
             entry: dict[str, Any] = {}
             if func.name:
                 entry["name"] = func.name
@@ -153,12 +216,16 @@ def load_binsync_state(
                 }
             if stack_vars:
                 entry["stack_vars"] = stack_vars
-            funcs[int(addr)] = entry
+            funcs[parsed_addr] = entry
 
     globals_map: dict[int, dict[str, Any]] = {}
     for gvar in serial.load_many(state_dir / serial.GLOBAL_VARS_FILE, "global_variable"):
         addr = gvar.addr
         if addr is None:
+            continue
+        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
+        parsed_addr = try_parse_int(addr)
+        if parsed_addr is None:
             continue
         record: dict[str, Any] = {}
         if gvar.name:
@@ -167,41 +234,12 @@ def load_binsync_state(
             record["type"] = gvar.type.strip()
         if gvar.size is not None:
             record["size"] = str(gvar.size)
-        globals_map[int(addr)] = record
+        globals_map[parsed_addr] = record
 
-    # rebrew provenance travels as prefixed comments at va+1 (note) / va+2
-    # (ghidra), tagged with the owning function's addr.
-    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
-        text = comment.comment or ""
-        func_addr = comment.func_addr
-        if func_addr is None:
-            if comment.addr is None:
-                continue
-            func_addr = comment.addr - 1
-        func_entry = funcs.get(int(func_addr))
-        if func_entry is None:
-            continue
-        if text.startswith(_NOTE_PREFIX):
-            func_entry["note"] = text[len(_NOTE_PREFIX) :].strip()
-        elif text.startswith(_GHIDRA_PREFIX):
-            func_entry["ghidra"] = text[len(_GHIDRA_PREFIX) :].strip()
-
+    _fold_provenance_comments(
+        funcs, comments if comments is not None else load_binsync_comments(state_dir)
+    )
     return funcs, globals_map
-
-
-def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
-    """Load ``comments.toml`` as ``{addr: {"comment", "func_addr"}}``."""
-    from rebrew.binsync import serial
-
-    out: dict[int, dict[str, Any]] = {}
-    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
-        if comment.addr is None:
-            continue
-        out[int(comment.addr)] = {
-            "comment": comment.comment or "",
-            "func_addr": int(comment.func_addr) if comment.func_addr is not None else None,
-        }
-    return out
 
 
 def load_manifest(state_dir: Path) -> dict[str, str]:
@@ -293,7 +331,21 @@ def load_binsync_enums(state_dir: Path) -> dict[str, dict[str, object]]:
         name = enum.name
         if not isinstance(name, str) or not name.strip():
             continue
-        raw_members = {str(k): int(v) for k, v in (enum.members or {}).items()}
+        # try_parse_int: bare int() truncates 12.9->12, accepts True as 1, and
+        # raises OverflowError on inf — a corrupt remote enum value must not
+        # rewrite the synthesised typedef with a wrong constant.
+        raw_members: dict[str, int] = {}
+        for key, value in (enum.members or {}).items():
+            parsed = try_parse_int(value)
+            if parsed is None:
+                log.warning(
+                    "skipping enum %s member %r: value %r is not an int",
+                    name,
+                    key,
+                    value,
+                )
+                continue
+            raw_members[str(key)] = parsed
         # A non-identifier would inject more than a member into the enumerator list.
         members = {k: v for k, v in raw_members.items() if is_safe_c_ident(k)}
         # Sorted: set order follows per-process str hashing.
@@ -630,11 +682,14 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "size":
         return as_metadata_int(value) if value not in (None, "") else 0
     if field == "stack_vars":
+        # try_parse_int: bare ``v.get("size") or 0`` left string ``"4"`` and
+        # float ``12.9`` alone, so sync compared them unequal to int ``4`` /
+        # refused a truncated size (same rule as normalize_stack_vars).
         return {
             str(parse_int_literal(str(k))): {
                 "name": v.get("name") or "",
                 "type": v.get("type") or "",
-                "size": v.get("size") or 0,
+                "size": try_parse_int(v.get("size") or 0) or 0,
             }
             for k, v in (value or {}).items()
             if isinstance(v, dict)
@@ -704,7 +759,11 @@ def local_sync_records(
         address = getattr(entry, "va", None)
         if address is None:
             continue
-        va = int(address)
+        # try_parse_int: bare int() truncates a corrupt float VA (12.9 -> 12).
+        parsed_va = try_parse_int(address)
+        if parsed_va is None:
+            continue
+        va = parsed_va
         kind = "global" if getattr(entry, "is_data", False) else "function"
         module = getattr(entry, "module", "") or default_module
         key = (unicodedata.normalize("NFC", module), va)
@@ -772,8 +831,12 @@ def remote_sync_records(
     """Read native records under their local module identity; ignore private fields."""
     from rebrew.config import target_module
 
+    # One comments.toml read when this call also has to load the function map:
+    # load_binsync_state folds provenance from the same map.
     if funcs is None or globals_ is None:
-        funcs, globals_ = load_binsync_state(state_dir)
+        if comments is None:
+            comments = load_binsync_comments(state_dir)
+        funcs, globals_ = load_binsync_state(state_dir, comments=comments)
     local = local or {}
     local_keys: dict[tuple[str, str], str] = {}
     for key in local:
@@ -951,6 +1014,14 @@ def sync_action(
     return "conflict"
 
 
+#: Serializes baseline read-modify-write in this process before the sidecar
+#: ``flock``. On Windows ``msvcrt.locking`` raises after a short retry instead
+#: of waiting for another thread of this process, so :func:`file_lock`'s
+#: contract requires a companion thread lock (same pairing as
+#: :func:`rebrew.metadata.locking.file_transaction`).
+_SYNC_BASELINE_THREAD_LOCK = threading.Lock()
+
+
 def acknowledge_sync(
     cfg: ProjectConfig,
     state_dir: Path,
@@ -962,7 +1033,7 @@ def acknowledge_sync(
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
-    with file_lock(path.with_suffix(".lock")):
+    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
         changed = False
         for key in local.keys() & remote.keys():
@@ -1007,7 +1078,7 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with file_lock(path.with_suffix(".lock")):
+    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
         changed = False
         for key in present & own.keys():
@@ -1498,38 +1569,59 @@ def _blank_plain_function_bodies(source: str) -> str:
     return "".join(parts)
 
 
-@lru_cache(maxsize=2)
+#: Per-language compiled queries; bounded like the former ``lru_cache(maxsize=2)``.
+_STATE_TYPE_QUERIES: dict[Any, tuple[Any, Any, Any, Any]] = {}
+_STATE_TYPE_QUERIES_MAX = 2
+#: Guards first-use compilation and map mutation: tree-sitter's ``Query``
+#: constructor can release the GIL, so two threads missing the map would both
+#: compile and leave distinct handles (same hazard as
+#: :class:`rebrew.matcher.mutations.queries.LazyQuery`). Compilation runs under
+#: the lock so callers always share one published tuple per language.
+_STATE_TYPE_QUERIES_LOCK = threading.Lock()
+
+
 def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
     """Compiled tree-sitter queries for unsafe type checks, alias expansion, and pack extraction."""
-    from tree_sitter import Query
+    with _STATE_TYPE_QUERIES_LOCK:
+        cached = _STATE_TYPE_QUERIES.get(language)
+        if cached is not None:
+            return cached
+        from tree_sitter import Query
 
-    unsafe_q = Query(
-        language,
-        "(type_definition) @node\n"
-        "(struct_specifier body: (_)) @node\n"
-        "(enum_specifier body: (_)) @node",
-    )
-    expand_q = Query(
-        language,
-        "(struct_specifier body: (_)) @struct\n"
-        "(field_declaration type: (type_identifier) @member_type)",
-    )
-    combined_q = Query(
-        language,
-        "(type_definition) @typedef\n"
-        "(struct_specifier body: (_)) @struct\n"
-        "(enum_specifier body: (_)) @enum\n"
-        "(field_declaration type: (type_identifier) @member_type)",
-    )
-    combined_pack_q = Query(
-        language,
-        "(type_definition) @typedef\n"
-        "(struct_specifier body: (_)) @struct\n"
-        "(enum_specifier body: (_)) @enum\n"
-        "(field_declaration type: (type_identifier) @member_type)\n"
-        "(preproc_call) @pack",
-    )
-    return unsafe_q, expand_q, combined_q, combined_pack_q
+        unsafe_q = Query(
+            language,
+            "(type_definition) @node\n"
+            "(struct_specifier body: (_)) @node\n"
+            "(enum_specifier body: (_)) @node",
+        )
+        expand_q = Query(
+            language,
+            "(struct_specifier body: (_)) @struct\n"
+            "(field_declaration type: (type_identifier) @member_type)",
+        )
+        combined_q = Query(
+            language,
+            "(type_definition) @typedef\n"
+            "(struct_specifier body: (_)) @struct\n"
+            "(enum_specifier body: (_)) @enum\n"
+            "(field_declaration type: (type_identifier) @member_type)",
+        )
+        combined_pack_q = Query(
+            language,
+            "(type_definition) @typedef\n"
+            "(struct_specifier body: (_)) @struct\n"
+            "(enum_specifier body: (_)) @enum\n"
+            "(field_declaration type: (type_identifier) @member_type)\n"
+            "(preproc_call) @pack",
+        )
+        compiled = (unsafe_q, expand_q, combined_q, combined_pack_q)
+        if (
+            language not in _STATE_TYPE_QUERIES
+            and len(_STATE_TYPE_QUERIES) >= _STATE_TYPE_QUERIES_MAX
+        ):
+            _STATE_TYPE_QUERIES.pop(next(iter(_STATE_TYPE_QUERIES)))
+        _STATE_TYPE_QUERIES[language] = compiled
+        return compiled
 
 
 def _collect_member_type_edits(

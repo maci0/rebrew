@@ -36,6 +36,15 @@ class TestParseCache:
         assert c_parser.parse_c_source(raw)[0] is tree
 
 
+#: Descriptor reads allowed per binding before the data-lookup work budget fails.
+_DATA_LOOKUP_READS_PER_BINDING = 3
+
+
+def _data_lookup_within_budget(reads: int, bindings: int) -> bool:
+    """True when *reads* stay within the per-binding work budget."""
+    return reads <= _DATA_LOOKUP_READS_PER_BINDING * bindings
+
+
 class TestTraversalBudgets:
     def test_signature_inventory_skips_punctuation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         source = "#ifdef S\nint g[3] = {1, 2, 3};\nint f(int x) { return x; }\n#endif\n"
@@ -109,12 +118,22 @@ class TestTraversalBudgets:
         )
         result = source_bindings(text, tmp_path / "many.c", None, tmp_path, tmp_path)
         assert len(result) == count
-        assert reads <= 3 * count
+        assert _data_lookup_within_budget(reads, count)
         # A different name at the same address is a separate view; a repeated
         # anchor for that view reuses the newly appended binding.
         text += "/* ADDRESS: S 0x8000 */\nextern int view;\n" * 2
         result = source_bindings(text, tmp_path / "many.c", None, tmp_path, tmp_path)
         assert [(v.name, v.line) for v in result if v.va == 0x8000] == [("g0", 1), ("view", 203)]
+
+    def test_planted_superlinear_data_lookup_fails_the_budget(self) -> None:
+        # Planted slowdown: one descriptor read past the per-binding bound
+        # must fail the same comparison the live gate uses. Without this, a
+        # weakened `reads <= N * count` still passes while work goes quadratic.
+        bindings = 100
+        assert _data_lookup_within_budget(_DATA_LOOKUP_READS_PER_BINDING * bindings, bindings)
+        assert not _data_lookup_within_budget(
+            _DATA_LOOKUP_READS_PER_BINDING * bindings + 1, bindings
+        )
 
 
 class TestSourceCoordinates:

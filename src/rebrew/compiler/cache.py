@@ -242,6 +242,14 @@ class CompileCache:
         """
         self.hits: int = 0
         self.misses: int = 0
+        # Configured cap even when open fails: stats must not report a 0 MiB
+        # limit for a disabled store (that reads as "no budget" rather than
+        # "store dead"; entries/volume/session still decide nothing then).
+        self._size_limit = size_limit
+        # Sticky: a refused volume/count read (or a store that never opened)
+        # must not leave zeros looking like an empty healthy cache. Set under
+        # ``_store_lock``; readers treat it as "figures decide nothing".
+        self._figures_unreliable: bool = False
         # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
         # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
         # is not atomic, so lock the increments to avoid undercounting.
@@ -268,6 +276,7 @@ class CompileCache:
                 Path(cache_dir).chmod(0o700)
         except Exception as exc:  # any store failure must degrade, not raise
             self._cache = None
+            self._figures_unreliable = True
             _warn_cache_failure(f"open ({cache_dir})", exc)
 
     def get(self, key: str) -> bytes | None:
@@ -277,26 +286,26 @@ class CompileCache:
         A failing store (corruption, lock contention timeout) degrades to a
         miss so compilation proceeds via the compiler subprocess.
         """
-        if self._cache is not None:
-            try:
-                with self._store_lock:
-                    store = self._cache
-                    result = store.get(key, default=None) if store is not None else None
-            except Exception as exc:  # degrade to miss, never break compiles
-                _warn_cache_failure("lookup", exc)
-                result = None
-            if isinstance(result, bytes):
-                with self._counter_lock:
-                    self.hits += 1
-                return result
+        # Read ``_cache`` only under ``_store_lock`` (same rule as
+        # :meth:`is_open`): ``close`` nulls it from another thread, and an
+        # unlocked check-then-lock is a free-threaded data race on the field.
+        try:
+            with self._store_lock:
+                store = self._cache
+                result = store.get(key, default=None) if store is not None else None
+        except Exception as exc:  # degrade to miss, never break compiles
+            _warn_cache_failure("lookup", exc)
+            result = None
+        if isinstance(result, bytes):
+            with self._counter_lock:
+                self.hits += 1
+            return result
         with self._counter_lock:
             self.misses += 1
         return None
 
     def put(self, key: str, obj_bytes: bytes) -> None:
         """Store .obj bytes under *key* (skipped when the store is unusable)."""
-        if self._cache is None:
-            return
         try:
             with self._store_lock:
                 store = self._cache
@@ -316,7 +325,11 @@ class CompileCache:
             # Same once-per-process WARNING as lookup/store/clear/close: a
             # DEBUG log here left ``rebrew cache stats`` reporting an empty
             # cache for a full one, with nothing telling the operator the
-            # read failed rather than the store being empty.
+            # read failed rather than the store being empty. Stick the
+            # unreliable bit so ``stats()`` / ``cache stats`` refuse that
+            # empty-and-healthy reading even after the warn-once latch.
+            with self._store_lock:
+                self._figures_unreliable = True
             _warn_cache_failure("volume", exc)
             return 0
 
@@ -328,6 +341,8 @@ class CompileCache:
                 store = self._cache
                 return len(store) if store is not None else 0
         except Exception as exc:
+            with self._store_lock:
+                self._figures_unreliable = True
             _warn_cache_failure("count", exc)
             return 0
 
@@ -377,6 +392,16 @@ class CompileCache:
         Includes in-process hit/miss counters under ``session_hits``,
         ``session_misses``, and ``session_hit_rate_pct``.  These reset
         when the process exits; they reflect only the current session.
+
+        When the store failed to open (``is_open()`` is false), ``entries``
+        and ``volume_*`` are zero and every ``get`` counted as a miss: the
+        session rate then measures lookup attempts against a dead store,
+        not disk-cache work. The same applies after a refused volume or
+        count read on an otherwise open store (zeros that would read as
+        empty-and-healthy). Callers that surface these figures
+        (``rebrew cache stats``) must say they decide nothing in that case;
+        ``figures_decide_nothing`` is ``1`` then so machine readers need
+        not infer it from the zeros alone.
         """
         with self._counter_lock:
             hits = self.hits
@@ -387,10 +412,22 @@ class CompileCache:
         hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         with self._store_lock:
             store = self._cache
-            size_limit = getattr(store, "size_limit", 0) if store is not None else 0
+            # Prefer the live store's cap when open; fall back to the
+            # constructor argument when the store never opened or was closed,
+            # so a disabled handle still reports the configured budget.
+            if store is not None:
+                size_limit = getattr(store, "size_limit", self._size_limit)
+            else:
+                size_limit = self._size_limit
+            figures_unreliable = store is None or self._figures_unreliable
         volume = self.volume
-        return {
-            "entries": self.count,
+        entries = self.count
+        # ``volume`` / ``count`` may stick ``_figures_unreliable`` on a
+        # refused read; re-check after both properties run.
+        with self._store_lock:
+            figures_unreliable = figures_unreliable or self._figures_unreliable
+        report: dict[str, int | float] = {
+            "entries": entries,
             "volume_bytes": volume,
             "volume_mib": mib_or_zero(volume),
             "size_limit_mib": mib_or_zero(size_limit),
@@ -398,6 +435,10 @@ class CompileCache:
             "session_misses": misses,
             "session_hit_rate_pct": hit_rate,
         }
+        if figures_unreliable:
+            # Machine-readable: zeros alone still look like an empty cache.
+            report["figures_decide_nothing"] = 1
+        return report
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +457,9 @@ class CompileCache:
 #: privately and publish them here. Rendering requires ``entries``, ``volume_mib``, and
 #: ``size_limit_mib``. Backends unable to attribute per-process lookups (e.g. remote/shared
 #: stores) omit all three ``session_*`` keys. The command then reports no lookups.
+#: When entries/volume/session cannot be attributed (store never opened, closed, or a
+#: volume/count read refused), publish ``figures_decide_nothing`` as ``1`` so zeros are
+#: not read as an empty healthy cache.
 class CacheBackend(Protocol):
     """Store interface for compile-cache backends."""
 
@@ -1087,7 +1131,8 @@ def _drop_dir_index(directory: str) -> None:
     global _dir_index_names
     call_cache = _CALL_DIR_CACHE.get()
     if call_cache is not None:
-        call_cache.pop(directory, None)
+        with _CALL_WALK_CACHE_LOCK:
+            call_cache.pop(directory, None)
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
@@ -1104,6 +1149,15 @@ _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | 
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
     "_CALL_REALPATH_CACHE", default=None
 )
+#: Guards the in-scope maps :data:`_CALL_DIR_CACHE` / :data:`_CALL_REALPATH_CACHE`
+#: hold. ``contextvars.copy_context().run`` (and any worker that inherits the
+#: binding) shares the same dict objects; concurrent include walks
+#: check-then-store into them, so without this lock free-threaded builds race
+#: those dicts the same way :data:`_INCLUDE_CLOSURE_DISK` needed
+#: :data:`_INCLUDE_CLOSURE_DISK_LOCK`. Never hold this across
+#: :data:`_DIR_INDEX_LOCK` (or the reverse): :func:`_drop_dir_index` takes
+#: walk-cache then dir-index.
+_CALL_WALK_CACHE_LOCK = threading.Lock()
 
 
 def _folded_children(
@@ -1116,7 +1170,8 @@ def _folded_children(
     global _dir_index_names
     call_cache = _CALL_DIR_CACHE.get()
     if call_cache is not None:
-        hit = call_cache.get(directory)
+        with _CALL_WALK_CACHE_LOCK:
+            hit = call_cache.get(directory)
         if hit is not None:
             return hit
     if st is None:
@@ -1135,7 +1190,8 @@ def _folded_children(
     # by the closure proof above this index, not here.
     if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
         if call_cache is not None:
-            call_cache[directory] = cached[1]
+            with _CALL_WALK_CACHE_LOCK:
+                call_cache[directory] = cached[1]
         return cached[1]
     grouped: dict[str, list[tuple[str, int]]] = {}
     with os.scandir(directory) as children:
@@ -1154,7 +1210,8 @@ def _folded_children(
             grouped.setdefault(fold_name(child.name), []).append((child.path, kind))
     index = {name: tuple(paths) for name, paths in grouped.items()}
     if call_cache is not None:
-        call_cache[directory] = index
+        with _CALL_WALK_CACHE_LOCK:
+            call_cache[directory] = index
     if not is_racy_stat(st.st_mtime_ns):
         size = sum(len(paths) for paths in index.values())
         with _DIR_INDEX_LOCK:
@@ -1182,7 +1239,12 @@ def _walk_include_path_checked(
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
     st: os.stat_result | None
-    if call_cache is not None and candidate in call_cache:
+    if call_cache is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            cached_listing = candidate in call_cache
+    else:
+        cached_listing = False
+    if cached_listing:
         st = None
     else:
         try:
@@ -1193,9 +1255,7 @@ def _walk_include_path_checked(
             return None
         st = directory_st
     if rp_cache is not None:
-        real_base = rp_cache.get(candidate)
-        if real_base is None:
-            real_base = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+        real_base = _realpath_cached(rp_cache, candidate)
         all_canonical = real_base == candidate
     else:
         all_canonical = False
@@ -1247,9 +1307,7 @@ def _walk_include_path_checked(
     if all_canonical:
         resolved = candidate
     elif rp_cache is not None:
-        resolved = rp_cache.get(candidate)
-        if resolved is None:
-            resolved = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+        resolved = _realpath_cached(rp_cache, candidate)
     else:
         resolved = os.path.realpath(candidate, strict=True)
     if lexical is not None:
@@ -1257,6 +1315,25 @@ def _walk_include_path_checked(
             candidate = str(Path(candidate).absolute())
         lexical.append((candidate, resolved))
     return Path(resolved)
+
+
+def _realpath_cached(rp_cache: dict[str, str], candidate: str) -> str:
+    """``os.path.realpath`` of *candidate*, memoized in the shared walk cache.
+
+    Lookup and publish under :data:`_CALL_WALK_CACHE_LOCK`; the realpath I/O
+    stays outside so concurrent walkers do not serialize on disk.
+    """
+    with _CALL_WALK_CACHE_LOCK:
+        hit = rp_cache.get(candidate)
+    if hit is not None:
+        return hit
+    resolved = os.path.realpath(candidate, strict=True)
+    with _CALL_WALK_CACHE_LOCK:
+        raced = rp_cache.get(candidate)
+        if raced is not None:
+            return raced
+        rp_cache[candidate] = resolved
+    return resolved
 
 
 def _include_spelling_parent(spelling: str) -> str:
@@ -1328,9 +1405,11 @@ def clear_include_closure_memo() -> None:
     Mirrors ``include_fingerprint.cache_clear``: production callers rely on
     the memo's own validity checks, so only a forced refresh (a benchmark
     that must time the scan, not its hit) needs this. Also drops the
-    folded-children directory index the scan walks through: leaving it
-    warm makes a re-scan after this clear run at hit speed on its second
-    sample, still not the cold cost.
+    folded-children directory index the scan walks through, the per-header
+    content-digest memo, the reached-header dependency digest LRU, and the
+    content-addressed time-macro memo: leaving any of those warm makes a
+    re-scan after this clear run at hit speed on its second sample, still
+    not the cold cost.
     """
     global _dir_index_names, _include_closure_memo_chars
     with _INCLUDE_CLOSURE_LOCK:
@@ -1342,6 +1421,9 @@ def clear_include_closure_memo() -> None:
         _dir_index_names = 0
     with _HEADER_DIGEST_LOCK:
         _HEADER_DIGEST_MEMO.clear()
+    _HEADER_DIGESTS.clear()
+    with _HEADER_TIME_MACRO_LOCK:
+        _HEADER_TIME_MACRO_CACHE.clear()
 
 
 def _include_closure_disk_version() -> bytes:
@@ -1397,11 +1479,19 @@ def include_closure_cache(path: Path) -> Generator[None]:
         yield
     finally:
         _INCLUDE_CLOSURE_DISK.reset(token)
-    if not any(
-        # A disk hit records the very same tuple it decoded.
-        entries.get(key) is not entry
-        for key, entry in used.items()
-    ):
+    # Snapshot under the disk lock: ``ThreadPoolExecutor`` workers inherit the
+    # same ``(entries, used)`` dicts and may still check-then-store after this
+    # scope resets the ContextVar (a caller that did not join). Iterating or
+    # encoding ``used`` unlocked races those stores (lost keys / ``dictionary
+    # changed size during iteration``). Persist the snapshot only.
+    with _INCLUDE_CLOSURE_DISK_LOCK:
+        used_snapshot = dict(used)
+        dirty = any(
+            # A disk hit records the very same tuple it decoded.
+            entries.get(key) is not entry
+            for key, entry in used_snapshot.items()
+        )
+    if not dirty:
         return
     # Re-read and merge under lock: a peer that persisted since our entry
     # snapshot holds keys we never saw, and a whole-file rewrite from our
@@ -1409,11 +1499,11 @@ def include_closure_cache(path: Path) -> Generator[None]:
     # conflict; disjoint peer keys survive.
     with _INCLUDE_CLOSURE_PERSIST_LOCK, file_lock(Path(str(path) + ".lock")):
         merged = _read_entries()
-        merged.update(used)
+        merged.update(used_snapshot)
         try:
             body = msgspec.json.encode(merged)
             if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-                body = msgspec.json.encode(used)
+                body = msgspec.json.encode(used_snapshot)
         except UnicodeEncodeError:
             # A non-UTF-8 disk path (surrogateescape) in a closure cannot
             # round-trip through JSON; skip the memo instead of failing the

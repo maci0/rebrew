@@ -3646,7 +3646,7 @@ reversed_dir = "src/game"
 [metadata]
 backend = "pgsql"
 [metadata.pgsql]
-dsn = "service=rebrew"
+dsn = "service=rebrew sslmode=require"
 project = "game"
 """,
         )
@@ -3671,7 +3671,7 @@ reversed_dir = "src/game"
 [metadata]
 backend = "pgsql"
 [metadata.pgsql]
-dsn = "service=rebrew"
+dsn = "service=rebrew sslmode=require"
 project = "game"
 """,
         )

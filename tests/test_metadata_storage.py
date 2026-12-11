@@ -228,7 +228,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which stores only ``user_version`` and the table DDL; the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -271,7 +271,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 row the current CHECK forbids fails closed: the rebuild's copy
@@ -325,7 +325,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -385,7 +385,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -421,7 +421,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -464,7 +464,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
             shas = dict(
                 connection.execute("SELECT path, content_sha256 FROM metadata_documents").fetchall()
             )
@@ -481,6 +481,108 @@ class TestBackendContract:
             ).fetchone()[0]
         assert invalidated is None
         assert store.digest() == hashlib.sha256(b"format = 3\n# edited\n").hexdigest()
+        # A NULL content_sha256 must not stall revision: NULL != hex is
+        # unknown in SQL, so the upsert used to rewrite content and leave
+        # revision unchanged. Change content while the hash is still NULL.
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            before = connection.execute(
+                "SELECT revision, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert before[1] is None
+        store.write_text("format = 3\n# via store\n")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            changed = connection.execute(
+                "SELECT revision, content, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert changed[0] == before[0] + 1
+        assert changed[1] == "format = 3\n# via store\n"
+        assert changed[2] == hashlib.sha256(b"format = 3\n# via store\n").hexdigest()
+        # Same body with a NULL hash only restores the digest.
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content_sha256 = NULL "
+                "WHERE path = 'rebrew-functions.toml'"
+            )
+        store.write_text("format = 3\n# via store\n")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            same = connection.execute(
+                "SELECT revision, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert same[0] == changed[0]
+        assert same[1] == changed[2]
+
+    def test_v8_schema_upgrades_in_place_and_rejects_non_hex_digest(
+        self, tmp_path: Path
+    ) -> None:
+        import hashlib
+
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _ROOT_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+            _V8_DDL,
+            _is_upgradable_v8,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        good = hashlib.sha256(b"format = 3\n").hexdigest()
+        rows = (
+            ("rebrew-functions.toml", 3, good, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, hashlib.sha256(b"format = 2\n").hexdigest(), "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 8")
+            connection.execute(_V8_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content_sha256, content) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v8(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.digest() == good
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+            kept = connection.execute(
+                "SELECT path, revision, content_sha256, content FROM metadata_documents "
+                "ORDER BY path"
+            ).fetchall()
+        assert kept == sorted(rows)
+
+        # A non-hex 64-character digest fails the v9 CHECK and rolls back.
+        bad = tmp_path / "bad" / DATABASE_FILENAME
+        bad.parent.mkdir()
+        with sqlite3.connect(bad) as connection:
+            connection.execute("PRAGMA user_version = 8")
+            connection.execute(_V8_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content_sha256, content) "
+                "VALUES (?, ?, ?, ?)",
+                ("rebrew-functions.toml", 1, "G" * 64, "format = 3\n"),
+            )
+        assert _is_upgradable_v8(bad)
+        bad_store = metadata_store(
+            bad.parent / "rebrew-functions.toml", backend="sqlite", root=bad.parent
+        )
+        with pytest.raises(MetadataStorageError):
+            bad_store.read("test")
+        with sqlite3.connect(f"file:{bad}?mode=ro", uri=True) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            assert connection.execute(
+                "SELECT content_sha256 FROM metadata_documents"
+            ).fetchone()[0] == ("G" * 64)
 
     @pytest.mark.parametrize(
         "row",
@@ -915,6 +1017,8 @@ class TestReadingSession:
         path = tmp_path / "rebrew-functions.toml"
 
         def recreate(name: str) -> None:
+            from thread_util import join_all
+
             def run() -> None:
                 writer = SqliteStore(path, tmp_path)
                 writer.remove()
@@ -922,7 +1026,7 @@ class TestReadingSession:
 
             worker = threading.Thread(target=run)
             worker.start()
-            worker.join()
+            join_all([worker])
 
         store = SqliteStore(path, tmp_path)
         store.write({"format": 3, "who": "A"}, "test")

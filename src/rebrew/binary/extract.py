@@ -38,7 +38,7 @@ lazy from rebrew.catalog import cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, try_parse_int
+lazy from rebrew.utils import TerminalTable, atomic_write_bytes, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def cmd_extract(
 
             bin_dir.mkdir(parents=True, exist_ok=True)
             bin_path = bin_dir / f"func_0x{va:08X}.bin"
-            bin_path.write_bytes(code)
+            atomic_write_bytes(bin_path, code)
 
             if json_output:
                 json_print(
@@ -235,7 +235,7 @@ def cmd_batch(
 
         bin_path = bin_dir / f"func_0x{va:08X}.bin"
         if not dry_run:
-            bin_path.write_bytes(code)
+            atomic_write_bytes(bin_path, code)
         elif json_output:
             items.append(
                 {

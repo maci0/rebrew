@@ -127,7 +127,7 @@ shifts `edx` before moving the result to `eax`.
 - **VC 7.0 SP1 differs from RTM in 32 corpus rows** (the early-probe
   differences below are a subset; VC 8.0 SP1 also differs on probe17
   `_alloc_flags`). See the
-  [current corpus comparison](../README.md#machine-readable-corpus-codegen-corpus-json).
+  [current corpus comparison](../README.md#machine-readable-corpus-codegen_corpusjson).
 
 - `==`/`!=` FP (`fcmp2` `a==b`, `fc5` `a!=0.0`, `fc8` `a!=b`, `fc9`
   `a==0.0`) switch from two-load `fucompp` (`da e9`) to memory-operand

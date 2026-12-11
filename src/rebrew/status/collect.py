@@ -20,7 +20,13 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import clip_span as clip_span
-lazy from rebrew.utils import floor_pct, last_change_ns, merged_span_bytes, try_parse_int
+lazy from rebrew.utils import (
+    floor_pct,
+    last_change_ns,
+    merged_span_bytes,
+    numpy_module,
+    try_parse_int,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
 log = logging.getLogger(__name__)
@@ -408,26 +414,52 @@ class StatusReport:
 # ---------------------------------------------------------------------------
 
 
-def compare_file_bytes(reference: bytes, built: bytes) -> tuple[int, int]:
+#: Cap one ``frombuffer`` / XOR chunk so a multi-hundred-MiB image never
+#: materializes two full uint8 views or one giant int (same bound spirit as
+#: ``binary.ne_compare._MATCH_CHUNK``; status keeps 4 MiB for cache locality).
+_COMPARE_FILE_CHUNK = 4 * 1024 * 1024
+#: Below this shared size a single big-int XOR beats NumPy import/setup; at
+#: and above it, prefer the shared probe with a chunked XOR fallback.
+_COMPARE_FILE_NP_THRESHOLD = 65536
+
+
+def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview) -> tuple[int, int]:
     """Same-offset match count and span.
 
     The span is the longer length. Bytes the shorter file does not have are
     unmatched, so a truncated image cannot score as the whole reference.
+    Accepts ``memoryview`` so callers can score section windows without
+    copying each slice into a new ``bytes`` object.
+
+    Exact integer equality, bit for bit with a scalar per-byte walk. Routes
+    through :func:`rebrew.utils.numpy_module` so tests can force each lane the
+    same way as ``ne_compare`` / ``merged_span_bytes``; when the probe is empty
+    the chunked big-int XOR fallback keeps the same count.
     """
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
     size = min(len(reference), len(built))
-    if size >= 65536:
-        import numpy as np
-
-        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
-        built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
-        chunk = 4 * 1024 * 1024
+    if size >= _COMPARE_FILE_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
+            ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
+            built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
+            matches = 0
+            for off in range(0, size, _COMPARE_FILE_CHUNK):
+                end = min(off + _COMPARE_FILE_CHUNK, size)
+                matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+            return matches, span
+        # No numpy: chunked big-int XOR so a huge image never materializes one
+        # giant int + bytes copy (same contract as ne_compare / fingerprints).
         matches = 0
-        for off in range(0, size, chunk):
-            end = min(off + chunk, size)
-            matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+        for off in range(0, size, _COMPARE_FILE_CHUNK):
+            end = min(off + _COMPARE_FILE_CHUNK, size)
+            width = end - off
+            xor = int.from_bytes(reference[off:end], "little") ^ int.from_bytes(
+                built[off:end], "little"
+            )
+            matches += xor.to_bytes(width, "little").count(0)
         return matches, span
     # A byte matches where the XOR of the two images is zero: the big-integer XOR and
     # bytes.count run over whole words in C instead of one Python comparison per byte.
@@ -479,8 +511,16 @@ def _display_built(root: Path, path: Path) -> str:
         return str(path)
 
 
-def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
-    """Score the raw link when configured, otherwise the built image."""
+def attach_file_similarity(
+    report: StatusReport, cfg: ProjectConfig, *, info: BinaryInfo | None = None
+) -> None:
+    """Score the raw link when configured, otherwise the built image.
+
+    *info* is the caller's already-parsed target binary (``collect_status``
+    has one). Passing it skips a second ``load_binary`` and reuses the
+    image bytes when the parse already holds them, so status does not
+    re-read the reference file for the section windows.
+    """
     raw = getattr(cfg, "raw_link", None)
     built = find_built_image(cfg.root, cfg.target_name, raw)
     if built is None:
@@ -499,7 +539,11 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
     ref = Path(getattr(cfg, "target_binary", "") or "")
     if not ref.is_file():
         return
-    reference, produced = ref.read_bytes(), built.read_bytes()
+    # Prefer the caller's parse: ``collect_status`` already paid for it, and
+    # ``BinaryInfo.data`` is the same bytes a fresh ``read_bytes`` would
+    # return (often already warm from gap/tail accounting on this run).
+    reference = info.data if info is not None else ref.read_bytes()
+    produced = built.read_bytes()
     matched, total = compare_file_bytes(reference, produced)
     report.file_matched_bytes = matched
     report.file_total_bytes = total
@@ -524,17 +568,22 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
             report.file_content_bytes = covered
             report.file_reference_bytes = ref_bytes
             report.file_content_window = window
-    loaded = target_binary(cfg)
-    if loaded is not None:
+    if info is None:
+        loaded = target_binary(cfg)
+        info = loaded[1] if loaded is not None else None
+    if info is not None:
+        # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
+        # full copy of each raw section for the XOR/NumPy count.
+        ref_view, produced_view = memoryview(reference), memoryview(produced)
         cursor = 0
-        for sec in sorted(loaded[1].sections.values(), key=lambda s: s.file_offset):
+        for sec in sorted(info.sections.values(), key=lambda s: s.file_offset):
             lo, hi = (
                 max(cursor, sec.file_offset),
                 min(len(reference), sec.file_offset + sec.raw_size),
             )
             if hi <= lo:
                 continue
-            same, span = compare_file_bytes(reference[lo:hi], produced[lo:hi])
+            same, span = compare_file_bytes(ref_view[lo:hi], produced_view[lo:hi])
             report.file_sections[sec.name] = {"matched_bytes": same, "total_bytes": span}
             cursor = hi
         report.file_sections["headers / other"] = {
@@ -592,22 +641,29 @@ def load_verify_info(
     if not isinstance(entries, dict) or not entries:
         return None
 
+    from rebrew.metadata.document import canonical_va_key
+
     passed = 0
     failed = 0
     library_passed = 0
     library_total = 0
-    for entry_data in entries.values():
+    for va_key, entry_data in entries.items():
         if not isinstance(entry_data, dict):
             continue
         # A row without a verdict status is malformed — skipped, never
         # counted as failed.
         if not entry_data.get("status"):
             continue
-        try:
-            _va = int(str(entry_data.get("va")), 16)
-        except ValueError:
-            _va = None
-        on_library = _va in library_vas
+        # try_parse_int: bare int(str(va), 16) re-reads a decimal int VA as
+        # hex digits (4198400 -> 0x4198400), and a missing ``va`` field left
+        # library rows uncounted even when the entry key is the hex VA.
+        # Key fallback uses canonical_va_key (same as load_verify_details) so
+        # a bare decimal key like "4097" is not invented as 0x4097.
+        _va = try_parse_int(entry_data.get("va"), base=16)
+        if _va is None:
+            parsed_key = canonical_va_key(va_key)
+            _va = parsed_key if type(parsed_key) is int else None
+        on_library = _va is not None and _va in library_vas
         library_total += on_library
         if entry_data.get("passed", False):
             passed += 1
@@ -631,14 +687,17 @@ def load_verify_info(
     # Stale when a source or function metadata (SIZE/CFLAGS/TOOLCHAIN need no
     # source rewrite) changed after the cache. ``last_change_ns`` includes
     # ctime, so a same-size rewrite restoring the old mtime still reads newer.
-    # Stat each path once. An unreadable cache mtime reports stale.
+    # Stat each path once; chain so a cold ``iter_sources`` walk can stop at
+    # the first newer file without materializing the whole tree first.
+    # An unreadable cache mtime reports stale.
     stale = cache_mtime_ns is None
     if cache_mtime_ns:
+        import itertools
         import os
 
         os_stat = os.stat
         paths: Any = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
-        for src in [*paths, metadata_path(cfg)]:
+        for src in itertools.chain(paths, (metadata_path(cfg),)):
             try:
                 if last_change_ns(os_stat(src)) > cache_mtime_ns:
                     stale = True
@@ -696,7 +755,8 @@ def load_verify_details(
         if not isinstance(status, str) or not status:
             continue
         va = canonical_va_key(va_str)
-        if not isinstance(va, int):
+        # type() rejects bool: isinstance(True, int) would key details at VA 1.
+        if type(va) is not int:
             continue
         details[va] = (status, bool(entry_data.get("effective_match", False)))
     return details
@@ -780,13 +840,14 @@ def _similarity_mean(values: list[float]) -> float:
 def _span_intervals(
     text: bytes, text_va: int, spans: list[tuple[int, int]]
 ) -> list[tuple[int, int]]:
-    """Clamp each ``(va, size)`` span to a half-open interval in *text*."""
+    """Clamp each ``(va, size)`` span to a half-open interval in *text*, sorted."""
     intervals: list[tuple[int, int]] = []
     for va, size in spans:
         lo = max(0, va - text_va)
         hi = min(len(text), va - text_va + size)
         if hi > lo:
             intervals.append((lo, hi))
+    intervals.sort()
     return intervals
 
 
@@ -806,7 +867,7 @@ def classify_text_gaps(
     intervals = _span_intervals(text, text_va, spans)
     padding = unattributed = 0
     cursor = 0
-    for lo, hi in sorted(intervals):
+    for lo, hi in intervals:
         if lo > cursor:
             padding, unattributed = _count_gap(text[cursor:lo], padding, unattributed, fill_bytes)
         cursor = max(cursor, hi)
@@ -828,7 +889,8 @@ def classify_unattributed_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     cursor = 0
-    for lo, hi in sorted(intervals) + [(len(text), len(text))]:
+    # Sentinel end avoids building ``intervals + [(len, len)]`` on every call.
+    for lo, hi in intervals:
         if lo > cursor:
             chunk = text[cursor:lo]
             fill, lead = _gap_fill(chunk, fill_bytes)
@@ -836,6 +898,12 @@ def classify_unattributed_ranges(
             if len(chunk) - fill > 0:
                 ranges.append((text_va + cursor + lead, len(chunk) - fill))
         cursor = max(cursor, hi)
+    if cursor < len(text):
+        chunk = text[cursor:]
+        fill, lead = _gap_fill(chunk, fill_bytes)
+        padding += fill
+        if len(chunk) - fill > 0:
+            ranges.append((text_va + cursor + lead, len(chunk) - fill))
     return padding, ranges
 
 
@@ -993,46 +1061,54 @@ def compute_text_size(cfg: ProjectConfig) -> int:
         return 0
 
 
+#: Match ``utils.merged_span_bytes``: at this many claims prefer the shared
+#: NumPy probe; below it the pure-Python merge wins on setup cost.
+_MERGE_CLAIMED_NP_THRESHOLD = 4096
+
+
 def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Sort half-open intervals and union the ones that overlap or touch.
 
     Subtraction needs only the union, and a merged list is disjoint, so
     :func:`unclaimed` can bisect to the first overlapping claim instead of
     walking every earlier function in the section.
-    """
-    import sys
 
+    Exact half-open unions, bit for bit with the scalar merge below. Routes
+    through :func:`rebrew.utils.numpy_module` so tests can force each lane the
+    same way as ``merged_span_bytes`` / ``ne_compare``; when the probe is empty
+    the scalar merge keeps the same intervals.
+    """
     n = len(claimed)
-    if n >= 4096 and ("numpy" in sys.modules or n >= 100_000):
-        try:
+    if n >= _MERGE_CLAIMED_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
             import itertools
 
-            import numpy as np
-
-            arr = np.fromiter(
-                itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
-            ).reshape(-1, 2)
-            starts = arr[:, 0]
-            ends = arr[:, 1]
-            valid = ends > starts
-            if not np.any(valid):
-                return []
-            starts = starts[valid]
-            ends = ends[valid]
-            order = np.argsort(starts, kind="quicksort")
-            starts = starts[order]
-            max_ends = np.maximum.accumulate(ends[order])
-            gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
-            out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
-            out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
-            out_starts[0] = starts[0]
-            out_ends[-1] = max_ends[-1]
-            if gap_idx.size:
-                out_starts[1:] = starts[gap_idx + 1]
-                out_ends[:-1] = max_ends[gap_idx]
-            return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
-        except ImportError, OverflowError, ValueError:
-            pass
+            try:
+                arr = np.fromiter(
+                    itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
+                ).reshape(-1, 2)
+                starts = arr[:, 0]
+                ends = arr[:, 1]
+                valid = ends > starts
+                if not np.any(valid):
+                    return []
+                starts = starts[valid]
+                ends = ends[valid]
+                order = np.argsort(starts, kind="quicksort")
+                starts = starts[order]
+                max_ends = np.maximum.accumulate(ends[order])
+                gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+                out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
+                out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
+                out_starts[0] = starts[0]
+                out_ends[-1] = max_ends[-1]
+                if gap_idx.size:
+                    out_starts[1:] = starts[gap_idx + 1]
+                    out_ends[:-1] = max_ends[gap_idx]
+                return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
+            except OverflowError, ValueError:
+                pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
         if hi <= lo:
@@ -1177,9 +1253,14 @@ def initialized_data_ranges(
         sec = info.sections.get(name)
         if sec is None:
             continue
-        extent = min(int(sec.size), int(sec.raw_size))
+        # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
+        # invents 1 from bool True; a corrupt section extent must not move
+        # initialized-data accounting.
+        size = try_parse_int(sec.size) or 0
+        raw_size = try_parse_int(sec.raw_size) or 0
+        extent = min(size, raw_size)
         if extent > 0:
-            start = int(sec.va)
+            start = try_parse_int(sec.va) or 0
             ranges.append((start, start + extent))
     for cut_start, cut_end in postlink_copied_ranges(cfg, info=info):
         ranges = cut_range(ranges, cut_start, cut_end)
@@ -1203,9 +1284,11 @@ def postlink_copied_ranges(
     rdata = info.sections.get(".rdata")
     rdata_end = 0
     if rdata is not None:
-        extent = min(int(rdata.size), int(rdata.raw_size))
+        size = try_parse_int(rdata.size) or 0
+        raw_size = try_parse_int(rdata.raw_size) or 0
+        extent = min(size, raw_size)
         if extent > 0:
-            rdata_end = int(rdata.va) + extent
+            rdata_end = (try_parse_int(rdata.va) or 0) + extent
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
@@ -1444,7 +1527,7 @@ def collect_status(
     verify_missing_size = 0
     effective_matches = 0
     library_identified = 0
-    derived_starts: list[int] = []
+    derived_starts: set[int] = set()
     has_verify_statuses = bool(verify_statuses)
     has_verify_details = bool(verify_details)
     has_text_section = text_section is not None
@@ -1479,7 +1562,7 @@ def collect_status(
             library_identified += 1
             span_va, size = _span(va, info)
             if size == 0:
-                derived_starts.append(span_va)
+                derived_starts.add(span_va)
             if trusted is None:
                 matched_bytes += size
                 status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
@@ -1526,12 +1609,14 @@ def collect_status(
         score = info_get("similarity")
         if score is not None and effective == ann_status:
             # Hand-edited non-finite/non-numeric similarity: one NaN poisons
-            # the mean and breaks JSON output (allow_nan=False).
+            # the mean and breaks JSON output (allow_nan=False). Out-of-range
+            # values (metadata field is 0..100) would invent a mean no stored
+            # verdict could produce — e.g. 500 beside 50 averages to 275.
             try:
                 score_value = float(score)
             except TypeError, ValueError, OverflowError:
                 score_value = math.nan
-            if math.isfinite(score_value):
+            if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
 
         raw_size = info_get("size")
@@ -1623,11 +1708,13 @@ def collect_status(
     if derived_starts and text_section is not None:
         text_lo = text_section.va
         text_hi = text_section.va + text_section.size
-        known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_starts} | {text_hi})
+        # Sort once: the same unique VAs feed known_starts and the unclaimed walk.
+        derived_unique = sorted(derived_starts)
+        known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_unique} | {text_hi})
         claimed = merge_claimed([(span_va, span_va + size) for span_va, size in spans if size > 0])
 
         derived = 0
-        for va in sorted(set(derived_starts)):
+        for va in derived_unique:
             lo = max(va, text_lo)
             index = bisect.bisect_right(known_starts, va)
             hi = known_starts[index] if index < len(known_starts) else text_hi
@@ -1691,7 +1778,8 @@ def collect_status(
         ):
             extent = fields_get("size")
             end = text_section.va + min(text_section.size, text_section.raw_size)
-            if isinstance(extent, int) and text_section.va <= va < va + extent <= end:
+            # type() rejects bool: isinstance(True, int) invents a 1-byte span.
+            if type(extent) is int and extent > 0 and text_section.va <= va < va + extent <= end:
                 embedded.append((va, va + extent))
         if not fields_get("name"):
             continue
@@ -1731,12 +1819,14 @@ def collect_status(
             data_spans[bucket].append((va, va + size))
     if embedded and loaded is not None:
         claimed = merge_claimed([(va, va + size) for va, size in spans])
-        pieces = [
-            piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
-        ]
+        # One unclaimed walk per embedded item: (A∪B)\C = (A\C)∪(B\C), so
+        # merging the per-item remainders equals unclaiming the merged spans,
+        # and the matcher still needs the per-item lists for whole-item credit.
+        unclaimed_items = [unclaimed(lo, hi, claimed) for lo, hi in embedded]
+        pieces = merge_claimed([piece for item in unclaimed_items for piece in item])
         report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
         report.embedded_data_matched_bytes = _matching_embedded_bytes(
-            cfg, loaded[1], [unclaimed(lo, hi, claimed) for lo, hi in embedded]
+            cfg, loaded[1], unclaimed_items
         )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
     gaps = _text_gap_ranges(cfg, spans, loaded[1] if loaded is not None else None)
@@ -1795,10 +1885,11 @@ def collect_status(
     verified = sum(end - start for start, end in clipped_buckets["verified"])
     report.data_conflicting_verified_bytes = verified - report.data_verified_bytes
 
-    # Verify info
     if trusted is None:
         sources_arg: Any = source_strs
         report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
-        attach_file_similarity(report, cfg)
+        attach_file_similarity(
+            report, cfg, info=loaded[1] if loaded is not None else None
+        )
 
     return report

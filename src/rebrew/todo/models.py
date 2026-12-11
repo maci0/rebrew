@@ -482,8 +482,24 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
         existing = EXTERN_CACHE.get(key)
         if existing is not None:
             return existing
-        if len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
-            EXTERN_CACHE.pop(next(iter(EXTERN_CACHE)), None)
+        # Persist a dirty victim before dropping it: a peer begin for that
+        # root otherwise reloads a disk image that never saw its remembers,
+        # and the holder's later flush can lose to that empty republish.
+        # Record lock nests under EXTERN_CACHE_LOCK (flush/remember take only
+        # the record lock), so this cannot invert with those paths.
+        # Drop under the record lock after a clean flush: releasing first
+        # lets a concurrent remember dirty the victim again, and the
+        # delete would then discard those names. If the flush fails (disk
+        # full, permissions), keep the dirty victim rather than dropping
+        # remembers that never reached the file.
+        while len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
+            victim_key = next(iter(EXTERN_CACHE))
+            victim = EXTERN_CACHE[victim_key]
+            with victim["lock"]:
+                _flush_extern_cache_locked(victim)
+                if victim.get("dirty"):
+                    break
+                del EXTERN_CACHE[victim_key]
         EXTERN_CACHE[key] = record
     return record
 
@@ -504,31 +520,36 @@ def extern_cache_remember(
         cache["dirty"] = True
 
 
+def _flush_extern_cache_locked(cache: dict[str, Any]) -> None:
+    """Write *cache* when dirty. Caller holds ``cache["lock"]``."""
+    from rebrew.utils import atomic_write_text
+
+    if not cache.get("dirty"):
+        return
+    cache_path = Path(cache["dir"]) / ".rebrew" / "extern-names.json"
+    try:
+        atomic_write_text(
+            cache_path,
+            json.dumps(
+                {"version": EXTERN_CACHE_VERSION, "files": cache["files"]},
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
+        return
+    cache["dirty"] = False
+
+
 def flush_extern_cache(cache: dict[str, Any]) -> None:
     """Write extern names for the next process. A failure leaves the counts.
 
     Snapshot and write share the record lock so a remember that lands during
     the write cannot be marked clean without reaching the file.
     """
-    from rebrew.utils import atomic_write_text
-
     with cache["lock"]:
-        if not cache.get("dirty"):
-            return
-        cache_path = Path(cache["dir"]) / ".rebrew" / "extern-names.json"
-        try:
-            atomic_write_text(
-                cache_path,
-                json.dumps(
-                    {"version": EXTERN_CACHE_VERSION, "files": cache["files"]},
-                    separators=(",", ":"),
-                ),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
-            return
-        cache["dirty"] = False
+        _flush_extern_cache_locked(cache)
 
 
 def caller_counts(
@@ -664,12 +685,19 @@ def caller_suffix(
 
 def caller_boost_for_count(callers: int) -> float:
     """Effort tie-break bonus for an already-resolved declaration count."""
-    if isinstance(callers, bool) or not isinstance(callers, int):
-        try:
-            callers_f = float(callers)
-        except OverflowError, TypeError, ValueError:
+    # Bool is an int subclass: ``True`` used to fall through ``float(True)``
+    # and grant a +5.0 boost. Non-integral floats (``2.5``) invented a
+    # fractional bonus; negatives (``-2.0``) subtracted from ROI. Coerce
+    # only integral values, then use the same bands as a real count.
+    if isinstance(callers, bool):
+        return 0.0
+    if not isinstance(callers, int):
+        from rebrew.utils import try_parse_int
+
+        parsed = try_parse_int(callers)
+        if parsed is None:
             return 0.0
-        return min(15.0, 5.0 * callers_f) if math.isfinite(callers_f) else 0.0
+        callers = parsed
     if callers <= 0:
         return 0.0
     return 15.0 if callers >= 3 else 5.0 * callers

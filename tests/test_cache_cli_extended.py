@@ -100,6 +100,7 @@ class TestCacheCli:
             },
         )
         result = CliRunner().invoke(app, ["stats"])
+        assert result.exit_code == 0, result.output
         assert "no lookups this session" in result.output
 
     def test_clear_missing_cache_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

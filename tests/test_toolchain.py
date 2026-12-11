@@ -11,7 +11,7 @@ from typing import Any, ClassVar, Self
 lazy from collections.abc import Callable, Generator, Iterator
 
 import pytest
-from cli_json import cli_payload, undocumented_members
+from cli_json import cli_command_section, cli_payload, undocumented_members
 
 from rebrew.compiler.toolchain import (
     TOOLCHAINS,
@@ -1924,11 +1924,7 @@ class TestToolchainSources:
         )
         result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
         assert result.exit_code == 1, result.output
-        reference = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text(
-            encoding="utf-8"
-        )
-        section = reference.split("### `rebrew toolchain check-updates`\n", 1)[1]
-        section = " ".join(section.split("\n### ", 1)[0].split())
+        section = " ".join(cli_command_section("toolchain check-updates").split())
         for field in cli_payload(result):
             assert f"`{field}`" in section, field
         assert "Exits 0 when" in section

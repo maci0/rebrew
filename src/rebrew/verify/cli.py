@@ -602,7 +602,11 @@ def _pct_dropped(previous: float, current: float) -> bool:
     ``OverflowError``, and ``_COMPARE_DROP_PCT`` is a small finite shift, so
     an int past float range is decided by the comparison alone (a huge
     previous percent against a finite current one is a drop).
+    ``bool`` is an ``int`` subclass (``True - False == 1``); reject it so a
+    corrupt JSON ``true`` percent is not a 1% reading.
     """
+    if isinstance(previous, bool) or isinstance(current, bool):
+        return False
     if isinstance(previous, int) and isinstance(current, int):
         return previous - current > _COMPARE_DROP_PCT
     try:
@@ -619,18 +623,23 @@ def _report_int(value: Any) -> int:
 
     ``int(float("nan"))`` raises and ``int(12.9)`` silently truncates a
     corrupt float delta; a hand-edited baseline must neither crash
-    ``--compare`` nor invent a byte count. Huge ints pass through exact.
+    ``--compare`` nor invent a byte count. Finite integral floats (``12.0``
+    from JSON that always uses doubles) keep their value; non-integral and
+    non-finite floats stay 0. Huge ints pass through exact.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0
-    return int(value) if isinstance(value, int) else 0
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return 0
+        return int(value)
+    return value
 
 
 def _va_display(key: Any) -> str:
     """Render a canonical VA key back to a readable string."""
-    if isinstance(key, int) and key >= 0:
+    # Reject bool: True is an int subclass and would render as 0x00000001.
+    if isinstance(key, int) and not isinstance(key, bool) and key >= 0:
         return f"0x{key:08x}"
     return str(key)
 
@@ -1330,8 +1339,10 @@ def main(
                 _rs, _bs = _rb.sections.get(_sname), _bb.sections.get(_sname)
                 if _rs is None or _bs is None or _rs.raw_size != _bs.raw_size:
                     continue
-                _r = bytes(_rb.data[_rs.file_offset : _rs.file_offset + _rs.raw_size])
-                _b = bytes(_bb.data[_bs.file_offset : _bs.file_offset + _bs.raw_size])
+                # Slice compare: ``bytes(slice)`` would copy each section again
+                # after the slice already materializes the window.
+                _r = _rb.data[_rs.file_offset : _rs.file_offset + _rs.raw_size]
+                _b = _bb.data[_bs.file_offset : _bs.file_offset + _bs.raw_size]
                 if _r == _b and _rs.raw_size:
                     _dsec = _sname
                     break
@@ -2692,8 +2703,15 @@ def _library_header_rows(cfg: Any) -> Mapping[int, Mapping[str, str]]:
     )
     # Bounded LRU, not clear-on-miss: ``verify --all-targets`` walks one
     # target per iteration in this process, and a single slot re-parsed the
-    # whole ``library_*.h`` tree on every target's turn.
+    # whole ``library_*.h`` tree on every target's turn. Adopt a peer's
+    # publish when two workers miss together so every caller shares one
+    # MappingProxyType identity (same discipline as the coverage / headers
+    # singleflight caches).
     with _LIBRARY_HEADER_CACHE_LOCK:
+        raced = _LIBRARY_HEADER_CACHE.get(key)
+        if raced is not None:
+            _LIBRARY_HEADER_CACHE.move_to_end(key)
+            return raced
         _LIBRARY_HEADER_CACHE[key] = frozen
         _LIBRARY_HEADER_CACHE.move_to_end(key)
         while len(_LIBRARY_HEADER_CACHE) > _LIBRARY_HEADER_CACHE_MAX:
@@ -2800,7 +2818,6 @@ def prepare_entries(
     if not cfg.target_binary.exists():
         error_exit(f"{cfg.target_binary} not found", json_mode=json_output)
 
-    # Filter out non-compilable annotations and deduplicate by VA
     unique_entries: list[SourceBinding] = []
     data_count = 0
     library_header_count = 0
@@ -3623,8 +3640,13 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     lo, hi = start_off + max(0, ann_size - 16), start_off + span
 
     def opens_at(j: int) -> bool:
-        """Whether *j* opens a function (shared opener shapes, raw window)."""
-        return is_function_opener(binary[j:])
+        """Whether *j* opens a function (shared opener shapes, raw window).
+
+        ``is_function_opener`` reads at most six bytes (``FUNCTION_OPENERS`` /
+        ``mov eax, imm32; ret``), so pass a bounded window rather than
+        ``binary[j:]`` — a full remaining-image copy per probe.
+        """
+        return is_function_opener(binary[j : j + 6])
 
     for i in range(lo, min(hi, len(binary)) - 8):
         if binary[i] != 0xC3:  # ret
@@ -3875,6 +3897,9 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
 
     A cache-served row carries no percent when no real measurement ever
     recorded one (``VerifyCacheEntry.match_percent`` is ``float | None``).
+    Out-of-range and huge-int values clamp into ``[0.0, 100.0]`` so a
+    hand-edited report with ``match_percent: 250`` neither sorts past every
+    real score nor prints ``250.0% match``.
     """
     if row is None:
         return 0.0
@@ -3884,11 +3909,16 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
     if isinstance(pct, float) and not math.isfinite(pct):
         return 0.0
     try:
+        if pct <= 0:
+            return 0.0
+        if pct >= 100:
+            return 100.0
+    except OverflowError:
+        return 100.0 if isinstance(pct, int) and pct > 0 else 0.0
+    try:
         return float(pct)
     except OverflowError:
-        # Huge int past float range: pass through; floor_pct/bar_plain
-        # handle it exactly instead of crashing the summary render.
-        return pct
+        return 100.0 if isinstance(pct, int) and pct > 0 else 0.0
 
 
 def render_verify_summary(results: list[dict[str, Any]]) -> None:

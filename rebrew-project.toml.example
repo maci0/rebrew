@@ -12,7 +12,7 @@
 # read_backends = ["toml", "pgsql"]
 # write_backends = ["toml", "pgsql"]
 # [metadata.pgsql]
-# dsn = "service=rebrew" # configure credentials outside the project with libpq
+# dsn = "service=rebrew sslmode=require" # credentials via libpq; sslmode required off-loopback
 # project = "example-project"
 
 # -----------------------------------------------------------------------------

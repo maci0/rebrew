@@ -49,3 +49,50 @@ def test_target_visibility_reads_the_cached_anchors(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(anchors, "_parse_address_anchors", counted)
     assert _source_visible_to_target(text, None)
     assert calls == []
+
+
+def test_bool_and_float_metadata_size_do_not_become_one() -> None:
+    """Corrupt SIZE must not invent a 1-byte extent via ``isinstance(True, int)``."""
+    from types import SimpleNamespace
+
+    from rebrew.data.scan import GlobalEntry, _bind_stored_data_rows
+
+    by_key: dict[tuple[str, int | None], GlobalEntry] = {}
+    remembered: list[GlobalEntry] = []
+
+    def remember(bound: GlobalEntry, key: tuple[str, int | None]) -> None:
+        by_key[key] = bound
+        remembered.append(bound)
+
+    binding = SimpleNamespace(is_data=True, module="GAME", va=0x401000, name="g_flag")
+    _bind_stored_data_rows(
+        cfg=None,
+        bindings=[binding],
+        data_entries={("GAME", 0x401000): {"name": "g_flag", "size": True}},
+        fname="globals.c",
+        is_header=False,
+        extern_vars={},
+        annotated_names=set(),
+        by_key=by_key,
+        remember=remember,
+        type_by_name={},
+        mark=lambda *_a, **_k: None,
+    )
+    assert remembered[0].size is None
+
+    by_key.clear()
+    remembered.clear()
+    _bind_stored_data_rows(
+        cfg=None,
+        bindings=[binding],
+        data_entries={("GAME", 0x401000): {"name": "g_flag", "size": 12.9}},
+        fname="globals.c",
+        is_header=False,
+        extern_vars={},
+        annotated_names=set(),
+        by_key=by_key,
+        remember=remember,
+        type_by_name={},
+        mark=lambda *_a, **_k: None,
+    )
+    assert remembered[0].size is None

@@ -25,7 +25,7 @@ lazy from rebrew.binary.analysis import (
     reachable_code,
     scan_references,
 )
-lazy from rebrew.catalog import cached_function_list
+lazy from rebrew.catalog import cached_function_by_va
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import (
     extract_bytes_at_va,
@@ -88,10 +88,21 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     conflicts: list[dict[str, Any]] = []
     for index, function in enumerate(ordered):
         va = _va_of(function)
-        size = try_parse_int(function.get("size") or 0) or 0
         if va < 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})
             continue
+        # Missing size may be bounded by the next VA; a present but unparseable
+        # size (12.9, True, "inf") must refuse — ``try_parse_int(...) or 0``
+        # collapsed those to 0 and then invented ``next_va - va``.
+        raw_size = function.get("size")
+        if raw_size is None or raw_size == "":
+            size = 0
+        else:
+            parsed_size = try_parse_int(raw_size)
+            if parsed_size is None:
+                refused.append({"function_va": va, "reason": "no bounded extent"})
+                continue
+            size = parsed_size
         if index + 1 < len(ordered):
             next_va = _va_of(ordered[index + 1])
             size = min(size, next_va - va) if size > 0 else next_va - va
@@ -181,7 +192,11 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
         if row.get("file") and row.get("name"):
             key = (str(row["file"]), str(row["name"]))
             bindings.setdefault(key, []).append({"module": target_module_name, "va": va})
-    functions = {int(f["va"]): dict(f) for f in cached_function_list(cfg)}
+    # cached_function_by_va already keeps typed integer VAs; copying from the
+    # indexed map avoids re-parsing every inventory row's VA on each report.
+    functions: dict[int, dict[str, Any]] = {
+        va: dict(f) for va, f in cached_function_by_va(cfg).items()
+    }
     for (target_module_name, va), row in rows.items():
         if target_module_name != module:
             continue

@@ -5,10 +5,12 @@ import threading
 from collections import OrderedDict
 from typing import TYPE_CHECKING, LiteralString, NamedTuple, cast
 lazy import hashlib
+lazy import ipaddress
 lazy import tomllib
 lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
+lazy from urllib.parse import parse_qsl, unquote, urlparse
 
 if TYPE_CHECKING:
     from psycopg import Connection
@@ -284,13 +286,89 @@ def _ensure_prefix_index(connection: Any, reference: _Reference) -> None:
         connection.execute(ddl)
 
 
+#: libpq ``sslmode`` values that refuse a cleartext fallback. ``prefer`` /
+#: ``allow`` / ``disable`` (and an omitted mode, which is ``prefer`` in
+#: libpq) can still speak plain TCP to a remote server.
+_SECURE_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _pgsql_dsn_params(dsn: str) -> dict[str, str]:
+    """Parse a libpq URI or keyword DSN into a lowercase-key map (best effort).
+
+    Enough to read ``host`` / ``hostaddr`` / ``sslmode`` / ``service`` for the
+    transport gate. Quoted keyword values and ``pg_service.conf`` contents are
+    not expanded: a ``service=`` DSN still needs an explicit secure
+    ``sslmode`` in the string so the gate is visible without opening the
+    service file.
+    """
+    stripped = dsn.strip()
+    lower = stripped.casefold()
+    if lower.startswith(("postgres://", "postgresql://")):
+        parts = urlparse(stripped)
+        params = {
+            key.casefold(): value for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        }
+        if parts.hostname:
+            params.setdefault("host", unquote(parts.hostname))
+        return params
+    params: dict[str, str] = {}
+    for token in stripped.split():
+        if "=" not in token:
+            continue
+        key, _, value = token.partition("=")
+        params[key.casefold()] = value
+    return params
+
+
+def _pgsql_host_is_local(host: str | None, *, has_hostaddr: bool) -> bool:
+    """True for loopback, Unix-domain sockets, or the default local socket."""
+    if host is None or host == "":
+        # No host and no hostaddr → libpq's default Unix socket / localhost.
+        return not has_hostaddr
+    if host.startswith("/"):
+        return True
+    folded = host.casefold()
+    if folded in _LOOPBACK_HOSTS:
+        return True
+    candidate = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
+
+
+def _require_pgsql_tls(dsn: str) -> None:
+    """Refuse a non-loopback DSN that does not force TLS (``sslmode`` require+)."""
+    params = _pgsql_dsn_params(dsn)
+    sslmode = (params.get("sslmode") or "").casefold()
+    if sslmode in _SECURE_SSLMODES:
+        return
+    host = params.get("hostaddr") or params.get("host")
+    # A bare ``service=`` name hides the host in ``pg_service.conf``; require
+    # the secure mode in the project DSN so a cloned tree cannot opt into
+    # cleartext by omitting it from the service file alone.
+    if "service" in params and host is None:
+        raise ValueError(
+            "[metadata.pgsql].dsn must set sslmode=require (or verify-ca/verify-full) "
+            "when using a libpq service name; loopback and Unix-socket hosts may omit it"
+        )
+    if _pgsql_host_is_local(host, has_hostaddr="hostaddr" in params):
+        return
+    raise ValueError(
+        "[metadata.pgsql].dsn must set sslmode=require (or verify-ca/verify-full) "
+        "for a non-loopback host; plain libpq (prefer/allow/disable) is refused"
+    )
+
+
 def validate_pgsql_settings(raw: Any) -> None:
-    """Require an explicit connection and stable project namespace."""
+    """Require an explicit connection, stable project namespace, and TLS off-loopback."""
     if not isinstance(raw, dict) or set(raw) != {"dsn", "project"}:
         raise ValueError("[metadata.pgsql] requires only dsn and project")
     for key in ("dsn", "project"):
         if not isinstance(raw[key], str) or not raw[key].strip() or "\0" in raw[key]:
             raise ValueError(f"[metadata.pgsql].{key} must be a nonempty string without NUL")
+    _require_pgsql_tls(raw["dsn"])
 
 
 def _driver() -> Any:

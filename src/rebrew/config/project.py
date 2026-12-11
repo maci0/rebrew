@@ -1571,15 +1571,25 @@ def worker_jobs_limit() -> int | None:
     text = os.environ.get(WORKER_MAX_JOBS_ENV)
     if text is None:
         return None
-    # ASCII digits, bounded length (``"²".isdigit()`` passes but ``int()``
-    # raises, as do overlong strings). Ceiling MAX_OPS_CONCURRENCY (1024)
-    # matches ``rebrew cfg effective`` and ``[project] jobs``.
-    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= MAX_OPS_CONCURRENCY:
+    # ASCII digits only (``"²".isdigit()`` passes but ``int()`` raises).
+    # Bound significant digits before ``int()``: a megabyte of zeros past
+    # ``sys.get_int_max_str_digits()`` raises ValueError from the conversion
+    # instead of a ConfigError naming the knob, and a shorter-but-huge digit
+    # string past the ceiling is a typo that must not feed a semaphore.
+    # Ceiling MAX_OPS_CONCURRENCY (1024) matches ``rebrew cfg effective`` and
+    # ``[project] jobs``.
+    significant = text.lstrip("0") if text.isascii() else text
+    if (
+        not text.isascii()
+        or not text.isdigit()
+        or len(significant) > len(str(MAX_OPS_CONCURRENCY))
+        or not 1 <= int(significant or "0") <= MAX_OPS_CONCURRENCY
+    ):
         raise ConfigError(
             f"{WORKER_MAX_JOBS_ENV} must be a positive integer <= {MAX_OPS_CONCURRENCY}, "
             f"got {text!r}"
         )
-    return int(text)
+    return int(significant or "0")
 
 
 def compiler_dir(value: Path | str | None) -> str:

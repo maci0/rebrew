@@ -22,6 +22,7 @@ lazy from rebrew.catalog.registry import (
     build_function_registry,
     count_inventory,
     is_jump_table,
+    lookup_registry_entry,
 )
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "is_jump_table",
     "load_function_structure",
     "load_ghidra_data_labels",
+    "lookup_registry_entry",
     "parse_rizin_afl",
     "scan_reversed_dir",
 ]

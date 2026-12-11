@@ -35,6 +35,7 @@ by address, then name).  Nothing here reads the clock or the environment.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+lazy import bisect
 lazy import math
 lazy import struct
 lazy from collections.abc import Iterable, Iterator
@@ -180,9 +181,48 @@ class PeSymbolTable:
 # ---------------------------------------------------------------------------
 
 
-def _inside(spans: list[tuple[int, int]], va: int) -> bool:
-    """Whether *va* falls inside one of the section spans."""
-    return any(start <= va < end for start, end in spans)
+def _merged_span_ends(spans: list[tuple[int, int]]) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Non-overlapping ``[start, end)`` spans sorted by start for bisect probes.
+
+    Overlapping and abutting sections collapse so a single bisect answers
+    membership. SafeSEH / ``/guard:cf`` tables probe once per entry (up to
+    :data:`_MAX_TABLE_ENTRIES`), so linear scans over the section list dominate.
+    """
+    if not spans:
+        return (), ()
+    ordered = sorted(spans)
+    starts: list[int] = []
+    ends: list[int] = []
+    cur_start, cur_end = ordered[0]
+    for start, end in ordered[1:]:
+        if start <= cur_end:
+            cur_end = max(cur_end, end)
+            continue
+        starts.append(cur_start)
+        ends.append(cur_end)
+        cur_start, cur_end = start, end
+    starts.append(cur_start)
+    ends.append(cur_end)
+    return tuple(starts), tuple(ends)
+
+
+def _inside(starts: tuple[int, ...], ends: tuple[int, ...], va: int) -> bool:
+    """Whether *va* falls inside one of the merged section spans."""
+    index = bisect.bisect_right(starts, va) - 1
+    return index >= 0 and va < ends[index]
+
+
+def _image_contains(image: Any, va: int) -> bool:
+    """Whether *va* falls inside *image*'s section spans.
+
+    Real :class:`_Image` instances expose merged ``span_starts`` /
+    ``span_ends`` for O(log n) probes. Test doubles may still supply a
+    linear ``spans`` list of ``(start, end)`` pairs.
+    """
+    starts = getattr(image, "span_starts", None)
+    if starts is not None:
+        return _inside(starts, image.span_ends, va)
+    return any(start <= va < end for start, end in image.spans)
 
 
 class _Image:
@@ -193,11 +233,14 @@ class _Image:
         self.thunk_size = thunk_size
         # File-content spans for pointer resolution span raw bytes too;
         # distinct from the mapped extent (binary_loader.section_extent).
-        self.spans = [
-            (sec.va, sec.va + max(sec.size, sec.raw_size))
-            for sec in info.sections.values()
-            if max(sec.size, sec.raw_size) > 0
-        ]
+        # Merged once: every delay-import slot and CFG/SafeSEH VA probes these.
+        self.span_starts, self.span_ends = _merged_span_ends(
+            [
+                (sec.va, sec.va + max(sec.size, sec.raw_size))
+                for sec in info.sections.values()
+                if max(sec.size, sec.raw_size) > 0
+            ]
+        )
         self._info = info
 
     def resolve(self, value: int | None) -> int | None:
@@ -205,9 +248,9 @@ class _Image:
         if not value:
             return None
         rva_reading = self.image_base + value
-        if _inside(self.spans, rva_reading):
+        if _image_contains(self, rva_reading):
             return rva_reading
-        if _inside(self.spans, value):
+        if _image_contains(self, value):
             return value
         return None
 
@@ -280,7 +323,7 @@ def _delay_slots(image: _Image, module: str, iat_va: int, int_va: int) -> Iterat
     ordinal_flag = 1 << (image.thunk_size * 8 - 1)
     for slot, entry in enumerate(_iter_name_table(image, int_va)):
         va = iat_va + slot * image.thunk_size
-        if not _inside(image.spans, va):
+        if not _image_contains(image, va):
             break
         if entry & ordinal_flag:
             yield PeImport(dll=module, name="", ordinal=entry & 0xFFFF, va=va)
@@ -345,7 +388,7 @@ def _read_load_config_table(
     table_va = image.resolve(table)
     if table_va is None:
         return [], [f"{label} address ({_pointer_text(table)}) is not mapped"]
-    entries = [va for rva in rvas if _inside(image.spans, va := image.image_base + rva)]
+    entries = [va for rva in rvas if _image_contains(image, va := image.image_base + rva)]
     if len(entries) < count:
         return entries, [
             f"{label} at {table_va:#010x} is unreadable ({len(entries)} of {count} entries read)"
@@ -358,9 +401,10 @@ def _read_safe_seh_entries(
 ) -> tuple[list[int], list[str]]:
     """Handler VAs from the load config's SafeSEH table via LIEF 1.0."""
     raw_rvas = list(getattr(config, "seh_functions", ()))[:_MAX_TABLE_ENTRIES]
-    return _read_load_config_table(
-        image, "SafeSEH handler table", table, count, (int(rva) for rva in raw_rvas)
-    )
+    # Same as /guard:cf: bare int() truncates a non-integral float RVA
+    # (12.9 → 12) and turns True into 1; skip unusable entries instead.
+    rvas = (rva for raw in raw_rvas if (rva := _int_or_none(raw)) is not None)
+    return _read_load_config_table(image, "SafeSEH handler table", table, count, rvas)
 
 
 def _read_cfg_targets(

@@ -308,7 +308,8 @@ def _relative_luminance(hex_color: str) -> float:
     if len(digits) == 3:
         digits = "".join(c * 2 for c in digits)
     channels = [int(digits[i : i + 2], 16) / 255 for i in (0, 2, 4)]
-    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    # WCAG 2.x relative-luminance knee is 0.04045 (not the older 0.03928).
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
 

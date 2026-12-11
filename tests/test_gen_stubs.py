@@ -341,6 +341,18 @@ class TestGenerate:
         assert "char g_player_slot_0[0x264264] = {0};" in content
         assert "unsigned char g_bss_tail[0x1269f30] = {0};" in content
 
+    def test_raw_bss_arrays_reject_truncated_float_and_bool(self) -> None:
+        # File loads refuse these via _is_count; a raw specials mapping must
+        # not emit a truncated array (12.9 -> 0xc) or invent size 1 from True.
+        content = generate_stubs(
+            [],
+            {},
+            specials={"bss_arrays": [["g_trunc", 12.9], ["g_bool", True], ["g_ok", 0x10]]},
+        )
+        assert "g_trunc" not in content
+        assert "g_bool" not in content
+        assert "char g_ok[0x10] = {0};" in content
+
     def test_footer_appended(self) -> None:
         content = generate_stubs([], {}, footer="/* marker */\nint _fltused = 0;")
         assert content.rstrip("\n").endswith("int _fltused = 0;")
@@ -1548,6 +1560,8 @@ class TestFactsQueryConcurrency:
                 with lock:
                     errors.append(exc)
 
+        from thread_util import join_all
+
         threads = [
             threading.Thread(target=_worker, kwargs={"collect_written": written})
             for written in (True, False)
@@ -1555,8 +1569,7 @@ class TestFactsQueryConcurrency:
         ]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=60)
+        join_all(threads, timeout=60)
         assert errors == []
         assert len(results) == 16
         writes = {id(q) for written, q in results if written}

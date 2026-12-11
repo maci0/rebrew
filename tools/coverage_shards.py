@@ -49,6 +49,7 @@ import os
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,25 @@ def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
         return proc.wait()
 
 
+def _stop_shard(proc: subprocess.Popen[bytes], *, grace_s: float = 30) -> None:
+    """Kill *proc* if still running and wait so it cannot outlive this gate.
+
+    Spawn-failure and Ctrl+C paths used to kill/terminate without waiting:
+    the shard became a zombie until this process exited, and a child that
+    ignored SIGTERM kept running after the gate had moved on.
+    """
+    try:
+        poll = getattr(proc, "poll", None)
+        if poll is not None and poll() is not None:
+            return
+    except OSError, AttributeError:
+        return
+    with contextlib.suppress(OSError, AttributeError):
+        proc.kill()
+    with contextlib.suppress(OSError, AttributeError, subprocess.TimeoutExpired):
+        _wait_bounded(proc, grace_s)
+
+
 def shard_wait_timeout(deadline: float, now: float) -> float:
     """Seconds left to wait for the next shard under one shared deadline.
 
@@ -114,6 +134,23 @@ _NO_RECURSE = (
     "{arch}",
 )
 
+#: Exact ``norecursedirs`` names (no glob metacharacters): set membership instead
+#: of ``fnmatch`` per directory on every discovery walk. ``.*`` is handled as a
+#: leading-dot prefix check; remaining entries are true globs (``*.egg``).
+_NO_RECURSE_EXACT = frozenset(
+    pattern for pattern in _NO_RECURSE if not any(ch in pattern for ch in "*?[")
+)
+_NO_RECURSE_GLOBS = tuple(
+    pattern for pattern in _NO_RECURSE if pattern not in _NO_RECURSE_EXACT and pattern != ".*"
+)
+
+
+def _is_norecurse_dir(name: str) -> bool:
+    """True when *name* matches pytest's default ``norecursedirs`` (plus ``__pycache__``)."""
+    if name in _NO_RECURSE_EXACT or name.startswith("."):
+        return True
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _NO_RECURSE_GLOBS)
+
 
 def discover_test_files(tests_dir: Path) -> list[Path]:
     """Every file pytest collection from *tests_dir* would visit, sorted.
@@ -121,17 +158,17 @@ def discover_test_files(tests_dir: Path) -> list[Path]:
     Default ``python_files``: ``test_*.py`` and ``*_test.py``, recursively.
     Passing these explicitly does not change what runs, but makes the
     shards cover exactly the collected set, so no nested file drops out.
+
+    Directories matching :data:`_NO_RECURSE` are pruned during the walk so
+    ``rglob`` cannot descend into ``__pycache__`` / ``venv`` / ``build`` trees
+    only to discard every path under them afterward.
     """
-    found = [
-        path
-        for path in tests_dir.rglob("*.py")
-        if (path.name.startswith("test_") or path.name.endswith("_test.py"))
-        and not any(
-            fnmatch.fnmatch(part, pattern)
-            for part in path.relative_to(tests_dir).parts[:-1]
-            for pattern in _NO_RECURSE
-        )
-    ]
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(tests_dir):
+        dirs[:] = sorted(d for d in dirs if not _is_norecurse_dir(d))
+        for name in files:
+            if name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
+                found.append(Path(dirpath) / name)
     return sorted(found)
 
 
@@ -184,7 +221,12 @@ def partition(
     return [sorted(shard) for shard in shards]
 
 
-def _resolve_classname(root: Path, classname: str) -> Path | None:
+def _resolve_classname(
+    root: Path,
+    classname: str,
+    *,
+    known_files: frozenset[Path] | set[Path] | None = None,
+) -> Path | None:
     """Map a junit classname to the test file it ran in, or None.
 
     pytest writes dotted module paths with an optional class suffix
@@ -194,12 +236,20 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
     prefix naming a real ``.py`` under *root/tests* wins, so class suffixes
     and nested files resolve correctly. ``tests/test_<name>.py`` is accepted
     too. Unknown shapes return None: time dropped, never guessed.
+
+    *known_files*, when provided, is a set of existing paths under ``tests/``
+    so each candidate is a set membership check instead of a ``stat`` syscall
+    (junit records repeat classnames across thousands of cases).
     """
     if not classname:
         return None
+
+    def _exists(candidate: Path) -> bool:
+        return candidate in known_files if known_files is not None else candidate.is_file()
+
     if "/" in classname:
         candidate = root / classname
-        return candidate if candidate.suffix == ".py" and candidate.is_file() else None
+        return candidate if candidate.suffix == ".py" and _exists(candidate) else None
     parts = [part for part in classname.split(".") if part]
     # Prefer the ``tests``-package reading; else the whole dotted path.
     sequences = [parts[1:], parts] if parts[:1] == ["tests"] else [parts]
@@ -207,9 +257,47 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
         # Try the full remainder, then drop trailing (class) segments.
         for end in range(len(module_parts), 0, -1):
             candidate = root / "tests" / Path(*module_parts[:end]).with_suffix(".py")
-            if candidate.is_file():
+            if _exists(candidate):
                 return candidate
     return None
+
+
+#: One-slot reuse for :func:`_known_test_files`: ``main`` resolves classnames
+#: before shards (balancing) and after (proof), against the same ``tests/``
+#: tree. A full ``@cache`` would retain every tmp_path from the unit suite.
+#: The lock keeps a concurrent fill from publishing a torn ``(root, set)``
+#: pair or returning a set still being built. The walk itself runs outside
+#: the lock: holding it across ``os.walk`` serialized every other root's
+#: cache hit on one filesystem wait. The slot stores a ``frozenset`` so a
+#: caller that mutates a returned collection cannot corrupt the shared cache.
+_known_files_slot: tuple[Path, frozenset[Path]] | None = None
+_known_files_slot_lock = threading.Lock()
+
+
+def _known_test_files(root: Path) -> frozenset[Path]:
+    """Existing ``.py`` paths under *root*/tests for classname resolution."""
+    global _known_files_slot
+    with _known_files_slot_lock:
+        if _known_files_slot is not None and _known_files_slot[0] == root:
+            return _known_files_slot[1]
+    tests = root / "tests"
+    if not tests.is_dir():
+        known: frozenset[Path] = frozenset()
+    else:
+        found: set[Path] = set()
+        for dirpath, dirs, files in os.walk(tests):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for name in files:
+                if name.endswith(".py"):
+                    found.add(Path(dirpath) / name)
+        known = frozenset(found)
+    with _known_files_slot_lock:
+        # A peer may have published the same root while we walked; prefer
+        # that finished set over ours so we never return a duplicate.
+        if _known_files_slot is not None and _known_files_slot[0] == root:
+            return _known_files_slot[1]
+        _known_files_slot = (root, known)
+        return known
 
 
 def _shard_records(out_dir: Path) -> list[Path]:
@@ -222,7 +310,7 @@ def _shard_records(out_dir: Path) -> list[Path]:
     return sorted(
         record
         for record in out_dir.glob("junit-*.xml")
-        if record.stem.removeprefix("junit-").isdigit()
+        if ((suffix := record.stem.removeprefix("junit-")).isascii() and suffix.isdigit())
     )
 
 
@@ -249,7 +337,10 @@ def _timing_records(out_dir: Path) -> list[Path]:
     return sorted(
         record
         for record in out_dir.glob("junit-*.xml")
-        if record.stem.removeprefix("junit-").isdigit() or record.name in _TIMING_RECORDS
+        if (
+            ((suffix := record.stem.removeprefix("junit-")).isascii() and suffix.isdigit())
+            or record.name in _TIMING_RECORDS
+        )
     )
 
 
@@ -267,6 +358,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """
     weights: dict[Path, float] = {}
     resolved_cache: dict[str, Path | None] = {}
+    known_files = _known_test_files(root)
     for record in _timing_records(out_dir):
         try:
             tree = ET.parse(record)
@@ -312,7 +404,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             if classname in resolved_cache:
                 path = resolved_cache[classname]
             else:
-                path = _resolve_classname(root, classname)
+                path = _resolve_classname(root, classname, known_files=known_files)
                 resolved_cache[classname] = path
             if path is None:
                 dropped += 1
@@ -352,6 +444,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
     resolved_cache: dict[str, Path | None] = {}
+    known_files = _known_test_files(root)
     # A record naming a file this run never handed out is stale or another
     # run's; it must not cover an expected file by coincidence. Fail.
     expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
@@ -377,7 +470,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             if classname in resolved_cache:
                 path = resolved_cache[classname]
             else:
-                path = _resolve_classname(root, classname)
+                path = _resolve_classname(root, classname, known_files=known_files)
                 resolved_cache[classname] = path
             if path is not None and path not in expected_set and path.resolve() not in expected_set:
                 problems.append(
@@ -427,6 +520,11 @@ def main() -> int:
     shard_env = {**os.environ, "PYTHONOPTIMIZE": "0"}
     if args.shards < 1:
         parser.error("--shards must be at least 1")
+    # ``type=float`` accepts nan/inf/-1: nan comparisons never clear a
+    # floor, negatives make any coverage "pass", and values above 100
+    # always fail. Refuse those before spawning shards.
+    if not math.isfinite(args.fail_under) or args.fail_under < 0 or args.fail_under > 100:
+        parser.error("--fail-under must be a finite percentage in 0..100")
     root = _project_root()
     out_dir = args.out_dir if args.out_dir.is_absolute() else root / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -527,9 +625,9 @@ def main() -> int:
     except BaseException:
         # Spawn failure or Ctrl+C mid-launch: kill spawned shards, close logs.
         for _index, log, proc, _t0 in runs:
+            _stop_shard(proc)
             with contextlib.suppress(OSError):
-                proc.kill()
-            log.close()
+                log.close()
         raise
     failed = []
     # One shared deadline for the wait phase (see ``shard_wait_timeout``).
@@ -597,14 +695,9 @@ def main() -> int:
                 else:
                     time.sleep(0.1)
     except BaseException:
-        # Ctrl+C: terminate siblings still running, close every log handle.
+        # Ctrl+C: stop siblings still running, close every log handle.
         for _index, log, proc, _t0 in runs:
-            try:
-                poll = getattr(proc, "poll", None)
-                if poll is None or poll() is None:
-                    proc.terminate()
-            except OSError, AttributeError:
-                pass
+            _stop_shard(proc)
             with contextlib.suppress(OSError):
                 log.close()
         raise

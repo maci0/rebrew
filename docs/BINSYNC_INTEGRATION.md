@@ -43,7 +43,7 @@ wins: `--user`, `targets.<name>.binsync_user`, the user `rebrew binsync init`
 recorded in the state repo (`git config --local rebrew.user`), else `rebrew`.
 `git config user.name` (a display name, usually with spaces) is never used. A
 name BinSync cannot branch on (containing `/` or `__root__`, or failing
-`git check-ref-format --branch binsync/<user>`, e.g. with a space) exits `2`
+`git check-ref-format --branch binsync/<user>`, for example with a space) exits `2`
 before anything is written.
 
 The root commit adds only `.gitignore` and `binary_hash` (never `-A`), so

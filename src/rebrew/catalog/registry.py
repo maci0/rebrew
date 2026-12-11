@@ -145,6 +145,72 @@ def is_jump_table(
 # ---------------------------------------------------------------------------
 
 
+def _inventory_row_fields(
+    func: Mapping[str, Any],
+) -> tuple[int, int, str] | None:
+    """``(va, size, name)`` for one inventory row, or ``None`` when the row is invalid.
+
+    Shared by the full registry walk and the single-VA lookup so both reject
+    the same corrupt shapes (float/bool VA or size).
+    """
+    from rebrew.utils import try_parse_int
+
+    # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
+    # real function's identity, and int(True) invents VA/size 1.
+    raw_va = func["va"]
+    va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
+    raw_size = func["size"]
+    list_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
+    if va is None or list_size is None or va < 0 or list_size < 0:
+        return None
+    raw_name = func["name"]
+    name_str = raw_name if type(raw_name) is str else str(raw_name)
+    return va, list_size, name_str
+
+
+def lookup_registry_entry(
+    cfg: ProjectConfig,
+    va: int,
+    *,
+    bin_path: Path | None = None,
+) -> RegistryEntry | None:
+    """One inventory VA as :func:`build_function_registry` would report it.
+
+    Builds the full registry only when every row must be walked (coverage,
+    batch skeleton). A single-VA caller used to pay that full scan plus an
+    IAT parse just to ``.get(va)``; this applies the same IAT / ``case.`` /
+    ``r2_bogus_vas`` filters to the indexed inventory row alone.
+    """
+    from rebrew.catalog.loaders import cached_function_by_va
+    from rebrew.formats.binary_loader import iat_slot_vas
+
+    func = cached_function_by_va(cfg).get(va)
+    if func is None:
+        return None
+    parsed = _inventory_row_fields(func)
+    if parsed is None:
+        raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
+    _va, list_size, name_str = parsed
+    if name_str.startswith("case."):
+        return None
+    path = bin_path if bin_path is not None else getattr(cfg, "target_binary", None)
+    if path is not None and Path(path).is_file() and va in iat_slot_vas(path):
+        return None
+    r2_bogus = set(getattr(cfg, "r2_bogus_vas", []) or ())
+    iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ())
+    exports: dict[int, str] = cfg.dll_exports or {}
+    not_bogus = va not in r2_bogus
+    return {
+        "detected_by": ["list"],
+        "size_by_tool": {"list": list_size} if not_bogus else {},
+        "list_name": name_str,
+        "is_thunk": va in iat_thunks,
+        "is_export": va in exports,
+        "canonical_size": list_size if not_bogus else 0,
+        "size_reason": ("list" if list_size else "none") if not_bogus else "none",
+    }
+
+
 def build_function_registry(
     funcs: Sequence[Mapping[str, Any]], cfg: ProjectConfig | None, bin_path: Path | None = None
 ) -> dict[int, RegistryEntry]:
@@ -168,7 +234,6 @@ def build_function_registry(
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", [])) if cfg else set()
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ()) if cfg else frozenset()
     exports: dict[int, str] = cfg.dll_exports if cfg else {}
-    from rebrew.utils import try_parse_int
 
     reg_get = registry.get
     has_iat = bool(iat_vas)
@@ -176,18 +241,12 @@ def build_function_registry(
     has_exports = bool(exports)
     has_bogus = bool(r2_bogus)
     for func in funcs:
-        # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
-        # real function's identity, and int(True) invents VA/size 1.
-        raw_va = func["va"]
-        va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
-        raw_size = func["size"]
-        list_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
-        if va is None or list_size is None or va < 0 or list_size < 0:
+        parsed = _inventory_row_fields(func)
+        if parsed is None:
             raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
+        va, list_size, name_str = parsed
         if has_iat and va in iat_vas:
             continue
-        raw_name = func["name"]
-        name_str = raw_name if type(raw_name) is str else str(raw_name)
         if name_str.startswith("case."):
             # Ghidra jump-table case labels are data inside the parent
             # function; clustering them breaks overlap checks.

@@ -141,8 +141,10 @@ class TestDocumentUnmatched:
         result = CliRunner().invoke(app, ["source", "document-unmatched", "--json"])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
-        assert isinstance(payload, dict)
-        assert "written" in payload and "unmatched" in payload
+        # Key presence alone also passes a zero-count shell that never
+        # documented func3 while still looking like a JSON reply.
+        assert payload["written"] == 1
+        assert payload["unmatched"] == 1
         # No Rich/stderr bleed into the machine-readable stream.
         assert result.stdout.lstrip().startswith("{")
         assert result.stdout.rstrip().endswith("}")

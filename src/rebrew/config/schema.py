@@ -384,29 +384,33 @@ _PE_U32_MAX = 0xFFFFFFFF
 def parse_optional_int(value: Any, field_name: str) -> int | None:
     """Parse an optional PE unsigned-32 link field.
 
-    ``None`` means unset. Decimal and ``0x`` strings are accepted. A bool
-    is not an integer here (``True`` would become stack reserve 1). Values
-    outside ``0 .. 0xFFFFFFFF`` raise :class:`ConfigError` instead of being
-    truncated when the header is patched. Unparseable values warn and are
-    treated as unset.
+    ``None`` means unset. Decimal and ``0x`` strings are accepted, and an
+    integral float (``1048576.0``) matches :func:`safe_int` /
+    :func:`parse_int_list`. A bool is not an integer here (``True`` would
+    become stack reserve 1). A non-integral float (``3.5``) is ignored
+    rather than truncated. Values outside ``0 .. 0xFFFFFFFF`` raise
+    :class:`ConfigError` instead of being truncated when the header is
+    patched. Unparseable values warn and are treated as unset.
     """
     if value is None:
         return None
     if isinstance(value, bool):
         config_warn(f"Expected integer for {field_name}, got {value!r}; ignoring")
         return None
-    parsed: int | None
-    if isinstance(value, int):
-        parsed = value
-    elif isinstance(value, str):
+    if isinstance(value, str):
         try:
             parsed = parse_int_literal(value)
         except ValueError:
             config_warn(f"Invalid integer {value!r} for {field_name}; ignoring")
             return None
     else:
-        config_warn(f"Expected integer for {field_name}, got {type(value).__name__}; ignoring")
-        return None
+        # Integral floats (1048576.0) match safe_int/parse_int_list; a
+        # non-integral float (3.5) or wrong type is ignored rather than
+        # truncated (int(3.5) -> 3) or treated as unset PE headers.
+        parsed = try_parse_int(value)
+        if parsed is None:
+            config_warn(f"Expected integer for {field_name}, got {value!r}; ignoring")
+            return None
     if parsed < 0 or parsed > _PE_U32_MAX:
         raise ConfigError(
             f"rebrew-project.toml {field_name} = {value!r} is outside "

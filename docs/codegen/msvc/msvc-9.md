@@ -62,7 +62,7 @@ small probe loops**; /GS unchanged.
 - **Service pack:** the archived VC 9.0 SP1 compiler targets Itanium
   (COFF machine `0x0200`). The toolchain manifest withdraws the x86
   profile until an x86 archive exists; the packaged x86 corpus has no
-  VC 9.0 SP1 rows. See the [Probe15 retraction](#probe15-function-boundaries-and-the-withdrawn-9-0-sp1-workaround).
+  VC 9.0 SP1 rows. See the [Probe15 retraction](#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
 
 ## Version deltas
 

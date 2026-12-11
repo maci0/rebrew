@@ -473,6 +473,28 @@ def _post_scratch(
     return data
 
 
+def _http_timeout(timeout: Any, *, default: float = 60.0) -> float:
+    """Finite positive seconds for an httpx request timeout.
+
+    A hand-passed NaN/inf is truthy and would disable the deadline (httpx
+    treats non-finite timeouts as no timeout) or raise on the client; a
+    non-numeric or non-positive value falls back to *default*. Compare
+    before ``float()`` so a huge int does not OverflowError first.
+    """
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or (isinstance(timeout, float) and not math.isfinite(timeout))
+    ):
+        return default
+    try:
+        if timeout <= 0:
+            return default
+        return float(timeout)
+    except TypeError, OverflowError, ValueError:
+        return default
+
+
 def upload_scratch(
     payload: dict[str, Any],
     api: str = _DEFAULT_API,
@@ -531,7 +553,7 @@ def upload_scratch(
     # multipart upload (source + object bytes) to an unchosen host.
     kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
-        kw["timeout"] = timeout
+        kw["timeout"] = _http_timeout(timeout)
         kw["trust_env"] = False
     url = f"{api}/api/scratch"
     attempts = retries + 1
@@ -774,7 +796,20 @@ def record_upload(
             entries[digest] = {"slug": slug, "claim_token": claim_token, "api": api, "at": str(now)}
             fresh = {k: v for k, v in entries.items() if _is_recent(v, now)}
             if len(fresh) > _UPLOADS_MAX_ENTRIES:
-                ordered = sorted(fresh.items(), key=lambda kv: float(kv[1].get("at", 0) or 0))
+
+                def _at_key(kv: tuple[str, dict[str, str]]) -> float:
+                    raw = kv[1].get("at", 0)
+                    if isinstance(raw, bool):
+                        return float("-inf")
+                    try:
+                        stamp = float(raw or 0)
+                    except TypeError, ValueError, OverflowError:
+                        # A corrupt ledger int past float range (10**1000)
+                        # must not abort eviction: treat it as oldest.
+                        return float("-inf")
+                    return stamp if math.isfinite(stamp) else float("-inf")
+
+                ordered = sorted(fresh.items(), key=_at_key)
                 fresh = dict(ordered[-_UPLOADS_MAX_ENTRIES:])
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(
@@ -793,9 +828,16 @@ _UPLOADS_CLOCK_SKEW_TOLERANCE_S = 24 * 3600.0
 
 
 def _is_recent(entry: dict[str, str], now: float) -> bool:
+    raw_at = entry.get("at", 0)
+    # bool is a float() success (True -> 1.0) and would age a stamp to the
+    # epoch; non-numeric containers raise TypeError, not ValueError.
+    # OverflowError: a corrupt ledger int past float range must not abort
+    # retention filtering (``float(10**1000)``).
+    if isinstance(raw_at, bool):
+        return False
     try:
-        at = float(entry.get("at", 0) or 0)
-    except ValueError:
+        at = float(raw_at or 0)
+    except TypeError, ValueError, OverflowError:
         return False
     if not math.isfinite(at) or not math.isfinite(now):
         return False
@@ -829,7 +871,7 @@ def verify_compiler(
     get_fn = client.get if client is not None else httpx.get
     kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
-        kw["timeout"] = timeout
+        kw["timeout"] = _http_timeout(timeout, default=15.0)
         kw["trust_env"] = False
     stream_fn = getattr(client, "stream", None) if client is not None else None
     body: bytes | None = None
@@ -935,8 +977,10 @@ def _resolve_annotation(
 ) -> tuple[Any, int, int, str]:
     """Pick the annotation for *source* (by *va* or the first FUNCTION entry).
 
-    *size_override* (the CLI ``--size``) supplies the size when the annotation
-    has none; the check must not reject the very case ``--size`` exists for.
+    *size_override* (the CLI ``--size``) replaces the annotation size when
+    given (including ``0``, which fails the positive-size check below); omit
+    it to use the annotation. The check must not reject the case ``--size``
+    exists for: a missing annotation SIZE plus a positive override.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -959,7 +1003,9 @@ def _resolve_annotation(
         else:
             raise ValueError(f"no annotation for VA 0x{va:08x} in {source.name}")
     # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
-    size = size_override or try_parse_int(ann.size or 0) or 0
+    # ``is not None``, not truthiness: ``--size 0`` must not fall through to the
+    # annotation (``0 or ann_size`` would silently keep a positive SIZE).
+    size = size_override if size_override is not None else try_parse_int(ann.size or 0) or 0
     if size <= 0:
         raise ValueError(
             f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"
@@ -1042,7 +1088,9 @@ def main(
         ann, ann_va, ann_size, symbol = _resolve_annotation(cfg, source_path, va_int, size)
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
-    size_val = size or ann_size
+    # ``_resolve_annotation`` already applied ``--size``; do not re-merge with
+    # ``size or ann_size`` (``--size 0`` would revive the annotation SIZE).
+    size_val = ann_size
 
     from rebrew.compiler.overrides import resolve_compile_overrides
 

@@ -154,9 +154,11 @@ class LazyQuery:
     ~50ms of EVERY CLI invocation (status/todo/cfg/--help never use them).
 
     Module-level instances are shared across ``match batch -j N`` stub
-    workers; first-use compilation is guarded so two threads cannot both
-    observe ``_query is None`` and race the assignment (tree-sitter's
-    ``Query`` constructor can release the GIL).
+    workers; every read and the first-use compile take :attr:`_lock` so two
+    threads cannot both observe ``_query is None`` and race the assignment
+    (tree-sitter's ``Query`` constructor can release the GIL), and so a
+    free-threaded reader cannot observe the published reference before the
+    query body is visible (same shape as :func:`rebrew.utils.numpy_module`).
     """
 
     __slots__ = ("_lang", "_lock", "_query", "_required", "_source")
@@ -179,11 +181,13 @@ class LazyQuery:
         Typed ``Any`` because the tree-sitter type stubs do not declare
         ``captures``/``matches`` on ``Query`` even though
         they exist at runtime.
+
+        The unlocked ``if self._query is not None: return`` warm path is
+        intentionally absent: under free-threading that load can observe the
+        reference before the ``Query`` body is visible. The lock release that
+        publishes is the barrier every waiter needs; after the first compile
+        the critical section is one load.
         """
-        # Fast path: already compiled (common after the first mutation).
-        cached = self._query
-        if cached is not None:
-            return cached
         with self._lock:
             if self._query is None:
                 self._query = ts.Query(self._lang, self._source)

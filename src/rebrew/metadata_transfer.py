@@ -46,6 +46,61 @@ logger = logging.getLogger(__name__)
 DESTINATION_SNAPSHOT_SUFFIX = ".before-transfer"
 
 
+def _resolve_prepare_stores(
+    stores: Any,
+    destinations: Any,
+    *,
+    discover_source: Any,
+    discover_destination: Any,
+) -> tuple[Any, Any]:
+    """Prefer caller-supplied store lists; discover only when a side is missing.
+
+    The write path discovers each backend once and passes the lists through
+    lock / digest / snapshot / obsolete. Rediscovering inside prepare would
+    walk the tree again and could disagree with the locked set.
+    """
+    resolved_source = discover_source() if stores is None else stores
+    resolved_destination = discover_destination() if destinations is None else destinations
+    return resolved_source, resolved_destination
+
+
+if __debug__:
+
+    def _check_resolve_prepare_stores_prefers_supplied() -> None:
+        sentinel_source = (object(),)
+        sentinel_dest = (object(),)
+
+        def _boom_source() -> tuple[Any, ...]:
+            raise AssertionError("must not rediscover source stores")
+
+        def _boom_dest() -> tuple[Any, ...]:
+            raise AssertionError("must not rediscover destination stores")
+
+        got_source, got_dest = _resolve_prepare_stores(
+            sentinel_source,
+            sentinel_dest,
+            discover_source=_boom_source,
+            discover_destination=_boom_dest,
+        )
+        if got_source is not sentinel_source or got_dest is not sentinel_dest:
+            raise AssertionError("resolve_prepare_stores did not keep the supplied store lists")
+
+        discovered_source = (object(),)
+        discovered_dest = (object(),)
+        got_source, got_dest = _resolve_prepare_stores(
+            None,
+            None,
+            discover_source=lambda: discovered_source,
+            discover_destination=lambda: discovered_dest,
+        )
+        if got_source is not discovered_source or got_dest is not discovered_dest:
+            raise AssertionError(
+                "resolve_prepare_stores did not use discovery when lists were absent"
+            )
+
+    _check_resolve_prepare_stores_prefers_supplied()
+
+
 def validate_store_document(path: Path, doc: dict[str, Any]) -> None:
     """Apply the existing owning schema before transferring durable records."""
     match path.name:
@@ -168,13 +223,26 @@ def migrate_metadata(
     root = cfg.root.resolve()
     config_path = root / "rebrew-project.toml"
 
-    def prepare() -> tuple[
-        tuple[MetadataStore, ...], list[tuple[Path, dict[str, Any]]], dict[str, Any]
+    def prepare(
+        stores: tuple[MetadataStore, ...] | None = None,
+        destinations: tuple[MetadataStore, ...] | None = None,
+    ) -> tuple[
+        tuple[MetadataStore, ...],
+        tuple[MetadataStore, ...],
+        list[tuple[Path, dict[str, Any]]],
+        dict[str, Any],
     ]:
         source = metadata_store(root / "rebrew-functions.toml").name
         metadata_format(root / "rebrew-functions.toml")
-        stores = _stores(cfg)
-        destinations = _stores(cfg, backend)
+        # Callers that already walked the tree (write path below) pass the
+        # lists through so lock / digest / snapshot / obsolete share one
+        # discovery per backend instead of rediscovering four times.
+        stores, destinations = _resolve_prepare_stores(
+            stores,
+            destinations,
+            discover_source=lambda: _stores(cfg),
+            discover_destination=lambda: _stores(cfg, backend),
+        )
         digest = _input_digest(stores, destinations, config_path)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError("metadata inputs changed since preview; review a new preview")
@@ -190,6 +258,7 @@ def migrate_metadata(
             raise ValueError("metadata changed while preparing transfer; retry")
         return (
             stores,
+            destinations,
             documents,
             {
                 "source": source,
@@ -210,14 +279,18 @@ def migrate_metadata(
     # A preview, or a migration onto the selected backend, only reports. A transfer reads its
     # sources once, under the locks it writes with: each format-preserving read is a full parse.
     if dry_run or metadata_store(root / "rebrew-functions.toml").name == backend:
-        return prepare()[2]
+        return prepare()[3]
+    # Discover each backend's stores once: ``project_metadata_stores(..., recursive=True)``
+    # walks the tree; lock, prepare, snapshot and obsolete all share these lists.
+    source_stores = _stores(cfg)
+    destination_stores = _stores(cfg, backend)
     with project_toml_lock(root), contextlib.ExitStack() as locks:
         for store in sorted(
-            {store.location: store for store in _stores(cfg)}.values(),
+            {store.location: store for store in source_stores}.values(),
             key=lambda store: str(store.location),
         ):
             locks.enter_context(store.transaction())
-        _, documents, report = prepare()
+        _, destinations, documents, report = prepare(source_stores, destination_stores)
         if not report["changed"]:
             return report
         destination = metadata_store(root / "rebrew-functions.toml", backend=backend, root=root)
@@ -226,12 +299,12 @@ def migrate_metadata(
         # the replaced bytes. Written atomically and verified; a failed copy
         # aborts before any write.
         if backend != "pgsql":
-            _snapshot_destination(root, backend, _stores(cfg, backend))
+            _snapshot_destination(root, backend, destinations)
         with destination.transaction():
             if backend == "pgsql":
-                _snapshot_destination(root, backend, _stores(cfg, backend))
+                _snapshot_destination(root, backend, destinations)
             current_paths = {path for path, _doc in documents}
-            for obsolete in _stores(cfg, backend):
+            for obsolete in destinations:
                 if obsolete.path not in current_paths:
                     obsolete.remove()
             for path, doc in documents:

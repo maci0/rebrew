@@ -71,6 +71,11 @@ _BOOKMARK_STATUSES = frozenset(DISPLAY_STATUSES)
 #: EXACT updates it instead of adding a stale second one.
 _BOOKMARK_CATEGORY = "rebrew"
 
+#: Concurrent ``get-data`` fetches for :func:`pull_data`. Each data symbol used
+#: to wait on the previous RPC; a small pool collapses round-trips against a
+#: local ReVa without flooding it the way an unbounded map would.
+_GET_DATA_WORKERS = 8
+
 
 def _bookmark_cmd(program_path: str, va_hex: str, comment: str) -> dict[str, Any]:
     """Build a ``set-bookmark`` MCP command (always of Ghidra type ``Note``)."""
@@ -240,9 +245,15 @@ def pull_data(
         else:
             entries: list[tuple[int, int, str]] = []
             for section in sections:
-                sec_va = int(getattr(section, "va", 0))
-                sec_size = int(getattr(section, "size", 0))
-                sec_raw_size = int(getattr(section, "raw_size", 0))
+                # try_parse_int: bare int() truncates a corrupt float extent
+                # (12.9 -> 12) and turns True into VA/size 1. ``or 0`` keeps a
+                # negative size (truthy); clamp so a corrupt extent cannot
+                # build a back-facing section range.
+                sec_va = try_parse_int(getattr(section, "va", 0)) or 0
+                parsed_size = try_parse_int(getattr(section, "size", 0))
+                parsed_raw = try_parse_int(getattr(section, "raw_size", 0))
+                sec_size = max(parsed_size, 0) if parsed_size is not None else 0
+                sec_raw_size = max(parsed_raw, 0) if parsed_raw is not None else 0
                 span = max(sec_size, sec_raw_size)
                 if span > 0:
                     entries.append(
@@ -481,11 +492,19 @@ def pull_data(
         rows: list[dict[str, Any]] = []
         failed = 0
         name_owner: dict[str, int] = {}
+        # Collect addressed symbols first, then fetch get-data concurrently.
+        # Name folding and row assembly stay sequential so sanitised collisions
+        # keep the same winner as the old one-RPC-at-a-time walk.
+        pending: list[tuple[dict[str, Any], str]] = []
         for sym in data_symbols:
             sym_addr = str(sym.get("address", "")).strip()
-            if not sym_addr:
-                continue
+            if sym_addr:
+                pending.append((sym, sym_addr))
 
+        def _fetch_data(
+            item: tuple[int, tuple[dict[str, Any], str]],
+        ) -> tuple[dict[str, Any], str, Any, Exception | None]:
+            index, (sym, sym_addr) = item
             try:
                 data_info = fetch_mcp_tool_raw(
                     client,
@@ -495,15 +514,31 @@ def pull_data(
                         "programPath": program_path,
                         "addressOrSymbol": sym_addr,
                     },
-                    request_id,
+                    request_id + index,
                     session_id=session_id,
                 )
-            except httpx.HTTPError as e:
+            except httpx.HTTPError as exc:
+                return sym, sym_addr, None, exc
+            return sym, sym_addr, data_info, None
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        if pending:
+            workers = min(_GET_DATA_WORKERS, len(pending))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                fetched = list(pool.map(_fetch_data, enumerate(pending)))
+            request_id += len(pending)
+        else:
+            fetched = []
+
+        for sym, sym_addr, data_info, fetch_error in fetched:
+            if fetch_error is not None:
                 failed += 1
-                console.print(f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {e}")
+                console.print(
+                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {fetch_error}"
+                )
                 continue
 
-            request_id += 1
             # Count and identify unrenderable symbols in the same tally as
             # HTTP failures so the report reflects missing declarations.
             if not isinstance(data_info, dict):
@@ -537,20 +572,11 @@ def pull_data(
             name_owner[symbol_name] = va
 
             length_raw = data_info.get("length", 0)
-            # Lengths may arrive as floats (16.0). Reject non-integral or
-            # non-finite ones: int(16.7) → 16 would emit a wrong ``N bytes``
-            # note and array size.
-            if isinstance(length_raw, bool):
-                length = 0
-            elif isinstance(length_raw, int):
-                length = length_raw
-            elif (
-                isinstance(length_raw, float) and length_raw.is_integer() and abs(length_raw) < 1e15
-            ):
-                length = int(length_raw)
-            else:
-                length = 0
-            length = max(length, 0)
+            # try_parse_int: bare int() truncates 16.7→16; bool True→1; a
+            # JSON string ``"16"`` from get-data must still size the array
+            # (the old isinstance ladder treated every str as length 0).
+            parsed_length = try_parse_int(length_raw)
+            length = max(parsed_length, 0) if parsed_length is not None else 0
             data_type = str(data_info.get("dataType") or "")
             decl, type_note = _build_extern_decl(data_type, symbol_name, length)
             section_name = _find_section(va, sections)

@@ -38,6 +38,7 @@ the defaults do not add empty keys to a serialized error.
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any, override
 lazy import math
 lazy from collections.abc import Mapping
@@ -386,14 +387,28 @@ def _rebuilt_error_class(type_name: object) -> type[RebrewError] | None:
     return klass if isinstance(klass, type) and issubclass(klass, RebrewError) else None
 
 
+#: Serializes ``globals()`` cache stores from :func:`__getattr__`.  Parallel
+#: workers and free-threaded importers resolve the same lazy error at once; an
+#: unlocked store races the module dict.  Reentrant: loading one error can
+#: import a module that asks this package for another.
+_LAZY_EXPORT_LOCK = threading.RLock()
+
+
 def __getattr__(name: str) -> object:
     location = _LAZY_ERRORS.get(name) or _LAZY_ERROR_KINDS.get(name)
     if location is not None:
         mod_name, attr_name = location
+        # Eager classes defined in this module are also listed in
+        # ``_LAZY_ERRORS`` so :func:`_rebuilt_error_class` can find them.
+        # Resolving those through this path would ``getattr`` this module
+        # again and recurse until the stack overflows.
+        if mod_name == __name__:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
         import importlib
 
         val: object = getattr(importlib.import_module(mod_name), attr_name)
-        globals()[name] = val
+        with _LAZY_EXPORT_LOCK:
+            globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

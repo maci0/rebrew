@@ -27,7 +27,7 @@ lazy import lief
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.archives import parse_archive as parse_archive
 lazy from rebrew.formats.coff import load_coff
-lazy from rebrew.utils import atomic_write_text, fold_ident
+lazy from rebrew.utils import atomic_write_text, fold_ident, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +294,10 @@ def parse_coff_obj(
                 else:
                     width = _COFF_FIXUP_WIDTHS.get(type_name)
                     if width is None:
-                        width = max(int(reloc.size) // 8, 1)
+                        # try_parse_int: bare int() truncates 12.9 -> 1-byte
+                        # width, reads True as 1, and raises on None/NaN/inf.
+                        bits = try_parse_int(getattr(reloc, "size", 0))
+                        width = max(bits // 8, 1) if bits is not None and bits > 0 else 1
                 rows.append((reloc.address, width, type_name == _I386_DIR32, reloc.symbol))
             rows.sort(key=lambda row: row[0])
             section_relocations[section_idx] = rows
@@ -426,8 +429,14 @@ def _reloc_span(size_bits: int) -> int:
     LIEF reports a garbage bit-size for some targets — observed on ppc64le
     ``libm`` objects, where the value made ``range(width)`` run for hours
     instead of microseconds.  A bogus size must not turn that loop unbounded.
+    Non-integral floats and non-integers are rejected (callers that still
+    hold a LIEF field use :func:`try_parse_int` first): ``int(12.9)`` would
+    invent a 1-byte mask for a 32-bit field.
     """
-    span = max(int(size_bits) // 8, 1)
+    bits = try_parse_int(size_bits)
+    if bits is None:
+        return 1
+    span = max(bits // 8, 1)
     return min(span, _MAX_RELOC_SPAN)
 
 
@@ -460,7 +469,8 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
     if elf is None:
         return
     if elf.header.machine_type == lief.ELF.ARCH.M68K and any(
-        not 0 < int(reloc.size) <= 512 for reloc in elf.relocations
+        (bits := try_parse_int(getattr(reloc, "size", None))) is None or not 0 < bits <= 512
+        for reloc in elf.relocations
     ):
         return  # LIEF does not publish M68K relocation widths yet.
 
@@ -475,7 +485,12 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
     def _sec_key(sec: Any) -> Any:
         name = getattr(sec, "name", None)
         if name is not None:
-            return (str(name), int(getattr(sec, "offset", 0)), int(getattr(sec, "size", 0)))
+            # try_parse_int: bare int() truncates a float offset/size and
+            # raises on None/NaN, collapsing distinct sections onto one key.
+            offset = try_parse_int(getattr(sec, "offset", 0))
+            size = try_parse_int(getattr(sec, "size", 0))
+            if offset is not None and size is not None:
+                return (str(name), offset, size)
         return id(sec)
 
     section_bytes: dict[Any, bytes] = {}
@@ -488,7 +503,10 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
             continue
         sec_key = _sec_key(rsec)
         width = 0 if is_mips else _elf_fixup_width(reloc)
-        relocs_raw.setdefault(sec_key, []).append((int(reloc.address), width))
+        addr = try_parse_int(getattr(reloc, "address", None))
+        if addr is None:
+            continue
+        relocs_raw.setdefault(sec_key, []).append((addr, width))
     relocs_by_sec: dict[Any, tuple[list[int], list[int]]] = {}
     for sec_key, pairs in relocs_raw.items():
         pairs.sort(key=lambda pair: pair[0])
@@ -510,7 +528,11 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if content is None:
             content = bytes(section.content)
             section_bytes[sec_key] = content
-        func_start = int(sym.value)
+        # try_parse_int: bare int() truncates a float st_value onto the
+        # wrong byte and raises on None/NaN, aborting the whole archive.
+        func_start = try_parse_int(sym.value)
+        if func_start is None:
+            continue
         if is_arm:
             # An ARM ELF marks a Thumb function by setting bit 0 of st_value.
             # Clear the marker before slicing so the function starts at the
@@ -628,9 +650,13 @@ def _elf_fixup_width(reloc: Any) -> int:
     reports no usable size — every RISC-V relocation, and every AVR one — the
     width comes from the relocation *type*, and failing that from the target's
     4-byte instruction word.
+
+    ``None`` / ``NaN`` / ``inf`` used to raise out of ``int()`` and abort the
+    archive; a non-integral float (``12.9``) truncated to a 1-byte mask for a
+    32-bit field.  Only a real positive bit-width uses the size path.
     """
-    size_bits = int(getattr(reloc, "size", 0))
-    if 0 < size_bits <= 8 * 64:
+    size_bits = try_parse_int(getattr(reloc, "size", 0))
+    if size_bits is not None and 0 < size_bits <= 8 * 64:
         return _reloc_span(size_bits)
     name = str(getattr(reloc, "type", "")).rsplit(".", 1)[-1]
     width = _RISCV_FIXUP_WIDTHS.get(name)

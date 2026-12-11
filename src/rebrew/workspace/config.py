@@ -94,28 +94,60 @@ def walk_up_to_root(start: Path | str) -> Path | None:
     """
     candidate = Path(start).resolve()
     key = str(candidate)
+    # Snapshot under the lock; re-stat the walk *outside* it.  Holding
+    # ``_WALK_UP_LOCK`` across ``_walk_up_stamp`` (one stat per ancestor)
+    # starved every other discovery/verify worker that shares this memo
+    # (same shape as include-fingerprint validation).
     with _WALK_UP_LOCK:
         hit = _WALK_UP_CACHE.get(key)
-        if hit is not None:
-            stamps, found = hit
-            current = candidate
-            matched = True
-            for stamp in stamps:
-                if _walk_up_stamp(current) != stamp:
-                    matched = False
-                    break
-                if stamp is not None:
-                    break
-                current = current.parent
-            if matched:
-                _WALK_UP_CACHE.move_to_end(key)
-                return found
-            del _WALK_UP_CACHE[key]
+    if hit is not None:
+        stamps, found = hit
+        current = candidate
+        matched = True
+        for stamp in stamps:
+            if _walk_up_stamp(current) != stamp:
+                matched = False
+                break
+            if stamp is not None:
+                break
+            current = current.parent
+        if matched:
+            with _WALK_UP_LOCK:
+                peer = _WALK_UP_CACHE.get(key)
+                # Promote only when the memo still holds the snapshot we
+                # validated (or an identical peer republish).  A third
+                # entry means our stamps no longer describe the map.
+                if peer is hit or (peer is not None and peer[0] == stamps):
+                    _WALK_UP_CACHE.move_to_end(key)
+                    return peer[1]
+        else:
+            with _WALK_UP_LOCK:
+                # Drop only the stale entry we rejected; leave a peer's
+                # fresher publish for the next lookup.
+                if _WALK_UP_CACHE.get(key) is hit:
+                    del _WALK_UP_CACHE[key]
     found, stamps = _walk_up_uncached(candidate)
+    # Refuse to publish a walk whose stamps already disagree with disk
+    # (rewrite during the walk): otherwise a slow walk that started on an
+    # older tree can finish after a peer's fresher publish and clobber it
+    # with a stale ``(stamps, found)`` until the next hit-path revalidation
+    # (same live-stamp guard as the COFF / project-toml memos).
+    current = candidate
+    for stamp in stamps:
+        if _walk_up_stamp(current) != stamp:
+            return found
+        if stamp is not None:
+            break
+        current = current.parent
     with _WALK_UP_LOCK:
-        _WALK_UP_CACHE[key] = (stamps, found)
-        while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
-            _WALK_UP_CACHE.popitem(last=False)
+        peer = _WALK_UP_CACHE.get(key)
+        # Do not clobber a peer with different stamps: that peer may be the
+        # fresher walk that saw a rewrite we raced. Identical stamps (or an
+        # empty slot) are safe to publish; the hit path still revalidates.
+        if peer is None or peer[0] == stamps:
+            _WALK_UP_CACHE[key] = (stamps, found)
+            while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
+                _WALK_UP_CACHE.popitem(last=False)
     return found
 
 

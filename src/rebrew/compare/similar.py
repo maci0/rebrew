@@ -37,7 +37,13 @@ from rebrew.compare.instruction_clones import (
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
+lazy from rebrew.matcher.scoring import (
+    X86_32_GRP1_MNEMS,
+    X86_32_JCC_MNEMS,
+    X86_32_MODRM_MNEMS,
+    X86_32_ONE_BYTE_MNEMS,
+)
+lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
 MIN_CLUSTER_SIZE = 2
@@ -51,65 +57,15 @@ MIN_CLUSTER_SIZE = 2
 _COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
 
-_X86_32_JCC_MNEMS: tuple[str, ...] = (
-    "jo",
-    "jno",
-    "jb",
-    "jae",
-    "je",
-    "jne",
-    "jbe",
-    "ja",
-    "js",
-    "jns",
-    "jp",
-    "jnp",
-    "jl",
-    "jge",
-    "jle",
-    "jg",
-)
-_X86_32_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
-_X86_32_ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
-    "push"
-    if 0x50 <= op <= 0x57
-    else "pop"
-    if 0x58 <= op <= 0x5F
-    else {0x90: "nop", 0xC3: "ret", 0xC9: "leave", 0xCC: "int3"}.get(op)
-    for op in range(256)
-)
-_X86_32_MODRM_TABLE: tuple[str | None, ...] = tuple(
-    {
-        0x01: "add",
-        0x03: "add",
-        0x09: "or",
-        0x0B: "or",
-        0x21: "and",
-        0x23: "and",
-        0x29: "sub",
-        0x2B: "sub",
-        0x31: "xor",
-        0x33: "xor",
-        0x39: "cmp",
-        0x3B: "cmp",
-        0x85: "test",
-        0x89: "mov",
-        0x8B: "mov",
-        0x8D: "lea",
-    }.get(op)
-    for op in range(256)
-)
-
-
 def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     """Build a mnemonic histogram for x86-32 *code* with Capstone fallback for rare ops."""
     code_len = len(code)
     mnemonics: dict[str, int] = {}
     mnem_get = mnemonics.get
-    one_byte = _X86_32_ONE_BYTE_TABLE
-    fast_modrm = _X86_32_MODRM_TABLE
-    jcc_mnems = _X86_32_JCC_MNEMS
-    grp1_mnems = _X86_32_GRP1_MNEMS
+    one_byte = X86_32_ONE_BYTE_MNEMS
+    fast_modrm = X86_32_MODRM_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     pos = 0
     while pos < code_len:
         op0 = code[pos]
@@ -555,7 +511,14 @@ def find_similar(
     entry = registry.get(query_va)
     if entry is None:
         raise ValueError(f"No function found at VA 0x{query_va:08x}")
-    query_size = size or entry["canonical_size"]
+    # try_parse_int: bare use of a float inventory size (12.9) would reach
+    # extract_bytes_at_va and either TypeError on the slice or truncate.
+    raw_query_size = size if size is not None else entry.get("canonical_size", 0)
+    query_size = (
+        raw_query_size if type(raw_query_size) is int else (try_parse_int(raw_query_size) or 0)
+    )
+    if query_size < 0:
+        raise ValueError("Requested size must be non-negative")
     if not query_size:
         return []
     image = None
@@ -578,17 +541,31 @@ def find_similar(
     # at most 80.0 (see ``_weighted_score``: 50 hist + 15 calls + 15 branches);
     # when min_score > 80.0, candidates outside the feasible size
     # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
-    min_size_ratio = (min_score - 80.0) / 20.0 if min_score > 80.0 and query_size > 0 else 0.0
+    # Cross-multiply in Decimal (20*lo >= need*hi): a float ``lo/hi`` plus an
+    # absolute 1e-9 either rejected a just-at-cut int ratio by one ulp or kept
+    # a below-cut pair the scorer would still fail.
+    from decimal import Decimal
+
+    size_need: Decimal | None = None
+    if query_size > 0 and isinstance(min_score, (int, float)) and not isinstance(min_score, bool):
+        try:
+            if math.isfinite(min_score) and min_score > 80.0:
+                need = Decimal(repr(float(min_score))) - Decimal(80)
+                if need > 0:
+                    size_need = need
+        except OverflowError, ValueError:
+            size_need = None
     for va, cand in registry.items():
         if va == query_va:
             continue
-        cand_size = cand["canonical_size"]
-        if not cand_size:
+        cand_size = try_parse_int(cand.get("canonical_size", 0)) or 0
+        if cand_size <= 0:
             continue
-        if min_size_ratio > 0.0:
+        if size_need is not None:
             lo = min(cand_size, query_size)
             hi = max(query_size, cand_size)
-            if lo / hi + 1e-9 < min_size_ratio:
+            # 20 * lo/hi >= need  ⇔  20 * lo >= need * hi
+            if Decimal(20) * lo < size_need * hi:
                 continue
         sig = signature(va, cand_size)
         if sig is None:

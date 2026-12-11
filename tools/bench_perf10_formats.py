@@ -49,6 +49,7 @@ from tools.bench_hotpaths import (
     check_timed_medians,
     git_provenance,
     refuse_optimized_mode,
+    refuse_random_hash_seed,
 )
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 
@@ -254,8 +255,11 @@ def _measure(
             f"too few timed samples ({_SAMPLES} < {MIN_COMPARE_SAMPLES});"
             " refusing to report a rate a gate cannot verdict"
         )
+    # Single-slot sink (see ``tools.bench_hotpaths.measure``): keep the last
+    # return so a pure timed call cannot be treated as dead.
+    kept: list[Any] = [None]
     with _GcFrozen():
-        fn()
+        kept[0] = fn()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -269,13 +273,14 @@ def _measure(
                 w0 = time.perf_counter_ns()
                 c0 = _self_cpu_ns()
                 k0 = _child_cpu_ns()
-                fn()
+                kept[0] = fn()
                 sample_cpu += (_self_cpu_ns() - c0) / 1e9
                 sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
             cpu.append(sample_cpu)
             child_cpu.append(sample_child)
             wall.append(sample_wall)
+    del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``).
     if any(s < 0 for s in child_cpu):
@@ -396,6 +401,7 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_random_hash_seed(parser, saving=bool(args.compare or args.json))
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,

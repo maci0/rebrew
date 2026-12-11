@@ -56,6 +56,7 @@ import gc
 import logging
 import os
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, cast, override
@@ -236,20 +237,25 @@ _LIEF_ENTRY_POINTS = (
 )
 
 _LIEF_WRAPPED = False
+#: Concurrent first imports of ``lief`` (worker threads racing a cold
+#: import) must not each wrap the entry points, or a call sees stacked
+#: guards and the second wrap's ``_real`` is already the first guard.
+_LIEF_WRAP_LOCK = threading.Lock()
 
 
 def _wrap_lief_module(lief: Any) -> None:
     global _LIEF_WRAPPED
     if _LIEF_WRAPPED:
         return
-    _LIEF_WRAPPED = True
     import sys
     from pathlib import Path
 
     import rebrew
 
     package = str(Path(rebrew.__file__).parent)
-
+    # Build the wrappers outside the lock (import rebrew / resolve attrs),
+    # then publish under it so two threads racing a miss install once.
+    guarded_attrs: list[tuple[Any, str, Any]] = []
     for module_name, name in _LIEF_ENTRY_POINTS:
         module = getattr(lief, module_name) if module_name else lief
         real = getattr(module, name)
@@ -264,7 +270,14 @@ def _wrap_lief_module(lief: Any) -> None:
                 )
             return _real(source, *args, **kwargs)
 
-        setattr(module, name, guarded)
+        guarded_attrs.append((module, name, guarded))
+
+    with _LIEF_WRAP_LOCK:
+        if _LIEF_WRAPPED:
+            return
+        for module, name, guarded in guarded_attrs:
+            setattr(module, name, guarded)
+        _LIEF_WRAPPED = True
 
 
 def _refuse_lief_bytes() -> None:
@@ -306,10 +319,11 @@ def _refuse_lief_bytes() -> None:
             spec.loader = _WrappingLoader()
             return spec
 
-    if not any(type(f).__name__ == "_LiefGuardFinder" for f in sys.meta_path):
-        import importlib.util
+    with _LIEF_WRAP_LOCK:
+        if not any(type(f).__name__ == "_LiefGuardFinder" for f in sys.meta_path):
+            import importlib.util
 
-        sys.meta_path.insert(0, _LiefGuardFinder())
+            sys.meta_path.insert(0, _LiefGuardFinder())
 
 
 #: Missing-extra groups by the module a gated test probes for.

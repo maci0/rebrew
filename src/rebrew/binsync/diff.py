@@ -93,7 +93,11 @@ def main(
             if k.split(".", 1)[0] not in {"function", "global"}
             or k.split(".", 1)[1].rsplit(".", 1)[0] == wanted_module
         }
-    remote_records = remote_sync_records(cfg, state_dir, funcs_by_va, globals_by_va, local_records)
+    # comments={} : diff does not compare instruction comments, and note/ghidra
+    # already sit on funcs_by_va from load_binsync_state — skip a second read.
+    remote_records = remote_sync_records(
+        cfg, state_dir, funcs_by_va, globals_by_va, local_records, comments={}
+    )
     if wanted_module is not None:
         remote_records = {k: v for k, v in remote_records.items() if k in local_records}
     health = sync_health(cfg, state_dir, local_records, remote_records, indexed=local_by_va)

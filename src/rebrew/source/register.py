@@ -46,18 +46,26 @@ def plan_registration(
     data = load_data_metadata(metadata_dir, deepcopy=False)
     seen: dict[tuple[str, int, bool], tuple[Path, str]] = {}
     library_modules = set(getattr(cfg, "library_modules", ()) or ())
-    library_keys = {preset_module_key(module) for module in library_modules}
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key
+
+    library_keys = {_mod_key(module) for module in library_modules}
     configured: dict[str, set[str]] = {}
     for module in (
         set(getattr(cfg, "target_modules", ()) or ())
         | library_modules
         | set(getattr(cfg, "external_libs", ()) or ())
     ):
-        configured.setdefault(preset_module_key(module), set()).add(module)
+        configured.setdefault(_mod_key(module), set()).add(module)
     stored: dict[tuple[str, int, bool], list[tuple[str, dict[str, Any]]]] = {}
     for is_data, entries in ((False, functions), (True, data)):
         for (module, va), entry in entries.items():
-            stored.setdefault((preset_module_key(module), va, is_data), []).append((module, entry))
+            stored.setdefault((_mod_key(module), va, is_data), []).append((module, entry))
     resolved_root = cfg.root.resolve()
     for path in paths:
         resolved_path = path.resolve()
@@ -73,7 +81,7 @@ def plan_registration(
             else {}
         )
         for anchor in anchors:
-            module_key = preset_module_key(anchor.module)
+            module_key = _mod_key(anchor.module)
             if module_key not in configured:
                 raise ValueError(f"{path}:{anchor.line}: unknown target module {anchor.module!r}")
             is_data = anchor.kind == "DATA"

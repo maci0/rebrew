@@ -643,17 +643,12 @@ def execute_data(
             sections_unread = SCAN_FAILED
         enrich_with_sections(scan, sections)
 
-        # Warn about global addresses outside the section ranges (unexplained coverage gaps).
-        section_ranges = [
-            (s["va"], s["va"] + s["size"])
-            for s in sections.values()
-            if s.get("va") is not None and s.get("size")
-        ]
-        if section_ranges:
+        # enrich_with_sections already classified every addressed global; an
+        # empty section means the VA fell outside every positive-size range.
+        # Re-walking those ranges here was a second O(globals × sections) pass.
+        if any(s.get("va") is not None and s.get("size") for s in sections.values()):
             out_of_range = [
-                (name, g.va)
-                for name, g in scan.globals.items()
-                if g.has_address and not any(lo <= g.va < hi for lo, hi in section_ranges)
+                (name, g.va) for name, g in scan.globals.items() if g.has_address and not g.section
             ]
             if out_of_range:
                 console.print(

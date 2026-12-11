@@ -1501,7 +1501,9 @@ def lint_file(
     else:
         from rebrew.metadata.source_provenance import load_source_files
 
-        supported = any(record.file == relative for record in load_source_files(directory))
+        # Set membership matches the batch preload path; a linear any() over
+        # the same records paid O(files) on a miss.
+        supported = relative in {record.file for record in load_source_files(directory)}
     if supported:
         result.kind_counts["SUPPORT"] += 1
         check_body_rules(result, lines, True)

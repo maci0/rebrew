@@ -12,11 +12,9 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
-lazy import gc
 lazy import os
 lazy import stat as stat_mod
 lazy import struct
-lazy import unicodedata
 lazy import warnings
 lazy from bisect import bisect_right
 lazy from collections import defaultdict
@@ -34,6 +32,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.data import module_visible_to_target
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_sources_and_headers
 lazy from rebrew.utils import (
@@ -41,6 +40,7 @@ lazy from rebrew.utils import (
     floor_pct,
     is_racy_stat,
     merged_span_bytes,
+    numpy_module,
     read_source_text,
     rel_display_path,
     replace_lone_surrogates,
@@ -96,6 +96,16 @@ class GlobalEntry:
     generated_owners: list[str] = field(default_factory=list)
     conflict: bool = False  # True if files declare this name with different types
     _declared: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Align the O(1) membership set with ``declared_in`` after construction.
+
+        Callers (and tests) may pass ``declared_in=[...]`` without ``_declared``.
+        Membership probes use ``_declared``; an empty set there would treat every
+        constructed declarer as absent and skip associations the list still shows.
+        """
+        if self.declared_in:
+            self._declared = set(self.declared_in)
 
     def declare(self, fname: str) -> None:
         """Record *fname* as a declarer, once, in first-seen order.
@@ -234,23 +244,54 @@ class DispatchTable:
 
 
 def _section_ranges(sections: dict[str, dict[str, Any]]) -> list[tuple[int, int, str]]:
-    """``(start, end, name)`` section intervals for repeated VA lookups."""
-    return [
-        (sec.get("va", 0), sec.get("va", 0) + sec.get("size", 0), sec_name)
-        for sec_name, sec in sections.items()
-    ]
+    """``(start, end, name)`` section intervals sorted by start for bisect lookup.
+
+    Empty and non-positive extents are dropped: they never contain a VA and
+    would only push :func:`bisect_right` onto a zero-width neighbour. Bool
+    extents are refused (``True`` is an ``int`` subclass of 1).
+    """
+    ranges: list[tuple[int, int, str]] = []
+    for sec_name, sec in sections.items():
+        va = sec.get("va", 0)
+        size = sec.get("size", 0)
+        if type(va) is not int or type(size) is not int or size <= 0:
+            continue
+        ranges.append((va, va + size, sec_name))
+    ranges.sort(key=lambda item: item[0])
+    return ranges
 
 
-def _classify_in_ranges(va: int, ranges: list[tuple[int, int, str]]) -> str:
-    for start, end, sec_name in ranges:
+def _classify_in_ranges(
+    va: int,
+    ranges: list[tuple[int, int, str]],
+    *,
+    starts: list[int] | None = None,
+) -> str:
+    """Return the section name whose ``[start, end)`` contains *va*, or ``""``.
+
+    *ranges* must be sorted by start (as from :func:`_section_ranges`). *starts*
+    is the matching start list; pass it from a multi-VA caller so each probe
+    does not rebuild the bisect keys. Overlapping extents walk left from the
+    rightmost start ``<= va`` (same rule as :func:`rebrew.ghidra.commands.pull_data`).
+    """
+    if not ranges:
+        return ""
+    keys = starts if starts is not None else [start for start, _end, _name in ranges]
+    idx = bisect_right(keys, va) - 1
+    while idx >= 0:
+        start, end, sec_name = ranges[idx]
         if start <= va < end:
             return sec_name
+        if idx == 0 or ranges[idx - 1][1] <= va:
+            break
+        idx -= 1
     return ""
 
 
 def classify_section(va: int, sections: dict[str, dict[str, Any]]) -> str:
     """Determine which binary section a VA belongs to."""
-    return _classify_in_ranges(va, _section_ranges(sections))
+    ranges = _section_ranges(sections)
+    return _classify_in_ranges(va, ranges, starts=[start for start, _end, _name in ranges])
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +380,10 @@ def _bind_stored_data_rows(
         bound.module = module
         if "size" in entry:
             size = entry.get("size")
-            bound.size = size if isinstance(size, int) else None
+            # type() rejects bool: isinstance(True, int) would store size 1.
+            # Negatives are refused on write; a hand-edited/corrupt row must
+            # not reach BSS gap math as a back-facing frontier.
+            bound.size = size if type(size) is int and size >= 0 else None
         bound.storage_kind = str(entry.get("storage_kind") or "object")
         bound.backing = str(entry.get("backing") or "")
         bound.link_symbol = str(entry.get("link_symbol") or "")
@@ -393,21 +437,18 @@ def _store_names_the_file(
 
     if any(not (entry.get("name") or entry.get("link_symbol")) for _, _, entry in rows):
         return False
+    # Every row is named (gate above); probe (module, va) in O(1) per ADDRESS.
+    row_keys = {(row_module, row_va) for row_module, row_va, _ in rows}
     for module, hex_va in _ADDRESS_VA_RE.findall(text):
         try:
             va = int(hex_va, 16)
         except ValueError:
             return False
-        module_name = unicodedata.normalize("NFC", module)
+        module_name = nfc_module(module)
         stored = function_entries.get((module_name, va))
         if isinstance(stored, dict) and (stored.get("name") or stored.get("symbol")):
             continue
-        if any(
-            row_module == module_name
-            and row_va == va
-            and (entry.get("name") or entry.get("link_symbol"))
-            for row_module, row_va, entry in rows
-        ):
+        if (module_name, va) in row_keys:
             continue
         return False
     return True
@@ -534,11 +575,23 @@ def _begin_json_cache(
             return True
         return rec.get("identity") == identity and rec.get("version") == version
 
+    def _retain(rec: dict[str, Any]) -> dict[str, Any]:
+        # Pin an in-use record so bounded insert cannot evict it under a scan
+        # that still mutates or flushes the map.  ``cache_key`` / store / lock
+        # ride along so a flush can refuse a write if this handle was somehow
+        # dropped from the store (belt-and-suspenders with the refcount).
+        with cache_lock:
+            rec["cache_key"] = key
+            rec["cache_store"] = cache_store
+            rec["cache_lock"] = cache_lock
+            rec["refs"] = int(rec.get("refs", 0)) + 1
+        return rec
+
     with cache_lock:
         cached = cache_store.get(key)
     if _matches(cached):
         assert cached is not None
-        return cached
+        return _retain(cached)
     files: dict[str, Any] = {}
     cache_path = metadata_dir / ".rebrew" / filename
     raw_bytes: bytes | None = None
@@ -549,9 +602,11 @@ def _begin_json_cache(
             log.warning("Ignoring unreadable %s %s: %s", label, cache_path, exc)
     payload: Any = None
     if raw_bytes is not None:
-        gc_was_enabled = gc.isenabled()
-        if gc_was_enabled:
-            gc.disable()
+        # Nested with metadata-doc sidecar decodes: an unlocked disable/enable
+        # raced a peer's pause and re-enabled GC mid-decode (or left it off).
+        from rebrew.metadata.document import pause_cyclic_gc, resume_cyclic_gc
+
+        pause_cyclic_gc()
         try:
             try:
                 payload = msgspec.json.decode(raw_bytes)
@@ -571,21 +626,26 @@ def _begin_json_cache(
                     if isinstance(path_key, str) and parsed is not None:
                         files[path_key] = parsed
         finally:
-            if gc_was_enabled:
-                gc.enable()
+            resume_cyclic_gc()
     # One lock per record: concurrent scans of one metadata root share this
     # object, and its file map is mutated by a scan while its flush serializes
     # it.  The outer dict lock only guards the bounded insert and the
     # re-check: a caller that missed the first lookup left the lock to read the
     # same cache file, and publishing its own record would replace the map a
     # peer is already filling, so both scans would flush a different partial
-    # map.
+    # map.  In-use records keep ``refs > 0`` so eviction cannot orphan a scan
+    # mid-fill; a flush still refuses to write when the store entry is no
+    # longer this record.
     record: dict[str, Any] = {
         "dir": metadata_dir,
         "stamp": stamp,
         "files": files,
         "dirty": False,
         "lock": threading.Lock(),
+        "cache_key": key,
+        "cache_store": cache_store,
+        "cache_lock": cache_lock,
+        "refs": 0,
     }
     if identity is not None:
         record["identity"] = identity
@@ -594,10 +654,23 @@ def _begin_json_cache(
         existing = cache_store.get(key)
         if _matches(existing):
             assert existing is not None
+            existing["cache_key"] = key
+            existing["cache_store"] = cache_store
+            existing["cache_lock"] = cache_lock
+            existing["refs"] = int(existing.get("refs", 0)) + 1
             return existing
         if len(cache_store) >= cache_max:
-            cache_store.pop(next(iter(cache_store)), None)
+            # Prefer an unreferenced entry so an in-use scan keeps filling the
+            # live map. If every slot is pinned (overlapping scans of many
+            # roots), fall back to the oldest entry: the orphaned scan's flush
+            # refuses to write once it is no longer the store entry.
+            victim_key = next(
+                (k for k, v in cache_store.items() if int(v.get("refs", 0)) <= 0),
+                next(iter(cache_store)),
+            )
+            cache_store.pop(victim_key, None)
         cache_store[key] = record
+        record["refs"] = 1
     return record
 
 
@@ -649,6 +722,20 @@ def _flush_json_cache(
     with record["lock"]:
         if not record.get("dirty"):
             return
+        # Refcounting keeps in-use records in the store; if this handle is
+        # still somehow absent (manual clear, pre-refcount record), refuse the
+        # write so an orphaned flush cannot clobber a peer's on-disk cache.
+        cache_store = record.get("cache_store")
+        cache_key = record.get("cache_key")
+        cache_lock = record.get("cache_lock")
+        if (
+            isinstance(cache_store, dict)
+            and isinstance(cache_key, str)
+            and isinstance(cache_lock, threading.Lock)
+        ):
+            with cache_lock:
+                if cache_store.get(cache_key) is not record:
+                    return
         payload: dict[str, Any] = {
             "version": record["version"] if version is None else version,
             **{key: record[key] for key in keys},
@@ -667,6 +754,15 @@ def _flush_json_cache(
             log.debug("%s write skipped for %s: %s", label, cache_path, exc)
             return
         record["dirty"] = False
+
+
+def _release_json_cache(record: dict[str, Any]) -> None:
+    """Drop one :func:`_begin_json_cache` retain so eviction may reclaim *record*."""
+    cache_lock = record.get("cache_lock")
+    if not isinstance(cache_lock, threading.Lock):
+        return
+    with cache_lock:
+        record["refs"] = max(0, int(record.get("refs", 0)) - 1)
 
 
 def _flush_name_cover(cover: dict[str, Any]) -> None:
@@ -1174,6 +1270,9 @@ def scan_globals(
     by_name: dict[str, GlobalEntry] = {}
     # Name → every entry (for conflict marking without rescanning by_key).
     entries_by_name: dict[str, list[GlobalEntry]] = defaultdict(list)
+    # Identity set per name: ``e is entry`` over the bucket was O(aliases)
+    # on every remember of a multi-keyed global.
+    entries_by_name_ids: dict[str, set[int]] = defaultdict(set)
 
     if not src_dir.exists():
         return result
@@ -1181,9 +1280,11 @@ def scan_globals(
     def _remember(entry: GlobalEntry, key: tuple[str, int | None]) -> None:
         by_key[key] = entry
         by_name[entry.name] = entry
-        bucket = entries_by_name[entry.name]
-        if not any(e is entry for e in bucket):
-            bucket.append(entry)
+        eid = id(entry)
+        seen = entries_by_name_ids[entry.name]
+        if eid not in seen:
+            seen.add(eid)
+            entries_by_name[entry.name].append(entry)
 
     # Types spelled on a .c data binding's own declaration line, in file
     # order.  These are the reference descriptions of the global, and the first
@@ -1239,72 +1340,76 @@ def scan_globals(
     # parse the file again. The reloc map keeps its own name cover.
     role_cache = _begin_role_cache(metadata_dir, cfg) if record_roles else None
     dir_cache: dict[str, str] = {}
-    for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
-        # A cover hit has no names to add. Callers that keep per-file facts
-        # still take the collect path; verify preparation does not.
-        if (
-            name_cover is not None
-            and cached_facts is None
-            and recorded_facts is None
-            and _name_cover_hit(name_cover, cfile)
-        ):
-            continue
-        fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
-        from_role_cache = False
-        facts = (
-            _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
-            if role_cache is not None
-            else None
-        )
-        if facts is not None:
-            if _restore_roles(facts, file_roles):
-                from_role_cache = True
-            else:
-                facts = None
-        if facts is None:
-            facts = cached_facts.get(fact_key) if cached_facts is not None else None
-        if not from_role_cache and not _usable_scan_fact(facts):
-            role_stamp = file_stamp if role_cache is not None else None
-            facts = _collect_scan_file_facts(
-                cfile,
-                src_dir,
-                cfg,
-                metadata_dir=metadata_dir,
-                function_entries=function_entries,
-                data_entries=data_entries,
-                data_index=data_index,
-                inactive_sources=_get_inactive_sources(),
-                record_roles=record_roles,
-                file_roles=file_roles,
-                declarations=declarations,
-                name_cover=name_cover,
+    try:
+        for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
+            # A cover hit has no names to add. Callers that keep per-file facts
+            # still take the collect path; verify preparation does not.
+            if (
+                name_cover is not None
+                and cached_facts is None
+                and recorded_facts is None
+                and _name_cover_hit(name_cover, cfile)
+            ):
+                continue
+            fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
+            from_role_cache = False
+            facts = (
+                _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
+                if role_cache is not None
+                else None
             )
-            if role_cache is not None and facts is not None:
-                _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
-        if facts is None:
-            continue
-        if recorded_facts is not None:
-            recorded_facts[fact_key] = facts
-        if facts.get("header") and isinstance(facts.get("fname"), str):
-            header_files.add(facts["fname"])
-        if not facts["apply"]:
-            continue
-        _apply_scan_file_facts(
-            facts,
-            cfg=cfg,
-            data_entries=data_entries,
-            by_key=by_key,
-            by_name=by_name,
-            entries_by_name=entries_by_name,
-            remember=_remember,
-            type_by_name=type_by_name,
-            mark=_mark,
-            header_files=header_files,
-        )
-    if name_cover is not None:
-        _flush_name_cover(name_cover)
-    if role_cache is not None:
-        _flush_role_cache(role_cache)
+            if facts is not None:
+                if _restore_roles(facts, file_roles):
+                    from_role_cache = True
+                else:
+                    facts = None
+            if facts is None:
+                facts = cached_facts.get(fact_key) if cached_facts is not None else None
+            if not from_role_cache and not _usable_scan_fact(facts):
+                role_stamp = file_stamp if role_cache is not None else None
+                facts = _collect_scan_file_facts(
+                    cfile,
+                    src_dir,
+                    cfg,
+                    metadata_dir=metadata_dir,
+                    function_entries=function_entries,
+                    data_entries=data_entries,
+                    data_index=data_index,
+                    inactive_sources=_get_inactive_sources(),
+                    record_roles=record_roles,
+                    file_roles=file_roles,
+                    declarations=declarations,
+                    name_cover=name_cover,
+                )
+                if role_cache is not None and facts is not None:
+                    _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
+            if facts is None:
+                continue
+            if recorded_facts is not None:
+                recorded_facts[fact_key] = facts
+            if facts.get("header") and isinstance(facts.get("fname"), str):
+                header_files.add(facts["fname"])
+            if not facts["apply"]:
+                continue
+            _apply_scan_file_facts(
+                facts,
+                cfg=cfg,
+                data_entries=data_entries,
+                by_key=by_key,
+                by_name=by_name,
+                entries_by_name=entries_by_name,
+                remember=_remember,
+                type_by_name=type_by_name,
+                mark=_mark,
+                header_files=header_files,
+            )
+    finally:
+        if name_cover is not None:
+            _flush_name_cover(name_cover)
+            _release_json_cache(name_cover)
+        if role_cache is not None:
+            _flush_role_cache(role_cache)
+            _release_json_cache(role_cache)
 
     for (name, va), entry in by_key.items():
         if va is not None and name in result.globals and result.globals[name] is not entry:
@@ -1319,9 +1424,10 @@ def scan_globals(
         for name in definitions | uses:
             for entry in entries_by_name.get(name, ()):
                 # For TU-local names at distinct VAs, associate only that TU's facts.
-                if len(entries_by_name[name]) > 1 and fname not in entry.declared_in:
+                # Membership uses ``_declared`` (O(1)); ``declared_in`` stays ordered.
+                if len(entries_by_name[name]) > 1 and fname not in entry._declared:
                     continue
-                if name in definitions and fname in entry.declared_in:
+                if name in definitions and fname in entry._declared:
                     entry.defined_in.append(fname)
                 if name in uses:
                     entry.referenced_in.append(fname)
@@ -1463,9 +1569,10 @@ def scan_data_annotations(
 def enrich_with_sections(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> None:
     """Classify each annotated global into its binary section."""
     ranges = _section_ranges(sections)
+    starts = [start for start, _end, _name in ranges]
     for entry in scan.globals.values():
         if entry.has_address:
-            entry.section = _classify_in_ranges(entry.va, ranges)
+            entry.section = _classify_in_ranges(entry.va, ranges, starts=starts)
 
 
 # ---------------------------------------------------------------------------
@@ -1613,6 +1720,10 @@ def find_dispatch_tables(
     # pointer names the only range that can hold it.
     code_ranges.sort()
     code_starts = [lo for lo, _ in code_ranges]
+    # No code extent: every slot fails the in-range test.  Return before the
+    # numpy path indexes an empty ``ends_arr`` (scalar short-circuits; lanes do not).
+    if not code_ranges:
+        return []
 
     # The image header's own byte order wins; an unknown one falls back to the
     # arch default, so a big-endian target is not read little-endian.
@@ -1625,6 +1736,17 @@ def find_dispatch_tables(
         sec_offset = sec.get("file_offset", 0)
         sec_raw_size = sec.get("raw_size", sec.get("size", 0))
         sec_va = sec["va"]
+        # Negative or non-int extents slice from the end of the file in
+        # Python (``data[-10:90]``) and invent false pointer runs. Refuse
+        # them the same way zero-width sections are skipped above.
+        if (
+            type(sec_offset) is not int
+            or type(sec_raw_size) is not int
+            or type(sec_va) is not int
+            or sec_offset < 0
+            or sec_raw_size <= 0
+        ):
+            continue
 
         # Borland NE data segments carry the 2-byte [index\x00] marker
         # before their content; the VMT far pointers start after it.  MSVC
@@ -1639,7 +1761,7 @@ def find_dispatch_tables(
                 sec_raw_size = max(0, sec_raw_size - 2)
                 sec_va += 2
 
-        if sec_offset + sec_raw_size > len(binary_data):
+        if sec_raw_size <= 0 or sec_offset + sec_raw_size > len(binary_data):
             continue
 
         sec_bytes = binary_data[sec_offset : sec_offset + sec_raw_size]
@@ -1668,13 +1790,17 @@ def find_dispatch_tables(
 
         hit_pairs: list[tuple[int, int]] = []
         n_slots = len(sec_bytes) // ptr_size
-        if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8):
-            import numpy as np
-
+        # Prefer numpy lanes on large sections; fall back to the scalar walk when
+        # the shared probe has no numpy so intake still matches the scalar
+        # reference.  Route through ``numpy_module`` (not a per-call import) so
+        # tests can force each lane the same way as ``ne_compare`` /
+        # ``fingerprints`` and a missing import is probed once.
+        np = numpy_module() if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8) else None
+        if np is not None:
             np_dtype = f"{byte_order}u{ptr_size}"
             chunk_slots = 4_000_000
             single_range = len(code_ranges) == 1
-            c_lo, c_hi = code_ranges[0] if code_ranges else (0, 0)
+            c_lo, c_hi = code_ranges[0]
             starts_arr = np.array(code_starts, dtype=np.uint64)
             ends_arr = np.array([e for _, e in code_ranges], dtype=np.uint64)
 
@@ -1847,10 +1973,15 @@ def verify_bss_layout(
     bss_va = bss.get("va")
     bss_size = bss.get("size", 0)
 
-    report = BssReport(bss_va=bss_va if bss_va is not None else 0, bss_size=bss_size)
-    if bss_va is None or not bss_size:
-        return report
+    # Same int/bool gate as ``_section_ranges``: ``True`` is an int subclass of
+    # 1 and a float extent would skew ``bss_end`` and gap sizes.
+    if type(bss_va) is not int or type(bss_size) is not int or bss_size <= 0:
+        return BssReport(
+            bss_va=bss_va if type(bss_va) is int else 0,
+            bss_size=bss_size if type(bss_size) is int and bss_size > 0 else 0,
+        )
 
+    report = BssReport(bss_va=bss_va, bss_size=bss_size)
     bss_end = bss_va + bss_size
 
     # The shared type-size model in rebrew.data.layout is the same table that sizes
@@ -1866,6 +1997,13 @@ def verify_bss_layout(
                 if entry.size is not None
                 else (estimate_type_size(entry.type_str) if entry.type_str else 4)
             )
+            # Coverage already used ``max(size_hint, 0)``; gap frontiers must
+            # too. A negative hint (``size = -4``) moved the frontier backward
+            # and invented a gap that ``data fix-bss`` would materialize.
+            if type(size_hint) is not int or size_hint < 0:
+                size_hint = estimate_type_size(entry.type_str) if entry.type_str else 4
+                if type(size_hint) is not int or size_hint < 0:
+                    size_hint = 0
             bss_entries.append(
                 BssEntry(
                     name=entry.name,

@@ -29,7 +29,12 @@ lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-lazy from tools.bench_hotpaths import git_provenance, measure, refuse_optimized_mode
+lazy from tools.bench_hotpaths import (
+    git_provenance,
+    measure,
+    refuse_optimized_mode,
+    refuse_random_hash_seed,
+)
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
 # worker on a loaded host inflates the CPU figure. Forced here and printed
@@ -312,6 +317,11 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    # This runner's only output is a saveable JSON report (stdout is the
+    # durable baseline form; there is no plain table mode). A report
+    # timed under hash_seed='random' can never verdict, so refuse every
+    # run under a random seed — not only ``--compare`` — before timing.
+    refuse_random_hash_seed(parser, saving=True)
     # ``measure``/``compare_verdict`` come from bench_hotpaths: hashing only
     # this file would accept a baseline timed under a different timed
     # region or verdict rule as the same workload.
@@ -361,6 +371,7 @@ def main() -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
+    compare_fields: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
         first = run()
@@ -476,6 +487,10 @@ def main() -> int:
                 code if isinstance(code, str) else f"{Path(code.co_filename).name}:{code.co_name}"
             )
             calls[name] = calls.get(name, 0) + entry.callcount
+        # Stamp the compare once: printing one verdict and exiting on a
+        # second call could disagree if the helper ever grew state, and
+        # forced every reader to trust the exit path over the report.
+        compare_fields = _compare_fields(saved[args.case], timing) if saved else {}
         print(
             json.dumps(
                 {
@@ -492,7 +507,7 @@ def main() -> int:
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
                     **timing,
-                    **(_compare_fields(saved[args.case], timing) if saved else {}),
+                    **compare_fields,
                     "calls": calls,
                 },
                 indent=2,
@@ -504,7 +519,7 @@ def main() -> int:
         return 0
     from tools.bench_hotpaths import compare_exit_code
 
-    return compare_exit_code([_compare_fields(saved[args.case], timing)["verdict"]])
+    return compare_exit_code([compare_fields["verdict"]])
 
 
 if __name__ == "__main__":

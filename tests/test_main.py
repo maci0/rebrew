@@ -414,12 +414,16 @@ class TestLazyCliSingletonsConcurrent:
             main_mod._UMBRELLA = None
         seen: list[object] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _work() -> None:
             try:
-                seen.append(main_mod._get_umbrella())
+                app = main_mod._get_umbrella()
+                with observed_lock:
+                    seen.append(app)
             except BaseException as exc:  # collected, asserted empty below
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         try:
             threads = [threading.Thread(target=_work) for _ in range(8)]
@@ -451,13 +455,18 @@ class TestLazyCliSingletonsConcurrent:
         groups: list[type] = []
         options: list[object] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _work() -> None:
             try:
-                groups.append(main_mod._get_root_group_cls())
-                options.append(main_mod._get_global_options_fn())
+                group = main_mod._get_root_group_cls()
+                option = main_mod._get_global_options_fn()
+                with observed_lock:
+                    groups.append(group)
+                    options.append(option)
             except BaseException as exc:  # collected, asserted empty below
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         try:
             threads = [threading.Thread(target=_work) for _ in range(8)]

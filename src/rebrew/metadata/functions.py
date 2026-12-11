@@ -44,6 +44,7 @@ lazy from rebrew.metadata.document import (
     delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
+    nfc_module,
     parse_stamp,
     pop_metadata_doc_cache,
     resolve_metadata_key,
@@ -324,7 +325,7 @@ def get_entry(directory: Path | str | Any, va: int, module: str) -> dict[str, An
         module: Target module name (e.g. ``"SERVER"``).
 
     """
-    entry = load_metadata(directory, deepcopy=False).get((unicodedata.normalize("NFC", module), va))
+    entry = load_metadata(directory, deepcopy=False).get((nfc_module(module), va))
     return clone_plain(entry) if entry else {}
 
 
@@ -590,7 +591,14 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
                 f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
             )
     if key == "similarity":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        # Finite gate on floats only: math.isfinite raises OverflowError on
+        # ints past float range, and NaN/Inf must not store as a percentage
+        # (a bare ``0 <= nan <= 100`` already rejects, but spell it).
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("similarity must be a numeric percentage between 0 and 100")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("similarity must be a numeric percentage between 0 and 100")
+        if not 0 <= value <= 100:
             raise ValueError("similarity must be a numeric percentage between 0 and 100")
         return value
     if key == "status_history":
@@ -612,21 +620,15 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
 
         return validate_binding_history(value)
     if key == "size":
-        if isinstance(value, bool):
-            raise ValueError(f"size must be an int, got {value!r}")
-        if isinstance(value, int):
-            if value < 0:
-                raise ValueError(f"size must be non-negative, got {value!r}")
-            return value
-        if isinstance(value, str):
-            try:
-                size = parse_int_literal(value.strip())
-            except ValueError:
-                raise ValueError(f"size must be an int, got {value!r}") from None
-            if size < 0:
-                raise ValueError(f"size must be non-negative, got {value!r}")
-            return size
-        raise ValueError(f"size must be an int, got {value!r}")
+        # Same coercion as data size / as_metadata_int: accept integral
+        # floats (``12.0``), reject bool and truncated ``12.9``.
+        try:
+            size = as_metadata_int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"size must be an int, got {value!r}") from exc
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {value!r}")
+        return size
     if key == "status":
         if not isinstance(value, str):
             raise ValueError(f"status must be str, got {type(value).__name__}")
@@ -646,15 +648,10 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
     if key == "blocker_delta":
         # A byte delta is a magnitude (as ``rebrew blocker set --delta``
         # enforces): a negative renders as a ``-5B diff`` quick-win in
-        # batch/todo and clamps to 0 only in coverage. Refuse it like
-        # ``size``, bool included (``True`` would store as a 1-byte delta).
-        if isinstance(value, bool):
-            raise ValueError(f"blocker_delta must be an int, got {value!r}")
-        if isinstance(value, int):
-            if value < 0:
-                raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
-            return value
-        if isinstance(value, str):
+        # batch/todo and clamps to 0 only in coverage. Refuse bool
+        # (``True`` would store as a 1-byte delta) and truncated floats;
+        # non-numeric strings stay strings (``blocker_delta`` is int|str).
+        if type(value) is str:
             try:
                 parsed = parse_int_literal(value.strip())
             except ValueError:
@@ -662,7 +659,13 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
             if parsed < 0:
                 raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
             return parsed
-        raise ValueError(f"blocker_delta must be an int, got {value!r}")
+        try:
+            parsed = as_metadata_int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"blocker_delta must be an int, got {value!r}") from exc
+        if parsed < 0:
+            raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
+        return parsed
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
     if key == "updated_at":
@@ -687,7 +690,7 @@ def _ensure_entry_table(
     key_index: dict[tuple[str, int], str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve and return (toml_key, entry) for (module, va), creating table if missing."""
-    norm_module = unicodedata.normalize("NFC", module)
+    norm_module = nfc_module(module)
     toml_key = resolve_metadata_key(doc_dict, norm_module, va, index=key_index)
     if toml_key not in doc_dict:
         doc_dict[toml_key] = tomlkit.table()
@@ -714,7 +717,7 @@ def _set_field(
     *,
     updated_by: str = "",
     now: datetime | None = None,
-) -> None:
+) -> bool:
     """Set one field for *(module, va)* in the metadata.  **Private** — use
     :func:`update_field` or :func:`update_source_status` instead.
 
@@ -725,6 +728,9 @@ def _set_field(
     same write, so a BLOCKER or NOTE edit names the tool that made it instead
     of leaving the last STATUS writer's tag standing.  *now* fixes that pair's
     instant (see :func:`stamp_provenance`).
+
+    Returns ``True`` when the store changed, ``False`` when the value was
+    already current (no rewrite).
     """
     _require_module(module)
     dir_path = resolve_metadata_dir(directory)
@@ -738,12 +744,13 @@ def _set_field(
         # retry must not rewrite the TOML.
         safe = toml_safe(value)
         if isinstance(entry, dict) and entry.get(key) == safe:
-            return
+            return False
 
         entry[key] = safe
         if updated_by:
             stamp_provenance(entry, updated_by, now=now)
         _save_metadata_doc(path, doc)
+        return True
 
 
 #: Provenance tags writers stamp into `UPDATED_BY`, one per tool writing a
@@ -876,7 +883,11 @@ def set_fields_batch(
             va = u.get("va")
             if va is None:
                 raise ValueError(f"field update for {module!r} missing 'va': {u!r}")
-            va_int = int(va)
+            # as_metadata_int: bare int() truncates 0x401000.9 and turns True
+            # into VA 1, inventing a wrong stored address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             fields = u.get("fields") or {}
             if not fields:
                 continue
@@ -1011,13 +1022,20 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
 
 def load_status_history(directory: Path | str | Any, module: str) -> list[dict[str, Any]]:
     """Read durable comparison transitions, including retired source identities."""
-    module = unicodedata.normalize("NFC", module)
-    rows = [
-        {"va": va, **event}
-        for (owner, va), entry in load_metadata(directory, deepcopy=False).items()
-        if owner == module
-        for event in _merge_status_history(entry.get("status_history", []), [])
-    ]
+    module = nfc_module(module)
+    rows: list[dict[str, Any]] = []
+    for (owner, va), entry in load_metadata(directory, deepcopy=False).items():
+        if owner != module:
+            continue
+        # Most rows have no history; skip the empty merge (validate+dedup+sort)
+        # that used to run once per function in the module. Only None/[] are
+        # empty: other falsy non-lists must still reach _merge_status_history
+        # so corrupt stores raise instead of vanishing.
+        history = entry.get("status_history")
+        if history is None or history == []:
+            continue
+        for event in _merge_status_history(history, []):
+            rows.append({"va": va, **event})
     return sorted(rows, key=lambda row: (row["changed_at"], row["va"]))
 
 
@@ -1046,7 +1064,7 @@ def import_status_history(
         return 0
     if dry_run:
         stored = load_metadata(directory, deepcopy=False)
-        module = unicodedata.normalize("NFC", module)
+        module = nfc_module(module)
         return sum(
             _merge_status_history(
                 old := stored.get((module, va), {}).get("status_history", []), events
@@ -1134,7 +1152,11 @@ def record_function_rows(
         for row in rows:
             module = str(row.get("module") or "")
             _require_module(module)
-            va_int = int(row["va"])
+            # as_metadata_int: bare int() truncates a float VA and turns True
+            # into address 1 on identity registration.
+            va_int = as_metadata_int(row["va"])
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             updates: dict[str, Any] = {}
             for key, value in (row.get("fields") or {}).items():
@@ -1220,17 +1242,25 @@ def record_function_identity(
     """
     fields: dict[str, Any] = {}
     if size:
-        fields["size"] = int(size)
+        # as_metadata_int: bare int(True)->1 and int(12.9)->12 would store a
+        # wrong function size beside the identity row.
+        fields["size"] = as_metadata_int(size)
+        if fields["size"] < 0:
+            raise ValueError(f"size must be non-negative, got {fields['size']!r}")
     if cflags:
         fields["cflags"] = cflags
     if source:
         fields["source"] = source
+    # as_metadata_int: same VA gate as record_function_rows / data writers.
+    va_int = as_metadata_int(va)
+    if va_int < 0:
+        raise ValueError(f"VA must be non-negative, got {va_int:#x}")
     record_function_rows(
         metadata_dir,
         [
             {
                 "module": module,
-                "va": int(va),
+                "va": va_int,
                 "identity": {
                     "file": file,
                     "symbol": symbol,
@@ -1311,7 +1341,12 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
             keys = u.get("keys") or ()
             if not keys:
                 continue
-            toml_key = resolve_metadata_key(doc, str(module), int(va), index=key_index)
+            # as_metadata_int: bare int() would delete fields under VA 1 when
+            # a bool sneaks in, or under a truncated float address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
+            toml_key = resolve_metadata_key(doc, str(module), va_int, index=key_index)
             if toml_key not in doc:
                 continue
             entry = typing.cast("dict[str, Any]", doc[toml_key])
@@ -1432,7 +1467,7 @@ def update_field(
     *,
     updated_by: str = "",
     now: datetime | None = None,
-) -> None:
+) -> bool:
     """Write one ordinary metadata field to ``rebrew-functions.toml``.
 
     Validate *key* and *value* against the field schema. Use :func:`set_fields`
@@ -1457,10 +1492,16 @@ def update_field(
     A *key* of ``"status"`` is rejected (use :func:`update_source_status`);
     an unknown key or a wrongly typed *value* is rejected by validation.
 
+    Returns:
+        ``True`` when the store changed, ``False`` when the coerced value was
+        already current. Callers that used to re-read after the write can use
+        this instead of a second :func:`get_entry` (which re-parses the store
+        after the write invalidates the doc cache).
+
     """
     key = key.casefold()
     _reject_reserved_field(key, _SET_STATUS_ERROR)
-    _set_field(
+    return _set_field(
         directory,
         va,
         key,
@@ -1685,7 +1726,11 @@ def update_statuses_batch(
                 raise ValueError(
                     f"unknown STATUS {new_status!r} (expected one of {sorted(KNOWN_STATUSES)})"
                 )
-            va_int = int(va)
+            # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
+            # STATUS under the wrong address.
+            va_int = as_metadata_int(va)
+            if va_int < 0:
+                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
             publish_if = u.get("publish_if")
             if publish_if is not None and not publish_if():
                 continue
@@ -1886,22 +1931,32 @@ def apply_metadata_entry(
 
     raw_size = get("size", missing)
     if raw_size is not missing:
-        if type(raw_size) is int:
-            ann.size = raw_size
+        try:
+            parsed_size = raw_size if type(raw_size) is int else as_metadata_int(raw_size)
+        except (ValueError, TypeError) as exc:
+            # ann.size 0 would read as unknown extent and classify the
+            # function MISSING_SIZE without saying a value was dropped.
+            logger.warning(
+                "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                "leaving the annotation's own size",
+                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                getattr(ann, "va", 0) or 0,
+                raw_size,
+                exc,
+            )
         else:
-            try:
-                ann.size = as_metadata_int(raw_size)
-            except (ValueError, TypeError) as exc:
-                # ann.size 0 would read as unknown extent and classify the
-                # function MISSING_SIZE without saying a value was dropped.
+            # Writers refuse negatives; keeping one would shrink a VA span
+            # backward in verify/todo and invent a negative SIZE mismatch.
+            if parsed_size < 0:
                 logger.warning(
-                    "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                    "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
                     "leaving the annotation's own size",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
                     raw_size,
-                    exc,
                 )
+            else:
+                ann.size = parsed_size
 
     status = get("status", missing)
     if status is not missing:
@@ -1925,23 +1980,34 @@ def apply_metadata_entry(
 
     raw_delta = get("blocker_delta", missing)
     if raw_delta is not missing:
-        if type(raw_delta) is int:
-            ann.blocker_delta = raw_delta
+        try:
+            parsed_delta = raw_delta if type(raw_delta) is int else as_metadata_int(raw_delta)
+        except (ValueError, TypeError) as exc:
+            # A silently dropped delta makes prove classify the function
+            # undocumented without saying a value was lost.
+            logger.warning(
+                "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                "the annotation carries no delta",
+                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                getattr(ann, "va", 0) or 0,
+                raw_delta,
+                exc,
+            )
+            ann.blocker_delta = None
         else:
-            try:
-                ann.blocker_delta = as_metadata_int(raw_delta)
-            except (ValueError, TypeError) as exc:
-                # A silently dropped delta makes prove classify the function
-                # undocumented without saying a value was lost.
+            # Writers refuse negatives; a hand-edited ``-5`` would render as a
+            # ``-5B`` quick-win in todo/batch instead of an unknown delta.
+            if parsed_delta < 0:
                 logger.warning(
-                    "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                    "rebrew-functions.toml blocker_delta for %s[0x%x] is negative (%r); "
                     "the annotation carries no delta",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
                     raw_delta,
-                    exc,
                 )
                 ann.blocker_delta = None
+            else:
+                ann.blocker_delta = parsed_delta
 
     note = get("note", missing)
     if note is not missing:
@@ -1997,13 +2063,13 @@ GA_CEILING_PREFIX = "GA_CEILING:"
 
 
 def as_metadata_int(value: Any) -> int:
-    """Coerce *value* to int for ``size`` / ``blocker_delta``.
+    """Coerce *value* to int for ``size`` / ``blocker_delta`` / VA keys.
 
     Accepts plain ``int`` (not ``bool``), decimal/hex strings, and finite
     integral floats (``12.0``).  Non-integral floats (``12.9``) and
     non-finite values are rejected: bare ``int()`` would truncate toward
     zero or raise ``OverflowError`` on ``±inf``, inventing a wrong size
-    or crashing a merge that only catches ``ValueError``.
+    or address, or crashing a merge that only catches ``ValueError``.
     """
     if isinstance(value, bool):
         raise ValueError(f"expected int, got {value!r}")
@@ -2257,7 +2323,10 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         cached = _LIBRARY_META_CACHE.get(key)
         raced = cached[1] if cached is not None and cached[0] == fp else None
         if raced is None:
-            if key not in _LIBRARY_META_CACHE and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
+            if (
+                key not in _LIBRARY_META_CACHE
+                and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX
+            ):
                 _LIBRARY_META_CACHE.pop(next(iter(_LIBRARY_META_CACHE)))
             _LIBRARY_META_CACHE[key] = (fp, raw)
             raced = raw

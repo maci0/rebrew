@@ -417,3 +417,5 @@ class TestFlagSweepBandedMatchesSerial:
         assert len(banded_seen) == len(combos)
         assert banded == serial
         assert banded == sorted(banded)
+        # Planted fault: dropping the first combo must fail the every-job compare.
+        assert sorted(banded_seen) != sorted(combos[1:])

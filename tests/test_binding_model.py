@@ -445,6 +445,7 @@ def test_bh_fast_valid_concurrent_first_call_publishes_statuses_once() -> None:
         previous = bindings._BH_ALL_VERIF_STATUSES
         bindings._BH_ALL_VERIF_STATUSES = None
     errors: list[BaseException] = []
+    errors_lock = threading.Lock()
 
     def _work() -> None:
         try:
@@ -452,7 +453,8 @@ def test_bh_fast_valid_concurrent_first_call_publishes_statuses_once() -> None:
             assert bindings._BH_ALL_VERIF_STATUSES is not None
             assert "EXACT" in bindings._BH_ALL_VERIF_STATUSES
         except BaseException as exc:  # collected, asserted empty below
-            errors.append(exc)
+            with errors_lock:
+                errors.append(exc)
 
     try:
         threads = [threading.Thread(target=_work) for _ in range(16)]

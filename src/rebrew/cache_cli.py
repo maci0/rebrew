@@ -20,7 +20,7 @@ lazy from rebrew.compiler.cache import (
     get_compile_cache,
     mib_or_zero,
 )
-lazy from rebrew.utils import BYTES_PER_MIB
+lazy from rebrew.utils import BYTES_PER_MIB, try_parse_int
 
 #: Re-exported for callers rendering the CLI default (JSON exposes
 #: ``size_limit_mib``); mypy's implicit-reexport rule requires the name in
@@ -96,20 +96,65 @@ def stats(
 
     cache = get_compile_cache(cfg.root, backend, size_limit)
     try:
+        # A store that failed to open (corrupt SQLite, unwritable dir) still
+        # yields stats() with empty volume and session misses for every get.
+        # Those numbers are not disk-cache work: say so before anyone reads
+        # them as a hit-rate or as proof the cache is empty-and-healthy.
+        # The same label applies when volume/count refused on an open store
+        # (``figures_decide_nothing`` in ``stats()``): zeros must not decide.
+        store_open = True
+        is_open = getattr(cache, "is_open", None)
+        if callable(is_open):
+            store_open = bool(is_open())
         info = cache.stats()
+        figures_decide_nothing = (not store_open) or bool(info.get("figures_decide_nothing"))
+        if not store_open:
+            console.print(
+                "Compile cache store is disabled (open failed); "
+                "entries/volume/session figures decide nothing about disk hits — "
+                "delete .rebrew/compile_cache/ to reset a corrupted store"
+            )
+        elif figures_decide_nothing:
+            console.print(
+                "Compile cache volume/count read failed; "
+                "entries/volume figures decide nothing about disk usage — "
+                "delete .rebrew/compile_cache/ to reset a corrupted store"
+            )
         if json_output:
-            emit({"exists": True, "backend": backend, "cache_dir": str(cache_dir), **info})
+            report: dict[str, object] = {
+                "exists": True,
+                "backend": backend,
+                "cache_dir": str(cache_dir),
+                **info,
+            }
+            if figures_decide_nothing:
+                # Keep a boolean for JSON readers even when ``stats()`` used 1
+                # (int|float protocol) or a fake backend omitted the key.
+                report["figures_decide_nothing"] = True
+            emit(report)
         else:
             console.print(f"Cache backend:  {backend}")
             console.print(f"Cache directory: {cache_dir}")
+            if not store_open:
+                console.print("Store:           disabled")
+            elif figures_decide_nothing:
+                console.print("Store:           figures unreliable")
             console.print(f"Entries:         {info['entries']}")
             console.print(f"Disk usage:      {info['volume_mib']} MiB")
             console.print(f"Size limit:      {info['size_limit_mib']} MiB")
             # Session counters are per-process; a shared or remote backend
             # omits them rather than count others' lookups (see CacheBackend).
-            hits = int(info.get("session_hits", 0))
-            misses = int(info.get("session_misses", 0))
-            if hits + misses > 0:
+            # Integral counters only: int(2.9) would truncate a corrupt
+            # backend readout, and int(True) would invent a hit.
+            hits = max(try_parse_int(info.get("session_hits", 0)) or 0, 0)
+            misses = max(try_parse_int(info.get("session_misses", 0)) or 0, 0)
+            if not store_open:
+                console.print(
+                    "Session:         not attributable (store disabled; figures decide nothing)"
+                )
+            elif hits + misses > 0:
+                # Volume/count may be unreliable while gets against an open
+                # handle still produced these counters; print them either way.
                 console.print(
                     f"Session:         {hits} hits, {misses} misses"
                     f" ({info.get('session_hit_rate_pct', 0.0)}% hit rate)"

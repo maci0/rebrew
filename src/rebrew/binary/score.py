@@ -31,6 +31,7 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.utils import numpy_module
 
 app = typer.Typer(
     help="Report same-offset byte agreement between the reference and a built image.",
@@ -94,10 +95,12 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
     start = max(start, 0)
     if stop <= start:
         return 0, 0, 0
-    if stop - start < _VECTOR_COMPARE_MIN_BYTES:
+    # Prefer NumPy lanes on wide windows; fall back to word-XOR when the
+    # shared probe has no numpy so score still matches the scalar path
+    # (same contract as ``ne_compare`` / fingerprints).
+    np = None if stop - start < _VECTOR_COMPARE_MIN_BYTES else numpy_module()
+    if np is None:
         return _count_window_xor(reference, built, start, stop)
-
-    import numpy as np  # deferred: only the score command pays this import
 
     same = 0
     informative_same = 0

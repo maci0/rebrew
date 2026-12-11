@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from cli_json import cli_payload
+from cli_json import cli_command_section, cli_payload
 from typer.testing import CliRunner
 
 from rebrew.skills import _find_skill, _list_skills, parse_frontmatter
@@ -56,9 +56,16 @@ class TestListSkills:
     def test_returns_list(self) -> None:
         skills = _list_skills()
         assert isinstance(skills, list)
-        assert len(skills) >= 3
-        names = {s["name"] for s in skills}
-        assert {"rebrew-workflow", "rebrew-intake", "rebrew-matching"} <= names
+        # ``>= 3`` plus a 3-name subset also passes after a packaged skill
+        # (data-analysis / ghidra-sync / init) is dropped from the wheel.
+        assert {s["name"] for s in skills} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }
 
     def test_each_entry_has_name(self) -> None:
         for s in _list_skills():
@@ -67,7 +74,9 @@ class TestListSkills:
 
     def test_each_entry_has_description(self) -> None:
         for s in _list_skills():
-            assert "description" in s
+            # Key presence alone also passes an empty description that the
+            # JSON list path would still publish as a blank skill blurb.
+            assert s.get("description")
 
 
 class TestFindSkill:
@@ -113,14 +122,11 @@ class TestCLISkillsList:
 
     def test_list_json_members_are_documented(self) -> None:
         """docs/CLI.md names every member `skills list --json` prints."""
-        from pathlib import Path
-
         result = runner.invoke(skills_app, ["list", "--json", "--limit", "1"])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
         assert payload["truncated"] is (payload["total"] > 1)
-        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
-        section = cli_md.split("### `rebrew skills list`\n", 1)[1].split("\n### ", 1)[0]
+        section = cli_command_section("skills list")
         assert [key for key in payload if f'"{key}"' not in section] == []
 
     def test_list_fields_require_json(self) -> None:
@@ -171,8 +177,9 @@ class TestCLISkillsShow:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["name"] == "rebrew-workflow"
-        assert "content" in data
-        assert "description" in data
+        assert data["content"]
+        # Key presence alone also passes a blank description beside content.
+        assert data["description"]
 
     def test_show_content_is_non_empty(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-intake", "--json"])

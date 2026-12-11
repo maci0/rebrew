@@ -778,12 +778,18 @@ def load_layout(
     cfg: ProjectConfig,
     sources: Sequence[Path] | None = None,
 ) -> tuple[
-    dict[int, str], dict[int, str], dict[int, str], dict[int, tuple[str, str]], dict[int, int]
+    dict[int, str],
+    dict[int, str],
+    dict[int, str],
+    dict[int, tuple[str, str]],
+    dict[int, int],
+    dict[tuple[str, int], dict[str, Any]],
 ]:
-    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size)``.
+    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size, data)``.
 
     *sources* is the target's already-discovered source list; the walk runs
-    only when a caller has none.
+    only when a caller has none.  *data* is the read-only data-metadata
+    snapshot the walk already loaded, so hygiene lanes can reuse it.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -824,7 +830,7 @@ def load_layout(
             if entry.cflags or entry.toolchain:
                 flagsets[entry.va] = (entry.toolchain, entry.cflags)
             sizes[entry.va] = entry.size
-    return va_to_file, names, flags, flagsets, sizes
+    return va_to_file, names, flags, flagsets, sizes, data_entries
 
 
 @contextmanager
@@ -847,18 +853,38 @@ def _collect_hygiene(
     *,
     sources: Sequence[Path] | None = None,
     scanned: Sequence[Path] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[Recommendation]:
     """Run the cheap hygiene lanes; a failing lane logs a warning and adds nothing.
 
     *sources* is the target's already-discovered source list and *scanned* the
     unfiltered walk it came from. Every lane reads the same tree, so the walk
-    runs once instead of once per lane.
+    runs once instead of once per lane.  *data_entries* is an optional
+    read-only data-metadata snapshot (from :func:`load_layout`) so lint and
+    data-status do not re-parse the store.
     """
 
     if sources is None:
-        sources = iter_sources(cfg.reversed_dir, cfg)
+        sources = iter_sources(cfg.reversed_dir, cfg, scanned=scanned)
     recs: list[Recommendation] = []
     names = names or {}
+    #: Prefer the caller's snapshot; lint fills this when it has to load.
+    shared_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = data_entries
+    #: Source bodies shared by twins and missing-externs: both lanes walk the
+    #: same tree, and a cold extern stamp cache would otherwise re-read every
+    #: file twins just opened.
+    source_text_cache: dict[Path, str] = {}
+
+    def _source_text(cfile: Path) -> str | None:
+        cached = source_text_cache.get(cfile)
+        if cached is not None:
+            return cached
+        try:
+            text, _ = read_source_text(cfile)
+        except OSError:
+            return None
+        source_text_cache[cfile] = text
+        return text
 
     with _lane("link-order"):
         from rebrew.buildsys.link_order import find_sources_block, normalize_listed, order_sources
@@ -915,7 +941,9 @@ def _collect_hygiene(
         metadata_dir = cfg.metadata_dir
         resolved_meta = resolved_path(metadata_dir)
         preloaded_metadata = load_metadata(metadata_dir, deepcopy=False)
-        preloaded_data_metadata = load_data_metadata(metadata_dir, deepcopy=False)
+        if shared_data_metadata is None:
+            shared_data_metadata = load_data_metadata(metadata_dir, deepcopy=False)
+        preloaded_data_metadata = shared_data_metadata
         preloaded_data_index = data_file_index(
             metadata_dir, copy=False, data_entries=preloaded_data_metadata
         )
@@ -979,9 +1007,8 @@ def _collect_hygiene(
     with _lane("shared-twins"):
         bodies: dict[str, list[str]] = {}
         for cfile in sources:
-            try:
-                text, _ = read_source_text(cfile)
-            except OSError:
+            text = _source_text(cfile)
+            if text is None:
                 continue
             definitions = function_definition_spans(text)
             if len(definitions) != 1:
@@ -997,14 +1024,17 @@ def _collect_hygiene(
     with _lane("data-status"):
         from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 
-        data_entries = [
+        data_doc = shared_data_metadata
+        if data_doc is None:
+            data_doc = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+        visible_data = [
             (module, va, fields)
-            for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
+            for (module, va), fields in data_doc.items()
             if module_visible_to_target(module, cfg)
         ]
         drift = [
             (module, va, str(fields.get("name") or f"DAT_{va:08x}"))
-            for module, va, fields in data_entries
+            for module, va, fields in visible_data
             if str(fields.get("status") or "").upper() == "DRIFT"
         ]
         rec = recommend_data_drift(drift)
@@ -1012,7 +1042,7 @@ def _collect_hygiene(
             recs.append(rec)
         unchecked = [
             (module, va, str(fields.get("name") or f"DAT_{va:08x}"))
-            for module, va, fields in data_entries
+            for module, va, fields in visible_data
             if str(fields.get("status") or "").upper() in ("", "UNCHECKED")
         ]
         start = recommend_start_data(unchecked)
@@ -1086,9 +1116,8 @@ def _collect_hygiene(
             ):
                 callees = entry["names"]
             else:
-                try:
-                    text, _ = read_source_text(cfile)
-                except OSError:
+                text = _source_text(cfile)
+                if text is None:
                     continue
                 callees = find_extern_function_names(text) if "extern" in text else []
                 if stamp is not None:
@@ -1112,9 +1141,7 @@ def _collect_hygiene(
 
         funcs = cached_function_list(cfg)
         # type() rejects bool: isinstance(True, int) / int(True) would rank VA 1.
-        stub = recommend_stub_sort(
-            [va for f in funcs if type(va := f["va"]) is int], covered
-        )
+        stub = recommend_stub_sort([va for f in funcs if type(va := f["va"]) is int], covered)
         if stub:
             recs.append(stub)
         bare = sum(
@@ -1235,7 +1262,7 @@ def main(
 
     tree = scan_files(cfg.reversed_dir)
     sources = iter_sources(cfg.reversed_dir, cfg, scanned=tree)
-    va_to_file, names, va_flags, va_flagsets, va_sizes = load_layout(cfg, sources)
+    va_to_file, names, va_flags, va_flagsets, va_sizes, data_doc = load_layout(cfg, sources)
     recs = flag_conflicts(
         recommend_layout(clusters, va_to_file, min_confidence=min_confidence), va_flags
     )
@@ -1246,7 +1273,16 @@ def main(
     recs.extend(
         recommend_cluster_fill(clusters, va_to_file, set(registry), min_confidence=min_confidence)
     )
-    recs.extend(_collect_hygiene(cfg, set(va_to_file), names, sources=sources, scanned=tree))
+    recs.extend(
+        _collect_hygiene(
+            cfg,
+            set(va_to_file),
+            names,
+            sources=sources,
+            scanned=tree,
+            data_entries=data_doc,
+        )
+    )
     unmatched = sum(
         1
         for c in clusters

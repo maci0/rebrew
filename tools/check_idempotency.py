@@ -181,17 +181,21 @@ def tree_digest(root: Path) -> dict[str, str]:
     same bytes is as safe as one that skips it, and a re-run that only touches
     mtimes must not read as a change. Files under the runtime cache directory
     are excluded for the same reason they are gitignored: they are derived.
+    ``__pycache__`` is pruned during the walk: bytecode is not project content
+    and would otherwise force a full descend-and-hash of every cache tree.
     """
     import hashlib
+    import os
 
     out: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        relative = path.relative_to(root)
-        if _RUNTIME_CACHE_DIR in relative.parts:
-            continue
-        out[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", _RUNTIME_CACHE_DIR))
+        for name in sorted(files):
+            path = Path(dirpath) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(root)
+            out[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
 
 

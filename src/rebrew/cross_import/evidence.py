@@ -19,7 +19,7 @@ lazy from rebrew.cross_import.matching import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import floor_places, parse_int_literal
+lazy from rebrew.utils import floor_places, parse_int_literal, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
@@ -47,11 +47,15 @@ def _size_within_band(size: int, reference: int) -> bool:
 def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
+    from rebrew.cross_import.matching import range_contains_factory
+
     text_lo = image.text_va
     text_hi = text_lo + image.text_size
-    section_spans = tuple((s.va, s.va + s.size) for s in image.sections.values() if s.size > 0)
+    section_spans = [(s.va, s.va + s.size) for s in image.sections.values() if s.size > 0]
     min_va = min((lo for lo, _ in section_spans), default=0)
     max_va = max((hi for _, hi in section_spans), default=0)
+    # Per-operand probes in the disasm loop: O(log n) after one sort, not O(sections).
+    in_section = range_contains_factory(section_spans)
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
@@ -62,20 +66,22 @@ def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions |
         for index, operand in enumerate(insn.operands):
             op_type = operand.type
             if op_type == X86_OP_IMM:
-                value = operand.imm & 0xFFFFFFFF
                 offset, width = insn.imm_offset, insn.imm_size
+                # Width-sized mask: ``& 0xFFFFFFFF`` dropped the high half of a
+                # 64-bit absolute (PE32+ ``mov r64, imm64`` into .text above 4G
+                # never matched ``text_lo``), while still folding Capstone's
+                # sign-extended 32-bit immediates back to unsigned dwords.
+                value = operand.imm & ((1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF)
             elif op_type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
-                value = operand.mem.disp & 0xFFFFFFFF
                 offset, width = insn.disp_offset, insn.disp_size
+                value = operand.mem.disp & (
+                    (1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF
+                )
             else:
                 continue
             if text_lo <= value < text_hi:
                 code_refs.append((index, value))
-            if (
-                width == 4
-                and min_va <= value < max_va
-                and any(lo <= value < hi for lo, hi in section_spans)
-            ):
+            if width == 4 and min_va <= value < max_va and in_section(value):
                 if raw is None:
                     raw = bytearray(insn.bytes)
                 raw[offset : offset + 4] = b"\0\0\0\0"
@@ -214,7 +220,10 @@ def pairing_candidates(
                     matcher.set_seq2(donors[source].mnemonics)
                     if 100 * matcher.quick_ratio() < min_score:
                         continue
-                    scored.append((100 * matcher.ratio(), source))
+                    # Floor before the gate so a just-below score cannot pass
+                    # as raw float then display as the boundary (round-up).
+                    score = floor_places(100 * matcher.ratio(), 6)
+                    scored.append((score, source))
                 ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
                     continue
@@ -235,9 +244,7 @@ def pairing_candidates(
                             "source_va": f"0x{source:x}",
                             "destination_va": f"0x{destination:x}",
                             "method": "gap",
-                            # Floor so a just-below-gate score cannot read as
-                            # passing (round(94.9999999, 6) == 95.0).
-                            "score": floor_places(score, 6),
+                            "score": score,
                             "conflict": len(competing) > 1,
                             "destination_fragments": [f"0x{va:x}" for va in unit],
                         }
@@ -290,7 +297,9 @@ def global_pair_candidates(
             matcher.set_seq1(right_mnems)
             if 100 * matcher.quick_ratio() < min_score - min_gap:
                 continue
-            score = 100 * matcher.ratio()
+            # Floor before ranking/gates so the reported score and the
+            # min_score / min_gap decisions share one decimal.
+            score = floor_places(100 * matcher.ratio(), 6)
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):
@@ -311,7 +320,7 @@ def global_pair_candidates(
                     "source_va": f"{source:#x}",
                     "destination_va": f"{destination:#x}",
                     "method": "global-mnemonics",
-                    "score": floor_places(score, 6),
+                    "score": score,
                     "conflict": False,
                 }
             )
@@ -352,15 +361,19 @@ def collect_pairing_evidence(
             cfg.metadata_dir, deepcopy=False, slim=True
         ).items():
             file, name, size = row.get("file"), row.get("name"), row.get("size")
+            # try_parse_int: bare truthiness lets a float 12.9 through, and
+            # extract_bytes_at_va then slices with a non-int size.
+            size_i = try_parse_int(size)
             if (
                 row_module == module
                 and row.get("kind") == "FUNCTION"
                 and canonical_status(str(row.get("status") or "")) in MATCHED_STATUSES
                 and file
                 and name
-                and size
+                and size_i is not None
+                and size_i > 0
             ):
-                candidates[file, name].append((va, size))
+                candidates[file, name].append((va, size_i))
         return {key: rows[0] for key, rows in candidates.items() if len(rows) == 1}
 
     donors = decode_rows(matched_source_bytes(source), source_image)

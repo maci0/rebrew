@@ -1298,6 +1298,25 @@ def _service_gate_scope(url: str, concurrency: int) -> Generator[ServiceGate]:
             _evict_idle_service_gates_locked()
 
 
+def _recompile_http_timeout(cfg: Any, *, empty: float = DEFAULT_COMPILE_TIMEOUT) -> float:
+    """HTTP client timeout: ``compile_timeout`` plus transport overhead, always finite.
+
+    A hand-mutated or overlay ``compile_timeout`` of NaN/inf is truthy, so
+    ``float(nan or default)`` used to build an httpx client that never
+    expires. Missing attributes still default to ``DEFAULT_COMPILE_TIMEOUT``;
+    a falsy stored value falls back to *empty* (``0`` for the feature probe).
+    """
+    raw = getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or empty
+    try:
+        timeout = float(raw) + 120.0
+    except TypeError, OverflowError, ValueError:
+        timeout = float(empty) + 120.0
+    if not math.isfinite(timeout) or timeout <= 0:
+        fallback = empty if empty else DEFAULT_COMPILE_TIMEOUT
+        return float(fallback) + 120.0
+    return timeout
+
+
 def _shared_recompile_client(timeout: float) -> Any:
     """Return the process-wide ``httpx.Client`` for the recompile backend.
 
@@ -1605,7 +1624,8 @@ def remote_bundles_supported(cfg: ProjectConfig) -> bool | None:
     if url is None or os.environ.get("REBREW_JOB_COMPILE_SOCKET"):
         # A job compile asks through its own socket client, per compile.
         return None
-    timeout = float(getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or 0) + 120.0
+    # empty=0 keeps the prior "unset timeout → 120s transport only" probe budget.
+    timeout = _recompile_http_timeout(cfg, empty=0)
     client = _shared_recompile_client(timeout)
     try:
         return accepts_include_bundles(url, client=client)
@@ -1800,10 +1820,7 @@ def _compile_via_recompile(
             )
     spec = toolchain_registry.TOOLCHAINS.get(profile)
     pe_runner = image_runner_override(spec) if spec is not None else pe_runner_override()
-    timeout = (
-        float(getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or DEFAULT_COMPILE_TIMEOUT)
-        + 120.0
-    )
+    timeout = _recompile_http_timeout(cfg)
     # The service stores flags in NFC and caps that form's UTF-8 bytes, and
     # the job Intent below hashes the flag list.  Normalize once here so the
     # Intent names the compile the service fingerprints, instead of a
@@ -1927,13 +1944,15 @@ def _compile_via_recompile(
                 # Guard before round(): round(inf) raises OverflowError and
                 # round(nan) ValueError inside this finally, masking the
                 # compile outcome; a backwards clock would write a negative
-                # wait the ledger reader drops. Unmeasured reads as 0.
+                # wait the ledger reader drops. A finite but huge elapsed
+                # (mocked clock jump past ~1e16 ms) can still OverflowError
+                # on some platforms — catch that too. Unmeasured reads as 0.
                 waited_ms = (time.monotonic() - waited_from) * 1000.0
-                remote.record(
-                    call,
-                    outcome=outcome,
-                    wait_ms=round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0,
-                )
+                try:
+                    wait_ms = round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0
+                except OverflowError, ValueError:
+                    wait_ms = 0
+                remote.record(call, outcome=outcome, wait_ms=wait_ms)
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:
         record["source_dir"] = bundle.source_dir
@@ -3415,7 +3434,10 @@ def precompile_batch(
                 assert lasting_root is not None
                 obj_bytes = Path(obj).read_bytes()
                 lasting = lasting_root / f"{uuid.uuid4().hex[:12]}{Path(obj).suffix}"
-                lasting.write_bytes(obj_bytes)
+                # Atomic publish: a crash mid-write must not leave a
+                # half-written .obj under the path group_out will hand to
+                # extractors (write-to-temp, rename).
+                atomic_write_bytes(lasting, obj_bytes, durable=False)
                 lasting_path = str(lasting)
                 if image_receipts is not None and group_receipts:
                     # Concurrent group workers each write disjoint
