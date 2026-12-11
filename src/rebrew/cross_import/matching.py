@@ -39,6 +39,10 @@ _ANNOTATION_CACHE_MAX = 8
 #: made under this lock; the walk itself stays outside it.
 _WALK_CACHE_LOCK = threading.Lock()
 
+#: Cap one big-int XOR chunk so a huge function never materializes one giant
+#: int (mirrors ``status.compare_file_bytes``).
+_COMPARE_CHUNK = 4 * 1024 * 1024
+
 
 def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
     return (
@@ -752,7 +756,18 @@ def same_va_preview_rows(
                     "not a compile proof"
                 )
             else:
-                mismatches = sum(1 for a, b in zip(src_code, dst_code, strict=True) if a != b)
+                # Differing-byte count via word-level XOR: a byte differs
+                # exactly where the XOR is nonzero, so count the zero
+                # bytes in C instead of one Python comparison per byte
+                # (same lane as status.compare_file_bytes; chunked so a
+                # huge function never materializes one giant int).
+                mismatches = 0
+                for off in range(0, size, _COMPARE_CHUNK):
+                    end = min(off + _COMPARE_CHUNK, size)
+                    xor = int.from_bytes(src_code[off:end], "little") ^ int.from_bytes(
+                        dst_code[off:end], "little"
+                    )
+                    mismatches += (end - off) - xor.to_bytes(end - off, "little").count(0)
                 verdict = "differ"
                 message = f"{mismatches}/{size} byte(s) differ at the same VA"
         src_sha256 = hashlib.sha256(src_code).hexdigest()

@@ -17,7 +17,6 @@ from __future__ import annotations
 lazy import bisect
 lazy import math
 lazy from fractions import Fraction
-lazy from operator import eq as _eq
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -77,6 +76,10 @@ ANCHOR_BYTES = 24
 PRESENT_RATIO = 0.85
 #: Absolute floor for that fraction, so tiny bodies cannot pass on luck.
 PRESENT_MIN_FIXED = 48
+
+#: Cap one big-int XOR chunk so a huge body never materializes one giant int
+#: (mirrors ``status.compare_file_bytes``).
+_COMPARE_CHUNK = 4 * 1024 * 1024
 
 app = typer.Typer(
     help=(
@@ -144,9 +147,20 @@ def locate_body(
         base = pos - start
         if base >= 0 and base + len(body) <= len(text):
             window_ref = text[base : base + len(body)]
-            same = sum(map(_eq, window_ref, body, strict=False)) - sum(
-                1 for i in slots if window_ref[i] == body[i]
-            )
+            # A byte matches where the XOR of the two bodies is zero:
+            # big-int XOR plus bytes.count run over whole words in C
+            # instead of one Python comparison per byte per anchor hit
+            # (measured ~16x on a 30 KiB body; same lane as
+            # status.compare_file_bytes). Chunked so a huge body never
+            # materializes one giant int.
+            same_total = 0
+            for off in range(0, len(body), _COMPARE_CHUNK):
+                end = min(off + _COMPARE_CHUNK, len(body))
+                xor = int.from_bytes(window_ref[off:end], "little") ^ int.from_bytes(
+                    body[off:end], "little"
+                )
+                same_total += xor.to_bytes(end - off, "little").count(0)
+            same = same_total - sum(1 for i in slots if window_ref[i] == body[i])
             if best is None or same > best["fixed_matched"]:
                 best = {
                     "offset": base,
