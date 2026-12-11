@@ -655,6 +655,7 @@ def same_va_preview_rows(
         size = len(src_code)
         dst_code = extract_bytes_at_va(dst_info, va, size, trim_padding=False)
         offsets: list[int] = []
+        masked_pair: tuple[str, str] | None = None
         if dst_code is None:
             rows.append(
                 {
@@ -674,11 +675,12 @@ def same_va_preview_rows(
             message = "byte-identical at the same VA"
         else:
             offsets = spans_in_range(spans, span_starts, va, size)
-            if (
-                spans
-                and offsets
-                and _masked_digest(dst_code, offsets) == _masked_digest(src_code, offsets)
-            ):
+            masked_pair = (
+                (_masked_digest(src_code, offsets), _masked_digest(dst_code, offsets))
+                if spans and offsets
+                else None
+            )
+            if masked_pair is not None and masked_pair[0] == masked_pair[1]:
                 verdict = "reloc-equal"
                 message = (
                     "equal after masking linked-image relocation spans "
@@ -689,20 +691,21 @@ def same_va_preview_rows(
                 mismatches = sum(1 for a, b in zip(src_code, dst_code, strict=True) if a != b)
                 verdict = "differ"
                 message = f"{mismatches}/{size} byte(s) differ at the same VA"
+        src_sha256 = hashlib.sha256(src_code).hexdigest()
+        dst_sha256 = hashlib.sha256(dst_code).hexdigest()
         if verdict == "reloc-equal":
-            src_masked = _masked_digest(src_code, offsets)
-            dst_masked = _masked_digest(dst_code, offsets)
+            assert masked_pair is not None
+            src_masked, dst_masked = masked_pair
         else:
-            src_masked = hashlib.sha256(src_code).hexdigest()
-            dst_masked = hashlib.sha256(dst_code).hexdigest()
+            src_masked, dst_masked = src_sha256, dst_sha256
         row: dict[str, Any] = {
             "dst_va": f"0x{va:08x}",
             "src_va": f"0x{src_va:08x}",
             "size": size,
             "verdict": verdict,
             "message": message,
-            "src_sha256": hashlib.sha256(src_code).hexdigest(),
-            "dst_sha256": hashlib.sha256(dst_code).hexdigest(),
+            "src_sha256": src_sha256,
+            "dst_sha256": dst_sha256,
             "src_masked_sha256": src_masked,
             "dst_masked_sha256": dst_masked,
         }
