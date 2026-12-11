@@ -55,7 +55,7 @@ lazy import subprocess
 lazy import uuid
 lazy from itertools import compress, count
 lazy from operator import ne
-lazy from typing import Any
+lazy from typing import TYPE_CHECKING, Any
 
 import typer
 lazy import msgspec
@@ -99,6 +99,34 @@ PREFIX_BYTES = 32
 Index = dict[str, list[tuple[str, bytes, set[int]]]]
 
 
+_FRACTION_RATIO_CACHE: dict[float, Fraction] = {}
+if TYPE_CHECKING:
+    from fractions import Fraction
+
+
+def _fraction_ratio(fraction: float) -> Fraction:
+    """The caller's decimal cut as an exact ratio, memoized per float value.
+
+    ``Fraction(str(float(fraction)))`` is the conversion
+    :func:`_enough_fixed_bytes` has always made; the scan loops call it
+    per index entry with the one frame-constant fraction, so the string
+    parse and GCD reduction repeat per entry for the same ratio. The
+    cache keys on the float itself (``-0.0`` hashes and compares equal
+    to ``0.0``, and both convert to ratio 0, so sharing is exact).
+    """
+    from fractions import Fraction
+
+    ratio = _FRACTION_RATIO_CACHE.get(fraction)
+    if ratio is None:
+        ratio = Fraction(str(float(fraction)))
+        # Bound the memo: callers pass one or two cuts per run, and an
+        # unbounded cache keyed on arbitrary floats would only grow.
+        if len(_FRACTION_RATIO_CACHE) >= 16:
+            _FRACTION_RATIO_CACHE.clear()
+        _FRACTION_RATIO_CACHE[fraction] = ratio
+    return ratio
+
+
 def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:
     """True when *fixed_count* / *total* meets *fraction* without float thresholds.
 
@@ -119,9 +147,7 @@ def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:
         return False
     if fraction <= 0.0:
         return True
-    from fractions import Fraction
-
-    ratio = Fraction(str(float(fraction)))
+    ratio = _fraction_ratio(float(fraction))
     return fixed_count * ratio.denominator >= ratio.numerator * total
 
 
@@ -216,11 +242,16 @@ def _matches_fixed(
         d1 >= 0 and body[1] != d1 and 1 not in relocs
     ):
         return False
-    if not _equal_under_mask(data, body, relocs):
-        return False
-    fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
+    # Exact-zero skip: the fixed count below depends only on *relocs* and
+    # ``len(data)``, never on the compared bytes, so a body whose masked
+    # share already fails the fraction cannot match however the walk
+    # ends. Gate on it before the per-byte walk instead of after.
+    n_data = len(data)
+    fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
     # A mostly-relocation table trivially matches anything.
-    return _enough_fixed_bytes(fixed_count, len(data), fraction)
+    if not _enough_fixed_bytes(fixed_count, n_data, fraction):
+        return False
+    return _equal_under_mask(data, body, relocs)
 
 
 def match_bytes(
@@ -331,10 +362,13 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
                     d1 >= 0 and body[1] != d1 and 1 not in relocs
                 ):
                     continue
-                if not _equal_under_mask(data, body, relocs):
-                    continue
+                # Same exact-zero skip as _matches_fixed: the fixed share
+                # reads only *relocs* and ``n``, so it decides before the
+                # per-byte walk rather than after it.
                 fixed = n - sum(1 for i in relocs if 0 <= i < n)
-                matched = _enough_fixed_bytes(fixed, n, MIN_FIXED_FRACTION)
+                if not _enough_fixed_bytes(fixed, n, MIN_FIXED_FRACTION):
+                    continue
+                matched = _equal_under_mask(data, body, relocs)
             else:
                 matched = body == data[:n]
             if matched:
