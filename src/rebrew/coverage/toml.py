@@ -944,9 +944,11 @@ class Section:
 
     def __post_init__(self) -> None:
         # Computed here, not in the loader, so every Section shares one formula.
+        # A reversed cell (end < start, hand-edited TOML) has negative size:
+        # it must not subtract covered bytes or inflate the uncovered share.
         buckets: dict[str, int] = {}
         for cell in self.cells:
-            buckets[cell.state] = buckets.get(cell.state, 0) + cell.size
+            buckets[cell.state] = buckets.get(cell.state, 0) + max(0, cell.size)
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -1166,13 +1168,24 @@ def _cell(row: dict[str, Any]) -> Cell:
 
 
 def _section(name: str, table: dict[str, Any], path: Path) -> Section:
+    # Non-negative byte/count fields: a hand-edited negative size must not
+    # flow into ``total_bytes`` denominators or served section JSON, and a
+    # negative va is a signed address. Writer emits size>=0, unitBytes in
+    # {16,64,4096}, columns=64 (catalog.grid guards unit<=0/columns<=0).
+    def _nonneg(value: Any) -> int:
+        return max(0, _int(value, 0))
+
+    def _opt_nonneg(value: Any) -> int | None:
+        raw = _opt_int(value)
+        return None if raw is None else max(0, raw)
+
     return Section(
         name=name,
-        va=_opt_int(table.get("va")),
-        size=_int(table.get("size"), 0),
-        file_offset=_opt_int(table.get("fileOffset")),
-        unit_bytes=_int(table.get("unitBytes"), 0),
-        columns=_int(table.get("columns"), 0),
+        va=_opt_nonneg(table.get("va")),
+        size=_nonneg(table.get("size")),
+        file_offset=_opt_nonneg(table.get("fileOffset")),
+        unit_bytes=_nonneg(table.get("unitBytes")),
+        columns=_nonneg(table.get("columns")),
         cells=tuple(
             _cell(row) for row in _table_rows(table.get("cells", []), f"cells of {name}", path)
         ),
