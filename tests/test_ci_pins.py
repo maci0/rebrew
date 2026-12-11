@@ -273,8 +273,7 @@ class TestCiPins:
         # Recursive make under a varied TZ/locale must not be cancelled
         # by a Make-level export (comments may mention the idea).
         assert not any(
-            line.startswith("export TZ ") or line.startswith("export LC_ALL ")
-            for line in text.splitlines()
+            line.startswith(("export TZ ", "export LC_ALL ")) for line in text.splitlines()
         )
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "PYTHONHASHSEED=0"' in build
@@ -376,6 +375,17 @@ class TestCiPins:
         assert "RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)" in makefile
         assert 'ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)"' in recipe
         assert "conflicts with existing" in recipe
+        # Linked worktrees default ../resembl beside the worktree, not the
+        # primary clone. When that path is empty but the primary sibling
+        # already holds the CI pin, name `make setup RESEMBL_DIR=…` instead
+        # of only `make clone-resembl` (a second copy).
+        assert "primary-checkout sibling" in recipe
+        assert "make setup RESEMBL_DIR=" in recipe
+        warn_recipe = makefile.split("warn-resembl: ensure-uv\n", 1)[1].split("\nensure-nasm:", 1)[
+            0
+        ]
+        assert "primary-checkout sibling" in warn_recipe
+        assert "make setup RESEMBL_DIR=" in warn_recipe
         for path in (CI_YML, SYNC_YML):
             assert "RESEMBL_REF" not in _workflow_env(path), (
                 f"{path.name}: resembl is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
@@ -6497,10 +6507,13 @@ unshare() {
         # itself used to inherit the caller's shell.
         assert "env -u CPATH" in recipe
         assert "-u PYTHONPATH" in recipe and "-u GIT_DIR" in recipe
-        assert recipe.count(
-            "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 "
-            "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1"
-        ) == 2
+        assert (
+            recipe.count(
+                "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 "
+                "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1"
+            )
+            == 2
+        )
         tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
         assert "RUSAGE_CHILDREN" in tool
         assert "def growth_report" in tool

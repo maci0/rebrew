@@ -387,7 +387,37 @@ ensure-resembl: ensure-uv
 	  echo "group, and make audit gates on the same checkout; only frozen syncs"; \
 	  echo "(bare 'uv sync --frozen', day-to-day test-one/lint) run without it."; \
 	  echo "(pyproject.toml [tool.uv.sources] pins path = \"../resembl\")."; \
-	  echo "Run 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
+	  suggest=""; \
+	  if command -v git >/dev/null 2>&1; then \
+	    common=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true); \
+	    if [ -z "$$common" ]; then \
+	      common=$$(git rev-parse --git-common-dir 2>/dev/null || true); \
+	      if [ -n "$$common" ] && [ "$${common#/}" = "$$common" ]; then \
+	        common=$$(CDPATH= cd -- "$$common" && pwd); \
+	      fi; \
+	    fi; \
+	    case "$$common" in \
+	      */.git) main=$${common%/.git} ;; \
+	      *) main="" ;; \
+	    esac; \
+	    if [ -n "$$main" ]; then \
+	      candidate=$$(CDPATH= cd -- "$$main/.." && pwd)/resembl; \
+	      if [ "$$candidate" != "$(RESEMBL_DIR)" ] && [ -e "$$candidate/pyproject.toml" ]; then \
+	        head_sha=$$(git -C "$$candidate" rev-parse HEAD 2>/dev/null || true); \
+	        if [ "$$head_sha" = "$(RESEMBL_SHA)" ]; then \
+	          suggest=$$candidate; \
+	        fi; \
+	      fi; \
+	    fi; \
+	  fi; \
+	  if [ -n "$$suggest" ]; then \
+	    echo "Found the CI pin already checked out at $$suggest (primary-checkout sibling)."; \
+	    echo "Reuse it: make setup RESEMBL_DIR=$$suggest"; \
+	    echo "(ensure-resembl links that path to $(RESEMBL_LINK) for the pyproject ../resembl pin)."; \
+	    echo "Or clone a second copy beside this checkout: make clone-resembl"; \
+	  else \
+	    echo "Run 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
+	  fi; \
 	  exit 1; \
 	fi; \
 	bridge_link=0; \
@@ -447,6 +477,33 @@ warn-resembl: ensure-uv
 	@set -eu; \
 	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
 	  echo "SKIPPED-resembl: sibling checkout missing at $(RESEMBL_DIR) (optional similarity features unavailable; run 'make clone-resembl' + 'make setup' for the full gate)."; \
+	  suggest=""; \
+	  if command -v git >/dev/null 2>&1; then \
+	    common=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true); \
+	    if [ -z "$$common" ]; then \
+	      common=$$(git rev-parse --git-common-dir 2>/dev/null || true); \
+	      if [ -n "$$common" ] && [ "$${common#/}" = "$$common" ]; then \
+	        common=$$(CDPATH= cd -- "$$common" && pwd); \
+	      fi; \
+	    fi; \
+	    case "$$common" in \
+	      */.git) main=$${common%/.git} ;; \
+	      *) main="" ;; \
+	    esac; \
+	    if [ -n "$$main" ]; then \
+	      candidate=$$(CDPATH= cd -- "$$main/.." && pwd)/resembl; \
+	      if [ "$$candidate" != "$(RESEMBL_DIR)" ] && [ -e "$$candidate/pyproject.toml" ]; then \
+	        head_sha=$$(git -C "$$candidate" rev-parse HEAD 2>/dev/null || true); \
+	        if [ "$$head_sha" = "$(RESEMBL_SHA)" ]; then \
+	          suggest=$$candidate; \
+	        fi; \
+	      fi; \
+	    fi; \
+	  fi; \
+	  if [ -n "$$suggest" ]; then \
+	    echo "Found the CI pin already checked out at $$suggest (primary-checkout sibling)."; \
+	    echo "Reuse it: make setup RESEMBL_DIR=$$suggest"; \
+	  fi; \
 	elif command -v git >/dev/null 2>&1 \
 	  && git -C "$(RESEMBL_DIR)" rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 	  head_sha=$$(git -C "$(RESEMBL_DIR)" rev-parse HEAD 2>/dev/null || true); \

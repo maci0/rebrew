@@ -702,9 +702,7 @@ class TestPgsqlSchemaCatalog:
             results = list(pool.map(lambda _: _build(), range(32)))
         assert len({id(item) for item in results}) == 1
         creates = [
-            sql
-            for sql, _ in catalog.calls
-            if sql.startswith("CREATE TABLE IF NOT EXISTS pg_temp.")
+            sql for sql, _ in catalog.calls if sql.startswith("CREATE TABLE IF NOT EXISTS pg_temp.")
         ]
         assert len(creates) == 1
 
