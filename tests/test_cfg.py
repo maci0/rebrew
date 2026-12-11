@@ -912,6 +912,15 @@ class TestCLISet:
         doc, _ = load_toml(tmp_path)
         assert doc["matcher"]["threshold"] == 0.5
 
+    def test_set_lax_float_spellings_stay_string(self, tmp_path: Path, monkeypatch) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        for raw in ("1_0.5", "١٢.٥"):
+            result = runner.invoke(cfg_app, ["set", "matcher.threshold", raw])
+            assert result.exit_code == 0
+            doc, _ = load_toml(tmp_path)
+            assert doc["matcher"]["threshold"] == raw
+
     def test_set_non_finite_stays_string(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

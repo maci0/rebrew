@@ -997,17 +997,18 @@ def call_deadline() -> float | None:
     """The :data:`CALL_DEADLINE_ENV` deadline as a :func:`time.monotonic` value, or ``None``."""
     import time
 
+    from rebrew.utils import parse_finite_float
+
     remaining = os.environ.get(CALL_REMAINING_ENV)
     if remaining is not None:
         try:
-            # ``float()`` accepts ``1_0`` literal spelling; no writer emits it.
-            seconds = float(remaining) if "_" not in remaining else float("nan")
+            # parse_finite_float refuses ``float()`` spellings no writer
+            # emits (underscores, non-ASCII digits) and non-finite results.
+            seconds = parse_finite_float(remaining)
         except ValueError:
             raise ConfigError(
                 f"{CALL_REMAINING_ENV} must be seconds remaining, got {remaining[:40]!r}"
             ) from None
-        if not math.isfinite(seconds):
-            raise ConfigError(f"{CALL_REMAINING_ENV} must be finite seconds remaining")
         if seconds < 0:
             raise ConfigError(f"{CALL_REMAINING_ENV} must not be negative seconds remaining")
         if seconds > 31_536_000:
@@ -1017,11 +1018,9 @@ def call_deadline() -> float | None:
     if raw is None:
         return None
     try:
-        at = float(raw) if "_" not in raw else float("nan")
+        at = parse_finite_float(raw)
     except ValueError:
         raise ConfigError(f"{CALL_DEADLINE_ENV} must be a Unix time, got {raw[:40]!r}") from None
-    if not math.isfinite(at):
-        raise ConfigError(f"{CALL_DEADLINE_ENV} must be a finite Unix time")
     remaining_at = at - time.time()
     if remaining_at > 31_536_000:
         raise ConfigError(f"{CALL_DEADLINE_ENV} must be within one year of now")

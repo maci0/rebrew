@@ -3074,18 +3074,19 @@ def fold_host(value: str) -> str:
 def parse_header_q(parameters: Sequence[str], default: float = 1.0) -> float:
     """The ``q`` weight in one header part's parameters, or *default* when absent.
 
-    ``float()`` accepts underscores (``"0.9_9"``); an HTTP q-value never
-    does. Unparsable, non-finite, or out-of-range text reads as 0.
+    :func:`parse_finite_float` refuses underscores (``"0.9_9"``),
+    non-ASCII digits, and non-finite results; an HTTP q-value never uses
+    them. Unparsable or out-of-range text reads as 0.
     """
     for parameter in parameters:
         name, _, value = parameter.partition("=")
         if name.strip().lower() == "q":
             text = value.strip()
             try:
-                weight = 0.0 if "_" in text else float(text)
+                weight = parse_finite_float(text)
             except ValueError:
                 return 0.0
-            return weight if math.isfinite(weight) and 0 <= weight <= 1 else 0.0
+            return weight if 0 <= weight <= 1 else 0.0
     return default
 
 
@@ -4591,6 +4592,29 @@ def parse_decimal_int(text: str) -> int:
     sign = -1 if stripped.startswith("-") else 1
     digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
     return sign * _parse_ascii_int(digits, 10)
+
+
+def parse_finite_float(text: str) -> float:
+    """Parse *text* as a finite float; raise ``ValueError`` when malformed.
+
+    The float counterpart of :func:`parse_decimal_int`: ``float()`` also
+    accepts embedded underscores (``"1_0.5"``) and non-ASCII decimal
+    digits (``"١٢.٥"``, ``"１２"``), spellings no writer of these knobs,
+    headers, or config values meant — the integer lanes beside them
+    refuse both. Non-finite results (``nan``, ``inf``, ``1e999``) raise
+    too, so callers never re-check. Surrounding whitespace and a leading
+    sign are accepted, like ``float()``.
+    """
+    stripped = text.strip()
+    if not stripped.isascii() or "_" in stripped:
+        raise ValueError(f"not a finite float: {text!r}")
+    try:
+        value = float(stripped)
+    except ValueError:
+        raise ValueError(f"not a finite float: {text!r}") from None
+    if not math.isfinite(value):
+        raise ValueError(f"not a finite float: {text!r}")
+    return value
 
 
 def try_parse_int(value: Any, *, base: int = 10) -> int | None:

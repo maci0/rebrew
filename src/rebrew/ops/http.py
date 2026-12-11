@@ -1388,11 +1388,13 @@ class OpsHandler(BaseHTTPRequestHandler):
         deadline: float | None = None
         raw_timeout = self.headers.get(TIMEOUT_HEADER)
         if raw_timeout is not None:
+            from rebrew.utils import parse_finite_float
+
             try:
-                budget = 0.0 if "_" in raw_timeout else float(raw_timeout)
+                budget = parse_finite_float(raw_timeout)
             except ValueError:
                 budget = 0.0
-            if math.isfinite(budget) and budget > 0:
+            if budget > 0:
                 deadline = ops_binding("time", time).monotonic() + budget
         if deadline is None:
             # No caller budget: bound the wait by the handler socket timeout

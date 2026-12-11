@@ -1503,6 +1503,9 @@ class TestCallDeadline:
             os.environ[CALL_REMAINING_ENV] = "2_70"
             with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
+            os.environ[CALL_REMAINING_ENV] = "٢٧٠"
+            with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
+                call_deadline()
             os.environ[CALL_REMAINING_ENV] = "-3600"
             with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()

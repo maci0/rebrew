@@ -1946,6 +1946,46 @@ class TestParseDecimalInt:
                 parse_decimal_int(bad)
 
 
+class TestParseFiniteFloat:
+    """Finite-float twin of TestParseDecimalInt: no float() lax spellings."""
+
+    def test_plain_spellings_parse(self) -> None:
+        from rebrew.utils import parse_finite_float
+
+        assert parse_finite_float("1.5") == 1.5
+        assert parse_finite_float(" 1.5 ") == 1.5
+        assert parse_finite_float("-2") == -2.0
+        assert parse_finite_float("+0.5") == 0.5
+        assert parse_finite_float(".5") == 0.5
+        assert parse_finite_float("1e3") == 1000.0
+
+    def test_lax_and_non_finite_spellings_raise(self) -> None:
+        from rebrew.utils import parse_finite_float
+
+        for bad in (
+            "1_0.5",
+            "1_0",
+            "\u0661\u0662.\u0665",
+            "\uff11\uff12",
+            "nan",
+            "inf",
+            "-inf",
+            "1e999",
+            "0x10",
+            "",
+            "nope",
+        ):
+            with pytest.raises(ValueError, match="not a finite float"):
+                parse_finite_float(bad)
+
+    def test_header_q_refuses_lax_spellings(self) -> None:
+        from rebrew.utils import parse_header_q
+
+        assert parse_header_q(["q=0.5"]) == 0.5
+        assert parse_header_q(["q=\u0661"]) == 0.0
+        assert parse_header_q(["q=0.9_9"]) == 0.0
+
+
 class TestAsciiFoldPreserveCase:
     def test_case_preserved_and_accents_dropped(self) -> None:
         from rebrew.utils import ascii_fold_preserve_case

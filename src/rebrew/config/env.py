@@ -578,14 +578,15 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
     value = raw.strip()
     if not value:
         return
+    from rebrew.utils import parse_finite_float
+
     try:
-        # Underscores are ``float()`` literal spelling, not a time a writer
-        # emits; the int knobs beside this one refuse them the same way.
-        parsed = float(value) if "_" not in value else float("nan")
+        # parse_finite_float refuses ``float()`` spellings no writer emits
+        # (underscores, non-ASCII digits) and non-finite results, like the
+        # int knobs beside this one.
+        parsed = parse_finite_float(value)
     except ValueError as exc:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
-    if parsed != parsed or abs(parsed) == float("inf"):  # ruff: ignore[comparison-with-itself] -- NaN check
-        raise ConfigError(f"{name}={value!r} must be a finite Unix time")
     # Negative values (or pre-1970 times) are malformed: writers clamp the
     # remaining budget at 0, which is the expired spelling.
     if parsed < 0:

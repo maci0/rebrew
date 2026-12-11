@@ -28,7 +28,6 @@ from __future__ import annotations
 lazy import contextlib
 lazy import filecmp
 lazy import json
-lazy import math
 lazy import os
 lazy import re
 lazy import shutil
@@ -1132,12 +1131,15 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
         try:
             parsed_value = parse_int_literal(value)
         except ValueError:
+            # parse_finite_float refuses "nan"/"inf"/"1e999" (a non-finite
+            # number would poison every threshold comparison that reads
+            # the key) plus float() spellings like "1_0.5" and Arabic-Indic
+            # digits, which parse_int_literal already refused above; those
+            # stay strings too.
             with contextlib.suppress(ValueError):
-                as_float = float(value)
-                # "nan"/"inf"/"1e999" stay strings: a non-finite number would
-                # poison every threshold comparison that reads the key.
-                if math.isfinite(as_float):
-                    parsed_value = as_float
+                from rebrew.utils import parse_finite_float
+
+                parsed_value = parse_finite_float(value)
 
     url_label = _url_config_label(key, parts)
     if url_label is not None:
