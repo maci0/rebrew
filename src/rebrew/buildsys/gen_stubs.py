@@ -705,11 +705,15 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
             if hit is not None:
                 memo.move_to_end(key)
                 hit_text = hit[1]
+        # Never yield while holding memo_lock: suspending inside ``with
+        # memo_lock`` held ``_STRIPPED_SOURCE_LOCK`` across the consumer's
+        # whole per-file parse, stalling concurrent walks and
+        # self-deadlocking a consumer that re-entered the memo on this
+        # thread. The consumer runs arbitrary work at the yield point,
+        # and a second walk on another thread would block on the lock
+        # until this generator resumes -- a consumer that joins that
+        # thread first deadlocks.
         if hit_text is not None:
-            # Yield outside the lock: suspending inside ``with memo_lock``
-            # held ``_STRIPPED_SOURCE_LOCK`` across the consumer's whole
-            # per-file parse, stalling concurrent walks and self-deadlocking
-            # a consumer that re-entered the memo on this thread.
             yield src_file, hit_text
             continue
         try:

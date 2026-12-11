@@ -78,7 +78,6 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
-lazy import shutil
 lazy from pathlib import Path
 
 import typer
@@ -98,6 +97,7 @@ lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
+    atomic_write_bytes,
     atomic_write_text,
     files_equal,
     library_header_name,
@@ -1552,7 +1552,9 @@ def apply_plan(plan: ImportPlan, force: bool = False, dry_run: bool = False) -> 
         dest = root / plan.binary_dest
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists() or not files_equal(dest, plan.binary):
-            shutil.copy2(plan.binary, dest)
+            # Atomic publish (sibling temp + replace): a concurrent reader
+            # or a crash mid-copy must not see a half-written target binary.
+            atomic_write_bytes(dest, plan.binary.read_bytes())
             written.append(plan.binary_dest)
 
     if _write_target_metadata(plan, root):

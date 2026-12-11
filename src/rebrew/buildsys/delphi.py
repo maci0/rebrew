@@ -7,7 +7,7 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.compiler.delphi16 import Delphi16Error, compile_ne
-lazy from rebrew.utils import safe_shlex_split
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, safe_shlex_split
 
 app = typer.Typer(
     help="Compile a complete Delphi 1.0 Pascal program through its Docker image.",
@@ -75,13 +75,17 @@ def main(
             execution_backend=backend or None,
         )
         try:
+            # Publish via a sibling temp + os.replace (atomic_write_bytes):
+            # a concurrent build to the same path, or a crash/kill mid-copy,
+            # must never leave a half-written output that a later reader
+            # treats as the built executable.  copy2 truncates in place.
             output.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(result.exe_path, output)
+            atomic_write_bytes(output, result.exe_path.read_bytes())
             if map_output is not None and result.map_path is not None:
                 map_output.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(result.map_path, map_output)
+                atomic_write_bytes(map_output, result.map_path.read_bytes())
             log_path = output.with_suffix(".dcc.log")
-            log_path.write_text(result.log, encoding="utf-8", newline="")
+            atomic_write_text(log_path, result.log, encoding="utf-8")
         finally:
             if workdir is None and result.exe_path.parent.name.startswith("delphi16-build-"):
                 shutil.rmtree(result.exe_path.parent, ignore_errors=True)
