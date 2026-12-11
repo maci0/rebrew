@@ -1670,8 +1670,9 @@ test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest "$$@" --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
 
-# Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
-# [tool.slipcover] fail_under, so the floor is passed on the command line.
+# Coverage floor (AGENTS.md: ratchet up, never down).  The floor is passed
+# on the command line so it binds the merge step; keep it equal to
+# [tool.slipcover] fail_under in pyproject.toml.
 # tools/coverage_shards.py runs the shards concurrently, with one serial
 # pytest process per shard, and merges the results. Slipcover undercounts
 # coverage when pytest uses xdist inside a shard. COVERAGE_TIMINGS_DIR,

@@ -4749,7 +4749,7 @@ class TestCiPins:
         ]
 
     def test_coverage_floor_matches_pyproject(self) -> None:
-        """slipcover ignores [tool.slipcover]; ``make coverage`` passes the floor."""
+        """``make coverage`` passes the floor on the command line (merge step)."""
 
         text = _makefile_text()
         m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)

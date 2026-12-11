@@ -46,10 +46,10 @@ Severities:
 - **Gap:** `rebrew cfg target add NAME --binary FILE` calls `_detect_format_and_arch`
   on the binary path. If the binary is not yet placed (common on fresh projects), the
   detector silently falls back to defaults, writing a wrong stanza.
-- **Evidence:** `src/rebrew/binary/cfg.py:372` `_detect_format_and_arch`, `src/rebrew/binary/cfg.py:712` `add_target`.
+- **Evidence:** `src/rebrew/binary/cfg.py:388` `_detect_format_and_arch`, `src/rebrew/binary/cfg.py:711` `add_target`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `add_target` now refuses a missing binary without `--force` (and warns
-  with it); `src/rebrew/binary/cfg.py:872` guard; the silent wrong-but-quiet stanza is gone.
+  with it); `src/rebrew/binary/cfg.py:746` `--force` option, `:855` refusal; the silent wrong-but-quiet stanza is gone.
 - **Original proposal (high level):** Warn loudly (or refuse without `--force`) when the
   binary is missing at the configured `original/` path, avoiding a silently
   mis-formatted target stanza.
@@ -72,11 +72,11 @@ Severities:
 - **Gap:** PRD 01 notes multi-target projects share one compiler profile and
   per-target overrides need manual TOML edits; the CLI has no
   `cfg set targets.<name>.compiler` shorthand beyond dotted-key set.
-- **Evidence:** `src/rebrew/binary/cfg.py:1066` `set_value` handles arbitrary dotted keys
+- **Evidence:** `src/rebrew/binary/cfg.py:1063` `set_value` handles arbitrary dotted keys
   generically, but the `--help` text only shows scalar examples; no shortcut.
 - **Severity:** enhancement (fixed)
 - **Fixed:** dedicated `rebrew cfg target set-compiler TARGET PROFILE` ships
-  (`src/rebrew/binary/cfg.py:1534`), and the `cfg` epilog now shows dotted-key examples
+  (`src/rebrew/binary/cfg.py:1481` `set_compiler`; `:1534` `compiler_tbl["profile"] = profile`), and the `cfg` epilog now shows dotted-key examples
   (`cfg set compiler.timeout 120`, `cfg show targets.main.binary`).
 - **Original proposal:** Add a worked example to `rebrew cfg set --help` for
   per-target compiler overrides, or a dedicated `cfg set-compiler TARGET PROFILE`
@@ -91,10 +91,10 @@ Severities:
 - **Gap:** `rebrew binary extract show VA` accepts `--min-size`/`--max-size` only as filters,
   while `rebrew binary asm show VA --size N` accepts a `--size` override: inconsistent.
 - **Evidence:** `uv run rebrew binary extract show --help` (no `--size`),
-  `src/rebrew/binary/extract.py:371` `show_candidate`.
+  `src/rebrew/binary/extract.py:422` `show_candidate`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `show_candidate` now accepts `--size N` ("Override catalog-recorded size
-  for this extraction"); `src/rebrew/binary/extract.py:374`.
+  for this extraction"); `src/rebrew/binary/extract.py:425`.
 - **Original proposal:** Add `--size N` to `extract show` so it can extract a single
   function with a known size override.
 
@@ -105,8 +105,8 @@ Severities:
 - **Evidence:** `uv run rebrew library scan-signatures --help` shows `SIG_DIR` as positional; epilog
   references non-existent `--sig-dir`.
 - **Severity:** nit (fixed)
-- **Fixed:** epilog now says "passed as the positional SIG_DIR argument" and no longer
-  mentions `--sig-dir` (`src/rebrew/library/flirt.py:1276`).
+- **Fixed:** epilog now says "or pass a SIG_DIR argument" and no longer
+  mentions `--sig-dir` (`src/rebrew/library/flirt.py:1413`).
 - **Original proposal:** Update the help epilog to refer to the positional argument, or
   add `--sig-dir` as an alias.
 
@@ -152,11 +152,11 @@ Severities:
 - **Gap:** `rebrew skeleton` defaults `--endpoint` to `http://localhost:8080/mcp/message`,
   but the `rebrew-ghidra-sync` skill documents `http://localhost:8089` as the default
   ReVa endpoint.
-- **Evidence:** `src/rebrew/skeleton.py:1612` (8080 via `DEFAULT_MCP_ENDPOINT`), `src/rebrew/agent-skills/rebrew-ghidra-sync/SKILL.md:48` (8080).
+- **Evidence:** `src/rebrew/skeleton.py:1841` (8080 via `DEFAULT_MCP_ENDPOINT`), `src/rebrew/agent-skills/rebrew-ghidra-sync/SKILL.md:48` (8080).
 - **Severity:** blocker (fixed)
-- **Fixed:** code and skill now agree; `skeleton.py:1612` defaults
+- **Fixed:** code and skill now agree; `skeleton.py:1841` defaults
   `--endpoint` to `DEFAULT_MCP_ENDPOINT` (`http://localhost:8080/mcp/message`,
-  `src/rebrew/ghidra/client.py:188`), and the ghidra-sync
+  `src/rebrew/ghidra/client.py:186`), and the ghidra-sync
   skill documents the same (SKILL.md:48).
 - **Original proposal:** Pick one canonical default (the codebase uses 8080/mcp/message),
   update the skill text, and consider centralising the constant in
@@ -170,9 +170,9 @@ Severities:
 - **Evidence:** `src/rebrew/compare/diff.py` and `src/rebrew/verify/test.py` epilogs.
 - **Severity:** nit (fixed)
 - **Fixed:** `docs/CLI.md` carries "Exit Code Alignment: `rebrew diff` vs
-  `rebrew test`" (near the end of that file). It states the `test` contract
-  (0/1/2) against `diff`, and tells CI to branch on `--json` fields rather
-  than the exit code.
+  `rebrew test`" (`docs/CLI.md:114`, before Entry Points). It states the `test` contract
+  (0/1/2) against `diff`, and tells CI to check `.status` / `.results[].status`
+  / `.summary.structural` alongside the exit code.
 - **Original proposal:** Document the alignment between exit codes across `test` and
   `diff` in one place (e.g. `docs/CLI.md`).
 
@@ -183,7 +183,7 @@ Severities:
 - **Evidence:** `uv run rebrew lint --help`.
 - **Severity:** nit (fixed)
 - **Fixed:** `rebrew lint --help` shows `rebrew lint --fix --dry-run` and says
-  to preview with `--dry-run` (`src/rebrew/lint/__init__.py:184`, the `lint` epilog). The
+  to preview with `--dry-run` (`src/rebrew/lint/__init__.py:311` example, `:315` Fixes note). The
   earlier "inline-metadata migrations" sentence is not in that epilog.
 - **Original proposal:** Add an example showing `--fix --dry-run` as the safe preview
   combination.
@@ -227,8 +227,8 @@ Severities:
 - **Severity:** enhancement (fixed)
 - **Fixed:** `--check-edx` (forced on when the return type is 64-bit) and
   `--watch-va` (compare 4 bytes of memory at a VA, repeatable) extend the proof
-  goal beyond EAX; `src/rebrew/matching/prove.py:935`/`2294`; `_compare_state_pairs`
-  checks EAX+EDX+watched memory (`prove.py:575`).
+  goal beyond EAX; `src/rebrew/matching/prove.py:1569`/`1574` options; `_compare_state_pairs`
+  checks EAX+EDX+watched memory (`prove.py:589`).
 - **Original proposal:** Extend proof goals to cover EDX:EAX pairs and selected memory
   locations referenced by the function, behind a flag.
 
@@ -299,7 +299,7 @@ Severities:
 - **Evidence:** `src/rebrew/depgraph.py` (string-match call detection).
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew source graph --include-dispatch` folds dispatch-table edges in as
-  virtual `dispatch_0x<VA>` nodes (`src/rebrew/depgraph.py:12`, `:804`).
+  virtual `dispatch_0x<VA>` nodes (`src/rebrew/depgraph.py:12`, `:758`).
 - **Original proposal:** Cross-reference `rebrew data dispatch` results into the graph
   builder so dispatch-table edges appear (perhaps under a `--include-dispatch` flag).
 
@@ -309,7 +309,7 @@ Severities:
 - **Evidence:** `src/rebrew/cache_cli.py` (no hit-rate field).
 - **Severity:** nit (fixed)
 - **Fixed:** `cache stats` now prints "Session: N hits, M misses (X% hit rate)"
-  (`src/rebrew/cache_cli.py:115`).
+  (`src/rebrew/cache_cli.py:160`).
 - **Original proposal:** Track a session-local hit/miss counter in `CompileCache` and
   print a 1-day rolling summary in `cache stats`.
 
@@ -321,7 +321,7 @@ Severities:
 
 - **Gap:** Help epilogue mentions metadata writes; both the workflow skill and PRD
   reference `rebrew-functions.toml`. The actual writes for DATA/GLOBAL metadata go to
-  `rebrew-data.toml` (`DATA_METADATA_FILENAME` in `src/rebrew/metadata/data.py:218`).
+  `rebrew-data.toml` (`DATA_METADATA_FILENAME` in `src/rebrew/metadata/data.py:225`).
 - **Evidence:** `src/rebrew/metadata/data.py:3` says "All fields belong in
   `rebrew-data.toml` at `cfg.metadata_dir`"; `src/rebrew/agent-skills/rebrew-data-analysis/SKILL.md`
   references `rebrew-data.toml` correctly, but PRD 03 / 05 broadly say "metadata in
@@ -329,7 +329,7 @@ Severities:
 - **Severity:** nit (fixed)
 - **Fixed:** both skills now make the split explicit; data metadata lives in
   `rebrew-data.toml` (`src/rebrew/metadata/data.py:3`); `rebrew data fix-bss`
-  writes there (`src/rebrew/data/cli.py:1225` `fix_bss`).
+  writes there (`src/rebrew/data/cli.py:1226` `fix_bss`).
 - **Original proposal:** Audit the data-section docstrings + skill text to make the
   function-metadata vs data-metadata split explicit. (PRDs in this directory already
   call it out.)
@@ -338,7 +338,7 @@ Severities:
 
 - **Gap:** The pointer-alignment heuristic is hard-coded; minimum table length and
   pointer range are not tunable.
-- **Evidence:** `src/rebrew/data/scan.py:1440` `find_dispatch_tables` constants.
+- **Evidence:** `src/rebrew/data/scan.py:1697` `find_dispatch_tables` constants.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew data dispatch` takes `--min-table-len` and
   `--max-pointer-stride` directly (`src/rebrew/data/cli.py` `execute_data`). There is
@@ -349,11 +349,11 @@ Severities:
 
 - **Gap:** (noted in the PRD) No `--out PATH` override and no prompt before
   clobbering hand-edits.
-- **Evidence:** `src/rebrew/data/annotate.py:440` `gen_globals_header`.
+- **Evidence:** `src/rebrew/data/annotate.py:427` `gen_globals_header`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew data header` takes `--output PATH` (default
   `{reversed_dir}/rebrew_globals.h`) and `--force` to overwrite an existing
-  file (`src/rebrew/data/cli.py:1249` `header`). There is no `--gen-header-out` flag.
+  file (`src/rebrew/data/cli.py:1250` `header`). There is no `--gen-header-out` flag.
 - **Original proposal:** Add `--out PATH` and a `--force` guard; warn if the destination
   exists and was modified after the last `--gen-header` run.
 
@@ -365,11 +365,11 @@ Severities:
 
 - **Gap:** See the [original endpoint finding](#gap-rebrew-skeleton---endpoint-default-disagrees-with-the-ghidra-sync-skill-default)
   under PRD 03.
-- **Evidence:** `src/rebrew/ghidra/cli.py:454`, `src/rebrew/ghidra/client.py:188`,
+- **Evidence:** `src/rebrew/ghidra/cli.py:449`, `src/rebrew/ghidra/client.py:186`,
   `src/rebrew/agent-skills/rebrew-ghidra-sync/SKILL.md:48`.
 - **Severity:** blocker (fixed) (duplicated from PRD 03)
 - **Fixed:** code and skill agree on `http://localhost:8080/mcp/message`
-  (`src/rebrew/ghidra/client.py:188`, `ghidra/cli.py:454`, SKILL.md:48).
+  (`src/rebrew/ghidra/client.py:186`, `ghidra/cli.py:449`, SKILL.md:48).
 - **Original proposal:** Pick one default and align.
 
 ### Gap: `rebrew sync push --pull-structs` writes a single `types.h` regardless of source module
@@ -438,7 +438,7 @@ Severities:
 - **Evidence:** No subcommand registered for skills in `src/rebrew/app/builtins.py`.
 - **Severity:** enhancement (fixed)
 - **Fixed:** `rebrew skills list` / `rebrew skills show` ship
-  (`src/rebrew/skills.py:235` `list_skills`/`289` `show_skill`).
+  (`src/rebrew/skills.py:272` `list_skills`/`321` `show_skill`).
 - **Original proposal:** Either ship a `rebrew skills list/show` subcommand or add a
   `docs/SKILLS.md` index that the agent loader can fetch first.
 
@@ -462,7 +462,7 @@ Severities:
   (no `cfg detect-crt` step).
 - **Severity:** nit (fixed)
 - **Fixed:** intake procedure now chains `rebrew cfg detect-crt apply`
-  between doctor and crt-match (SKILL.md:108-110).
+  between doctor and crt-match (SKILL.md:107-109).
 - **Original proposal:** Add `rebrew cfg detect-crt show` between doctor and crt-match in the
   intake procedure.
 
@@ -472,7 +472,7 @@ Severities:
   under PRD 03.
 - **Severity:** blocker (fixed) (duplicated)
 - **Fixed:** the skill now documents `http://localhost:8080/mcp/message`
-  (SKILL.md:48), matching the code default (`src/rebrew/ghidra/client.py:188`).
+  (SKILL.md:48), matching the code default (`src/rebrew/ghidra/client.py:186`).
 
 ---
 
@@ -510,7 +510,7 @@ Severities:
   ProjectConfig attribute is `compiler_command`. Newcomers reading CONFIG.md may
   try `rebrew cfg set compiler_command "wine CL.EXE"` and fail.
 - **Evidence:** `docs/CONFIG.md` (now uses dotted `compiler.command`),
-  `src/rebrew/config/project.py:181` (`compiler_command` attribute),
+  `src/rebrew/config/project.py:225` (`compiler_command` attribute),
   `src/rebrew/binary/cfg.py` (uses dotted form in examples).
 - **Severity:** nit (fixed)
 - **Fixed:** CONFIG.md now uses the dotted key `compiler.command` throughout
