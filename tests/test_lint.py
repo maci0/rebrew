@@ -2875,10 +2875,14 @@ class TestE004StatusValue:
 
 
 class TestE008SizeValue:
-    def test_non_integer_size_flagged(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("size_toml", "flagged"),
+        [('"abc"', True), ("8", False), ('"0x20"', False)],
+    )
+    def test_size_value(self, tmp_path: Path, size_toml: str, flagged: bool) -> None:
         write_store_fixture(
             tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x10001000"]\nsize = "abc"\n',
+            f'format = 3\n["SERVER.0x10001000"]\nsize = {size_toml}\n',
             encoding="utf-8",
         )
         content = SourceFixture(
@@ -2887,35 +2891,7 @@ class TestE008SizeValue:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
-        assert any((c == "E008" for _, c, _ in result.errors))
-
-    def test_integer_size_ok(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x10001000"]\nsize = 8\n',
-            encoding="utf-8",
-        )
-        content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10001000 */\nint foo(void) { return 0; }\n",
-            {"SERVER.0x10001000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "foo.c", content)
-        result = lint_file(f)
-        assert not any((c == "E008" for _, c, _ in result.errors))
-
-    def test_hex_string_size_ok(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x10001000"]\nsize = "0x20"\n',
-            encoding="utf-8",
-        )
-        content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10001000 */\nint foo(void) { return 0; }\n",
-            {"SERVER.0x10001000": {"kind": "FUNCTION"}},
-        )
-        f = _write_c(tmp_path, "foo.c", content)
-        result = lint_file(f)
-        assert not any((c == "E008" for _, c, _ in result.errors))
+        assert any((c == "E008" for _, c, _ in result.errors)) == flagged
 
 
 class TestBlockCommentMarkers:

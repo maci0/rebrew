@@ -2470,9 +2470,7 @@ def _scan_include_closure_impl(
                 # Re-iterating above rescanned (mask + scan) every >256K header
                 # a second time; memo hits only saved the small ones.
                 header_specs: tuple[tuple[str, str], ...] | None = (
-                    tuple(_iter_include_specs(header_text))
-                    if identities is not None
-                    else None
+                    tuple(_iter_include_specs(header_text)) if identities is not None else None
                 )
                 if (
                     identities is not None

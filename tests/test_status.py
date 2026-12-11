@@ -1541,22 +1541,13 @@ class TestVerifyCacheHelpers:
 
 
 class TestStatusBranches:
-    def test_verify_statuses_corrupt_json(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("cache_text", ["{broken", "[1, 2]\n"])
+    def test_verify_statuses_unreadable_cache(self, tmp_path: Path, cache_text: str) -> None:
         from rebrew.status import load_verify_statuses
 
         cache = tmp_path / ".rebrew"
         cache.mkdir()
-        (cache / "verify_cache.toml").write_text("{broken", encoding="utf-8")
-        cfg = SimpleNamespace(root=tmp_path)
-        assert load_verify_statuses(cfg) == {}  # type: ignore[arg-type]
-
-    def test_verify_statuses_non_dict_raw(self, tmp_path: Path) -> None:
-
-        from rebrew.status import load_verify_statuses
-
-        cache = tmp_path / ".rebrew"
-        cache.mkdir()
-        (cache / "verify_cache.toml").write_text("[1, 2]\n", encoding="utf-8")
+        (cache / "verify_cache.toml").write_text(cache_text, encoding="utf-8")
         cfg = SimpleNamespace(root=tmp_path)
         assert load_verify_statuses(cfg) == {}  # type: ignore[arg-type]
 
