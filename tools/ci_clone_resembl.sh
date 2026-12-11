@@ -16,11 +16,17 @@
 # run programs from the unverified tree. Clone in sibling staging, check SHA,
 # then replace dest. Any failure preserves the existing checkout.
 set -euo pipefail
-shopt -s inherit_errexit
+# macOS Bash 3.2 inherits errexit in substitutions only in POSIX mode.
+shopt -s inherit_errexit 2>/dev/null || set -o posix
 
 ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"
 want_sha="${RESEMBL_SHA:?RESEMBL_SHA is required (the commit RESEMBL_REF must resolve to)}"
 dest="${1:-../resembl}"
+
+# Keep credentials out of every git child, including warm-checkout probes.
+unset token
+token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+unset GH_TOKEN GITHUB_TOKEN
 
 # Keep both retry values in sync with tools/ci_apt_install.sh so a single
 # transient codeload failure cannot fail the job.
@@ -155,10 +161,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-# Drop the raw token before any child.  /proc/<pid>/environ would otherwise
-# show it to every process git starts.
-unset GH_TOKEN GITHUB_TOKEN
 if [[ -n "${token}" ]]; then
   # basic = base64("x-access-token:<token>"); tr strips the 76-col wrap base64
   # may add on some platforms (no -w0 on macOS/BSD).
