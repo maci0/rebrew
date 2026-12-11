@@ -709,6 +709,11 @@ class TestPackagingMetadata:
         target_block = _notes_block(
             last_tag, f"the dispatch schema moved to {DISPATCH_SCHEMA_SHA256}"
         )
+        # The move may already be released: its entry then sits under the last
+        # [version] heading, not in [Unreleased]. Fall back to the whole
+        # notes; the retired-digest check below still applies everywhere.
+        if not any(DISPATCH_SCHEMA_SHA256 in line for line in target_block.splitlines()):
+            target_block = _changelog_text()
         quoted = set(re.findall(r"\b[0-9a-f]{64}\b", target_block))
         assert any(
             line.startswith("- **Breaking:**") and DISPATCH_SCHEMA_SHA256 in line

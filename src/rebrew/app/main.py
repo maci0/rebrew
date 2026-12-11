@@ -49,8 +49,8 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
-    _attached_output_value,
-    _bundled_short,
+    attached_output_value,
+    bundled_short,
     capture_invocation_args,
     configure_logging,
     console,
@@ -199,10 +199,10 @@ def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
                 raise typer.BadParameter(
                     f"must be auto, text, or json, got {token.removeprefix('--output=')!r}", ctx=ctx
                 )
-        elif (attached := _attached_output_value(token)) is not None:
+        elif (attached := attached_output_value(token)) is not None:
             if attached not in _OUTPUT_FORMATS:
                 raise typer.BadParameter(f"must be auto, text, or json, got {attached!r}", ctx=ctx)
-        elif _bundled_short(token)[2]:
+        elif bundled_short(token)[2]:
             # Bundled trailing -o (-vo json): validate its separate value.
             value = next(tokens, None)
             if value is None:
@@ -492,7 +492,7 @@ def _before_command(args: list[str]) -> str | None:
     for token in tokens:
         if (
             token in _ROOT_VALUE_OPTIONS
-            or _bundled_short(token)[2]
+            or bundled_short(token)[2]
             or _bundled_before_output(token)
         ):
             next(tokens, None)
@@ -510,8 +510,8 @@ def _inline_root_option(token: str) -> bool:
         or token in _ATTACHED_OUTPUT_OPTIONS
         or token.startswith("--output=")
         or _is_verbose_flag(token)
-        or _attached_output_value(token) in _OUTPUT_FORMATS
-        or _bundled_short(token)[0]
+        or attached_output_value(token) in _OUTPUT_FORMATS
+        or bundled_short(token)[0]
         or _bundled_root_short_flags(token)
     )
 
@@ -569,7 +569,7 @@ def _only_root_options(argv: list[str]) -> bool:
     for token in tokens:
         if (
             token in _ROOT_VALUE_OPTIONS
-            or _bundled_short(token)[2]
+            or bundled_short(token)[2]
             or _bundled_before_output(token)
         ):
             if next(tokens, None) not in _OUTPUT_FORMATS:
@@ -580,8 +580,8 @@ def _only_root_options(argv: list[str]) -> bool:
         elif _output_inline_form(token):
             continue
         elif (
-            _attached_output_value(token) is not None
-            and _attached_output_value(token) not in _OUTPUT_FORMATS
+            attached_output_value(token) is not None
+            and attached_output_value(token) not in _OUTPUT_FORMATS
         ) or not _inline_root_option(token):
             return False
     return True
@@ -592,7 +592,7 @@ def _root_command_index(argv: list[str]) -> int | None:
     for index, token in tokens:
         if (
             token in _ROOT_VALUE_OPTIONS
-            or _bundled_short(token)[2]
+            or bundled_short(token)[2]
             or _bundled_before_output(token)
         ):
             next(tokens, None)
@@ -630,7 +630,7 @@ def _asks_only_version(argv: list[str]) -> bool:
     for token in tokens:
         if (
             token in _ROOT_VALUE_OPTIONS
-            or _bundled_short(token)[2]
+            or bundled_short(token)[2]
             or _bundled_before_output(token)
         ):
             next(tokens, None)
@@ -667,7 +667,7 @@ def _asks_only_root_help(argv: list[str]) -> bool:
             return False
         elif (
             token in _ROOT_VALUE_OPTIONS
-            or _bundled_short(token)[2]
+            or bundled_short(token)[2]
             or _bundled_before_output(token)
         ):
             if next(tokens, None) not in _OUTPUT_FORMATS:
@@ -678,8 +678,8 @@ def _asks_only_root_help(argv: list[str]) -> bool:
         elif _output_inline_form(token):
             continue
         elif (
-            _attached_output_value(token) is not None
-            and _attached_output_value(token) not in _OUTPUT_FORMATS
+            attached_output_value(token) is not None
+            and attached_output_value(token) not in _OUTPUT_FORMATS
         ) or not _inline_root_option(token):
             return False
     return asked

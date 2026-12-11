@@ -496,7 +496,7 @@ _OUTPUT_FORMAT_CHOICES = frozenset({"auto", "text", "json"})
 _GLOBAL_SHORT_FLAGS = frozenset("vqhV")
 
 
-def _bundled_short(token: str) -> tuple[bool, str | None, bool]:
+def bundled_short(token: str) -> tuple[bool, str | None, bool]:
     """Split a bundled short token into (known, attached ``-o`` value, consumes-next).
 
     Click bundles single-letter flags: ``-vq`` is ``-v -q`` and ``-vojson``
@@ -524,7 +524,7 @@ def _bundled_short(token: str) -> tuple[bool, str | None, bool]:
     return (True, attached, consumes_next)
 
 
-def _attached_output_value(token: str) -> str | None:
+def attached_output_value(token: str) -> str | None:
     """``-o`` value glued in *token* (``-ojson``, ``-vo=json``), else ``None``.
 
     ``None`` also covers a trailing bundled ``-o`` (``-vo``), whose value is
@@ -532,7 +532,7 @@ def _attached_output_value(token: str) -> str | None:
     """
     if token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
         return token[2:].removeprefix("=")
-    known, attached, _ = _bundled_short(token)
+    known, attached, _ = bundled_short(token)
     return attached if known else None
 
 
@@ -550,7 +550,7 @@ def _only_global_tokens(args: list[str]) -> bool:
         if token in value_flags:
             index += 2
             continue
-        known, _, consumes_next = _bundled_short(token)
+        known, _, consumes_next = bundled_short(token)
         if consumes_next:
             index += 2
         elif (
@@ -568,7 +568,7 @@ def _only_global_tokens(args: list[str]) -> bool:
                 "-V",
             )
             or token.startswith("--output=")
-            or _attached_output_value(token) is not None
+            or attached_output_value(token) is not None
             or known
         ):
             index += 1
@@ -610,7 +610,7 @@ def _argv_format_choice(
                 choice = args[index + 1]
             index += 2
             continue
-        known, attached, consumes_next = _bundled_short(arg)
+        known, attached, consumes_next = bundled_short(arg)
         attached_value = (
             arg[2:].removeprefix("=")
             if arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--")
@@ -1609,7 +1609,7 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
         }
         prefix = iter(enumerate(args[:help_index]))
         for index, token in prefix:
-            if token in options or _bundled_short(token)[2]:
+            if token in options or bundled_short(token)[2]:
                 next(prefix, None)
             elif token == "help" and ctx.parent is None:  # ruff: ignore[hardcoded-password-string] -- argv word, not a credential
                 # The root group owns the ``help <command>`` route and
@@ -1911,7 +1911,7 @@ class VersionedGroup(TyperGroup):
         index = 0
         while index < len(args):
             arg = args[index]
-            if arg in ("--output", "-o") or _bundled_short(arg)[2]:
+            if arg in ("--output", "-o") or bundled_short(arg)[2]:
                 if index + 1 >= len(args):
                     raise typer.BadParameter(f"Option '{arg}' requires an argument.", ctx=ctx)
                 index += 2
@@ -1927,7 +1927,7 @@ class VersionedGroup(TyperGroup):
         index = 0
         while index < len(args):
             arg = args[index]
-            if arg in ("--output", "-o") or _bundled_short(arg)[2]:
+            if arg in ("--output", "-o") or bundled_short(arg)[2]:
                 value = args[index + 1] if index + 1 < len(args) else None
                 if value is not None and value not in _OUTPUT_FORMAT_CHOICES:
                     raise typer.BadParameter(f"must be auto, text, or json, got {value!r}", ctx=ctx)
@@ -1939,7 +1939,7 @@ class VersionedGroup(TyperGroup):
                         f"must be auto, text, or json, got {arg.removeprefix('--output=')!r}",
                         ctx=ctx,
                     )
-            elif (attached := _attached_output_value(arg)) is not None:
+            elif (attached := attached_output_value(arg)) is not None:
                 if attached not in _OUTPUT_FORMAT_CHOICES:
                     raise typer.BadParameter(
                         f"must be auto, text, or json, got {attached!r}", ctx=ctx
@@ -2847,6 +2847,8 @@ __all__ = [
     "add_global_options",
     "all_items_option",
     "all_targets_run",
+    "attached_output_value",
+    "bundled_short",
     "capture_invocation_args",
     "configure_logging",
     "configured_target_names",
