@@ -9627,9 +9627,13 @@ class TestBenchBuildModeGate:
     _OPT_BEFORE_FIGURE = re.compile(r"(?:^|\s)-\S*O\S*(?:\s|$)")
     # ``python -O`` (non-adjacent flags included) after a wrapping
     # figure token: ``perf stat -- python -O ...``,
-    # ``hyperfine 'python -B -O ...'``.
+    # ``hyperfine 'python -B -O ...'``. A flag taking a separate
+    # operand (``-X dev``, ``-W ignore``) sits between the interpreter
+    # and the ``-O``: the operand token is not a ``-\S+`` flag, so a
+    # flag-only bridge never reaches the ``-O`` and the wrapped
+    # spelling read clean while the bare one failed.
     _EXPLICIT_OPT_TAIL = re.compile(
-        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+(?:-\S+\s+)*?-\S*O\S*(?:\s|$)"
+        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+(?:-\S+\s+|[\w.=]+\s+)*?-\S*O\S*(?:\s|$)"
     )
     # ``-O`` carried after the figure module itself: ``python -m
     # timeit -O 'x=1'`` runs the timed statement in the optimized
@@ -10620,14 +10624,20 @@ class TestBenchBuildModeGate:
                     "perf stat -- python -O -m cProfile x.py\n"
                     "hyperfine 'python -O tools/bench_hotpaths.py'\n"
                     "hyperfine 'python -B -O tools/bench_hotpaths.py'\n"
+                    "perf stat -- python -X dev -O tools/bench_hotpaths.py --json\n"
+                    "hyperfine 'python -X dev -O tools/bench_hotpaths.py'\n"
+                    "hyperfine 'python -X dev -OO tools/bench_hotpaths.py'\n"
+                    "perf stat -- uv run python -X dev -O tools/bench_hotpaths.py\n"
                     "python -O -m pyinstrument x.py\n"
                     "pyinstrument -- python -O x.py\n"
                     "perf stat -e instructions:u -- rebrew status\n"
                     "hyperfine '.venv/bin/rebrew status'\n"
                     "hyperfine --runs 3 'rebrew status'  # -O strips asserts\n"
                     "perf record -o /tmp/perf.data -- .venv/bin/rebrew lint --json\n"
+                    "perf stat -- python -X dev tools/bench_hotpaths.py --json\n"
+                    "perf stat -- python tools/tool.py -O out\n"
                 ),
-                6,
+                10,
             ),
             # External profilers name the timed command as first operand with no ``--``
             # separator (``memray run python -O x.py``, ``viztracer -o out.json python -O
