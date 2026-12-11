@@ -914,18 +914,28 @@ def _configure_rich_utils() -> None:
 def _usage_hint(exc: Any) -> str:
     """Actionable hint for a usage error click cannot phrase itself.
 
-    ``--json`` before the subcommand parses at the root group, whose only
-    options are the global ones, so click suggests ``--version`` — the one
-    global nobody meant. The flag belongs after the subcommand (or use
-    ``-o json`` before it). Root scope is the absence of a parent context;
-    a leaf ``--json`` typo still gets click's own possible-options text.
+    ``--json`` before the subcommand parses at a group (the root or a nested
+    group such as ``binary``), whose only options are the global ones, so
+    click suggests ``--version`` — the one global nobody meant. The flag
+    belongs after the subcommand (or use ``-o json`` before it). A group
+    context carries subcommands; a leaf ``--json`` (a command with no such
+    flag, such as ``schema``) still gets click's own possible-options text.
+    The root format flag misplaced after a group word (``binary -o json``)
+    is the same mistake in mirror: click suggests ``--no-input`` or nothing,
+    and the flag belongs before the first subcommand.
     """
-    if getattr(exc, "option_name", None) != "--json":
+    option = getattr(exc, "option_name", None)
+    if option not in ("--json", "--output", "-o"):
         return ""
     ctx = getattr(exc, "ctx", None)
-    if ctx is not None and getattr(ctx, "parent", None) is not None:
+    command = getattr(ctx, "command", None) if ctx is not None else None
+    if ctx is not None and not getattr(command, "commands", None):
         return ""
-    return "Put --json after the subcommand, e.g. 'rebrew status --json' (or '-o json' before it)."
+    if option == "--json":
+        return (
+            "Put --json after the subcommand, e.g. 'rebrew status --json' (or '-o json' before it)."
+        )
+    return "Put '-o json' before the subcommand, e.g. 'rebrew -o json binary imports list'."
 
 
 def _install_click_error_hook() -> None:

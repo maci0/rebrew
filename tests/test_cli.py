@@ -1912,3 +1912,35 @@ class TestShellCompletionProtocol:
         assert text.returncode == 2, (text.stdout, text.stderr)
         assert "Put --json after the subcommand" in text.stderr
         assert '{"error"' not in text.stderr
+        # A nested group parses ``--json`` the same way: the hint names
+        # placement there too, while a leaf without the flag gets none.
+        nested = subprocess.run(
+            [str(launcher), "binary", "--json", "imports", "list"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert nested.returncode == 2, (nested.stdout, nested.stderr)
+        nested_payload = json.loads(nested.stderr.strip().splitlines()[-1])
+        assert "Put --json after the subcommand" in nested_payload["error"]["hint"]
+        leaf = subprocess.run(
+            [str(launcher), "schema", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert leaf.returncode == 2, (leaf.stdout, leaf.stderr)
+        leaf_payload = json.loads(leaf.stderr.strip().splitlines()[-1])
+        assert leaf_payload["error"]["hint"] == ""
+        misplaced = subprocess.run(
+            [str(launcher), "-o", "json", "binary", "--output", "text", "imports", "list"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert misplaced.returncode == 2, (misplaced.stdout, misplaced.stderr)
+        misplaced_payload = json.loads(misplaced.stderr.strip().splitlines()[-1])
+        assert "before the subcommand" in misplaced_payload["error"]["hint"]
