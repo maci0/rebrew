@@ -128,11 +128,14 @@ def _manifest_by_id(path: Path) -> dict[str, Any]:
 def manifest_entry(profile_id: str) -> dict[str, Any] | None:
     """The vendored manifest row for *profile_id*, or ``None``.
 
-    Read-only internal projection: the row is the shared cached dict's
-    entry, never a copy, for callers that only read fields. Keyed by the
+    Returns a deep copy: the row is the shared cached dict's entry, and a
+    caller mutating it (or a nested ``image``/``source`` dict) would poison
+    every later read on this and peer threads — the same hazard
+    :func:`toolchains_manifest` already copies against. Keyed by the
     current :data:`TOOLCHAINS_MANIFEST` path so a swapped file re-reads.
     """
-    return _manifest_by_id(TOOLCHAINS_MANIFEST).get(profile_id)
+    row = _manifest_by_id(TOOLCHAINS_MANIFEST).get(profile_id)
+    return deepcopy(row) if row is not None else None
 
 
 def toolchains_manifest() -> dict[str, Any]:

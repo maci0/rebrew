@@ -1815,6 +1815,25 @@ class TestToolchainSources:
             "ido/7.1-n64",
         )
 
+    def test_manifest_entry_returns_an_isolated_copy(self) -> None:
+        """A caller mutating a returned row must not poison the shared manifest.
+
+        ``manifest_entry`` hands out a row of the process-cached manifest
+        that peer threads read concurrently; an in-place write (top-level
+        or nested) would corrupt every later lookup, the hazard
+        ``toolchains_manifest`` already copies against.
+        """
+        from rebrew.compiler.toolchain_data import manifest_entry, toolchains_manifest
+
+        profile_id = toolchains_manifest()["toolchains"][0]["id"]
+        row = manifest_entry(profile_id)
+        assert row is not None
+        pristine = manifest_entry(profile_id)
+        row["arch"] = "poisoned"
+        row.setdefault("image", {})["tag"] = "poisoned:1"
+        assert manifest_entry(profile_id) == pristine
+        assert manifest_entry("no-such-profile") is None
+
     def test_a_changed_vendored_manifest_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
