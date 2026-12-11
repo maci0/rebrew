@@ -126,7 +126,13 @@ def collector() -> Any:
     sink.server.server_close()
 
 
-def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
+def _run_script(
+    script: str,
+    *,
+    core_only: bool = False,
+    args: tuple[str, ...] = (),
+    **env: str,
+) -> None:
     """Run a tests/dashboard_*.mjs interaction script against the dashboard JS.
 
     The scripts use only ``node:`` built-ins, so stock Node.js runs them; CI
@@ -142,7 +148,7 @@ def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
     environ = os.environ.copy()
     environ.update(env)
     result = subprocess.run(
-        [bun, str(Path(__file__).with_name(script))],
+        [bun, str(Path(__file__).with_name(script)), *args],
         input=APP_JS_WIRE if core_only else VIEWS_JS_WIRE + "\n" + APP_JS_WIRE,
         capture_output=True,
         text=True,
@@ -1005,6 +1011,22 @@ class TestReload:
 
     def test_lazy_chunk_warms_on_first_intent(self) -> None:
         _run_script("dashboard_lazy_warm.mjs", core_only=True)
+
+    def test_lazy_chunk_sees_core_globals_across_the_import_boundary(
+        self, tmp_path: Path
+    ) -> None:
+        """Classic core const/let must be on globalThis for the module chunk.
+
+        The usual harness concatenates core+chunk into one module, which would
+        hide a regression that breaks production ``import('/views.js')``.
+        """
+        views = tmp_path / "views.js"
+        views.write_text(VIEWS_JS_WIRE, encoding="utf-8")
+        _run_script(
+            "dashboard_lazy_boundary.mjs",
+            core_only=True,
+            args=(str(views),),
+        )
 
 
 class TestHandle:
@@ -2983,7 +3005,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11090), ("br", 9903), ("gzip", None)],
+        [("zstd", 11170), ("br", 9976), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3037,8 +3059,13 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
+        # PAGE_STEP is published on globalThis so the lazy /views.js module
+        # import can read the same binding (classic const alone is invisible).
+        assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
         assert "const PAGE_STEP=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
+        assert "async function yieldForPaint()" in APP_JS_WIRE
+        assert "scheduler.yield" in APP_JS_WIRE
 
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:
         """The entry budget forbids decorative CSS and superseded prefixes.

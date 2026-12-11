@@ -1,33 +1,25 @@
 // Dashboard core client (/app.js), loaded as a classic deferred script.
 // The lazy /views.js chunk (dashboard_views.mjs) assigns its loaders onto
 // globalThis; this file reads them off globalThis once the chunk lands.
-// Edit here: Biome lints this file (see biome.json overrides for the
-// cross-chunk globals), and dashboard_assets.py loads it verbatim with
-// placeholders replaced, then squeezes comments for the wire copy.
-const $ = (id) => document.getElementById(id);
+// Shared const/let below would be invisible to that module import (classic
+// script bindings are not global object properties), so the values the
+// chunk reads or mutates are published with Object.assign. Edit here:
+// Biome lints this file (see biome.json overrides for the cross-chunk
+// globals), and dashboard_assets.py loads it verbatim with placeholders
+// replaced, then squeezes comments for the wire copy.
 // The status meanings ride the lazy /views.js chunk (globalThis.STATUS_REFERENCE):
 // the closed Status reference disclosure is never part of the first paint, so
 // its 815 raw bytes stay out of the cold entry flight. renderStatusReference
 // keeps the last summary's statuses so the chunk can paint them on arrival.
 let targets = [];
 let searchTimer = null;
-// The lazy views chunk owns these timers and the view controller (it is
-// their only reassigner); the core reads them through this holder so the
-// bindings stay single-assignment in the core.
-const lz = { globalsSearchTimer: null, historySearchTimer: null, viewController: null };
 let functionsSeq = 0;
 let summarySeq = 0;
-// biome-ignore lint/correctness/noUnusedVariables: viewSeq is bumped by the lazy views chunk
-let viewSeq = 0;
 let initSeq = 0;
 let functionsController = null;
 let summaryController = null;
 let loadedCount = 0;
-let loadedGlobalsCount = 0;
-let loadedHistoryCount = 0;
 let retryAppend = false;
-let retryGlobalsAppend = false;
-let retryHistoryAppend = false;
 let currentView = "functions";
 let pendingStatus = "";
 let pendingModule = "";
@@ -37,16 +29,34 @@ let pendingModuleBlank = false;
 let hashReady = false;
 let lastNav = "";
 const VIEWS = ["functions", "sections", "globals", "history"];
-const PAGE_LIMIT = 100;
 // Show-more used to request 500, then 250 rows; at 390 px with 4× CPU
 // throttling both still recorded a long task on every sample
 // (docs/PERFORMANCE.md). 100 matches the first page and halves nodes
 // touched per click again while keeping every loaded row reachable.
-const PAGE_STEP = 100;
-const PAGE_MAX = 5000;
 const loadErrors = { summary: "", functions: "", view: "" };
 const busyCounts = new Map();
-const viewLoaded = { functions: false, sections: false, globals: false, history: false };
+// Chunk-shared state: bare names in /views.js resolve on the global object.
+// The lazy views chunk owns lz.globalsSearchTimer/historySearchTimer/viewController
+// (it is their only reassigner); the core reads them through this holder.
+// PAGE_* keep their const names (shared with the chunk); object-literal keys
+// would trip useNamingConvention, so they are assigned as properties next.
+const PAGE_LIMIT = 100;
+const PAGE_STEP = 100;
+const PAGE_MAX = 5000;
+Object.assign(globalThis, {
+  $: (id) => document.getElementById(id),
+  loadedGlobalsCount: 0,
+  loadedHistoryCount: 0,
+  retryGlobalsAppend: false,
+  retryHistoryAppend: false,
+  viewSeq: 0,
+  lz: { globalsSearchTimer: null, historySearchTimer: null, viewController: null },
+  viewLoaded: { functions: false, sections: false, globals: false, history: false },
+  reason: (error) => (error && error.message ? " (" + error.message + ")" : ""),
+});
+globalThis.PAGE_LIMIT = PAGE_LIMIT;
+globalThis.PAGE_STEP = PAGE_STEP;
+globalThis.PAGE_MAX = PAGE_MAX;
 async function get(path, signal) {
   let r;
   try {
@@ -66,7 +76,6 @@ async function get(path, signal) {
   }
   return r.json();
 }
-const reason = (error) => (error && error.message ? " (" + error.message + ")" : "");
 async function whileBusy(id, operation) {
   const element = $(id);
   const count = (busyCounts.get(id) || 0) + 1;
@@ -381,35 +390,42 @@ const rowHtml = (r) => {
     + "</td>" + statusCell(r[4] || "") + "<td>" + esc(r[5] || "")
     + "</td><td>" + esc(r[6] || "") + "</td></tr>";
 };
-// One Show-more page is PAGE_STEP rows: inserting and laying out 500 of them
-// in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask;
-// see docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50
-// once kept every task under the threshold, but later throttled traces still
-// recorded a long task on every large append; 25-row slices leave more headroom
-// for layout/paint per frame and paint the first new rows sooner. The stale
-// probe is the caller's seq/abort check, re-read per slice: a target or
-// filter change mid-append supersedes this render, and its remaining slices
-// must not land in the reset table. Counts advance per slice actually
-// inserted, so an abandoned append never claims rows it did not add. The
-// initial (non-append) render inserts through the same slices: its 100-row
-// page is the first paint, so the first slice lands after one 25-row insert
-// instead of after the whole page's join and layout.
-// requestAnimationFrame is absent only in the bun/node test DOM, where the
-// microtask fallback keeps the same completion semantics.
+// One Show-more page is PAGE_STEP rows: inserting and laying out hundreds of
+// them in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium
+// longtask; see docs/PERFORMANCE.md), blocking the click's own feedback.
+// Slices of 50 once kept every task under the threshold, but later throttled
+// traces still recorded a long task on every large append; 25-row slices
+// leave more headroom for layout/paint per frame and paint the first new
+// rows sooner. The stale probe is the caller's seq/abort check, re-read per
+// slice: a target or filter change mid-append supersedes this render, and
+// its remaining slices must not land in the reset table. Counts advance per
+// slice actually inserted, so an abandoned append never claims rows it did
+// not add. The initial (non-append) render inserts through the same slices:
+// its 100-row page is the first paint, so the first slice lands after one
+// 25-row insert instead of after the whole page's join and layout.
+// Prefer scheduler.yield when present so pending input runs before the next
+// slice; requestAnimationFrame is the paint-aligned fallback; the bun/node
+// test DOM has neither and keeps the same completion semantics via a
+// microtask.
 const APPEND_CHUNK = 25;
+async function yieldForPaint() {
+  if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") {
+    await globalThis.scheduler.yield();
+    return;
+  }
+  if (globalThis.requestAnimationFrame) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return;
+  }
+  await Promise.resolve();
+}
 async function appendRows(body, rows, rowFn, stale, onSlice) {
   for (let i = 0; i < rows.length; i += APPEND_CHUNK) {
     if (stale && stale()) return false;
     const slice = rows.slice(i, i + APPEND_CHUNK);
     body.insertAdjacentHTML("beforeend", slice.map(rowFn).join(""));
     onSlice(slice.length);
-    if (i + APPEND_CHUNK < rows.length) {
-      if (globalThis.requestAnimationFrame) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      } else {
-        await Promise.resolve();
-      }
-    }
+    if (i + APPEND_CHUNK < rows.length) await yieldForPaint();
   }
   return !(stale && stale());
 }

@@ -2910,7 +2910,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9903 bytes br-11 against 11394 gzip-9. HTML shell and `/app.js` are
+measures 9976 bytes br-11 against 11481 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -2926,7 +2926,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). At this checkpoint both entry assets
-totaled 11090 bytes zstd / 9903 br / 11394 gzip, excluding the lazy
+totaled 11170 bytes zstd / 9976 br / 11481 gzip, excluding the lazy
 `/views.js` chunk (4135 zstd / 3625 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -2945,8 +2945,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11394 of 13600 budgeted body bytes, leaving 2206 (zstd 2510, br
-3697). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11481 of 13600 budgeted body bytes, leaving 2119 (zstd 2430, br
+3624). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total 12708 bytes, 1892
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
@@ -3015,7 +3015,7 @@ zstd / 12806 gzip against the 13600 B budget (gzip room 794 B). Negative
 result: deduplicating near-identical JavaScript *raised* compressed size by
 340 B while removing 262 raw, because gzip matched the copies.
 
-First page default is 100 rows (Show more steps by 250). On 2000 synthetic
+First page default is 100 rows (Show more steps by 100). On 2000 synthetic
 functions, `/api/functions` CPU / 100: 500 rows 0.059 s / 32 KB → 100 rows
 0.026 s / 6 KB. Bootstrap uses a smaller first page
 (`_BOOTSTRAP_FUNCTION_LIMIT`, 40) because it is preloaded on the same cold
@@ -3035,10 +3035,14 @@ re-reads the caller's stale probe, so a superseded first load stops instead
 of landing rows beside its replacement. Table virtualization and
 cross-request pooling were not measured.
 
-Show-more appends insert 25-row slices with a frame between them
-(`appendRows`, shared by Functions/Globals/History); each slice re-reads the
+Show-more appends insert 25-row slices with `scheduler.yield` between them
+when present (`appendRows`, shared by Functions/Globals/History; otherwise
+`requestAnimationFrame`, else a microtask); each slice re-reads the
 caller's seq/abort probe, so a superseded append stops instead of landing
 rows in the reset table, and counts advance only for inserted slices.
+The classic `/app.js` publishes chunk-shared bindings on `globalThis`
+(`PAGE_*`, `$`, `lz`, counters) so the real `import('/views.js')` module
+sees the same state the concatenated bun harness already shared by scope.
 Chromium (390 px, 4x CPU throttle, 40-row first paint then one 500-row
 append, longtask observer): the single-task insert ran 148-155 ms; 50-row
 slices once ran no long task over 50 ms in either run (one 50 ms task in the
