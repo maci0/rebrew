@@ -427,13 +427,14 @@ class SourceBinding:
     def __contains__(self, key: str) -> bool:
         """Return True if *key* (or its alias) is a field of this SourceBinding."""
         attr = _FIELD_ALIASES.get(key, key)
-        names = SourceBinding._field_names.get(type(self))
-        if names is None:
-            with SourceBinding._field_names_lock:
-                names = SourceBinding._field_names.get(type(self))
-                if names is None:
-                    names = frozenset(f.name for f in fields(type(self)))
-                    SourceBinding._field_names[type(self)] = names
+        # Map get and publish under one lock: an unlocked ``.get`` races a
+        # peer's first ``__setitem__`` under free-threaded builds (lint /
+        # match / verify workers share the class-level cache).
+        with SourceBinding._field_names_lock:
+            names = SourceBinding._field_names.get(type(self))
+            if names is None:
+                names = frozenset(f.name for f in fields(type(self)))
+                SourceBinding._field_names[type(self)] = names
         return attr in names
 
     def get(self, key: str, default: Any = None) -> Any:

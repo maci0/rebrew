@@ -221,9 +221,14 @@ class _Record:
     def clock(self) -> dict[str, int]:
         if self._clock is not None:
             return self._clock
-        cached: dict[str, int] | None = self.__dict__.get("clock")
-        if cached is not None:
-            return cached
+        # Same lock discipline as :meth:`digest` / :meth:`content_sha256`: an
+        # unlocked ``__dict__.get`` races a peer's first store under
+        # free-threaded builds. Hash work stays outside the lock (it is not
+        # reentrant), then the check-then-set re-runs under it.
+        with self._hash_lock:
+            cached: dict[str, int] | None = self.__dict__.get("clock")
+            if cached is not None:
+                return cached
         assert self._untracked_store is not None
         digest = self.digest
         with self._hash_lock:
@@ -738,10 +743,10 @@ class RoutedStore:
             or factory is SqliteStore
         ):
             # These handles contain paths only. Each probe still reads the current fingerprint.
+            # Every map access stays under ``_handles_lock``: an unlocked
+            # check-then-lock races free-threaded dict resize when a peer
+            # publishes the first handle (``verify --jobs N`` / routed reads).
             index = (name, key)
-            handle = self._handles.get(index)
-            if handle is not None:
-                return handle
             with self._handles_lock:
                 handle = self._handles.get(index)
                 if handle is None:
