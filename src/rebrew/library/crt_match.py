@@ -575,8 +575,11 @@ def match_all(
         else:
             candidates = list(indexes.items())
 
+        # Resolve the size once per annotation: with no owning index the
+        # fallback below tries every index, and each retry re-derived the
+        # same size (a stat plus fingerprint per call).
+        binary_size = ann.size or _canonical_size(cfg, ann.va)
         for idx_module, index in candidates:
-            binary_size = ann.size or _canonical_size(cfg, ann.va)
             matches = match_function(binary_name, binary_size, idx_module, index, va=ann.va)
             all_matches.extend(matches)
 

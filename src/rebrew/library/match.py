@@ -286,7 +286,9 @@ def match_bytes(
             if len(body) < n_data:
                 continue
             if not relocs:
-                if body[:n_data] == data:
+                # ``startswith`` compares in place; the slice copied the
+                # whole prefix per candidate before memcmp could reject it.
+                if body.startswith(data):
                     _record_match(matches, seen, (sym, obj_name))
                 continue
             if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction):
@@ -303,7 +305,7 @@ def _body_matches_complete(
     if relocs and any(i >= n_data for i in relocs):
         return False
     if not relocs:
-        return body[:n_data] == data
+        return body.startswith(data)
     return _matches_fixed(body, relocs, data, d0, d1, fraction)
 
 
@@ -378,7 +380,7 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
                     continue
                 matched = _equal_under_mask(data, body, relocs)
             else:
-                matched = body == data[:n]
+                matched = data.startswith(body)
             if matched:
                 if n > best_size:
                     best_size = n
