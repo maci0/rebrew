@@ -453,6 +453,28 @@ def test_toolchain_and_library_lists_declare_pagination(schema_document: dict) -
         assert args["--fields"]["type"] == "string", path
 
 
+def test_every_unbounded_collection_declares_a_field_selector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """clispec v0.3: an unbounded collection declares pagination AND a field selector."""
+    document = cli_payload(_invoke(["schema"], tmp_path, monkeypatch))
+    missing = [
+        command["name"]
+        for command in document["commands"]
+        if command.get("cardinality") == "unbounded"
+        and (not command.get("fields_arg") or not command.get("pagination"))
+    ]
+    assert missing == []
+
+    # The selector is real on a representative newly-wired command: an
+    # unknown field is a usage error naming the declared choices.
+    result = _invoke(
+        ["binary", "xrefs", "0x401000", "--json", "--fields", "bogus"], tmp_path, monkeypatch
+    )
+    assert result.exit_code == 2, result.output
+    assert "Unknown --fields value: 'bogus'" in result.stderr
+
+
 def test_toolchain_list_paginates_and_projects_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

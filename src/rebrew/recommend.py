@@ -52,6 +52,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.c_syntax.parser import function_definition_spans
 lazy from rebrew.config import ProjectConfig
@@ -1276,11 +1277,26 @@ def main(
         None, "--limit", help="Maximum recommendations to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many recommendations before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Deterministic project advice: TU layout, hygiene, next steps."""
     cfg = require_config(target=target, json_mode=json_output)
+    selected = select_output_fields(
+        fields,
+        (
+            "kind",
+            "cluster_id",
+            "confidence",
+            "command",
+            "files",
+            "functions",
+            "evidence",
+            "applyable",
+        ),
+        json_mode=json_output,
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -1368,7 +1384,14 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "recommendations": [r.to_dict(names) for r in paged],
+                "recommendations": (
+                    [
+                        {key: row[key] for key in selected if key in row}
+                        for row in (r.to_dict(names) for r in paged)
+                    ]
+                    if selected
+                    else [r.to_dict(names) for r in paged]
+                ),
             }
         )
         return

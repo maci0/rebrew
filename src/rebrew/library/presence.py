@@ -33,6 +33,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
@@ -324,10 +325,26 @@ def main(
         None, "--limit", help="Maximum symbols to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many symbols before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Report where each of *object_path*'s function bodies appear in the image."""
+    selected = select_output_fields(
+        fields,
+        (
+            "symbol",
+            "object_offset",
+            "object_text_size",
+            "size",
+            "verdict",
+            "va",
+            "ratio",
+            "fixed_matched",
+            "fixed_total",
+        ),
+        json_mode=json_output,
+    )
     cfg = require_config(target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
@@ -378,7 +395,9 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "symbols": paged,
+                "symbols": (
+                    [{key: row[key] for key in selected} for row in paged] if selected else paged
+                ),
             }
         )
         return

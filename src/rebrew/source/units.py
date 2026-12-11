@@ -16,6 +16,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.binary.analysis import (
     data_references,
@@ -224,10 +225,14 @@ def main(
         None, "--limit", help="Maximum paths to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many paths before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Report native source-unit evidence without moving or merging sources."""
+    selected = select_output_fields(
+        fields, ("path", "string_va", "section", "references"), json_mode=json_output
+    )
     cfg = require_config(target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
@@ -249,7 +254,9 @@ def main(
         json_print(
             {
                 **result,
-                "paths": paged,
+                "paths": (
+                    [{key: row[key] for key in selected} for row in paged] if selected else paged
+                ),
                 "count": total,
                 "offset": offset_val,
                 "limit": limit_val,

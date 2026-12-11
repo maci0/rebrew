@@ -31,6 +31,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.binary.asm import disasm_bytes
@@ -374,10 +375,12 @@ def list_candidates(
         None, "--limit", help="Maximum candidates to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many candidates before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List un-reversed candidates."""
+    selected = select_output_fields(fields, ("va", "size", "name"), json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -392,6 +395,8 @@ def list_candidates(
     truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
         items = [{"va": f"0x{va:08x}", "size": sz, "name": nm} for va, sz, nm in paged]
+        if selected:
+            items = [{key: row[key] for key in selected} for row in items]
         json_print(
             {
                 "count": total,

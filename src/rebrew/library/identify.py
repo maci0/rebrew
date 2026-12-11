@@ -39,6 +39,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.library.flirt import unstated_marks
@@ -1097,11 +1098,17 @@ def main(
         None, "--limit", help="Maximum candidates to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many candidates before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Identify library functions and write library_*.h entries."""
 
+    selected = select_output_fields(
+        fields,
+        ("va", "name", "module", "kind", "confidence", "modules", "more_modules", "names"),
+        json_mode=json_output,
+    )
     cfg = require_config(target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
@@ -1169,7 +1176,14 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "candidates": [c.as_dict() for c in paged],
+                "candidates": (
+                    [
+                        {key: row[key] for key in selected if key in row}
+                        for row in (c.as_dict() for c in paged)
+                    ]
+                    if selected
+                    else [c.as_dict() for c in paged]
+                ),
             }
         )
         return

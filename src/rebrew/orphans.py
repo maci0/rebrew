@@ -32,6 +32,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
@@ -513,6 +514,7 @@ def manage_orphans(
     *,
     offset: int = 0,
     limit: int | None = None,
+    selected_fields: tuple[str, ...] = (),
 ) -> None:
     """List orphaned metadata blocks (VA with no source binding); prune=True deletes them."""
     cfg = require_config(target=target, json_mode=json_output)
@@ -545,7 +547,11 @@ def manage_orphans(
                 "offset": offset,
                 "limit": limit,
                 "truncated": truncated,
-                "orphans": paged,
+                "orphans": (
+                    [{key: row[key] for key in selected_fields} for row in paged]
+                    if selected_fields
+                    else paged
+                ),
                 "support_files": support,
                 "pruned": 0,
             }
@@ -665,10 +671,14 @@ def list_orphans(
         None, "--limit", help="Maximum orphans to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many orphans before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List metadata entries without a source identity."""
+    selected = select_output_fields(
+        fields, ("module", "va", "store", "status"), json_mode=json_output
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -680,6 +690,7 @@ def list_orphans(
         target=target,
         offset=offset_val,
         limit=limit_val,
+        selected_fields=selected,
     )
 
 

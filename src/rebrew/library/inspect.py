@@ -41,6 +41,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
@@ -352,12 +353,34 @@ def main(
         None, "--limit", help="Maximum members to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many members before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List what each archive member defines, references, and allocates."""
     if refs is not None and defines is not None:
         error_exit("--refs and --defines are separate queries; pass one", json_mode=json_output)
+    selected = select_output_fields(
+        fields,
+        (
+            "member",
+            "kind",
+            "dll",
+            "symbol",
+            "type",
+            "import_name",
+            "ordinal",
+            "hint",
+            "defines",
+            "sections",
+            "defined",
+            "common",
+            "aliases",
+            "undefined",
+            "how",
+        ),
+        json_mode=json_output,
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -388,7 +411,11 @@ def main(
                 {
                     "archive": str(path),
                     "refs": refs,
-                    "members": paged,
+                    "members": (
+                        [{"member": hit} for hit in paged]
+                        if selected and ("member" in selected or "symbol" in selected)
+                        else paged
+                    ),
                     "count": total,
                     "offset": offset_val,
                     "limit": limit_val,
@@ -418,7 +445,11 @@ def main(
                 {
                     "archive": str(path),
                     "defines": defines,
-                    "members": paged,
+                    "members": (
+                        [{key: row[key] for key in selected if key in row} for row in paged]
+                        if selected
+                        else paged
+                    ),
                     "count": total,
                     "offset": offset_val,
                     "limit": limit_val,
@@ -443,7 +474,11 @@ def main(
         json_print(
             {
                 "archive": str(path),
-                "members": paged,
+                "members": (
+                    [{key: row[key] for key in selected if key in row} for row in paged]
+                    if selected
+                    else paged
+                ),
                 "count": total,
                 "offset": offset_val,
                 "limit": limit_val,

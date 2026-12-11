@@ -34,6 +34,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_non_negative,
     resolve_binary_arg,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import (
@@ -298,6 +299,7 @@ def main(
         None, "--limit", help="Maximum references to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many references before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -310,13 +312,17 @@ def main(
         va, binary = str(binary), Path(va)
     target_va = parse_va(va, json_mode=json_output)
 
-    binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
+    selected = select_output_fields(
+        fields, ("kind", "from_va", "instruction"), json_mode=json_output
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
         if limit is not None
         else None
     )
+
+    binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
 
     if calls_from:
         payload = build_calls_from_payload(binary, target_va, calls_from)
@@ -344,6 +350,7 @@ def main(
         json_print(
             {
                 **payload,
+                "refs": [{key: row[key] for key in selected} for row in refs] if selected else refs,
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,

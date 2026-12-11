@@ -505,6 +505,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # items / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "string"},
             {"name": "size", "type": ["integer", "null"]},
@@ -540,6 +541,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # candidates / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "string"},
             {"name": "size", "type": "integer"},
@@ -550,6 +552,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # offset / limit / truncated describe the page (stubs stay full).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "dll", "type": "string"},
             {"name": "name", "type": "string"},
@@ -562,6 +565,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "kind", "type": "string"},
             {"name": "from_va", "type": "integer"},
@@ -572,6 +576,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # totals while findings / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "rule", "type": "string"},
             {"name": "cwe", "type": "string"},
@@ -588,6 +593,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # size while globals / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "name", "type": "string"},
             {"name": "va", "type": "string"},
@@ -599,6 +605,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # offset / limit / truncated describe the page (support_files stay full).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "module", "type": "string"},
             {"name": "va", "type": "string"},
@@ -647,18 +654,23 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # the page (writes still cover every hit).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "string"},
             {"name": "name", "type": "string"},
             {"name": "module", "type": "string"},
             {"name": "kind", "type": "string"},
             {"name": "confidence", "type": "number"},
+            {"name": "modules", "type": "array"},
+            {"name": "more_modules", "type": "integer"},
+            {"name": "names", "type": "array"},
         ]
     elif path == "library crt-match":
         # Paginated --index rows: count stays the unpaged total while entries /
         # offset / limit / truncated describe the page (match results stay full).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "module", "type": "string"},
             {"name": "name", "type": "string"},
@@ -671,6 +683,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "symbol", "type": "string"},
             {"name": "verdict", "type": "string"},
@@ -684,15 +697,30 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # unpaged total while members / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "member", "type": "string"},
             {"name": "kind", "type": "string"},
+            {"name": "dll", "type": "string"},
+            {"name": "symbol", "type": "string"},
+            {"name": "type", "type": "string"},
+            {"name": "import_name", "type": "string"},
+            {"name": "ordinal", "type": "integer"},
+            {"name": "hint", "type": "integer"},
+            {"name": "defines", "type": "array"},
+            {"name": "sections", "type": "array"},
+            {"name": "defined", "type": "array"},
+            {"name": "common", "type": "array"},
+            {"name": "aliases", "type": "array"},
+            {"name": "undefined", "type": "array"},
+            {"name": "how", "type": "string"},
         ]
     elif path == "match solutions":
         # Paginated GA solution / best-run rows: count stays the unpaged total
         # while rows / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "target", "type": "string"},
             {"name": "symbol", "type": "string"},
@@ -709,6 +737,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "doc", "type": "string"},
             {"name": "line", "type": "integer"},
@@ -722,6 +751,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # full while paths / offset / limit / truncated describe the page.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "path", "type": "string"},
             {"name": "string_va", "type": "integer"},
@@ -734,6 +764,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # covers every finding).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "file", "type": "string"},
             {"name": "state", "type": "string"},
@@ -747,6 +778,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # (--apply still acts on every recommendation).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "kind", "type": "string"},
             {"name": "cluster_id", "type": "integer"},
@@ -763,6 +795,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # argument can name thousands of TUs).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "source", "type": "string"},
             {"name": "functions", "type": "array", "items": {"type": "object"}},
@@ -773,6 +806,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # A single-VA lookup stays a bounded switch list (no pagination).
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "string"},
             {"name": "name", "type": "string"},

@@ -37,6 +37,7 @@ from rebrew.cli import (
     require_config,
     require_non_negative,
     require_source_arg,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.config import ProjectConfig
@@ -254,10 +255,12 @@ def main(
         None, "--limit", help="Maximum sources to diagnose (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many sources before diagnosing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Print the toolchain+flags resolution chain for one or more functions."""
+    selected = select_output_fields(fields, ("source", "functions"), json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     # option_default first: a direct callback call leaks OptionInfo for an
@@ -290,7 +293,11 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "sources": results,
+                "sources": (
+                    [{key: row[key] for key in selected} for row in results]
+                    if selected
+                    else results
+                ),
             }
         )
         return

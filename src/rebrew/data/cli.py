@@ -31,6 +31,7 @@ from rebrew.cli import (
     refusal_kind,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 from rebrew.data.pair_cli import pair
 lazy from rebrew.binary.analysis import MISSING, SCAN_FAILED
@@ -353,6 +354,7 @@ def execute_data(
     *,
     offset: int = 0,
     limit: int | None = None,
+    selected_fields: tuple[str, ...] = (),
 ) -> None:
     """Scan reversed source files for global data declarations."""
     set_storage_kind = set_storage_kind or []
@@ -785,6 +787,11 @@ def execute_data(
             if limit is not None:
                 paged = paged[:limit]
             data["globals"] = dict(paged)
+            if selected_fields:
+                data["globals"] = {
+                    k: {key: row[key] for key in selected_fields if key in row}
+                    for k, row in data["globals"].items()
+                }
             data["count"] = total
             data["offset"] = offset
             data["limit"] = limit
@@ -865,12 +872,16 @@ def list_data(
         None, "--limit", help="Maximum globals to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many globals before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
 ) -> None:
     """Inventory globals and report section summaries or conflicts."""
     all_targets = option_default(all_targets, False)
+    selected = select_output_fields(
+        fields, ("name", "va", "type", "section"), json_mode=json_output
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -889,6 +900,7 @@ def list_data(
             summary=summary,
             limit=limit_val,
             offset=offset_val,
+            fields=None,
             json_output=json_output,
             target=name,
             all_targets=False,
@@ -903,6 +915,7 @@ def list_data(
         target=target,
         offset=offset_val,
         limit=limit_val,
+        selected_fields=selected,
     )
 
 

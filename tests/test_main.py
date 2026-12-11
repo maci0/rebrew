@@ -193,6 +193,11 @@ class TestClosedStdout:
             # or Rich (markdown), both of which swallow it into exit 1.
             ["rebrew.app.main", "skills", "show", "rebrew-workflow", "--json"],
             ["rebrew.app.main", "skills", "show", "rebrew-workflow"],
+            # Fast-dispatch JSON patrons print() block-buffered output; a
+            # closed reader must still read as 141, not shutdown's 120.
+            ["rebrew.app.main", "status", "--json"],
+            ["rebrew.app.main", "todo", "--json"],
+            ["rebrew.app.main", "lint", "--json"],
             # Direct module execution keeps the same pipe handling.
             ["rebrew.skills", "show", "rebrew-workflow", "--json"],
         ],
@@ -216,7 +221,12 @@ class TestClosedStdout:
         finally:
             os.close(write_fd)
         assert proc.returncode == 141, proc.stderr
-        assert proc.stderr == b""
+        # The pipe failure itself stays silent: no traceback and no
+        # shutdown-flush "Exception ignored" line. Other stderr (config
+        # warnings) is unrelated to the closed pipe.
+        assert b"BrokenPipeError" not in proc.stderr
+        assert b"Exception ignored" not in proc.stderr
+        assert b"Traceback" not in proc.stderr
 
 
 class TestPlainEntryErrorExit:

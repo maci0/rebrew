@@ -1090,21 +1090,39 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     return True
 
 
+def _silence_stdout_pipe() -> None:
+    """Dup /dev/null over stdout's fd and drop pending buffered output.
+
+    ``print`` to a closed pipe buffers first: the EPIPE surfaces only at
+    interpreter shutdown (exit 120 plus an "Exception ignored" line), so
+    catching it around the command is not enough. Discarding the buffer
+    (``sys.stdout.close()`` detaches it without flushing) and pointing fd 1
+    at /dev/null makes shutdown a no-op.
+    """
+    # Best-effort at shutdown: a failure here only costs the 141 we already chose.
+    with contextlib.suppress(Exception):
+        sys.stdout.close()
+    with contextlib.suppress(Exception):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, 1)
+        finally:
+            os.close(devnull)
+
+
 def _run_fast_callable(fn: Callable[[], None]) -> None:
     """Run *fn* with the same GC freeze and exit-code contract as ``run_cli``."""
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
     try:
         fn()
+        # print() to a pipe is block-buffered, so a closed reader's EPIPE
+        # would otherwise surface only at shutdown as exit 120.
+        sys.stdout.flush()
     except KeyboardInterrupt:
         sys.exit(130)
     except BrokenPipeError:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            os.close(devnull)
-        except OSError:
-            pass
+        _silence_stdout_pipe()
         sys.exit(141)
     except SystemExit:
         raise

@@ -17,6 +17,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
@@ -133,11 +134,17 @@ def preview_extents(
         None, "--limit", help="Maximum rows to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many rows before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Preview native inventory differences backed by stored byte verdicts."""
     cfg = require_config(target=target, json_mode=json_output)
+    selected = select_output_fields(
+        fields,
+        ("va", "size", "old_size", "state", "add_missing", "updates", "retire"),
+        json_mode=json_output,
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -158,7 +165,11 @@ def preview_extents(
         json_print(
             {
                 **preview,
-                "items": paged,
+                "items": (
+                    [{key: row[key] for key in selected if key in row} for row in paged]
+                    if selected
+                    else paged
+                ),
                 "total": total,
                 "count": total,
                 "offset": offset_val,

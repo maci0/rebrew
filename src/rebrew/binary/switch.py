@@ -39,6 +39,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.binary.jump_table import (
     BOUND_WINDOW,
@@ -390,6 +391,9 @@ def main(
         help="Maximum --all hits to list (0 = none; omitted = unlimited)",
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many --all hits before listing"),
+    fields: str | None = typer.Option(
+        None, "--fields", help="Comma-separated JSON fields (with --all)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -397,6 +401,9 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.cli import parse_va
 
+    selected_all = select_output_fields(
+        fields, ("va", "name", "dispatches", "cases"), json_mode=json_output
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -405,7 +412,15 @@ def main(
     )
 
     if all_functions:
-        _scan_all(cfg, window, json_output, use_angr=use_angr, offset=offset_val, limit=limit_val)
+        _scan_all(
+            cfg,
+            window,
+            json_output,
+            use_angr=use_angr,
+            offset=offset_val,
+            limit=limit_val,
+            selected_fields=selected_all,
+        )
         return
 
     if va is None:
@@ -481,6 +496,7 @@ def _scan_all(
     use_angr: bool = False,
     offset: int = 0,
     limit: int | None = None,
+    selected_fields: tuple[str, ...] = (),
 ) -> None:
     """Scan every discovery entry and report those containing dispatches.
 
@@ -537,7 +553,11 @@ def _scan_all(
                 "offset": offset,
                 "limit": limit,
                 "truncated": truncated,
-                "with_dispatches": paged,
+                "with_dispatches": (
+                    [{key: row[key] for key in selected_fields} for row in paged]
+                    if selected_fields
+                    else paged
+                ),
             }
         )
         return

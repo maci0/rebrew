@@ -36,6 +36,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
@@ -713,10 +714,16 @@ def main(
         None, "--limit", help="Maximum index entries to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many index entries before listing"),
+    fields: str | None = typer.Option(
+        None, "--fields", help="Comma-separated JSON fields (with --index)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """CRT source cross-reference matcher."""
+    selected = select_output_fields(
+        fields, ("module", "name", "file", "line", "is_asm"), json_mode=json_output
+    )
     cfg = require_config(target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
@@ -748,16 +755,32 @@ def main(
                     "offset": offset_val,
                     "limit": limit_val,
                     "truncated": truncated,
-                    "entries": [
-                        {
-                            "module": entry.module,
-                            "name": entry.name,
-                            "file": entry.file,
-                            "line": entry.line,
-                            "is_asm": entry.is_asm,
-                        }
-                        for entry in paged
-                    ],
+                    "entries": (
+                        [
+                            {
+                                key: {
+                                    "module": entry.module,
+                                    "name": entry.name,
+                                    "file": entry.file,
+                                    "line": entry.line,
+                                    "is_asm": entry.is_asm,
+                                }[key]
+                                for key in selected
+                            }
+                            for entry in paged
+                        ]
+                        if selected
+                        else [
+                            {
+                                "module": entry.module,
+                                "name": entry.name,
+                                "file": entry.file,
+                                "line": entry.line,
+                                "is_asm": entry.is_asm,
+                            }
+                            for entry in paged
+                        ]
+                    ),
                 }
             )
         else:

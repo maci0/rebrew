@@ -40,6 +40,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import (
@@ -638,10 +639,16 @@ def main(
         None, "--limit", help="Maximum findings to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many findings before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Scan C sources for unsafe API use and report findings by severity."""
+    selected = select_output_fields(
+        fields,
+        ("rule", "cwe", "severity", "confidence", "file", "line", "function", "snippet", "message"),
+        json_mode=json_output,
+    )
     if min_severity not in SEVERITY_ORDER:
         error_exit(
             f"invalid --min-severity {min_severity!r}; expected one of: {', '.join(SEVERITY_ORDER)}",
@@ -676,7 +683,9 @@ def main(
         json_print(
             {
                 **result,
-                "findings": paged,
+                "findings": (
+                    [{key: row[key] for key in selected} for row in paged] if selected else paged
+                ),
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,

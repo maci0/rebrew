@@ -17,6 +17,7 @@ from rebrew.cli import (
     print_truncated_notice,
     require_non_negative,
     require_root,
+    select_output_fields,
 )
 
 app = typer.Typer(
@@ -137,10 +138,14 @@ def main(
         None, "--limit", help="Maximum hits to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many hits before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     root: Path | None = RootOption,
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Find prior findings before repeating a native-address experiment."""
+    selected = select_output_fields(
+        fields, ("doc", "line", "va", "section", "text", "context"), json_mode=json_output
+    )
     root = require_root(root, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
@@ -171,7 +176,11 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "hits": hits,
+                "hits": (
+                    [{key: row[key] for key in selected if key in row} for row in hits]
+                    if selected
+                    else hits
+                ),
             }
         )
         return

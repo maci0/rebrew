@@ -28,6 +28,7 @@ from rebrew.cli import (
     require_config,
     require_non_negative,
     resolve_binary_arg,
+    select_output_fields,
 )
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports, read_imports
@@ -250,6 +251,7 @@ def inspect_imports(
     *,
     offset: int = 0,
     limit: int | None = None,
+    selected_fields: tuple[str, ...] = (),
 ) -> None:
     """Scan a binary's import table and report its imported APIs."""
     cfg: Any = None
@@ -293,7 +295,11 @@ def inspect_imports(
                 "offset": offset,
                 "limit": limit,
                 "truncated": page_truncated(payload["count"], offset, len(payload["imports"])),
-                "imports": payload["imports"],
+                "imports": (
+                    [{key: row[key] for key in selected_fields} for row in payload["imports"]]
+                    if selected_fields
+                    else payload["imports"]
+                ),
                 "stubs": payload["stubs"],
             }
         )
@@ -352,10 +358,14 @@ def list_imports(
         None, "--limit", help="Maximum imports to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many imports before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List imported APIs and detected forwarding stubs."""
+    selected = select_output_fields(
+        fields, ("dll", "name", "iat_va", "ordinal", "hint_name_rva"), json_mode=json_output
+    )
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
@@ -368,6 +378,7 @@ def list_imports(
         target=target,
         offset=offset_val,
         limit=limit_val,
+        selected_fields=selected,
     )
 
 
