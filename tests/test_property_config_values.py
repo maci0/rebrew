@@ -153,8 +153,10 @@ def test_a_non_integral_float_never_becomes_an_offset(value: float) -> None:  # 
     try:
         parsed = parse_int_list([value], _FIELD)
     except ConfigError:
-        assert not math.isfinite(value) or not value.is_integer()
+        # Refusal also covers integral floats past 2**53, which cannot name
+        # every integer (float(2**60 + 1) is 2**60).
+        assert not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53
         return
     # A truncating parser would map 1.5 to [1]; acceptance needs an integral value.
-    assert math.isfinite(value) and value.is_integer()
+    assert math.isfinite(value) and value.is_integer() and abs(value) <= 2**53
     assert parsed == [int(value)]

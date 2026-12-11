@@ -209,7 +209,10 @@ def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
         if isinstance(v, int):
             parsed.append(v)
         elif isinstance(v, float):
-            if math.isfinite(v) and v.is_integer():
+            # Past 2**53 a float cannot name every integer: float(2**60 + 1)
+            # is 2**60, so accepting it silently rewrites the VA/thunk this
+            # list names (same bound as try_parse_int / llm_budget_value).
+            if math.isfinite(v) and v.is_integer() and abs(v) <= 2**53:
                 parsed.append(int(v))
             else:
                 raise ConfigError(

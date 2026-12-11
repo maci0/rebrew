@@ -38,6 +38,13 @@ class TestParseHelpers:
     def test_parse_int_list_integral_float_accepted(self) -> None:
         assert parse_int_list([2.0], "test") == [2]
 
+    def test_parse_int_list_float_past_exact_int_range_raises(self) -> None:
+        # float(2**60 + 1) is 2**60: accepting it rewrites the VA silently.
+        with pytest.raises(ConfigError, match="unexpected float"):
+            parse_int_list([float(2**60 + 1)], "test")
+        with pytest.raises(ConfigError, match="unexpected float"):
+            parse_int_list([1e308], "test")
+
     def test_parse_int_list_bool_rejected(self) -> None:
         with pytest.raises(ConfigError, match="unexpected boolean"):
             parse_int_list([True], "test")
