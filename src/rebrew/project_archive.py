@@ -405,12 +405,18 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(
                 f"archive member {shown!r} is not a relative path inside the project"
             )
-        joined = "/".join(parts)
-        if (
-            max(len(part.encode(errors="surrogateescape")) for part in parts)
-            > ARCHIVE_MAX_NAME_PART_BYTES
-            or len(joined.encode(errors="surrogateescape")) > ARCHIVE_MAX_NAME_BYTES
-        ):
+        # Byte lengths without encoding ASCII parts (the common case):
+        # encode only non-ASCII parts, where UTF-8/surrogateescape bytes
+        # differ from the character count.
+        joined_bytes = len(parts) - 1
+        part_too_long = False
+        for part in parts:
+            part_bytes = (
+                len(part) if part.isascii() else len(part.encode(errors="surrogateescape"))
+            )
+            joined_bytes += part_bytes
+            part_too_long = part_too_long or part_bytes > ARCHIVE_MAX_NAME_PART_BYTES
+        if part_too_long or joined_bytes > ARCHIVE_MAX_NAME_BYTES:
             raise ProjectArchiveError(
                 f"archive member {shown!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
                 f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"

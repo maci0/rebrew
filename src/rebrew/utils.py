@@ -337,6 +337,11 @@ _HTML_CONTROL_CHARS = {
 }
 
 
+#: Bidi drops and control escapes in one ``translate`` pass for
+#: :func:`html_safe_text` (one C scan instead of strip-then-translate).
+_HTML_SAFE_TABLE = {**_BIDI_FORMAT_TABLE, **_HTML_CONTROL_CHARS}
+
+
 def html_safe_text(value: str) -> str:
     """*value* safe to embed as HTML text or attribute value.
 
@@ -344,7 +349,7 @@ def html_safe_text(value: str) -> str:
     other than tab/newline render as ``\\xNN``. Markup escaping stays
     with the template engine / ``html.escape`` caller.
     """
-    return strip_bidi_format(value).translate(_HTML_CONTROL_CHARS)
+    return value.translate(_HTML_SAFE_TABLE)
 
 
 #: Control characters escaped in log text, plus backslash.
@@ -2390,6 +2395,18 @@ BARE_TOML_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu
 _SURROGATE_CHARS = frozenset(chr(code) for code in range(0xD800, 0xE000))
 #: What a surrogate becomes in stored text (see :func:`toml_safe`).
 _REPLACEMENT_CHAR = "�"
+#: ``str.translate`` table replacing every surrogate with U+FFFD, and the
+#: probe that finds one in C instead of a per-character Python membership
+#: test over the whole string (metadata values are mostly clean).
+_SURROGATE_TABLE = {ord(ch): _REPLACEMENT_CHAR for ch in _SURROGATE_CHARS}
+_SURROGATE_SEARCH = re.compile(r"[\ud800-\udfff]")
+#: ``toml_safe`` string work in one ``translate`` pass: C0 controls other
+#: than tab/newline (CR included) drop, surrogates become U+FFFD. One C
+#: pass replaces the per-character Python loop over every metadata string.
+_TOML_UNSAFE_TABLE: dict[int, str | None] = {
+    code: None for code in range(0x20) if code not in (ord("\t"), ord("\n"))
+}
+_TOML_UNSAFE_TABLE.update(_SURROGATE_TABLE)
 
 
 def replace_lone_surrogates(value: str) -> str:
@@ -2401,9 +2418,9 @@ def replace_lone_surrogates(value: str) -> str:
     dropping) keeps the byte's position, matching :func:`toml_safe`.  ASCII
     text is unchanged and needs no scan.
     """
-    if value.isascii():
+    if value.isascii() or _SURROGATE_SEARCH.search(value) is None:
         return value
-    return "".join(_REPLACEMENT_CHAR if ch in _SURROGATE_CHARS else ch for ch in value)
+    return value.translate(_SURROGATE_TABLE)
 
 
 def toml_safe(value: Any) -> Any:
@@ -2446,11 +2463,7 @@ def toml_safe(value: Any) -> Any:
         return [toml_safe(item) for item in value]
     if not isinstance(value, str):
         return value
-    return "".join(
-        _REPLACEMENT_CHAR if ch in _SURROGATE_CHARS else ch
-        for ch in value
-        if ord(ch) >= 0x20 or ch in ("\t", "\n")
-    )
+    return value.translate(_TOML_UNSAFE_TABLE)
 
 
 def load_tomllib(path: Path) -> dict[str, Any]:
