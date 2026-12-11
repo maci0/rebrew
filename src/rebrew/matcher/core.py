@@ -70,8 +70,10 @@ class Score:
         # Only the prologue bonus (>= -100) may be negative; a negative
         # length/byte/reloc score is corrupt and would pass the exact-match
         # gate (EXACT_SCORE_THRESHOLD).  The bonus alone is the lowest total
-        # score_candidate emits.
-        if total < self.prologue_bonus:
+        # score_candidate emits.  A bonus below -100 is itself corrupt: the
+        # ``total < prologue_bonus`` floor would then admit a total far
+        # below the threshold (``Score(0,0,0,0,-1000).total == -1000``).
+        if self.prologue_bonus < -100.0 or total < self.prologue_bonus:
             return sys.float_info.max
         return total
 

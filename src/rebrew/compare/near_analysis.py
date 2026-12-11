@@ -289,7 +289,11 @@ _VERDICT_SUGGESTIONS: dict[str, str] = {
 def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     """Map byte-count distribution to a verdict (label, suggestion)."""
     if raw_total <= 0:
-        return "MATCH", "No instructions to compare."
+        # Zero decoded instructions is not a match: differing undecodable
+        # bytes (or two empty buffers) classify nothing, so MATCH here
+        # suppressed the BLOCKER write in near-diag and read as byte-identical
+        # over work never compared.  Call out the empty comparison instead.
+        return "NO INSTRUCTIONS", "No instructions to compare."
     non_match = raw_total - counts.get("match", 0)
     if non_match <= 0:
         return "MATCH", "Bytes are identical."

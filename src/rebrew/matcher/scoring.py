@@ -1957,10 +1957,16 @@ def structural_similarity(
     # autojunk=False as in the fitness walk: over 200 items the most common
     # opcodes become junk, falsely reporting mnemonic incompatibility.
     if target_mnems == cand_mnems:
-        mnemonic_ratio = 1.0
+        # Two empty decodes (both buffers empty or undecodable) agree
+        # vacuously: mnemonic 1.0 + structural 0.0 below read as perfect
+        # similarity over differing bytes that were never compared.
+        mnemonic_ratio = 1.0 if target_mnems else 0.0
     else:
         mnemonic_ratio = Indel.normalized_similarity(target_mnems, cand_mnems)
-    structural_ratio = structural / total if total > 0 else 0.0
+    # No decoded instructions on either side: undecodable differing bytes
+    # are fully structural, not 0.0.  Identical empty buffers stay 0.0.
+    no_decode_differs = total <= 0 and target_bytes != candidate_bytes
+    structural_ratio = 1.0 if no_decode_differs else (structural / total if total > 0 else 0.0)
 
     # Floored, never rounded (like every stored percent in rebrew):
     # round(9999/20000, 4) == 0.5 reads a below-cut share as at-cut
