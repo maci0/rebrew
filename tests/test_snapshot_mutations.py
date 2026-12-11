@@ -539,6 +539,9 @@ def _without_wall_clock(reply: dict[str, Any]) -> dict[str, Any]:
 def _scratch_service(monkeypatch: pytest.MonkeyPatch) -> Generator[list[str]]:
     """A decomp.me double at the HTTP boundary; yields the slugs it issued, one per upload."""
     issued: list[str] = []
+    # Handler threads mint slugs from ``len(issued)``; without a lock two
+    # concurrent uploads can read the same length and issue duplicate slugs.
+    issued_lock = threading.Lock()
 
     class ScratchServer(http.server.BaseHTTPRequestHandler):
         def reply(self, value: object) -> None:
@@ -554,8 +557,10 @@ def _scratch_service(monkeypatch: pytest.MonkeyPatch) -> Generator[list[str]]:
 
         def do_POST(self) -> None:
             self.rfile.read(int(self.headers["Content-Length"]))
-            issued.append(f"slug{len(issued) + 1}")
-            self.reply({"slug": issued[-1], "claim_token": f"claim{len(issued)}"})
+            with issued_lock:
+                issued.append(f"slug{len(issued) + 1}")
+                slug = issued[-1]
+            self.reply({"slug": slug, "claim_token": f"claim{slug.removeprefix('slug')}"})
 
         @override
         def log_message(self, format: str, *args: Any) -> None:
