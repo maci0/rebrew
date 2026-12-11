@@ -67,7 +67,13 @@ lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import fold_suffix, iter_source_strs, source_exts
 lazy from rebrew.source.discovery import iter_sources as iter_sources
-lazy from rebrew.utils import TerminalTable, atomic_write_text, resolved_path, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    atomic_write_text,
+    resolved_path,
+    try_parse_int,
+    untrusted_ident,
+)
 
 log = logging.getLogger(__name__)
 
@@ -151,8 +157,10 @@ def _file_lint_env_hash(
         ),
         "arch": str(getattr(cfg, "arch", "") or ""),
         "fmt": str(getattr(cfg, "binary_format", "") or ""),
-        "img_base": int(getattr(cfg, "image_base", 0) or 0),
-        "text_va": int(getattr(cfg, "text_va", 0) or 0),
+        # try_parse_int: bare int() truncates a float base/VA and reads True
+        # as 1, so a corrupt config reused another target's lint cache.
+        "img_base": try_parse_int(getattr(cfg, "image_base", 0)) or 0,
+        "text_va": try_parse_int(getattr(cfg, "text_va", 0)) or 0,
         "sec_res": bool(has_section_resolver),
         "addr_syn": sorted((str(d), repr(s)) for d, s in address_syntax_cache.items()),
     }

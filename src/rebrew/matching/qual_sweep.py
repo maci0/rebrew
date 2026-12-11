@@ -55,6 +55,7 @@ lazy from rebrew.utils import (
     source_backup,
     split_source_lines,
     truncate_text,
+    try_parse_int,
     untrusted_ident,
 )
 
@@ -242,7 +243,9 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     jobs = option_default(jobs, None)
     if jobs is None:
-        jobs = int(getattr(cfg, "default_jobs", 4))
+        # try_parse_int: bare int() truncates 4.9 to 4 and reads True as 1.
+        parsed_jobs = try_parse_int(getattr(cfg, "default_jobs", 4))
+        jobs = parsed_jobs if parsed_jobs is not None and parsed_jobs > 0 else 4
     path, sel, va_int = select_annotation(cfg, source, va, json_mode=json_output)
     sym = symbol or sel.symbol
     size = sel.size

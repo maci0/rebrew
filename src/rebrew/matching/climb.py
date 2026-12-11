@@ -68,6 +68,7 @@ lazy from rebrew.utils import (
     read_source_text,
     source_backup,
     split_source_lines,
+    try_parse_int,
     untrusted_ident,
 )
 
@@ -354,8 +355,12 @@ def _score_aligned(
     if result.full_obj_bytes is not None:
         obj_bytes = result.full_obj_bytes
     metrics = align_texts(target_texts, instruction_texts(cfg, obj_bytes, section_va))
-    pairs = int(metrics["aligned_pairs"])
-    hunks = int(metrics["hunks"])
+    # try_parse_int: bare int() truncates a float pair/hunk count and reads
+    # True as 1, which would rank a climb candidate on invented metrics.
+    pairs = try_parse_int(metrics["aligned_pairs"])
+    hunks = try_parse_int(metrics["hunks"])
+    if pairs is None or hunks is None or pairs < 0 or hunks < 0:
+        return -1.0, 0
     scale = len(target_texts) + 2
     return float((pairs + 1) * scale - hunks), obj_len
 

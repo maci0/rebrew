@@ -67,6 +67,7 @@ lazy from rebrew.utils import (
     parse_c_integer_literal,  # ruff: ignore[unused-import] -- re-exported for callers
     parse_int_literal,
     split_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
+    try_parse_int,
 )
 
 # ---------------------------------------------------------------------------
@@ -866,7 +867,10 @@ def main(
             definitions = existing_structs(sources)
         except ValueError as exc:
             error_exit(str(exc), json_mode=json_output)
-        pointer_width = int(getattr(cfg, "pointer_size", 4) or 4)
+        # try_parse_int: bare int() truncates 4.9 to 4 and reads True as 1,
+        # so named-decomp offset walks used the wrong stride.
+        parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 4))
+        pointer_width = parsed_ptr if parsed_ptr is not None and parsed_ptr > 0 else 4
         result = apply_known_names(code, definitions, pointer_width=pointer_width)
         code = result.code
         applied = result.applied

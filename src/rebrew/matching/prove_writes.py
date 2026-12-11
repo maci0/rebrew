@@ -8,17 +8,27 @@ lazy from typing import Any
 
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.data import load_data_metadata
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, try_parse_int
 
 
 def global_ranges(cfg: Any) -> dict[int, tuple[str, int]]:
-    """Target data identities and declared extents; an unsized row identifies only its VA."""
+    """Target data identities and declared extents; an unsized row identifies only its VA.
+
+    ``row.get("size") or 1`` treated ``True`` as extent 1 and kept a
+    non-integral float (``12.9``) in VA math. Only a positive integral size
+    is an extent; missing, zero, negative, bool, and truncated floats fall
+    back to a one-byte VA probe.
+    """
     module = preset_module_key(target_module(cfg))
-    return {
-        va: (row["name"], row.get("size") or 1)
-        for (owner, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
-        if preset_module_key(owner) == module and row.get("name")
-    }
+    out: dict[int, tuple[str, int]] = {}
+    for (owner, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+        if preset_module_key(owner) != module or not row.get("name"):
+            continue
+        # try_parse_int: bare int() truncates 12.9 -> 12 and reads True as 1.
+        parsed = try_parse_int(row.get("size"))
+        size = parsed if parsed is not None and parsed > 0 else 1
+        out[va] = (row["name"], size)
+    return out
 
 
 @dataclass(slots=True)
@@ -39,17 +49,29 @@ class WriteObservations:
             address = event.mem_write_address
             length = event.mem_write_length
             if length is None:
-                length = len(event.mem_write_expr) // state.arch.byte_width
+                # byte_width 0 would ZeroDivisionError and invent no write;
+                # treat it as unresolved rather than crashing the prove.
+                byte_width = getattr(state.arch, "byte_width", 0)
+                if type(byte_width) is not int or byte_width <= 0:
+                    self.unresolved[side] += 1
+                    return
+                length = len(event.mem_write_expr) // byte_width
             operands = []
             for expr in (address, length):
-                if isinstance(expr, int):
+                # type() rejects bool: isinstance(True, int) is True and would
+                # record a 1-byte write at address 1.
+                if type(expr) is int:
                     operands.append(expr)
                     continue
                 values = state.solver.eval_upto(expr, 2)
                 if len(values) != 1:
                     self.unresolved[side] += 1
                     return
-                operands.append(values[0])
+                value = values[0]
+                if type(value) is not int:
+                    self.unresolved[side] += 1
+                    return
+                operands.append(value)
             if operands[1] > 0:
                 writes.add((operands[0], operands[1]))
 

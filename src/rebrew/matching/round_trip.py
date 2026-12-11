@@ -424,8 +424,10 @@ def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) ->
         if not sec_name.startswith((".rodata", ".data", ".sdata")):
             continue
         sec_data = bytes(sec.content)
-        sec_va = int(getattr(sec, "virtual_address", 0) or 0)
-        raw_val = int(getattr(sym, "value", 0) or 0)
+        # try_parse_int: bare int() truncates a float VA/value and reads True
+        # as 1, which would index the wrong string bytes from .rodata.
+        sec_va = try_parse_int(getattr(sec, "virtual_address", 0)) or 0
+        raw_val = try_parse_int(getattr(sym, "value", 0)) or 0
         start = raw_val - sec_va if sec_va and raw_val >= sec_va else raw_val
         if start < 0 or start >= len(sec_data):
             continue

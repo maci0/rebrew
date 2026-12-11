@@ -63,7 +63,17 @@ class AngrImage:
         except Exception as exc:
             raise AngrAnalysisError(f"angr could not load {binary.name}: {exc}") from exc
         obj = self.project.loader.main_object
-        self._delta = int(obj.mapped_base - obj.linked_base)
+        # try_parse_int: bare int() truncates a non-integral delta and reads
+        # True as 1, shifting every mapped/linked VA by the wrong amount.
+        from rebrew.utils import try_parse_int
+
+        parsed_delta = try_parse_int(obj.mapped_base - obj.linked_base)
+        if parsed_delta is None:
+            raise AngrAnalysisError(
+                f"angr reported a non-integral load delta for {binary.name}: "
+                f"mapped_base={obj.mapped_base!r} linked_base={obj.linked_base!r}"
+            )
+        self._delta = parsed_delta
         self._cfg: Any = None
         self._cfg_lock = threading.Lock()
 

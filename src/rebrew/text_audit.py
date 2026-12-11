@@ -76,15 +76,22 @@ def exported_symbol_vas(binary: Path) -> dict[str, int]:
         raise ValueError(f"could not parse the built binary {binary}: {exc}") from exc
     if pe is None:
         return {}
+    from rebrew.utils import try_parse_int
+
+    # try_parse_int: bare int() truncates a float imagebase/RVA and reads True
+    # as 1, so every export would land at the wrong VA.
     try:
-        image_base = int(pe.optional_header.imagebase)
-    except AttributeError, TypeError, ValueError:
+        image_base = try_parse_int(pe.optional_header.imagebase) or 0
+    except AttributeError:
         image_base = 0
     out: dict[str, int] = {}
     for func in getattr(pe, "exported_functions", []):
         name = getattr(func, "name", "")
         if name:
-            out.setdefault(c_name_from_symbol(str(name)), image_base + int(func.address))
+            rva = try_parse_int(func.address)
+            if rva is None:
+                continue
+            out.setdefault(c_name_from_symbol(str(name)), image_base + rva)
     return out
 
 
@@ -226,6 +233,10 @@ def audit_rounding(expected: dict[str, tuple[int, int]], actual: dict[str, int])
         if va != ref_va:
             continue
         if name not in extents:
+            continue
+        # A negative or non-integral reference size is not a linked extent;
+        # ``(n + 15) & ~15`` on a negative invents a huge unsigned pad.
+        if type(ref_size) is not int or ref_size < 0:
             continue
         padded = (ref_size + 15) & ~15
         deviation = extents[name] - padded
