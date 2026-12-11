@@ -2401,8 +2401,18 @@ def source_bindings(
         else:
             from rebrew.metadata.functions import identity_file, stored_file_matches
 
+            # Memoize the walk-up once per source (same cache as the
+            # binding-history branch above); a LIBRARY anchor per file
+            # otherwise re-walks ancestors for every anchor.
+            if (
+                stored.get("kind") == "LIBRARY"
+                and metadata_dir is not None
+                and not project_root
+                and binding_project_root is None
+            ):
+                binding_project_root = _binding_project_root(metadata_dir)
             binding_root = (
-                (project_root or _binding_project_root(metadata_dir))
+                (project_root or binding_project_root)
                 if stored.get("kind") == "LIBRARY" and metadata_dir is not None
                 else metadata_dir
             )
@@ -2416,9 +2426,14 @@ def source_bindings(
                 from rebrew.metadata.binding_history import retired_source_elsewhere
 
                 if metadata_dir is not None:
-                    conflict_root = project_root or _binding_project_root(metadata_dir)
+                    if binding_project_root is None:
+                        binding_project_root = (
+                            project_root
+                            if project_root is not None
+                            else _binding_project_root(metadata_dir)
+                        )
                     if stored.get("binding_history") and retired_source_elsewhere(
-                        stored, anchor.name, filepath, metadata_dir, conflict_root
+                        stored, anchor.name, filepath, metadata_dir, binding_project_root
                     ):
                         continue
                 raise SourceRefusal(

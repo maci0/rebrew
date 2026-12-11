@@ -2270,11 +2270,12 @@ def validate_library_document(path: Path, raw: dict[str, Any]) -> None:
                 f"unknown toolchain {toolchain!r} (known: {', '.join(sorted(TOOLCHAINS))})"
             )
     library = str(raw.get("library") or "").strip()
-    if library and library not in all_library_presets():
-        problems.append(
-            f"unknown library preset {library!r} "
-            f"(known: {', '.join(sorted(all_library_presets()))})"
-        )
+    if library:
+        presets = all_library_presets()
+        if library not in presets:
+            problems.append(
+                f"unknown library preset {library!r} (known: {', '.join(sorted(presets))})"
+            )
     if problems:
         logger.warning(
             "%s: %s — the fields rebrew understands still apply", path, "; ".join(problems)

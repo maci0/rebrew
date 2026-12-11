@@ -200,8 +200,8 @@ def mark_import_stubs(
             )
         record_function_rows(metadata_dir, identity_rows)
         if retired:
-            # Project-root relative, as above.
-            root_file_rel = identity_file(out_file, cfg.root)
+            # Project-root relative, as above (same spelling as file_rel).
+            root_file_rel = file_rel
             change_source_bindings_batch(
                 metadata_dir,
                 [

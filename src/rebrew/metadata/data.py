@@ -192,14 +192,16 @@ def data_rows_for_path(
     file's rows.
     """
     dir_path = resolve_metadata_dir(directory)
-    resolved = os.fspath(resolved_path(filepath))
+    resolved_file = resolved_path(filepath)
+    resolved = os.fspath(resolved_file)
+    resolved_dir = resolved_path(dir_path)
     # A whole-tree scan calls this once per source; the slice skips two Path walks.
-    child = None if "\\" in resolved else posix_child(resolved, os.fspath(resolved_path(dir_path)))
+    child = None if "\\" in resolved else posix_child(resolved, os.fspath(resolved_dir))
     if child is not None:
         rel = child or "."
     else:
         try:
-            rel = resolved_path(filepath).relative_to(resolved_path(dir_path)).as_posix()
+            rel = resolved_file.relative_to(resolved_dir).as_posix()
         except ValueError:
             rel = Path(os.path.relpath(filepath, dir_path)).as_posix()
     if index is None:
