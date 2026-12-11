@@ -323,7 +323,11 @@ def _extract_from_parsed_coff(
 
 
 def _build_parsed_coff(
-    parse_path: str, coff: Any, stat_key: tuple[int, int, int, int], raw_data: bytes | None
+    parse_path: str,
+    coff: Any,
+    stat_key: tuple[int, int, int, int],
+    raw_data: bytes | None,
+    shared_data: bytes | None = None,
 ) -> _ParsedCoff:
     """Snapshot all sections, symbols, and relocations from a LIEF COFF object."""
     symbols = list(coff.symbols)
@@ -346,15 +350,22 @@ def _build_parsed_coff(
         if not str(name).startswith(("$", ".")):
             offsets_by_sec.setdefault(sec_key, []).append(s.value)
 
+    # PPC relocation types live in the raw file, not LIEF's decode. Load the
+    # file bytes once for every section instead of once per section (was
+    # one full read per section on the PPC-only path).
+    file_bytes = shared_data
     sections: dict[int, _CoffSectionData] = {}
     for sec_key, section in sec_objs.items():
         content = bytes(section.content)
         sec_offsets = tuple(sorted(offsets_by_sec.get(sec_key, ())))
         target_off = getattr(section, "offset", None)
         relocations = list(section.relocations)
-        types = (
-            _coff_reloc_types(parse_path, section, relocations) if is_ppc and relocations else None
-        )
+        if is_ppc and relocations:
+            if file_bytes is None:
+                file_bytes = Path(parse_path).read_bytes()
+            types: list[int] | None = _coff_reloc_types_data(file_bytes, section, relocations)
+        else:
+            types = None
         reloc_items_list: list[tuple[int, str, int, int | None]] = []
         reloc_addrs_list: list[int] = []
         prev_addr = -1
@@ -436,7 +447,7 @@ def _parse_coff(
         if coff is None:
             return None, None, []
         if stat_key is not None:
-            parsed = _build_parsed_coff(path_str, coff, stat_key, raw_data)
+            parsed = _build_parsed_coff(path_str, coff, stat_key, raw_data, shared_data=raw_data)
             with _COFF_MEMO_LOCK:
                 # Do not clobber a peer's fresher publish: a slow LIEF parse
                 # that started on an older inode can finish after a rewrite
@@ -481,14 +492,14 @@ _UNPACK_COFF_RELOC = struct.Struct("<IIH").unpack_from
 _UNPACK_MACHO_RELOC = struct.Struct(">II").unpack_from
 
 
-def _coff_reloc_types(path: str | Path, section: Any, relocations: list[Any]) -> list[int]:
-    """The raw ``IMAGE_REL_*`` type of each of *section*'s *relocations*, in order.
+def _coff_reloc_types_data(data: bytes, section: Any, relocations: list[Any]) -> list[int]:
+    """The raw ``IMAGE_REL_*`` type of each of *section*'s *relocations*, in order, from *data*.
 
     LIEF 1.0 reports every ``IMAGE_REL_PPC_*`` type as ``UNKNOWN``, so the types
     come from the section's relocation table (VirtualAddress, SymbolTableIndex,
-    Type; little-endian).
+    Type; little-endian). Caller supplies the file bytes so a multi-section
+    object is read once, not once per section.
     """
-    data = Path(path).read_bytes()
     start = section.pointerto_relocation
     if section.has_extended_relocations:
         start += _COFF_RELOC_SIZE  # the first entry holds the count
