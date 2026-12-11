@@ -469,17 +469,27 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
     # Only byte-format contiguous buffers may take the lanes below: a
     # strided memoryview raises BufferError in frombuffer/from_bytes, and
     # a non-byte-format one counts elements while the lanes count bytes.
-    # Materializing via tobytes() keeps the byte contract for both.
-    if isinstance(reference, memoryview) and (
-        reference.format not in (None, "B", "b", "c")
-        or not reference.contiguous
-        or reference.ndim != 1
-    ):
-        reference = reference.tobytes()
-    if isinstance(built, memoryview) and (
-        built.format not in (None, "B", "b", "c") or not built.contiguous or built.ndim != 1
-    ):
-        built = built.tobytes()
+    # Materializing via tobytes() keeps the byte contract for both. Any
+    # other bytes-like driver (``array`` of wider elements, ``bytearray``)
+    # goes through ``memoryview`` first: ``int.from_bytes`` on an
+    # ``array('H')`` would read element values, not their bytes, and the
+    # NumPy lane would read a different length than the span counts.
+    def _byte_view(buf: bytes | memoryview) -> bytes | memoryview:
+        if isinstance(buf, (bytes, bytearray)) and not isinstance(buf, memoryview):
+            # Fast path for the common bytes/bytearray callers: bytearray
+            # supports frombuffer/from_bytes as bytes; leave untouched.
+            return buf
+        view = buf if isinstance(buf, memoryview) else memoryview(buf)
+        if (
+            view.format not in (None, "B", "b", "c")
+            or not view.contiguous
+            or view.ndim != 1
+        ):
+            return view.tobytes()
+        return view
+
+    reference = _byte_view(reference)
+    built = _byte_view(built)
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
