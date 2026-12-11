@@ -10,6 +10,7 @@ import logging
 import threading
 from typing import TYPE_CHECKING, Any, NamedTuple
 lazy import math
+lazy from collections import deque
 lazy from collections.abc import Callable
 lazy from fractions import Fraction
 lazy from pathlib import Path
@@ -25,7 +26,7 @@ lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.limits import NO_DELTA
-lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs, load_ga_runs
+lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
 lazy from rebrew.matching.batch import (
     StubInfo,
@@ -1039,8 +1040,13 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     # every partial exact without buffering the window.
     score_total = Fraction(0)
     best_score: float | None = None
+    # The newest-10 tail rides the same pass: a second ``load_ga_runs`` call
+    # re-opened and re-decoded the whole log (its tail window misses when
+    # records are sparse), doubling the dominant cost of this command.
+    recent: deque[dict[str, Any]] = deque(maxlen=10)
     try:
         for rec in iter_ga_runs(cfg.root, target=target):
+            recent.append(rec)
             total += 1
             if rec.get("matched"):
                 matched += 1
@@ -1059,7 +1065,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
-    records = load_ga_runs(cfg.root, target=target, limit=10)
+    records = list(reversed(recent))
     score_mean = float(score_total / scored_count) if scored_count else 0.0
     summary: dict[str, Any] = {
         "total": total,
