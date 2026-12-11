@@ -1107,7 +1107,8 @@ def error_exit(
     if use_json:
         _write_error(kind, msg, hint)
     else:
-        safe = untrusted_text(msg)
+        # A trailing newline would fuse hint onto the last message line.
+        safe = untrusted_text(msg).rstrip("\n")
         suffix = f"\n{hint}" if hint else ""
         console.print(
             f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
@@ -1858,15 +1859,15 @@ class VersionedGroup(TyperGroup):
             if arg in ("--output", "-o"):
                 value = args[index + 1] if index + 1 < len(args) else None
                 if value is not None and value not in _OUTPUT_FORMAT_CHOICES:
-                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+                    raise typer.BadParameter(f"must be auto, text, or json, got {value!r}", ctx=ctx)
                 index += 2
                 continue
             if arg.startswith("--output="):
                 if arg.removeprefix("--output=") not in _OUTPUT_FORMAT_CHOICES:
-                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+                    raise typer.BadParameter(f"must be auto, text, or json, got {arg.removeprefix('--output=')!r}", ctx=ctx)
             elif arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--"):
                 if arg[2:].removeprefix("=") not in _OUTPUT_FORMAT_CHOICES:
-                    raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+                    raise typer.BadParameter(f"must be auto, text, or json, got {arg[2:].removeprefix('=')!r}", ctx=ctx)
             elif arg in value_options:
                 index += 2
                 continue
