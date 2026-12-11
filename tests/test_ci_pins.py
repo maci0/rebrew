@@ -9359,6 +9359,19 @@ class TestBenchBuildModeGate:
         r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
     )
     _UNSET_PYOPT = re.compile(r"\bunset\s+PYTHONOPTIMIZE\b")
+    # Generic timed build figures beyond the C/Python tokens: a
+    # ``cargo bench`` prices its profile the way ``cmake --config``
+    # prices a MSVC build, so only the shipped ``release`` profile
+    # (its default) reads as shipped mode; ``--profile dev``/``test``
+    # (or a dev ``CARGO_PROFILE_DEV_*`` env value priced through
+    # ``cargo bench``) is a wrong-mode figure. ``swift test`` builds
+    # debug by default (``-c release`` is its shipped spelling).
+    _CARGO_FIGURE = re.compile(
+        r"(?:\bcargo\s+(?:bench|test)\b[^|;&'\"]*--profile(?:=|\s+)[\"']?(?![Rr]elease\b)[A-Za-z0-9_-]+"
+        r"|\bcargo\s+bench\b[^|;&]*\bCARGO_PROFILE_DEV_\w+\s*="
+        r"|\bCARGO_PROFILE_DEV_\w+\s*=[^|;&]*\bcargo\s+(?:bench|test)\b"
+        r"|\bswift\s+test\b(?![^|;&]*-c\s+release\b))"
+    )
     _SET_ALLEXPORT = _SET_ALLEXPORT_RE
     _SET_NOALLEXPORT = _SET_NOALLEXPORT_RE
     _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
@@ -9875,7 +9888,49 @@ class TestBenchBuildModeGate:
                     continue
             else:
                 _cc_any = None
+            # Wrong-mode generic timed lines: a ``time``/``hyperfine``/
+            # ``perf`` wrapper ahead of the timed command (its token may
+            # sit at the line start, after ``time``, or inside the
+            # wrapper's own quotes) carrying an optimized PYTHONOPTIMIZE
+            # (this line or an exported earlier line, unless a standard
+            # pin follows), or a cargo/swift figure in a non-shipped
+            # profile. The ``_TIMED`` search is the wrapper test: prose
+            # naming the mode with no wrapper ahead of a command stays
+            # unclassified, as does a comment tail after ``#``.
+            _generic_timed_bad = False
+            if _is_timed and not line.lstrip().startswith("#"):
+                _code = line.split(" #", 1)[0] if " #" in line else line
+                # Command position only (leading assignments, a wrapper
+                # token, ``time`` itself, or after ``;``/``|``/``$(``):
+                # prose holding the word ``time`` mid-sentence is not
+                # a timed recipe, matching the profiling gate.
+                _wrapper_at = re.search(
+                    r"(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+                    r"(?:time\s+(?:-p\s+)?|perf\s+(?:stat|record)\b|hyperfine\b)",
+                    _code,
+                )
+                if _wrapper_at is not None:
+                    _cargo_bad = self._CARGO_FIGURE.search(_code) is not None
+                    _pyopt_bad = _pythonoptimize_mode(_code) == "optimized" and (
+                        self._STANDARD_PIN.search(
+                            _code, _code.rfind("PYTHONOPTIMIZE") + len("PYTHONOPTIMIZE")
+                        )
+                        is None
+                    )
+                    _inherited_bad = (
+                        exported_mode == "optimized"
+                        and _pythonoptimize_mode(_code) != "standard"
+                        and self._STANDARD_PIN.search(_code) is None
+                    )
+                    _generic_timed_bad = _cargo_bad or _pyopt_bad or _inherited_bad
             figure = self._FIGURE.search(line)
+            if figure is not None and _generic_timed_bad:
+                # A figure line already carrying a wrong generic mode
+                # (``hyperfine 'cargo bench --profile dev'`` matched
+                # ``hyperfine`` first) fails here; the Python/C scans
+                # below never classified a cargo profile.
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             if figure is None:
                 # A timed plain unix-cc compile names no figure token
                 # (``time cc -O0 foo.c``) and no shipped-helper name:
@@ -9889,6 +9944,22 @@ class TestBenchBuildModeGate:
                     figure = self._CC_DRIVER.search(line)
                     if figure is None:
                         figure = self._CC_VAR.search(line)
+                    if figure is None:
+                        continue
+                elif _generic_timed_bad:
+                    # A generic timed command naming no figure token
+                    # (``time env PYTHONOPTIMIZE=1 rebrew status``) read
+                    # clean: the early ``continue`` below skipped the
+                    # Python scans that the hyperfine form of the same
+                    # line already failed. A timed line carrying an
+                    # optimized mode therefore enters them as its own
+                    # figure; a standard timed line stays unclassified.
+                    # A wrong-profile cargo/swift figure names its own
+                    # mode, so it fails here directly.
+                    if self._CARGO_FIGURE.search(line) is not None:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                    figure = self._TIMED.search(line)
                     if figure is None:
                         continue
                 else:
@@ -10834,6 +10905,48 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 10, offenders
+
+    def test_offenders_catch_generic_timed_wrong_mode(self, tmp_path: Path) -> None:
+        # A generic timed command naming no figure token read clean:
+        # the early ``continue`` skipped the Python scans the
+        # hyperfine form of the same line already failed, so
+        # ``time env PYTHONOPTIMIZE=1 rebrew status`` (and an exported
+        # mode inherited by a timed line) priced shipped code in the
+        # wrong mode unseen. A wrong-profile cargo/swift figure is
+        # the same slip for other toolchains. Command position only:
+        # standard pins, empty/0 values, an unset pin, prose holding
+        # ``time``, a shipped cargo profile, and a release swift
+        # test stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "time PYTHONOPTIMIZE=yes rebrew status\n"
+            "time env PYTHONOPTIMIZE=1 python -m rebrew.app.main status\n"
+            "export PYTHONOPTIMIZE=1\n"
+            "time rebrew status\n"
+            "unset PYTHONOPTIMIZE\n"
+            "time cargo bench --profile dev\n"
+            "time cargo bench --profile=dev\n"
+            "time cargo test --profile test\n"
+            "time env CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo bench\n"
+            "hyperfine 'cargo bench --profile dev'\n"
+            "perf stat -- cargo bench --profile dev\n"
+            "time swift test\n"
+            "hyperfine 'swift test -c debug'\n"
+            "time env PYTHONOPTIMIZE= rebrew status\n"
+            "time env PYTHONOPTIMIZE=0 rebrew status\n"
+            "time env -u PYTHONOPTIMIZE rebrew status\n"
+            "time cargo bench\n"
+            "time cargo bench --profile release\n"
+            "time cargo test --release\n"
+            "time swift test -c release\n"
+            "time rebrew status\n"
+            "It takes time to run PYTHONOPTIMIZE=1 rebrew status.\n"
+            "CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo bench\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 12, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
