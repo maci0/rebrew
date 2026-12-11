@@ -61,7 +61,7 @@ For VC6, build signatures from the matching `.lib` with `rebrew library signatur
 **Quick start: scan a signature checkout:**
 
 Run inside your Rebrew project. The inspected FLIRTDB revision groups
-signatures by library and OS (e.g. `cmt/windows`), with no top-level `vc6/`.
+signatures by library and OS (for example `cmt/windows`), with no top-level `vc6/`.
 
 ```bash
 mkdir -p .scratch
@@ -88,7 +88,7 @@ Copy the relevant `.sig` files into the project's `flirt_sigs/`.
 ### From library vendors
 
 Some library authors distribute FLIRT signatures or convertible object
-archives; e.g. the Lua project's pre-built MSVC static libraries convert to
+archives: for example, the Lua project's pre-built MSVC static libraries convert to
 `.pat` (see below).
 
 ## Creating your own signatures
@@ -209,7 +209,7 @@ with IDA's official toolchain.
 
 ### Method 3: Hand-crafted `.pat` patterns
 
-To tag individual functions (e.g., an identified custom allocator), write a
+To tag individual functions (for example, an identified custom allocator), write a
 `.pat` entry by hand:
 
 ```
@@ -322,7 +322,7 @@ matches, two of which correctly named real functions. Without them, the scan
 named 135 functions, all at their real starts.
 
 **Overlapping hits.** A hit inside an earlier hit's 32-byte lead that shares a
-candidate name is skipped and counted as `skipped_same_name_overlap` (e.g. the
+candidate name is skipped and counted as `skipped_same_name_overlap` (for example, the
 compact-model `__setargv` pattern matched 4 bytes into the large-model one).
 Hits without a shared name are reported if they pass the other filters.
 

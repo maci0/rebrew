@@ -2617,6 +2617,7 @@ __all__ = [
     "SKIPPED_RECORDS_ENV",
     "SYMBOL_KINDS",
     "BindingConflictError",
+    "ConflictCollector",
     "SourceBinding",
     "SourceRefusal",
     "address_pairs",

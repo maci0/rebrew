@@ -8,7 +8,7 @@ Nested reports use CPU seconds in `cpu_samples` (analysis, metadata, workflow) o
 
 CPU time excludes descheduling but not shared-host frequency changes, cache contention or garbage collection. The unchanged `binding_resolution_inventory` control varied by 1.44×. Small differences, including metadata loading, are unconfirmed. Component timings do not establish whole-command gains.
 
-Three unchanged controls (`archive_members`, `struct_extract_recover`, `binding_resolution_inventory`) calibrate verdicts: `archive_members` (44.92 to 40.19 ms, 1.12x) and `struct_extract_recover` (56.02 to 56.41 ms, 0.99x) sit inside the control spread, so same-size gains elsewhere are inconclusive. Only rows clearing the spread (e.g. `omf16_relocs`, `data_inventory`, `score_candidate_heuristic`) count as retained gains; rows below it (`metadata_cold_load_validate` 1.04x, `todo_rank` 1.08x, `depgraph_build` 1.11x) are unconfirmed.
+Three unchanged controls (`archive_members`, `struct_extract_recover`, `binding_resolution_inventory`) calibrate verdicts: `archive_members` (44.92 to 40.19 ms, 1.12x) and `struct_extract_recover` (56.02 to 56.41 ms, 0.99x) sit inside the control spread, so same-size gains elsewhere are inconclusive. Only rows clearing the spread (for example, `omf16_relocs`, `data_inventory`, `score_candidate_heuristic`) count as retained gains; rows below it (`metadata_cold_load_validate` 1.04x, `todo_rank` 1.08x, `depgraph_build` 1.11x) are unconfirmed.
 
 | Workload | Input | Before CPU ms | After CPU ms | Interpretation |
 |---|---|---:|---:|---|

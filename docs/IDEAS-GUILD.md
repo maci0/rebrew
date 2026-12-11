@@ -542,7 +542,7 @@ failures without another authority or storage system.
   `.data` divergence is postlink-supplied (AMBIGUOUS-by-design), so the
   written statuses were wrong and persistent; recovery needed `git checkout`
   plus a deliverable re-run.
-  Feature: detect a raw-link artifact (e.g. `.data` differing above a
+  Feature: detect a raw-link artifact (for example, `.data` differing above a
   threshold it can already measure, or an explicit `--raw-link` ack
   write-gate) and suppress both the status write-back and the DRIFT flips,
   reporting `mismatched` only.
@@ -3825,7 +3825,7 @@ percent or better and four differ only by the target's trailing nops (0x461560
 The message says "0 byte diffs in common prefix", but the status hides that the
 body is solved and the remaining work is placement or extent, not reversing.
 
-Proposed: a distinct reason, e.g. `SIZE_MISMATCH (padding-only)` with the
+Proposed: a distinct reason, for example, `SIZE_MISMATCH (padding-only)` with the
 trailing byte count, leaving status and byte accounting unchanged. Placement
 stays separate: a diagnostic suffix, not a promotion.
 
@@ -3856,7 +3856,7 @@ fill, so it needs its own owner, not deletion.
 
 `rebrew source split --va 0xVA file.c` fails with "Ambiguous C definition for VA
 0x..." when a file defines the same function twice under mutually exclusive
-preprocessor branches, e.g. guild-rebrew's `command.c`:
+preprocessor branches, for example, guild-rebrew's `command.c`:
 
 ```c
 #if defined(REBREW_SERVER)
@@ -4093,7 +4093,7 @@ checkout had the implementation with passing focused tests; Guild's installed
 release predated it.
 
 The single-definition function path also omits `input_digest` in some
-`--shared-definition` previews (e.g. the reviewed video helpers in Guild's
+`--shared-definition` previews (for example, the reviewed video helpers in Guild's
 `.scratch/naming-20261031/ui-list/`). Make guarded apply consistently available
 instead of making callers distinguish plan branches, preserving existing
 target/definition selection and collision checks.
@@ -4760,7 +4760,7 @@ Status: preview shipped; writer and link resolution open.
 
 `rebrew source import-related --interior-preview --va <VA>` (read-only) reports per VA the containing inventory head (greatest function start at or below the VA), head offset, head end, external call/jmp callers outside the head, whether the VA bytes open with a prologue, and an inputs digest. It writes nothing and records no alias. Still to build: the reviewed, digest-guarded writer recording an interior alias as head identity plus byte offset in metadata, and build/link resolution of `_fcn_<VA>` to head plus offset.
 
-In Guild, 112 of 114 unresolved GOLD `_fcn_<VA>` link references target retired rows whose VA lies strictly inside a merged head function (reviewed extent merge in a declared library band), e.g. 0x00402480 at offset 272 inside GOLDTL fcn_00402370, 0x00404c20 inside fcn_00404b60, 0x00406c60 inside ch_DroppingObject. The retired row is no longer an inventory function start, so rename and rebind cannot resolve it: rebinding a retired row is refused by design, and binding the interior VA would contradict the reviewed merge. The link lacks a symbol for a real secondary entry point the head bytes cover.
+In Guild, 112 of 114 unresolved GOLD `_fcn_<VA>` link references target retired rows whose VA lies strictly inside a merged head function (reviewed extent merge in a declared library band), for example, 0x00402480 at offset 272 inside GOLDTL fcn_00402370, 0x00404c20 inside fcn_00404b60, 0x00406c60 inside ch_DroppingObject. The retired row is no longer an inventory function start, so rename and rebind cannot resolve it: rebinding a retired row is refused by design, and binding the interior VA would contradict the reviewed merge. The link lacks a symbol for a real secondary entry point the head bytes cover.
 
 Proposed: a reviewed, digest-guarded interior entry-point alias (head identity plus byte offset in metadata), resolved to head plus offset by the build/link or stub generator. Verification should compare the raw-link call-site target against the alias target, proving resolution at the linked image rather than from source text. Preserve the retired row and its history, refuse aliases outside the head extent or contradicting the reviewed merge, and require independent verification after apply.
 
@@ -4877,7 +4877,7 @@ Status: open. Every guild-rebrew multi-file change needed the same hand-built
 wrapper: back up touched sources and the three stores, apply, compare each
 touched file's function byte status with the prior state, run the canary,
 restore on any difference (`names/driver/rename_txn.py`, `dup_bind_txn.py`,
-`split_txn.py`, `caller_edit_txn.py`; each relearned the same failures, e.g.
+`split_txn.py`, `caller_edit_txn.py`; each relearned the same failures, for example:
 a rename creating a file a naive restore leaves behind).
 Wanted: `rebrew txn run -- <command>` that snapshots sources and stores, runs
 the command, reports before/after status maps for touched files, and rolls
