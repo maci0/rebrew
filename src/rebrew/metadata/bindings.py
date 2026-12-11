@@ -1323,7 +1323,7 @@ def _data_annotations_from_metadata(
         )
         if "size" in entry:
             try:
-                ann.size = as_metadata_int(entry["size"])
+                parsed_size = as_metadata_int(entry["size"])
             except (TypeError, ValueError) as exc:
                 logger.warning(
                     "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
@@ -1333,6 +1333,19 @@ def _data_annotations_from_metadata(
                     entry["size"],
                     exc,
                 )
+            else:
+                # Writers refuse negatives; a hand-edited row must not become
+                # a back-facing extent in placement / pair / BSS consumers.
+                if parsed_size < 0:
+                    logger.warning(
+                        "rebrew-data.toml size for %s[0x%x] is negative (%r); "
+                        "leaving the synthesized annotation's size at 0",
+                        module or "?",
+                        va,
+                        entry["size"],
+                    )
+                else:
+                    ann.size = parsed_size
         if section := entry.get("section"):
             ann.section = str(section)
         if note := entry.get("note"):

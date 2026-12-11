@@ -371,7 +371,9 @@ def _bind_stored_data_rows(
         if "size" in entry:
             size = entry.get("size")
             # type() rejects bool: isinstance(True, int) would store size 1.
-            bound.size = size if type(size) is int else None
+            # Negatives are refused on write; a hand-edited/corrupt row must
+            # not reach BSS gap math as a back-facing frontier.
+            bound.size = size if type(size) is int and size >= 0 else None
         bound.storage_kind = str(entry.get("storage_kind") or "object")
         bound.backing = str(entry.get("backing") or "")
         bound.link_symbol = str(entry.get("link_symbol") or "")
@@ -1724,6 +1726,17 @@ def find_dispatch_tables(
         sec_offset = sec.get("file_offset", 0)
         sec_raw_size = sec.get("raw_size", sec.get("size", 0))
         sec_va = sec["va"]
+        # Negative or non-int extents slice from the end of the file in
+        # Python (``data[-10:90]``) and invent false pointer runs. Refuse
+        # them the same way zero-width sections are skipped above.
+        if (
+            type(sec_offset) is not int
+            or type(sec_raw_size) is not int
+            or type(sec_va) is not int
+            or sec_offset < 0
+            or sec_raw_size <= 0
+        ):
+            continue
 
         # Borland NE data segments carry the 2-byte [index\x00] marker
         # before their content; the VMT far pointers start after it.  MSVC
@@ -1738,7 +1751,7 @@ def find_dispatch_tables(
                 sec_raw_size = max(0, sec_raw_size - 2)
                 sec_va += 2
 
-        if sec_offset + sec_raw_size > len(binary_data):
+        if sec_raw_size <= 0 or sec_offset + sec_raw_size > len(binary_data):
             continue
 
         sec_bytes = binary_data[sec_offset : sec_offset + sec_raw_size]
@@ -1950,10 +1963,15 @@ def verify_bss_layout(
     bss_va = bss.get("va")
     bss_size = bss.get("size", 0)
 
-    report = BssReport(bss_va=bss_va if bss_va is not None else 0, bss_size=bss_size)
-    if bss_va is None or not bss_size:
-        return report
+    # Same int/bool gate as ``_section_ranges``: ``True`` is an int subclass of
+    # 1 and a float extent would skew ``bss_end`` and gap sizes.
+    if type(bss_va) is not int or type(bss_size) is not int or bss_size <= 0:
+        return BssReport(
+            bss_va=bss_va if type(bss_va) is int else 0,
+            bss_size=bss_size if type(bss_size) is int and bss_size > 0 else 0,
+        )
 
+    report = BssReport(bss_va=bss_va, bss_size=bss_size)
     bss_end = bss_va + bss_size
 
     # The shared type-size model in rebrew.data.layout is the same table that sizes
@@ -1969,6 +1987,13 @@ def verify_bss_layout(
                 if entry.size is not None
                 else (estimate_type_size(entry.type_str) if entry.type_str else 4)
             )
+            # Coverage already used ``max(size_hint, 0)``; gap frontiers must
+            # too. A negative hint (``size = -4``) moved the frontier backward
+            # and invented a gap that ``data fix-bss`` would materialize.
+            if type(size_hint) is not int or size_hint < 0:
+                size_hint = estimate_type_size(entry.type_str) if entry.type_str else 4
+                if type(size_hint) is not int or size_hint < 0:
+                    size_hint = 0
             bss_entries.append(
                 BssEntry(
                     name=entry.name,

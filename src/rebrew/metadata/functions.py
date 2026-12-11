@@ -1929,22 +1929,32 @@ def apply_metadata_entry(
 
     raw_size = get("size", missing)
     if raw_size is not missing:
-        if type(raw_size) is int:
-            ann.size = raw_size
+        try:
+            parsed_size = raw_size if type(raw_size) is int else as_metadata_int(raw_size)
+        except (ValueError, TypeError) as exc:
+            # ann.size 0 would read as unknown extent and classify the
+            # function MISSING_SIZE without saying a value was dropped.
+            logger.warning(
+                "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                "leaving the annotation's own size",
+                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                getattr(ann, "va", 0) or 0,
+                raw_size,
+                exc,
+            )
         else:
-            try:
-                ann.size = as_metadata_int(raw_size)
-            except (ValueError, TypeError) as exc:
-                # ann.size 0 would read as unknown extent and classify the
-                # function MISSING_SIZE without saying a value was dropped.
+            # Writers refuse negatives; keeping one would shrink a VA span
+            # backward in verify/todo and invent a negative SIZE mismatch.
+            if parsed_size < 0:
                 logger.warning(
-                    "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                    "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
                     "leaving the annotation's own size",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
                     raw_size,
-                    exc,
                 )
+            else:
+                ann.size = parsed_size
 
     status = get("status", missing)
     if status is not missing:
@@ -1968,23 +1978,34 @@ def apply_metadata_entry(
 
     raw_delta = get("blocker_delta", missing)
     if raw_delta is not missing:
-        if type(raw_delta) is int:
-            ann.blocker_delta = raw_delta
+        try:
+            parsed_delta = raw_delta if type(raw_delta) is int else as_metadata_int(raw_delta)
+        except (ValueError, TypeError) as exc:
+            # A silently dropped delta makes prove classify the function
+            # undocumented without saying a value was lost.
+            logger.warning(
+                "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                "the annotation carries no delta",
+                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                getattr(ann, "va", 0) or 0,
+                raw_delta,
+                exc,
+            )
+            ann.blocker_delta = None
         else:
-            try:
-                ann.blocker_delta = as_metadata_int(raw_delta)
-            except (ValueError, TypeError) as exc:
-                # A silently dropped delta makes prove classify the function
-                # undocumented without saying a value was lost.
+            # Writers refuse negatives; a hand-edited ``-5`` would render as a
+            # ``-5B`` quick-win in todo/batch instead of an unknown delta.
+            if parsed_delta < 0:
                 logger.warning(
-                    "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                    "rebrew-functions.toml blocker_delta for %s[0x%x] is negative (%r); "
                     "the annotation carries no delta",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
                     raw_delta,
-                    exc,
                 )
                 ann.blocker_delta = None
+            else:
+                ann.blocker_delta = parsed_delta
 
     note = get("note", missing)
     if note is not missing:

@@ -246,10 +246,14 @@ def pull_data(
             entries: list[tuple[int, int, str]] = []
             for section in sections:
                 # try_parse_int: bare int() truncates a corrupt float extent
-                # (12.9 -> 12) and turns True into VA/size 1.
+                # (12.9 -> 12) and turns True into VA/size 1. ``or 0`` keeps a
+                # negative size (truthy); clamp so a corrupt extent cannot
+                # build a back-facing section range.
                 sec_va = try_parse_int(getattr(section, "va", 0)) or 0
-                sec_size = try_parse_int(getattr(section, "size", 0)) or 0
-                sec_raw_size = try_parse_int(getattr(section, "raw_size", 0)) or 0
+                parsed_size = try_parse_int(getattr(section, "size", 0))
+                parsed_raw = try_parse_int(getattr(section, "raw_size", 0))
+                sec_size = max(parsed_size, 0) if parsed_size is not None else 0
+                sec_raw_size = max(parsed_raw, 0) if parsed_raw is not None else 0
                 span = max(sec_size, sec_raw_size)
                 if span > 0:
                     entries.append(

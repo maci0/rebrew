@@ -137,7 +137,10 @@ def main(
             if info.get("status") == "STUB" and not entry.get("blocker"):
                 # try_parse_int: bare int() truncates 12.9->12 / True->1 and
                 # raises OverflowError on inf; a corrupt size is unknown.
-                size = try_parse_int(info.get("size") or 0) or 0
+                # ``or 0`` keeps a negative (truthy) size; clamp so a
+                # corrupt catalog row does not seed a negative SIZE write.
+                parsed_size = try_parse_int(info.get("size"))
+                size = max(parsed_size, 0) if parsed_size is not None else 0
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}
                 # Same self-heal as classify_all: a blocker for a size-less
                 # stub is incomplete; record the binary-derived size so
