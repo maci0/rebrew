@@ -785,14 +785,20 @@ def _verify_entries_canonical(entries: Any) -> list[Any]:
 
 
 def _binary_similarity_cells(m: Any) -> list[float]:
-    """Pinned cells plus aggregates of one score matrix, as stored output proof."""
+    """Pinned cells plus aggregates of one score matrix, as stored output proof.
+
+    Rounded to 5 decimal places: the per-cell asserts already tolerate
+    1e-5 BLAS ulp drift across builds, but an exact-float digest of the
+    same cells failed an unchanged build when one ulp moved
+    ``m[0, 1]`` or ``m.mean()`` while every assert still passed.
+    """
     return [
-        float(m[0, 0]),
-        float(m[0, 1]),
-        float(m[123, 456]),
-        float(m[599, 599]),
-        float(m.max()),
-        float(m.mean()),
+        round(float(m[0, 0]), 5),
+        round(float(m[0, 1]), 5),
+        round(float(m[123, 456]), 5),
+        round(float(m[599, 599]), 5),
+        round(float(m.max()), 5),
+        round(float(m.mean()), 5),
     ]
 
 
@@ -1291,7 +1297,7 @@ def bench_binary_similarity() -> dict[str, Any]:
     # above pin a few entries; this digest pins the sampled cell set
     # ``_binary_similarity_cells`` covers, so the baseline comparison
     # verdicts identical work even where those four cells coincide.
-    _cells_hash = "b7b6be47c7ef9d946c44c9d6b1bc55dc6fd6e73a2cc87282b987bbb8bd0e4dc1"
+    _cells_hash = "8eedce5f5eb00a0f168b5639bd022d41e339764238f99de8dfa538eeb41f1f65"
     assert all(_output_sha256(_binary_similarity_cells(m)) == _cells_hash for m in sink), (
         "score_matrix timed run returned different cells"
     )
@@ -2247,11 +2253,22 @@ def validate_compare_baseline(
     # matches, not even itself: it labels a per-process draw, so two
     # randomized runs iterating in different orders read equal here
     # while timing different workloads.
+    # ``random`` is a per-process draw: two reports both labelled
+    # ``random`` still timed different set/dict iteration orders, so
+    # matching labels prove nothing. Refuse that case on its own (do
+    # not print ``'random' != 'random'``, which reads as a seed
+    # mismatch when both sides share the unusable label).
+    if HASH_SEED == "random" or before.get("hash_seed") == "random":
+        raise ValueError(
+            "comparison requires a fixed hash seed"
+            f" (baseline hash_seed={before.get('hash_seed')!r},"
+            f" current hash_seed={HASH_SEED!r});"
+            " a 'random' label is a per-process draw and cannot verdict"
+            " equal workloads; re-measure with PYTHONHASHSEED=0"
+        )
     if (
         before.get("hash_randomization") != HASH_RANDOMIZATION
         or before.get("hash_seed") != HASH_SEED
-        or HASH_SEED == "random"
-        or before.get("hash_seed") == "random"
     ):
         raise ValueError(
             "comparison requires the same hash randomization and seed"

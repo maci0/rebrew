@@ -358,6 +358,10 @@ def test_main_compare_refuses_wrong_output_before_timing(
         "wall_seconds": 0.001,
         "cpu_samples": [0.001, 0.001, 0.001],
         "wall_samples": [0.001, 0.001, 0.001],
+        # Usable zero child samples: without them the shared validator
+        # refuses for an unlabelled clock before the output-proof check
+        # this test pins (check order can move; keep the baseline complete).
+        "child_cpu_samples": [0.0, 0.0, 0.0],
     }
     report = tmp_path / "before.json"
     report.write_text(json_mod.dumps(baseline))

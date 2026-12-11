@@ -291,7 +291,7 @@ class TestMeasurement:
             "python": sys.version,
             "workloads": {"unit": {}},
         }
-        with pytest.raises(ValueError, match="hash_seed"):
+        with pytest.raises(ValueError, match="fixed hash seed"):
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
@@ -2366,10 +2366,17 @@ class TestDelegatedRunnerFingerprints:
             bench_perf10_metadata._BENCHES.update(saved_benches)
 
         # matcher: stub ``_measure`` to one minimal row (an empty tuple
-        # now refuses as a verdict-less run).
+        # now refuses as a verdict-less run). Pin EXPECTED_DIGEST to that
+        # one case: validate_current refuses when measured names disagree
+        # with the pinned case list (fewer results than cases).
         saved_workloads = bench_perf10_matcher.WORKLOADS
         _digest = bench_perf10_matcher.EXPECTED_DIGEST["binary_similarity_aggregate"]
         bench_perf10_matcher.WORKLOADS = (lambda: {"name": "binary_similarity_aggregate"},)
+        monkeypatch.setattr(
+            bench_perf10_matcher,
+            "EXPECTED_DIGEST",
+            {"binary_similarity_aggregate": _digest},
+        )
         monkeypatch.setattr(
             bench_perf10_matcher,
             "_measure",
@@ -2432,13 +2439,20 @@ class TestDelegatedRunnerFingerprints:
             saved = dict(mod.WORKLOADS)
             mod.WORKLOADS.clear()
             # One minimal row carrying its pinned output (an empty table
-            # now refuses as a verdict-less run).
+            # now refuses as a verdict-less run). Narrow the pinned case
+            # list to that row: validate_current refuses when measured
+            # names disagree with EXPECTED(_DIGEST) (fewer results than
+            # cases).
             _name = next(iter(mod.EXPECTED))
             _digest = (
                 bench_perf10_analysis.EXPECTED_DIGEST[_name]
                 if mod is bench_perf10_analysis
                 else bench_perf10_workflow.EXPECTED[_name]["digest"]
             )
+            if mod is bench_perf10_analysis:
+                monkeypatch.setattr(mod, "EXPECTED_DIGEST", {_name: _digest})
+            else:
+                monkeypatch.setattr(mod, "EXPECTED", {_name: mod.EXPECTED[_name]})
             mod.WORKLOADS[_name] = lambda _digest=_digest: {
                 "output_sha256": _digest,
                 "cpu_median_seconds": 0.001,
