@@ -136,6 +136,19 @@ _ENV_STRIP = (
     "CXXFLAGS",
     "CCACHE_DISABLE",
     "SCCACHE_DISABLE",
+    # Distributed-compiler routing reaches gcc through its environment
+    # (ccache/sccache prefix wrappers, distcc/icecc host lists): with
+    # only the DISABLE pins above, a wrapper still hands the compile
+    # off-process, whose CPU never reaches RUSAGE_CHILDREN, so the
+    # deciding min prices a lookup/send instead of the local compile.
+    "CCACHE_PREFIX",
+    "SCCACHE_DIST_THREADS",
+    "DISTCC_HOSTS",
+    "DISTCC_DIR",
+    "ICECC_HOSTS",
+    "ICECC_VERSION",
+    "ICECC_NO_TRACK",
+    "ICECC_REMOTE_CPP",
     "CC",
     "CXX",
     "CPP",

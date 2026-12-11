@@ -101,6 +101,12 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
     monkeypatch.setenv("SCCACHE_DISABLE", "0")
     monkeypatch.setenv("PKG_CONFIG_PATH", "/foreign/pkgconfig")
     monkeypatch.setenv("PKG_CONFIG_LIBDIR", "/foreign/libdir")
+    # Wrapper-routing env must not survive either: a CCACHE_PREFIX or
+    # distcc host list hands the compile off-process, and that CPU never
+    # reaches RUSAGE_CHILDREN, so the min would price the hop.
+    monkeypatch.setenv("CCACHE_PREFIX", "/usr/bin/distcc")
+    monkeypatch.setenv("DISTCC_HOSTS", "host1")
+    monkeypatch.setenv("ICECC_HOSTS", "host1")
     monkeypatch.setattr(c_compile_cost, "pinned_cc", lambda: "/usr/bin/gcc")
     cpus = iter([1.0, 1.25])
     monkeypatch.setattr(c_compile_cost, "child_cpu_s", lambda: next(cpus))
@@ -112,6 +118,9 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
     assert env.get("SCCACHE_DISABLE") == "1"
     assert "PKG_CONFIG_PATH" not in env
     assert "PKG_CONFIG_LIBDIR" not in env
+    assert "CCACHE_PREFIX" not in env
+    assert "DISTCC_HOSTS" not in env
+    assert "ICECC_HOSTS" not in env
     tool = _tool_text()
     assert '"CCACHE_DISABLE": "1"' in tool
     assert '"SCCACHE_DISABLE": "1"' in tool

@@ -611,6 +611,20 @@ def apply_compare_verdicts(
                 f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
                 " refusing to compare timings of different work"
             )
+        # ``cache_state``/``dimensions`` state which work was timed (cold
+        # memo-miss vs warm repeat; fixture sizes). ``_check_workload_labels``
+        # only checks their shape, so an edited or re-labelled baseline
+        # (cold claim over warm timings, or shrunken dimensions) still
+        # verdicted as the same workload. Refuse differing labels here,
+        # where both sides are in hand; a legitimate compare carries
+        # identical labels under the runner fingerprint.
+        for _label in ("cache_state", "dimensions", "inputs"):
+            if _label in saved[name] and _label in row and saved[name][_label] != row[_label]:
+                parser.error(
+                    f"{name}: baseline {_label} differs from this run"
+                    f" ({saved[name][_label]!r} != {row[_label]!r});"
+                    " refusing to compare timings of different work"
+                )
         _verdict = compare_verdict_for_rows(
             saved[name],
             row,

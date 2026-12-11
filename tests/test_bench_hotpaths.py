@@ -518,6 +518,37 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "output_sha256 differs" in capsys.readouterr().err
 
+    def test_compare_rejects_baseline_with_different_cache_state(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Same output hash, different timed work: a cold-claim baseline
+        # must not verdict a warm run as a speedup. The shape check
+        # alone (cold:/warm: prefix) accepted both labels.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cache_state": "warm: unit",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["benchmarks"]["unit"]["cache_state"] = "cold: unit cold claim"
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "baseline cache_state differs" in capsys.readouterr().err
+
     def test_compare_rejects_baseline_without_output_proof(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
