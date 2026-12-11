@@ -1304,6 +1304,27 @@ def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
     assert array_type_shape(deep) == ("int", (deep[len("int[") : -1],))
 
 
+def test_c_quotient_folds_without_float_rounding() -> None:
+    """``(3 * 2**52 - 1) / 3`` truncates to ``2**52 - 1``, never ``2**52``.
+
+    The old float lane computed ``int(left / right)``: the exact quotient
+    ``2**52 - 1/3`` rounds through a float, and truncating a rounded-up
+    quotient names a bound one too large. The fold now keeps the
+    toward-zero quotient in integers (_c_quot/_c_rem), so the bound below
+    stays exact, and negative operands truncate toward zero (C
+    semantics), not toward negative infinity (Python ``//``).
+    """
+    from rebrew.c_syntax.parser import _c_quot, _c_rem, array_type_shape
+
+    assert _c_quot(3 * 2**52 - 1, 3) == 2**52 - 1
+    assert _c_quot(-7, 2) == -3
+    assert _c_quot(7, -2) == -3
+    assert _c_quot(-7, -2) == 3
+    assert _c_rem(-7, 2) == -1
+    assert _c_rem(7, -2) == 1
+    assert array_type_shape("int[(0 - 7) / 2 + 10]") == ("int", (7,))
+
+
 @pytest.mark.parametrize("blocks", [100, 200, 400, 800])
 def test_brace_split_conditionals_parse_a_bounded_number_of_variants(
     blocks: int, monkeypatch: pytest.MonkeyPatch

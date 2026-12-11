@@ -506,6 +506,12 @@ def _mutation_weight_list(
     ]
     if not any(w > 0 for w in weights):
         return None
+    # Scale by the max weight before accumulating: two finite 1e308 weights
+    # sum to inf, and ``rng.choices`` rejects a non-finite total. Relative
+    # weights are unchanged by a common positive scale.
+    peak = max(weights)
+    if peak > 1.0:
+        weights = [w / peak for w in weights]
     return tuple(itertools.accumulate(weights))
 
 
@@ -517,13 +523,18 @@ _mutation_weight_list.cache_clear = _clear_weight_memo  # ty: ignore[missing-att
 
 
 def _finite_positive_weight(value: float) -> bool:
-    """True when *value* is a usable ``rng.choices`` weight: finite and > 0."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value > 0
-    )
+    """True when *value* is a usable ``rng.choices`` weight: finite and > 0.
+
+    ``math.isfinite`` coerces its argument to float, so a huge int past
+    float range (``10**400``) raises ``OverflowError``; compare in the
+    input type first, as the GA score lanes do, and read it as unusable.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
 
 
 @overload

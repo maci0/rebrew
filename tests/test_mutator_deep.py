@@ -158,6 +158,30 @@ class TestMutateCode:
         assert isinstance(result, str)
         assert result != FULL_SOURCE
 
+    def test_mutation_weights_huge_finite_do_not_overflow(self) -> None:
+        """Two 1e308 weights sum to inf, which ``rng.choices`` rejects.
+
+        The cumulative walk is scaled by the max weight first, so finite
+        weights near float max stay drawable instead of raising
+        ``ValueError: Total of weights must be finite`` on every call.
+        A huge int past float range reads as unusable (``math.isfinite``
+        raises ``OverflowError`` on it) rather than crashing the call.
+        """
+        weights = {m.__name__: 0.0 for m in ALL_MUTATIONS}
+        weights["mut_swap_if_else"] = 1e308
+        weights[ALL_MUTATIONS[0].__name__] = 1e308
+        for seed in range(3):
+            result = mutate_code(FULL_SOURCE, random.Random(seed), mutation_weights=weights)
+            assert isinstance(result, str)
+            assert quick_validate(result)
+        lone_huge = mutate_code(
+            FULL_SOURCE,
+            random.Random(42),
+            mutation_weights={ALL_MUTATIONS[0].__name__: 10**400},
+        )
+        assert isinstance(lone_huge, str)
+        assert lone_huge != FULL_SOURCE
+
     def test_mutation_weights_unknown_names(self) -> None:
         """Weights for unknown mutation names should be ignored gracefully."""
         result = mutate_code(
@@ -182,13 +206,18 @@ class TestMutateCode:
         with mutator._MUTATIONS_LOCK:
             cum_a = mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS)
             cum_b = mutator._cum_weights_locked(weights_b, mutator.ALL_MUTATIONS)
-            assert cum_a[0] == 100.0
+            # Cumulative walks are scaled by the max weight (see
+            # _mutation_weight_list), so compare shares, not raw totals:
+            # weights_a gives mutation 0 a 100:1 edge over the unit
+            # defaults, weights_b leaves it level with them.
+            _n = len(ALL_MUTATIONS)
+            assert abs(cum_a[0] / cum_a[-1] - 100.0 / (100.0 + _n - 1)) < 1e-12
             assert cum_b[0] == 1.0
             assert mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS) == cum_a
             assert mutator._cum_weights_locked(weights_b, mutator.ALL_MUTATIONS) == cum_b
             weights_a[name0] = 3.0
             mutated = mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS)
-            assert mutated[0] == 3.0
+            assert mutated[0] == 1.0
             assert len(mutator._WEIGHT_MEMO) <= mutator._WEIGHT_MEMO_MAX
         mutator._clear_weight_memo()
 

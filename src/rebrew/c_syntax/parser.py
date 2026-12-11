@@ -485,12 +485,17 @@ def _c_escape_value(text: str) -> int | None:
 
 
 def _c_quot(left: int, right: int) -> int:
-    """C toward-zero quotient. *right* is not zero (``int()`` truncates)."""
-    return (
-        int(left / right)
-        if abs(left) < 2**53 and abs(right) < 2**53
-        else (-(-left // right) if (left < 0) != (right < 0) and left % right else left // right)
-    )
+    """C toward-zero quotient. *right* is not zero.
+
+    Integer lane only: ``int(left / right)`` rounds through a float first,
+    and a quotient just below an integer can round up to it
+    (``(3 * 2**52 - 1) / 3`` reads ``4503599627370495.5``, truncating to
+    ``2**52`` instead of ``2**52 - 1``). ``//`` floors, so negate the
+    magnitude when the signs differ and a remainder exists.
+    """
+    if (left < 0) != (right < 0) and left % right:
+        return -(-left // right)
+    return left // right
 
 
 #: 32-bit MSVC scalar widths. The same numbers as ``types._PRIMITIVE_SIZES``.
