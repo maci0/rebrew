@@ -119,6 +119,10 @@ def variants(decl: str) -> list[tuple[str, str]]:
     out = []
     for label, pat, repl in QUALIFIERS:
         new = pat.sub(repl, decl, count=1)
+        # Already qualified (or pattern miss): sub is a no-op. Skip the second
+        # tree-sitter strip that would re-parse the same declaration.
+        if new == decl:
+            continue
         if _strip_literals(new).strip() != body:
             out.append((label, new))
     return out

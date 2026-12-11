@@ -366,7 +366,12 @@ def cluster_functions(
             clusters_raw[-1].append((curr_va, curr_entry))
             gap_classes_raw[-1].append(gc)
 
-    call_map = scan_call_targets(info, registry, cfg)
+    # Pass 2 only helps multi-function clusters: a singleton cannot show a
+    # static-function signal (``callers.issubset`` needs peers). Disassembling
+    # every function for an all-singleton layout is pure overhead.
+    call_map: dict[int, set[int]] = {}
+    if any(len(funcs) > 1 for funcs in clusters_raw):
+        call_map = scan_call_targets(info, registry, cfg)
     caller_map = _invert_call_map(call_map) if call_map else {}
 
     result: list[TUCluster] = []
@@ -374,7 +379,7 @@ def cluster_functions(
         vas = [va for va, _ in funcs]
         score, evidence = _contiguity_score(gaps)
 
-        if call_map:
+        if call_map and len(vas) > 1:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
             hundredths = _score_hundredths(score) + _score_hundredths(boost)
             score = min(hundredths, 100) / 100

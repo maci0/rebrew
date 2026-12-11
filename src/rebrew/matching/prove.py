@@ -150,11 +150,12 @@ def _cached_verify_status(cfg: Any, va: int) -> str | None:
     result when metadata STATUS lags. The prover's NEAR_MATCHING gate then
     accepts functions the verifier already classified as nearly matching.
     """
-    from rebrew.verify.cache import VerifyCache, cache_identity_matches, load_verify_cache_raw
+    from rebrew.verify.cache import cache_identity_matches, load_verify_cache_raw
 
-    # The shared loader warns on an unreadable/corrupt file, so a broken cache
-    # is not mistaken for "no measured status".
-    raw = load_verify_cache_raw(cfg)
+    # Read-only: share the memoized document (status/todo do the same) instead
+    # of deep-copying every nested entry, and read the one row's status without
+    # reconstructing VerifyCacheEntry for the whole cache.
+    raw = load_verify_cache_raw(cfg, isolate=False)
     if raw is None:
         return None
     # The whole identity, not just version+target: a cache left by a rebuild
@@ -163,13 +164,14 @@ def _cached_verify_status(cfg: Any, va: int) -> str | None:
     # read another binary's EXACT as this one's.
     if not cache_identity_matches(raw, cfg):
         return None
-    try:
-        data = VerifyCache.from_dict(raw)
-    except (ValueError, AttributeError, TypeError) as exc:
-        log.warning("Ignoring malformed verify cache for prove: %s", exc)
+    entries = raw.get("entries")
+    if not isinstance(entries, dict):
         return None
-    entry = data.entries.get(f"0x{va:08x}")
-    return entry.status if entry is not None else None
+    entry = entries.get(f"0x{va:08x}")
+    if not isinstance(entry, dict):
+        return None
+    status = entry.get("status")
+    return status if isinstance(status, str) else None
 
 
 # ---------------------------------------------------------------------------
