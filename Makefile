@@ -1996,20 +1996,48 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 # Same pinned POSIX/ambient env as `make test` (see test_test_targets_pin_*):
 # the help greps and the clispec bytes must not depend on the caller's
 # locale, timezone, hash seed, or PYTHONPATH/GIT_* shadow.
+# Wall clock: the three independent `rebrew … --help` probes each pay a
+# full `uv run` startup; fan them out, then grep in fixed order so a
+# missing flag still names the same command that failed.
 cli-contract: warn-resembl ensure-uv
 	mkdir -p build/coverage
 	@set -eu; \
 	export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1; \
 	unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_CONFIG_FILE UV_CONSTRAINT UV_DEFAULT_INDEX UV_EXCLUDE_NEWER UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_FORK_STRATEGY UV_INDEX UV_INDEX_STRATEGY UV_INDEX_URL UV_LINK_MODE UV_MANAGED_PYTHON UV_NO_BINARY UV_NO_BINARY_PACKAGE UV_NO_BUILD UV_NO_BUILD_ISOLATION UV_NO_BUILD_PACKAGE UV_NO_CACHE UV_NO_MANAGED_PYTHON UV_NO_SOURCES UV_NO_SOURCES_PACKAGE UV_NO_VERIFY_HASHES UV_PRERELEASE UV_PROJECT UV_PYTHON UV_PYTHON_DOWNLOADS UV_REQUIRE_HASHES UV_RESOLUTION UV_SYSTEM_CERTS UV_WORKING_DIR UV_BREAK_SYSTEM_PACKAGES UV_COMPILE_BYTECODE UV_ENV_FILE UV_EXCLUDE UV_FROZEN UV_INSECURE_HOST UV_ISOLATED UV_KEYRING_PROVIDER UV_LOCKED UV_NO_DEV UV_NO_EDITABLE UV_NO_ENV_FILE UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE; \
-	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew build round-trip --help); \
-	printf '%s\n' "$$help" | grep -- '--strict-catalog' >/dev/null; \
-	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew verify --help); \
-	printf '%s\n' "$$help" | grep -- '--compare' >/dev/null; \
-	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew prove --help); \
-	printf '%s\n' "$$help" | grep 'NEAR_MATCHING' >/dev/null; \
+	export UV_NO_CACHE=1; \
+	tmpdir=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpdir"' EXIT; \
+	( \
+	  set +e; \
+	  NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew build round-trip --help \
+	    >"$$tmpdir/round-trip.out" 2>"$$tmpdir/round-trip.err"; \
+	  echo $$? >"$$tmpdir/round-trip.st"; \
+	) & \
+	( \
+	  set +e; \
+	  NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew verify --help \
+	    >"$$tmpdir/verify.out" 2>"$$tmpdir/verify.err"; \
+	  echo $$? >"$$tmpdir/verify.st"; \
+	) & \
+	( \
+	  set +e; \
+	  NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew prove --help \
+	    >"$$tmpdir/prove.out" 2>"$$tmpdir/prove.err"; \
+	  echo $$? >"$$tmpdir/prove.st"; \
+	) & \
+	wait; \
+	st=$$(cat "$$tmpdir/round-trip.st"); \
+	if [ "$$st" -ne 0 ]; then cat "$$tmpdir/round-trip.err" >&2; exit "$$st"; fi; \
+	grep -- '--strict-catalog' "$$tmpdir/round-trip.out" >/dev/null; \
+	st=$$(cat "$$tmpdir/verify.st"); \
+	if [ "$$st" -ne 0 ]; then cat "$$tmpdir/verify.err" >&2; exit "$$st"; fi; \
+	grep -- '--compare' "$$tmpdir/verify.out" >/dev/null; \
+	st=$$(cat "$$tmpdir/prove.st"); \
+	if [ "$$st" -ne 0 ]; then cat "$$tmpdir/prove.err" >&2; exit "$$st"; fi; \
+	grep 'NEAR_MATCHING' "$$tmpdir/prove.out" >/dev/null; \
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
 	echo 'cli-contract OK'
