@@ -2557,7 +2557,10 @@ class TestCiPins:
         assert (dest / "kept.txt").read_text(encoding="utf-8") == "old"
         assert not (dest / "cloned.txt").exists()
         # The flock inode must persist so waiters and future readers lock the same file.
-        assert {p.name for p in tmp_path.iterdir()} - {".resembl.install.lock"} == {"bin", "resembl"}
+        assert {p.name for p in tmp_path.iterdir()} - {".resembl.install.lock"} == {
+            "bin",
+            "resembl",
+        }
 
     def test_test_job_fetches_tags(self) -> None:
         """Packaging CHANGELOG↔tag contract needs each tag commit on this branch.
