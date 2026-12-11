@@ -1568,15 +1568,17 @@ _NUMPY_STRING_SCAN_MIN_BYTES = 16 * 1024
 
 
 def _scan_ascii_and_utf16_numpy(
-    raw: bytes, va: int, section: str, min_len: int, out: list[StringEntry]
+    raw: bytes, va: int, section: str, min_len: int, out: list[StringEntry], np: Any = None
 ) -> None:
     """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks.
 
     Caller must have a live :func:`rebrew.utils.numpy_module` probe; the
     shared probe (not a bare ``import``) lets tests force the scalar path
-    the same way as ``ne_compare`` / fingerprints.
+    the same way as ``ne_compare`` / fingerprints. *np* is that probe's live
+    result, passed by the caller so the probe is not taken twice per section.
     """
-    np = numpy_module()
+    if np is None:
+        np = numpy_module()
     if np is None:
         return
     n = len(raw)
@@ -1670,8 +1672,8 @@ def iter_strings(
         # scanners when the shared probe has no numpy so string inventory
         # still matches the scalar reference (same contract as
         # ``ne_compare`` / fingerprints / ``data.scan``).
-        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and numpy_module() is not None:
-            _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings)
+        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and (np := numpy_module()) is not None:
+            _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings, np)
         else:
             strings.extend(_scan_ascii(raw, va, name, min_len))
             strings.extend(_scan_utf16(raw, va, name, min_len))

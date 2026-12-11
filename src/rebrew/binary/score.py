@@ -185,9 +185,10 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
     # (and at len(built), where matched bytes stop and only missing-byte
     # informative counts accrue -- see _reference_window).
     file_stop = len(reference)
+    built_len = len(built)
     edges = {0, file_stop}
-    if 0 <= len(built) <= file_stop:
-        edges.add(len(built))
+    if 0 <= built_len <= file_stop:
+        edges.add(built_len)
     for _, start, end in windows:
         edges.add(min(max(start, 0), file_stop))
         edges.add(min(max(end, 0), file_stop))
@@ -201,12 +202,12 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         if a >= b:
             interval_counts.append((0, 0, 0))
             continue
-        if a < len(built):
+        if a < built_len:
             same, info_same, info_comp = _count_window(reference, built, a, b)
             # _count_window clips stop to len(built); the missing tail of
             # this interval (beyond built, below reference) still counts as
             # informative-compared, matching _reference_window.
-            tail_from = max(a, len(built))
+            tail_from = max(a, built_len)
             if tail_from < b:
                 info_comp += (b - tail_from) - reference[tail_from:b].count(0)
             interval_counts.append((same, info_same, info_comp))
