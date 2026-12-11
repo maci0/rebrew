@@ -1818,6 +1818,16 @@ def find_dispatch_tables(
         # tests can force each lane the same way as ``ne_compare`` /
         # ``fingerprints`` and a missing import is probed once.
         np = numpy_module() if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8) else None
+        # ``code_ranges`` come from untrusted section headers: a range end at
+        # or past 2**64 (or a negative start) overflows the uint64 lanes
+        # (values wrap, ``np.array(..., dtype=np.uint64)`` raises), while the
+        # scalar walk compares unbounded Python ints. Keep those on the
+        # scalar lane so both forms agree bit-for-bit.
+        if np is not None and not all(
+            type(lo) is int and type(hi) is int and 0 <= lo < 1 << 64 and 0 <= hi < 1 << 64
+            for lo, hi in code_ranges
+        ):
+            np = None
         if np is not None:
             np_dtype = f"{byte_order}u{ptr_size}"
             chunk_slots = 4_000_000
