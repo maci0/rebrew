@@ -373,6 +373,7 @@ def run_diff(
     from rebrew.matcher import compiler as compile_seam
     from rebrew.matcher import diff_functions, structural_similarity
 
+    is_xtensa = getattr(p.cfg, "arch", "") == "xtensa"
     res = compile_seam.build_candidate_obj_only(
         p.seed_src,
         p.cl,
@@ -387,6 +388,7 @@ def run_diff(
         # Use the shared runner to resolve and execute the configured toolchain.
         profile=getattr(p.cfg, "compiler_profile", ""),
         cfg=p.cfg,
+        section_va=p.va_int if is_xtensa else None,
     )
     if not (res.ok and res.obj_bytes):
         error_exit(f"Build failed: {res.error_msg}", json_mode=json_output, code=EXIT_ERROR)
@@ -396,7 +398,6 @@ def run_diff(
     if len(obj_bytes) > len(p.target_bytes):
         obj_bytes = obj_bytes[: len(p.target_bytes)]
 
-    is_xtensa = getattr(p.cfg, "arch", "") == "xtensa"
     invalid_relocs: list[int] = []
     bindings: list[dict[str, Any]] = []
     reloc_offsets: dict[int, str] | list[int] | None = [] if is_xtensa else res.reloc_offsets
@@ -428,7 +429,7 @@ def run_diff(
         bindings = relocation_binding_evidence(*reloc_args, **reloc_kw)
 
     xtensa_disasm = None
-    if getattr(p.cfg, "arch", "") == "xtensa":
+    if is_xtensa:
         from rebrew.compiler.xtensa import disassemble_xtensa
 
         cs_arch = capstone.CS_ARCH_X86

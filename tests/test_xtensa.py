@@ -562,7 +562,8 @@ class TestXtensaReviewRegressions:
         result = SimpleNamespace(obj_bytes=b"\x36\x41\x00\x1d\xf0", full_obj_bytes=None)
         assert alignment.record_alignment(cfg, result, b"\x36\x41\x00\x1d\xf0", 0x32001000) is None
 
-    def test_diff_functions_accepts_custom_disassembler(self) -> None:
+    @pytest.mark.parametrize("summary_only", [False, True])
+    def test_diff_functions_accepts_custom_disassembler(self, summary_only: bool) -> None:
         from rebrew.matcher.scoring import diff_functions
 
         target = bytes.fromhex("3641001df0")
@@ -578,8 +579,29 @@ class TestXtensaReviewRegressions:
             target,
             as_dict=True,
             disassembler=fake_disasm,
+            summary_only=summary_only,
         )
         assert diff is not None
         assert diff["summary"]["exact"] == 2
         assert diff["summary"]["total"] == 2
         assert diff["summary"]["invalid"] == 0
+
+    def test_register_aware_preserves_xtensa_store_offset_mismatch(self) -> None:
+        from rebrew.matcher.scoring import diff_functions
+
+        def disassemble(code: bytes) -> list[tuple[int, int, str, str, bytes]]:
+            offset = (code[1] >> 4) * 4
+            return [(0, 2, "s32i.n", f"a8, a2, {offset}", code)]
+
+        diff = diff_functions(
+            b"\x89\x02",
+            b"\x89\x12",
+            [],
+            register_aware=True,
+            as_dict=True,
+            disassembler=disassemble,
+        )
+        assert diff is not None
+        assert diff["instructions"][0]["match"] == "**"
+        assert diff["summary"]["structural"] == 1
+        assert diff["summary"]["reg"] == 0

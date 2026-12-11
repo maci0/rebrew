@@ -572,8 +572,9 @@ class TestRunToolchain:
         run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path)
         assert "--user" not in calls[0]
 
+    @pytest.mark.parametrize("runtime", ["docker", "/usr/bin/docker"])
     def test_docker_native_posix_compile_runs_as_host_user(
-        self, tmp_path: Path, monkeypatch
+        self, tmp_path: Path, monkeypatch, runtime: str
     ) -> None:
         # Native POSIX containers (e.g. xt-xcc) have no Wine prefix; running as
         # the host uid:gid lets them read/write 0700 mkdtemp workdirs on hosts
@@ -588,6 +589,7 @@ class TestRunToolchain:
         import os
 
         calls = _monkey_docker(monkeypatch)
+        monkeypatch.setattr("rebrew.compiler.toolchain.container_runtime", lambda: runtime)
         run_toolchain(spec, ["-c", "f.c"], workdir=tmp_path)
         if hasattr(os, "getuid") and hasattr(os, "getgid"):
             expected = f"{os.getuid()}:{os.getgid()}"

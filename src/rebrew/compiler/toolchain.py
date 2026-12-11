@@ -2053,7 +2053,7 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
             ["--user", f"{os.getuid()}:{os.getgid()}"]
             if spec.runtime == "native"
             and spec.flags_style == "posix"
-            and runtime == "docker"
+            and Path(runtime).name == "docker"
             and hasattr(os, "getuid")
             and hasattr(os, "getgid")
             else []
