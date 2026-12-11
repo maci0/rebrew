@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 lazy import typer
 lazy from rich.markup import escape
 
-lazy from rebrew.cli import EXIT_MISMATCH, console, json_print
+lazy from rebrew.cli import EXIT_MISMATCH, console, error_exit, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
@@ -1262,6 +1262,18 @@ def run_all(
         else:
             console.print("Dry run — exiting.")
         return 0, 0
+
+    if not stubs:
+        # A batch over zero discovered stubs matched nothing and failed
+        # nothing (0, 0), so the CLI exits 0 — a gate passes a run that did
+        # no work (mispointed reversed_dir, over-broad filter, every stub
+        # already solved). Refuse it like the empty lint/text-audit
+        # verdicts; dry-run above still previews the empty selection.
+        error_exit(
+            f"no {mode_label} functions to process: refusing an empty match verdict "
+            "(0 functions checked)",
+            json_mode=json_output,
+        )
 
     if flag_sweep:
         from rebrew.compare.coff_reloc import build_name_to_va
