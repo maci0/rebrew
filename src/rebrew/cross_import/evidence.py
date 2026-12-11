@@ -66,11 +66,17 @@ def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions |
         for index, operand in enumerate(insn.operands):
             op_type = operand.type
             if op_type == X86_OP_IMM:
-                value = operand.imm & 0xFFFFFFFF
                 offset, width = insn.imm_offset, insn.imm_size
+                # Width-sized mask: ``& 0xFFFFFFFF`` dropped the high half of a
+                # 64-bit absolute (PE32+ ``mov r64, imm64`` into .text above 4G
+                # never matched ``text_lo``), while still folding Capstone's
+                # sign-extended 32-bit immediates back to unsigned dwords.
+                value = operand.imm & ((1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF)
             elif op_type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
-                value = operand.mem.disp & 0xFFFFFFFF
                 offset, width = insn.disp_offset, insn.disp_size
+                value = operand.mem.disp & (
+                    (1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF
+                )
             else:
                 continue
             if text_lo <= value < text_hi:

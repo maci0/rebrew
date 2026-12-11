@@ -211,6 +211,7 @@ def _reloc_pages(pe: lief.PE.Binary | None, image_base: int) -> tuple[list[dict[
     pages = [
         {
             "page_rva": rva,
+            # HIGHLOW exists only on PE32; page_va stays in the 32-bit space.
             "page_va": (image_base + rva) & 0xFFFFFFFF,
             "highlow": count,
         }
@@ -233,7 +234,9 @@ def _iat_rows(pe: lief.PE.Binary | None, image_base: int) -> list[dict[str, Any]
                     "dll": dll,
                     "name": name,
                     "ordinal": int(imp.ordinal) if name is None else None,
-                    "slot_va": (image_base + int(imp.iat_address)) & 0xFFFFFFFF,
+                    # Full VA: a PE32+ image base (e.g. 0x140000000) must not
+                    # be truncated to 32 bits the way HIGHLOW page_va is.
+                    "slot_va": image_base + int(imp.iat_address),
                 }
             )
     return rows
@@ -252,7 +255,8 @@ def _export_rows(pe: lief.PE.Binary | None, image_base: int) -> list[dict[str, A
             {
                 "name": _lief_str(entry.name),
                 "ordinal": int(entry.ordinal),
-                "va": (image_base + int(entry.address)) & 0xFFFFFFFF,
+                # Same full-width VA as layout_meta.extract_layout exports.
+                "va": image_base + int(entry.address),
             }
         )
     return rows

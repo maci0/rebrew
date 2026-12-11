@@ -391,7 +391,14 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
         target_fmt = (getattr(cfg, "format", "") or getattr(cfg, "binary_format", "") or "").lower()
         arch = str(getattr(cfg, "arch", "") or "x86_32")
         if target_fmt == "elf":
-            pointer_size = int(getattr(cfg, "pointer_size", 0) or (8 if arch.endswith("64") else 4))
+            # try_parse_int: bare int() truncates 8.5 -> 8 and accepts True as 1,
+            # which would emit the wrong ELF class for a corrupt config value.
+            parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 0) or 0)
+            pointer_size = (
+                parsed_ptr
+                if parsed_ptr in (4, 8)
+                else (8 if arch.endswith("64") else 4)
+            )
             endian = str(getattr(cfg, "endian", "") or "")
             if not endian:
                 binary_path = getattr(cfg, "target_binary", None)

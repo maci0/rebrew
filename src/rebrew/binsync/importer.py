@@ -82,7 +82,6 @@ lazy from rebrew.utils import (
     c_comment_safe,
     fold_ident,
     is_safe_c_ident,
-    parse_int_literal,
     preset_module_key,
     strip_body,
     try_parse_int,
@@ -155,12 +154,15 @@ def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[st
         if value in (None, ""):
             continue
         if field == "size":
-            try:
-                value = parse_int_literal(str(value))
-            except ValueError:
-                raise ValueError(f"BinSync size {value!r} is not an integer") from None
-            if value <= 0:
-                raise ValueError(f"BinSync size {value} is not a positive byte count")
+            # try_parse_int: str(16.0) then parse_int_literal rejects an
+            # integral float that TOML/JSON sometimes carries, and bare
+            # int() would truncate 12.9 -> 12 into a wrong global size.
+            parsed = try_parse_int(value)
+            if parsed is None:
+                raise ValueError(f"BinSync size {value!r} is not an integer")
+            if parsed <= 0:
+                raise ValueError(f"BinSync size {parsed} is not a positive byte count")
+            value = parsed
         if normalize_sync_value(field, value, kind="global") != normalize_sync_value(
             field, record.get(field), kind="global"
         ):

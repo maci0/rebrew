@@ -197,11 +197,19 @@ def residue_report(
                 counts[name] = counts.get(name, 0) + (right - left)
                 first.setdefault(name, int(diffs[left]))
     outside = int(diffs.size) - sum(counts.values())
-    if outside:
+    # ``outside > 0``: a negative remainder (hostile overlapping *bad* rows
+    # double-counting) must not IndexError on ``diffs[len(diffs)]`` below or
+    # invent an outside row that over-accounts the text.
+    if outside > 0:
         # Extents tile [first start, last end), so residue outside them is
         # either before the first function or after the last one.
         if extents and int(np.searchsorted(diffs, extents[0][0], side="left")) == 0:
-            first_outside = int(diffs[int(np.searchsorted(diffs, extents[-1][1], side="left"))])
+            after = int(np.searchsorted(diffs, extents[-1][1], side="left"))
+            # Guard the empty-after case the same way: overlapping attribution
+            # can leave outside > 0 with no diff past the last end.
+            first_outside = (
+                int(diffs[0]) if after >= int(diffs.size) else int(diffs[after])
+            )
         else:
             first_outside = int(diffs[0])
         counts["<outside the non-matching functions>"] = outside

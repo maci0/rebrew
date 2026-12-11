@@ -24,7 +24,7 @@ import typer
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text
+lazy from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text, try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -85,10 +85,11 @@ def read_calibrated_tail(path: Path) -> int | None:
     if m is None:
         return None
     raw = m.group(1)
-    try:
-        return int(raw, 16 if raw.lower().startswith("0x") else 10)
-    except ValueError:
-        return None
+    # try_parse_int / parse_int_literal: bare int(raw, 0) rejects decimal
+    # ``010`` and int(raw, 10) would accept a float string via a different
+    # path; keep calibrated tails as non-negative integral sizes only.
+    parsed = try_parse_int(raw)
+    return parsed if parsed is not None and parsed >= 0 else None
 
 
 def load_data_symbols(metadata: Path) -> list[tuple[int, str, str]]:
