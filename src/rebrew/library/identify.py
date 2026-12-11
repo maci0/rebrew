@@ -690,14 +690,14 @@ def _flirt_candidates(
 
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []
-    reported: list[tuple[int, list[str]]] = []
+    reported: list[tuple[int, frozenset[str]]] = []
     for cand in sorted(out, key=lambda c: c.va):
         names = list(cand.names) or [cand.name]
         if same_name_overlap(cand.va, names, reported):
             if same_name is not None:
                 same_name.append(cand.va)
             continue
-        reported.append((cand.va, names))
+        reported.append((cand.va, frozenset(names)))
         kept.append(cand)
     return kept
 
@@ -980,7 +980,11 @@ def _resolve_lib_dir(cfg: Any, lib_dir: Path | None) -> Path | None:
 
     candidates.append(toolchains_repo() / "msvc" / "6.0-win32" / "source" / "VC98" / "Lib")
     for cand in candidates:
-        if cand.is_dir() and list(_iter_libs(cand)):
+        # Existence only: sorting and materializing every *.lib just to ask
+        # "is the directory empty?" was O(n log n) work on large Lib trees.
+        if cand.is_dir() and any(
+            p.is_file() and p.suffix.lower() == ".lib" for p in cand.iterdir()
+        ):
             return cand
     return None
 

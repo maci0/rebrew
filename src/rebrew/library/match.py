@@ -384,6 +384,20 @@ def resolve_native_callees(
     loaded_by_owner: dict[str, Any] = {}
     for owner, blobs in contents.items():
         loaded_by_owner[owner] = load_coff(blobs[0]) if len(blobs) == 1 else None
+    # Defined i386 symbols by owner once: each match used to walk that owner's
+    # full symbol table again for the same name.
+    defined_by_owner: dict[str, dict[str, Any]] = {}
+    for owner, loaded in loaded_by_owner.items():
+        if loaded is None:
+            continue
+        coff, symbols, names = loaded
+        if int(coff.header.machine) != 0x14C:
+            continue
+        by_name: dict[str, Any] = {}
+        for s, name in zip(symbols, names, strict=True):
+            if s.section is not None and name not in by_name:
+                by_name[name] = s
+        defined_by_owner[owner] = by_name
     # One target load for every REL32 site and callee body: extract_raw_bytes
     # re-enters the binary cache per call, and a wrapper can have dozens of
     # call sites each with multiple eligible callees.
@@ -393,101 +407,90 @@ def resolve_native_callees(
     for symbol, owner in matches:
         calls: list[dict[str, Any]] = []
         record: dict[str, Any] = {"symbol": symbol, "object": owner, "calls": calls}
-        loaded = loaded_by_owner.get(owner)
-        if loaded is None:
+        owner_syms = defined_by_owner.get(owner)
+        parent = owner_syms.get(symbol) if owner_syms is not None else None
+        if parent is None:
             record["status"] = "unresolved"
         else:
-            coff, symbols, names = loaded
-            parent = next(
-                (
-                    s
-                    for s, name in zip(symbols, names, strict=True)
-                    if name == symbol and s.section is not None
-                ),
-                None,
+            section = parent.section
+            assert section is not None
+            body = bytes(section.content)
+            size = min(
+                compared_size, next(len(code) for obj, code, _ in index[symbol] if obj == owner)
             )
-            if int(coff.header.machine) != 0x14C or parent is None:
-                record["status"] = "unresolved"
-            else:
-                section = parent.section
-                assert section is not None
-                body = bytes(section.content)
-                size = min(
-                    compared_size, next(len(code) for obj, code, _ in index[symbol] if obj == owner)
+            for reloc in section.relocations:
+                offset = reloc.address - parent.value
+                if not (offset > 0 and offset + 4 <= size):
+                    continue
+                if int(reloc.type) & 0xFFFF != 20 or body[reloc.address - 1] not in (
+                    0xE8,
+                    0xE9,
+                ):
+                    continue
+                reference = (
+                    extract_bytes_at_va(binary_info, va + offset, 4, trim_padding=False) or b""
                 )
-                for reloc in section.relocations:
-                    offset = reloc.address - parent.value
-                    if not (offset > 0 and offset + 4 <= size):
-                        continue
-                    if int(reloc.type) & 0xFFFF != 20 or body[reloc.address - 1] not in (
-                        0xE8,
-                        0xE9,
-                    ):
-                        continue
-                    reference = (
-                        extract_bytes_at_va(binary_info, va + offset, 4, trim_padding=False) or b""
+                addend = int.from_bytes(
+                    body[reloc.address : reloc.address + 4], "little", signed=True
+                )
+                destination = (
+                    va + offset + 4 + int.from_bytes(reference, "little", signed=True) - addend
+                ) & 0xFFFFFFFF
+                name = reloc.symbol.name if reloc.symbol is not None else ""
+                callee = decode_binary_name(name)
+                call: dict[str, Any] = {
+                    "offset": offset,
+                    "symbol": callee,
+                    "va": hex(destination),
+                    "status": "unresolved",
+                }
+                eligible = [
+                    (obj, code, masks)
+                    for obj, code, masks in index.get(callee, [])
+                    if len(code) >= MIN_BYTES
+                    and " -> " not in obj
+                    and _enough_fixed_bytes(
+                        len(code) - sum(1 for i in masks if 0 <= i < len(code)),
+                        len(code),
+                        MIN_FIXED_FRACTION,
                     )
-                    addend = int.from_bytes(
-                        body[reloc.address : reloc.address + 4], "little", signed=True
-                    )
-                    destination = (
-                        va + offset + 4 + int.from_bytes(reference, "little", signed=True) - addend
-                    ) & 0xFFFFFFFF
-                    name = reloc.symbol.name if reloc.symbol is not None else ""
-                    callee = decode_binary_name(name)
-                    call: dict[str, Any] = {
-                        "offset": offset,
-                        "symbol": callee,
-                        "va": hex(destination),
-                        "status": "unresolved",
-                    }
-                    eligible = [
-                        (obj, code, masks)
-                        for obj, code, masks in index.get(callee, [])
-                        if len(code) >= MIN_BYTES
-                        and " -> " not in obj
-                        and _enough_fixed_bytes(
-                            len(code) - sum(1 for i in masks if 0 <= i < len(code)),
-                            len(code),
-                            MIN_FIXED_FRACTION,
+                ]
+                if eligible and destination != va and callee != symbol:
+                    outcomes: list[bool | None] = []
+                    # One native window covers every eligible length at
+                    # this destination; extract_bytes_at_va clamps to the
+                    # file-backed span so a longer request still yields
+                    # the shorter bytes a per-size read would have.
+                    need = max(len(code) for _, code, _ in eligible)
+                    try:
+                        native_window = (
+                            extract_bytes_at_va(
+                                binary_info, destination, need, trim_padding=False
+                            )
+                            or b""
                         )
-                    ]
-                    if eligible and destination != va and callee != symbol:
-                        outcomes: list[bool | None] = []
-                        # One native window covers every eligible length at
-                        # this destination; extract_bytes_at_va clamps to the
-                        # file-backed span so a longer request still yields
-                        # the shorter bytes a per-size read would have.
-                        need = max(len(code) for _, code, _ in eligible)
-                        try:
-                            native_window = (
-                                extract_bytes_at_va(
-                                    binary_info, destination, need, trim_padding=False
-                                )
-                                or b""
-                            )
-                        except OSError, ValueError:
-                            native_window = None
-                        for obj, code, masks in eligible:
-                            if native_window is None or len(native_window) < len(code):
-                                outcomes.append(None)
-                                continue
-                            native = native_window[: len(code)]
-                            outcomes.append(
-                                bool(match_bytes({callee: [(obj, code, masks)]}, native))
-                            )
-                        if any(outcome is True for outcome in outcomes):
-                            call["status"] = "supported"
-                        elif all(outcome is False for outcome in outcomes):
-                            call["status"] = "contradicted"
-                    calls.append(call)
-                record["status"] = (
-                    "contradicted"
-                    if any(c["status"] == "contradicted" for c in calls)
-                    else "supported"
-                    if calls and all(c["status"] == "supported" for c in calls)
-                    else "unresolved"
-                )
+                    except OSError, ValueError:
+                        native_window = None
+                    for obj, code, masks in eligible:
+                        if native_window is None or len(native_window) < len(code):
+                            outcomes.append(None)
+                            continue
+                        native = native_window[: len(code)]
+                        outcomes.append(
+                            bool(match_bytes({callee: [(obj, code, masks)]}, native))
+                        )
+                    if any(outcome is True for outcome in outcomes):
+                        call["status"] = "supported"
+                    elif all(outcome is False for outcome in outcomes):
+                        call["status"] = "contradicted"
+                calls.append(call)
+            record["status"] = (
+                "contradicted"
+                if any(c["status"] == "contradicted" for c in calls)
+                else "supported"
+                if calls and all(c["status"] == "supported" for c in calls)
+                else "unresolved"
+            )
         if record["status"] != "contradicted":
             kept.append((symbol, owner))
         evidence.append(record)

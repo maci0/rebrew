@@ -1230,7 +1230,9 @@ def code_regions(info: Any) -> list[tuple[int, bytes, str]]:
     return sorted(regions, key=lambda region: region[0])
 
 
-def same_name_overlap(va: int, names: list[str], reported: list[tuple[int, list[str]]]) -> bool:
+def same_name_overlap(
+    va: int, names: list[str], reported: list[tuple[int, frozenset[str]]]
+) -> bool:
     """True when a match in *reported* (address order) starts within the 32-byte lead before *va*
     and carries one of *names*.
 
@@ -1240,7 +1242,7 @@ def same_name_overlap(va: int, names: list[str], reported: list[tuple[int, list[
     for earlier, earlier_names in reversed(reported):
         if va - earlier >= _MIN_MATCH_WINDOW:
             return False
-        if earlier < va and any(name in earlier_names for name in names):
+        if earlier < va and not earlier_names.isdisjoint(names):
             return True
     return False
 
@@ -1327,11 +1329,12 @@ def matches_at(
 ) -> list[dict[str, Any]]:
     """:func:`match_text`'s matches from the hits :func:`offset_hits` found."""
     matches: list[dict[str, Any]] = []
-    reported: list[tuple[int, list[str]]] = []
+    reported: list[tuple[int, frozenset[str]]] = []
     seen_vas: set[int] = set()
     for offset in sorted(found):
         va = base_va + offset
-        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
+        # startswith avoids a per-hit bytes slice on the match filter path.
+        if code_data.startswith(_ZERO_LEAD, offset):
             if zero_fill is not None:
                 zero_fill.append(va)
             continue
@@ -1345,7 +1348,7 @@ def matches_at(
             if same_name is not None:
                 same_name.append(va)
             continue
-        reported.append((va, names))
+        reported.append((va, frozenset(names)))
         matches.append(
             {
                 "va": va,
@@ -1476,7 +1479,7 @@ def main(
     skipped = 0
     skipped_zero_fill = 0
     skipped_same_name = 0
-    reported: list[tuple[int, list[str]]] = []
+    reported: list[tuple[int, frozenset[str]]] = []
     matches_list: list[dict[str, Any]] = []
     ambiguous_list: list[dict[str, Any]] = []
     stride = arch_stride(native_arch or arch)
@@ -1546,7 +1549,7 @@ def main(
         if same_name_overlap(va, names, reported):
             skipped_same_name += 1
             return
-        reported.append((va, names))
+        reported.append((va, frozenset(names)))
         if json_output:
             matches_list.append(
                 {"va": f"0x{va:08x}", "size": func_size, "names": names, **unstated_marks(source)}
