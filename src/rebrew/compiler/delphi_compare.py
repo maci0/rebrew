@@ -62,7 +62,9 @@ def program_inputs_digest(unit: Path) -> str:
         for path in entries:
             if path == program or (path.suffix.lower() in UNIT_SUFFIXES and path.is_file()):
                 h.update(path.name.encode("utf-8", errors="surrogateescape") + b"\0")
-                h.update(hashlib.sha256(path.read_bytes()).digest())
+                # Streamed digest: read_bytes() pinned each unit whole only to hash it.
+                with path.open("rb") as stream:
+                    h.update(hashlib.file_digest(stream, "sha256").digest())
     except OSError:
         return ""
     return h.hexdigest()
