@@ -70,6 +70,41 @@ class TestScoreMatrix:
         assert np.array_equal(sim._best_matches([], [_sig(MOV_RET)])[1], np.zeros(0))
         assert np.array_equal(sim._best_matches([], [])[1], np.zeros(0))
 
+    def test_best_matches_does_not_lift_just_below_cut(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A best score one ulp below 95 stays below 95 after flooring.
+
+        ``_best_matches`` used to ``round`` then ``floor`` the scaled score;
+        ``np.round(nextafter(95, 0) * 1e6, 6)`` became ``95000000`` and the
+        aggregate's ``>= 95`` bucket admitted a below-cut match. Bare floor
+        keeps that input at ``94.999999``.
+        """
+        import math
+
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+
+        just_below = math.nextafter(95.0, 0.0)
+
+        def _inject(
+            block: np.ndarray,
+            na_rows: np.ndarray,
+            nb: np.ndarray,
+            rows: slice,
+            count_specs: object,
+            *,
+            round_floor: bool = True,
+        ) -> None:
+            block[:] = just_below
+
+        # One A vs two equal B columns so the near-tie floor path also runs.
+        monkeypatch.setattr(sim, "_score_block", _inject)
+        _idx, scores = sim._best_matches([_sig(MOV_RET)], [_sig(MOV_RET), _sig(MOV_RET)])
+        assert float(scores[0]) < 95.0
+        assert float(scores[0]) == 94.999999
+
     def test_blocked_rows_match_single_block_rows(self) -> None:
         """Blocked score_matrix rows equal the one-row (single-block) lanes.
 
