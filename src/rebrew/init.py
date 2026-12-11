@@ -413,13 +413,19 @@ def _prune_stale_scaffold(cwd: Path, stale: list[tuple[str, str]]) -> list[str]:
             kept.append(rel)
             continue
         path = cwd / rel
-        path.unlink()
+        # missing_ok: the stale scan is not locked against a concurrent
+        # refresh (or an operator delete) that already removed the file.
+        path.unlink(missing_ok=True)
         parent = path.parent
         # Reap emptied skill directories, but keep .agents/ itself.
         while parent != cwd and parent.name != ".agents" and parent.is_dir():
-            if any(parent.iterdir()):
+            try:
+                if any(parent.iterdir()):
+                    break
+                parent.rmdir()
+            except OSError:
+                # Peer refresh recreated an entry, or the dir vanished.
                 break
-            parent.rmdir()
             parent = parent.parent
     return kept
 

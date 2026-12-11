@@ -417,10 +417,13 @@ def _op_constants() -> tuple[Any, Any, Any]:
     """Return ``(CS_OP_REG, CS_OP_IMM, CS_OP_MEM)`` from capstone (cached).
 
     ``_classify_insn`` runs per disassembled instruction over whole code
-    sections, so the import machinery must not run per call."""
+    sections, so the import machinery must not run per call.
+
+    No unlocked warm path (same shape as :func:`rebrew.utils.numpy_module`):
+    the lock release that publishes the tuple is the free-threading acquire
+    barrier every reader needs.
+    """
     global _OP_CONSTANTS
-    if _OP_CONSTANTS is not None:
-        return _OP_CONSTANTS
     with _OP_CONSTANTS_LOCK:
         if _OP_CONSTANTS is None:
             try:
