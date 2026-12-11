@@ -620,3 +620,70 @@ def test_a_run_of_stars_does_not_backtrack() -> None:
 
     code = "from rebrew.ghidra.commands import _C_TYPE_RE\nassert not _C_TYPE_RE.fullmatch('int ' + '*' * 40 + '!')\n"
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+class TestPullDataThreadedFetch:
+    def test_every_get_data_job_runs_once(self, tmp_path: Any, monkeypatch: Any) -> None:
+        """The threaded ``get-data`` pool runs each pending symbol exactly once.
+
+        ``pull_data`` fetches addressed symbols through a
+        ``ThreadPoolExecutor`` map, then folds names sequentially in the
+        mapped order so sanitised collisions keep the first winner. A job
+        dropped or duplicated by the pool would lose or repeat a global
+        in the header.
+        """
+        import threading
+
+        symbols = [
+            {"name": f"g_sym{i}", "address": f"0x004030{i:02x}", "isFunction": False}
+            for i in range(25)
+        ]
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+
+        def _fetch_raw(
+            client: Any,
+            endpoint: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            request_id: int,
+            session_id: str = "",
+        ) -> Any:
+            _ = client, endpoint, session_id
+            if tool_name == "get-symbols-count":
+                return {"count": len(symbols)}
+            if tool_name == "get-symbols":
+                return symbols
+            if tool_name == "get-data":
+                addr = str(arguments["addressOrSymbol"])
+                with seen_lock:
+                    seen.append(addr)
+                return {
+                    "address": addr,
+                    "dataType": "int",
+                    "length": 4,
+                    "symbolName": next(s["name"] for s in symbols if s["address"] == addr),
+                }
+            raise AssertionError(f"unexpected tool call: {tool_name}")
+
+        _mock_httpx(monkeypatch)
+        monkeypatch.setattr(
+            "rebrew.ghidra.commands.init_mcp_session", lambda client, endpoint: "session-1"
+        )
+        monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fetch_raw)
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                reversed_dir=tmp_path,
+                target_binary=tmp_path / "target.exe",
+                format="pe",
+            ),
+        )
+        pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False)
+
+        # Every job ran exactly once, whatever order the workers finished in.
+        assert sorted(seen) == sorted(s["address"] for s in symbols)
+        assert len(seen) == len(set(seen)) == len(symbols)
+        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
+        for sym in symbols:
+            assert f"extern int {sym['name']};" in header

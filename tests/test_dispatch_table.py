@@ -491,6 +491,69 @@ class TestDispatchTableNumpyLanes:
         # Planted fault: dropping the first hit must fail the lane compare.
         assert vector[1:] != scalar
 
+    def test_overflow_code_ranges_stay_on_scalar_lane(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Out-of-uint64 code ranges must match the scalar walk, lane forced or not.
+
+        ``code_ranges`` come from untrusted section headers: an end at or
+        past 2**64 (or a negative start) overflows the uint64 lanes, so
+        the scan keeps those ranges on the scalar lane. Forcing numpy on
+        must not invent or drop hits around the boundary -- the wrapped
+        lane would read ``hi == 2**64`` as 0 and drop every hit.
+        """
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+
+        np = pytest.importorskip("numpy")
+        info = SimpleNamespace(
+            format="elf",
+            arch="x86",
+            endian="little",
+            pointer_size=4,
+            ne_segments=(),
+        )
+        cases = (
+            # (lo, hi, stored leading slots); trailing slots are zero and
+            # count whenever the range holds 0.
+            (0, 1 << 64, [0, 1, 0xFFFFFFFF]),
+            (0, (1 << 64) + 0x1000, [0, 5]),
+            (-0x1000, 0x1000, [0, 0x800]),
+            (1 << 64, (1 << 64) + 0x1000, [0, 1]),
+        )
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        for lo, hi, stored in cases:
+            n_slots = 5000
+            body = bytearray(b"\x00" * (n_slots * 4))
+            for slot, val in enumerate(stored):
+                struct.pack_into("<I", body, slot * 4, val)
+            want_targets = [
+                val for val in [*stored, *([0] * (n_slots - len(stored)))] if lo <= val < hi
+            ]
+            sections = {
+                ".text": {"va": lo, "size": hi - lo, "file_offset": 0, "raw_size": 0},
+                ".data": {
+                    "va": 0x9000,
+                    "size": len(body),
+                    "file_offset": 0,
+                    "raw_size": len(body),
+                },
+            }
+
+            monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+            tables = find_dispatch_tables(
+                bytes(body), sections, {}, min_entries=1, ptr_size=4, info=info
+            )
+            scalar = [e.target_va for t in tables for e in t.entries]
+            assert scalar == want_targets, (lo, hi)
+            monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+            tables = find_dispatch_tables(
+                bytes(body), sections, {}, min_entries=1, ptr_size=4, info=info
+            )
+            vector = [e.target_va for t in tables for e in t.entries]
+            assert vector == scalar, (lo, hi)
+
 
 class TestNeDispatchTables:
     """find_dispatch_tables with an NE BinaryInfo finds far-pointer VMTs."""
