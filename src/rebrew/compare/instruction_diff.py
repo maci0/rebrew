@@ -106,12 +106,14 @@ def _masked(raw: bytes, start: int, relocs: set[int]) -> bytes:
     """
     if not relocs:
         return raw
-    out = bytearray(raw)
     end = start + len(raw)
+    out: bytearray | None = None
     for offset in relocs:
         if start <= offset < end:
+            if out is None:
+                out = bytearray(raw)
             out[offset - start] = 0
-    return bytes(out)
+    return bytes(out) if out is not None else raw
 
 
 def instruction_diff(
