@@ -16,7 +16,6 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_bytes_equal,
     file_lock,
-    parse_int_literal,
     replace_lone_surrogates,
     sha256_file,
     try_parse_int,
@@ -72,11 +71,16 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
 
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
     document = msgspec.json.decode(inventory.read_text(encoding="utf-8-sig"))
-    if not isinstance(document, list):
+    # Same shape and int rules as repair_inventory_extents.prepare: non-dict
+    # rows and bool/truncated-float extents must raise ValueError, not TypeError
+    # from subscripting null or parse_int_literal(str(16.0)) rejecting a size
+    # the write path would accept via _row_int.
+    if not isinstance(document, list) or any(not isinstance(row, dict) for row in document):
         raise ValueError("native inventory must be an array of function rows")
     rows = {}
     for row in document:
-        va, inventory_size = (parse_int_literal(str(row[key])) for key in ("va", "size"))
+        va = _row_int(row["va"], field="va")
+        inventory_size = _row_int(row["size"], field="size")
         if va < 0 or inventory_size < 0 or va in rows:
             raise ValueError("native inventory has duplicate addresses or negative extents")
         rows[va] = inventory_size

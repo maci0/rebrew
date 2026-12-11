@@ -803,7 +803,9 @@ def record_upload(
                         return float("-inf")
                     try:
                         stamp = float(raw or 0)
-                    except TypeError, ValueError:
+                    except TypeError, ValueError, OverflowError:
+                        # A corrupt ledger int past float range (10**1000)
+                        # must not abort eviction: treat it as oldest.
                         return float("-inf")
                     return stamp if math.isfinite(stamp) else float("-inf")
 
@@ -829,11 +831,13 @@ def _is_recent(entry: dict[str, str], now: float) -> bool:
     raw_at = entry.get("at", 0)
     # bool is a float() success (True -> 1.0) and would age a stamp to the
     # epoch; non-numeric containers raise TypeError, not ValueError.
+    # OverflowError: a corrupt ledger int past float range must not abort
+    # retention filtering (``float(10**1000)``).
     if isinstance(raw_at, bool):
         return False
     try:
         at = float(raw_at or 0)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return False
     if not math.isfinite(at) or not math.isfinite(now):
         return False
