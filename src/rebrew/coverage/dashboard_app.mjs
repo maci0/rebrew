@@ -548,12 +548,17 @@ function renderSummary(s) {
   pendingModuleBlank = false;
   $("status").disabled = false;
   $("module").disabled = false;
+  // Coverage arrives as a JSON number, but a nullish-only fallback lets a
+  // corrupt NaN/Infinity (or a string) through: NaN prints "NaN%", a string
+  // throws on .toFixed and blanks the cards. Read only a finite number,
+  // else the same 0.0 the server reports for a missing .text.
+  const coverageText = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0).toFixed(1) + "%";
   const cards = [
     ["Functions", s.function_stats.total, null,
       "Functions — total for this target (cards below filter the Functions view)"],
-    ["Matched coverage", (s.coverage_pct ?? 0).toFixed(1) + "%", null,
+    ["Matched coverage", coverageText(s.coverage_pct), null,
       "Matched coverage — share of .text bytes in byte-matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
-    ["Identified coverage", (s.identified_pct ?? 0).toFixed(1) + "%", null,
+    ["Identified coverage", coverageText(s.identified_pct), null,
       "Identified coverage — share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
   ];
   // Same order as the Status select.

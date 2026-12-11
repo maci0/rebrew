@@ -837,9 +837,23 @@ def _is_recent(entry: dict[str, str], now: float) -> bool:
         at = float(raw_at or 0)
     except TypeError, ValueError, OverflowError:
         return False
-    if not math.isfinite(at) or not math.isfinite(now):
+    # ``isfinite`` coerces a bare int to float, so a ``now`` past float
+    # range (``10**400``) raises OverflowError like the corrupt ``at``
+    # above, aborting the retention filter instead of reading expired.
+    # Compare in the input type first: any ``now`` past float range is
+    # either an age past retention (positive) or a far-future stamp
+    # beyond tolerance (negative), so neither reads recent.
+    if isinstance(now, bool) or not isinstance(now, (int, float)):
         return False
-    age = now - at
+    if isinstance(now, float) and not math.isfinite(now):
+        return False
+    if not math.isfinite(at):
+        return False
+    try:
+        now_f = float(now)
+    except OverflowError:
+        return False
+    age = now_f - at
     # A backward NTP/manual step makes age negative; treat a future stamp as
     # newly recorded (within tolerance) instead of expiring the scratch forever.
     # Beyond tolerance the stamp is implausible (corrupt/tampered) and not reused.

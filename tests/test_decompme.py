@@ -1208,6 +1208,22 @@ class TestUploadLedger:
         )
         assert beyond is None
 
+    def test_huge_int_now_is_not_reused(self, tmp_path: Path) -> None:
+        """A ``now`` past float range reads expired, never raises.
+
+        ``math.isfinite(10**400)`` raises ``OverflowError`` (it coerces
+        to float first); the corrupt-``at`` lane already guards that,
+        so the ``now`` lane must too, else retention filtering aborts
+        instead of reading the entry as aged out.
+        """
+        digest = decompme.scratch_digest(self._payload(), "https://decomp.me")
+        decompme.record_upload(
+            tmp_path, digest, "abc", "tok", "https://decomp.me", now=1_700_000_000.0
+        )
+        assert decompme._is_recent({"at": "1700000000"}, 10**400) is False
+        assert decompme._is_recent({"at": "1700000000"}, -(10**400)) is False
+        assert decompme.recorded_upload(tmp_path, digest, "https://decomp.me", now=10**400) is None
+
 
 class TestReplyCaps:
     def test_streamed_oversized_scratch_reply_is_refused(self) -> None:
