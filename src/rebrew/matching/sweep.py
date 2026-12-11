@@ -50,6 +50,27 @@ lazy from rebrew.workspace.config import config_path
 log = logging.getLogger(__name__)
 
 
+def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -> float | None:
+    """``now() + timeout_min * 60`` deadline, or ``None`` when unbounded.
+
+    Non-positive budgets are unbounded. A huge budget (``10**320`` minutes
+    from a programmatic caller) saturates to ``+inf`` — effectively
+    unbounded but still a deadline timestamp callers compare against —
+    instead of raising ``OverflowError`` on ``int * 60`` float conversion.
+    ``inf`` minutes likewise reads as unbounded-far; NaN reads as
+    unbounded (``nan > 0`` is false), matching the ``timeout_min > 0``
+    guard the call sites already used.
+    """
+    if not (timeout_min > 0):
+        return None
+    clock = now if now is not None else time.monotonic
+    try:
+        deadline = clock() + timeout_min * 60
+    except OverflowError:
+        return math.inf
+    return deadline if math.isfinite(deadline) else math.inf
+
+
 def print_structural_similarity(sim: Any) -> None:
     """Print a :class:`StructuralSimilarity` result to the console."""
     verdict = "flag sweep MAY help" if sim.flag_sensitive else "flags unlikely to help"
@@ -436,8 +457,7 @@ def run_single_flag_sweep(
     it makes the sweep replayable: the same virtual clock yields the same
     combo count on a fast and a slow machine alike.
     """
-    now = clock if clock is not None else time.monotonic
-    deadline = now() + timeout_min * 60 if timeout_min > 0 else None
+    deadline = timeout_deadline(timeout_min, clock)
     try:
         results = _run_flag_sweep_for(
             p,
@@ -878,13 +898,12 @@ def run_single_toolchain_flag_sweep(
     :func:`time.monotonic`), so a replayed sweep is bounded by virtual time
     instead of by however long the compiles happen to take.
     """
-    now = clock if clock is not None else time.monotonic
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
     rows: list[dict[str, Any]] = []
     for profile, cl_cmd, inc_dir in toolchains:
-        sweep_deadline = now() + timeout_min * 60 if timeout_min > 0 else None
+        sweep_deadline = timeout_deadline(timeout_min, clock)
         results = _run_flag_sweep_for(
             p, cl_cmd, inc_dir, profile, tier, jobs, deadline=sweep_deadline, clock=clock
         )

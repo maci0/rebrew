@@ -10,7 +10,6 @@ import logging
 import threading
 from typing import TYPE_CHECKING, Any, NamedTuple
 lazy import math
-lazy import time
 lazy from collections.abc import Callable
 lazy from fractions import Fraction
 lazy from pathlib import Path
@@ -48,6 +47,7 @@ lazy from rebrew.matching.sweep import (
     compile_cflags,
     run_flag_sweep,
     select_annotation,
+    timeout_deadline,
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.storage import metadata_write_lock
@@ -386,7 +386,9 @@ def run_single_ga(
             "pop_size": pop_size,
             "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
-            "elapsed_sec": round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None,
+            "elapsed_sec": floor_places(ga.elapsed_sec, 2)
+            if math.isfinite(ga.elapsed_sec)
+            else None,
             "stagnant_gens": ga.stagnant_gens,
             "restarts": ga.restarts,
             "seed": ga.rng_seed,
@@ -644,7 +646,7 @@ def _run_one_stub_ga(
     # are individually bounded by compile_timeout, so the worst-case
     # overshoot past the deadline is one in-flight compile.
     # Use the same timeout budget as the flag sweep. Zero is unbounded.
-    deadline = (clock or time.monotonic)() + timeout_min * 60 if timeout_min > 0 else None
+    deadline = timeout_deadline(timeout_min, clock)
     try:
         best_src, best_score = ga.run(deadline=deadline, clock=clock)
         matched = best_score < EXACT_SCORE_THRESHOLD
@@ -1684,7 +1686,7 @@ def _run_batch_flag_sweep(
 
         # Bound the sweep itself. Nonpositive budgets are unbounded,
         # as in the single-function sweep and GA paths.
-        sweep_deadline = (clock or time.monotonic)() + timeout_min * 60 if timeout_min > 0 else None
+        sweep_deadline = timeout_deadline(timeout_min, clock)
         try:
             best_score, best_flags, all_results = run_flag_sweep(
                 stub, cfg, tier=tier, jobs=jobs, deadline=sweep_deadline, clock=clock

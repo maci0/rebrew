@@ -676,18 +676,23 @@ def _publish_budget(cfg: Any) -> None:
     and the docs describe is the one the budget checks and the HTTP timeout use.
     ``cfg`` values are already ints (the loader parsed them), so no re-parse and
     no second clamp runs; a hand-built ``SimpleNamespace`` cfg with the field
-    absent falls back to the env parse below.
+    absent falls back to the env parse below. Values that are not plain
+    ints (``bool``, float) or that fall outside the loader's ranges are
+    left unpublished instead: ``isinstance(True, int)`` would publish a
+    1-unit ceiling, a float timeout never published at all, and a huge
+    int timeout raised ``OverflowError`` in ``float()`` here. The helpers
+    then fall back to the env parse, which validates and clamps.
     """
     global _resolved_max_requests, _resolved_max_tokens, _resolved_timeout
     reqs = getattr(cfg, "llm_max_requests", None)
     tokens = getattr(cfg, "llm_max_tokens", None)
     tmo = getattr(cfg, "llm_timeout", None)
     with _budget_lock:
-        if isinstance(reqs, int):
+        if isinstance(reqs, int) and not isinstance(reqs, bool) and reqs >= 0:
             _resolved_max_requests = reqs
-        if isinstance(tokens, int):
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
             _resolved_max_tokens = tokens
-        if isinstance(tmo, int):
+        if isinstance(tmo, int) and not isinstance(tmo, bool) and 5 <= tmo <= 1800:
             _resolved_timeout = float(tmo)
 
 
