@@ -412,7 +412,6 @@ def _scan_source_unsorted(
     *,
     file: str,
     strict: bool = False,
-    cursor: ts.QueryCursor | None = None,
     language: ts.Language | None = None,
 ) -> list[dict[str, Any]]:
     """Scan one C source *text*; findings are unsorted (caller sorts).
@@ -421,11 +420,14 @@ def _scan_source_unsorted(
     *strict* raises :class:`SecurityScanUnavailable`; otherwise the
     function returns an empty list.
 
-    *cursor*, when provided, is a call-expression ``QueryCursor`` shared
-    across files in :func:`scan_paths` so a multi-file scan does not
-    allocate one cursor per path. *language* is the matching tree-sitter
-    language from that shared setup; when omitted the parser is resolved
-    here (single-file :func:`scan_source`).
+    One ``QueryCursor`` per scan, created here: a cursor carries mutable
+    state (byte/point ranges, match limit) that persists across
+    ``matches()`` calls, so a cursor shared across files — or across the
+    threaded ops server's concurrent requests — would let one scan's
+    ranges hide another scan's calls. *language* is the matching
+    tree-sitter language when the caller already resolved the parser
+    (:func:`scan_paths`); when omitted it is resolved here
+    (single-file :func:`scan_source`).
     """
     if not text.strip():
         return []
@@ -449,8 +451,7 @@ def _scan_source_unsorted(
     # snippet after it onto the wrong source line. Deferred until the first
     # real finding so a clean file pays only for the call query.
     lines: list[str] | None = None
-    if cursor is None:
-        cursor = ts.QueryCursor(_get_call_query(language))
+    cursor = ts.QueryCursor(_get_call_query(language))
     findings: list[dict[str, Any]] = []
     for _pattern_index, captures in cursor.matches(tree.root_node):
         call = _first_node(captures, "call")
@@ -522,9 +523,6 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
     if parsed is None:
         raise SecurityScanUnavailable("tree-sitter C parser is unavailable")
     _, language = parsed
-    # One cursor for the whole walk: matches() resets per root, so a fresh
-    # QueryCursor per file was pure allocation on a multi-file scan.
-    shared_cursor = ts.QueryCursor(_get_call_query(language))
 
     findings: list[dict[str, Any]] = []
     for path in paths:
@@ -545,7 +543,6 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
                 text,
                 file=str(path),
                 strict=strict,
-                cursor=shared_cursor,
                 language=language,
             )
         )

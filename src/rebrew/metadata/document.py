@@ -284,11 +284,15 @@ def clear_metadata_doc_cache(
     lets the next read skip hashing the store bytes it claims to time.
     """
     global _METADATA_DOC_PUBLISH_SEQ
-    paths = list(cache) if cold else []
-    if cold:
-        paths += [p for p in _SLIM_DOC_CACHE if p not in cache]
     sidecars: list[Path] = []
     with _METADATA_DOC_CACHE_LOCK:
+        # Snapshot the cold paths under the lock: ``verify --jobs N`` workers
+        # publish into both caches concurrently, and an unlocked iteration
+        # here raises ``RuntimeError: dictionary changed size during
+        # iteration`` (and can miss a just-published path's sidecar).
+        paths = list(cache) if cold else []
+        if cold:
+            paths += [p for p in _SLIM_DOC_CACHE if p not in cache]
         cache.clear()
         _SLIM_DOC_CACHE.clear()
         _METADATA_DOC_PUBLISH_SEQ += 1

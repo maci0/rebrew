@@ -2306,6 +2306,7 @@ def _gate_fails(
     if diff_result is not None:
         if diff_result["regressions"]:
             return True
+
         # A case dropped or renamed between baseline and candidate must not
         # pass silently (``diff_reports`` already omits out-of-scope rows
         # for scoped runs, so any row here is an in-scope disappearance).

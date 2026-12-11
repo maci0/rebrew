@@ -56,7 +56,7 @@ lazy from rebrew.cli import (
     honor_force_color_off,
     run_cli,
 )
-lazy from rebrew.utils import make_stdout_console
+lazy from rebrew.utils import make_stdout_console, try_parse_int
 
 if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
@@ -868,13 +868,13 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     if not use_color and all("[" not in (c.help or "") for c in ordered_components):
         width = 80
         cols_env = os.environ.get("COLUMNS")
-        if cols_env:
-            try:
-                parsed_w = int(cols_env)
-                if parsed_w > 0:
-                    width = parsed_w
-            except ValueError:
-                pass
+        # Bare int() reads ``1_20``/non-ASCII digits as a width nobody set;
+        # only a plain ASCII decimal counts. Cap keeps a forged huge width
+        # from allocating a giant help line.
+        if cols_env and cols_env.isascii() and cols_env.isdigit():
+            parsed_w = try_parse_int(cols_env)
+            if parsed_w is not None and 0 < parsed_w <= 10000:
+                width = parsed_w
         if width >= 40:
             try:
                 sys.stdout.write(_render_root_help_plain(ordered_components, width))
@@ -1913,20 +1913,20 @@ def _fast_dispatch(argv: list[str]) -> bool:
             elif tok == "--all-targets":
                 all_targets = True
             elif tok in ("--limit", "-n"):
-                if i + 1 >= n:
+                if i + 1 >= n or not (rest[i + 1].isascii() and rest[i + 1].isdigit()):
                     return False
-                try:
-                    count = int(rest[i + 1])
-                except ValueError:
+                parsed = try_parse_int(rest[i + 1])
+                if parsed is None:
                     return False
+                count = parsed
                 i += 1
             elif tok == "--offset":
-                if i + 1 >= n:
+                if i + 1 >= n or not (rest[i + 1].isascii() and rest[i + 1].isdigit()):
                     return False
-                try:
-                    offset = int(rest[i + 1])
-                except ValueError:
+                parsed = try_parse_int(rest[i + 1])
+                if parsed is None:
                     return False
+                offset = parsed
                 i += 1
             elif tok == "--fields":
                 if i + 1 >= n:

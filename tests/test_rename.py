@@ -933,8 +933,13 @@ class TestRenameEdgeCases:
         cfg = SimpleNamespace(reversed_dir=src, source_ext=".c")
         rename_function_everywhere(cfg, primary, "old_fn", "_old_fn", "new_fn")
         # stem != old name → the file keeps its name, but the body still renames.
+        # The source-only path takes the project lock (rebrew-project.toml.lock
+        # sidecar beside the sources when no cfg.root is set); it is not a
+        # renamed/created source file.
         assert (src / "unrelated.c").read_text() == "int new_fn(void) { return 0; }\n"
-        assert [p.name for p in src.iterdir()] == ["unrelated.c"]
+        assert [p.name for p in src.iterdir() if p.name != "rebrew-project.toml.lock"] == [
+            "unrelated.c"
+        ]
 
 
 class TestRenameCli:

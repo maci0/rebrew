@@ -511,7 +511,9 @@ def repair_inventory_extents(
             gone = item["row"]
             if gone is None:
                 continue
-            va = int(item["va"], 16)
+            va = try_parse_int(item["va"], base=16)
+            if va is None or va < 0:
+                continue
             for rva, row in rows.items():
                 size = _row_int(row["size"], field="size")
                 if rva < va < rva + size:

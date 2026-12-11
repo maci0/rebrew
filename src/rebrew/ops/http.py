@@ -852,6 +852,10 @@ class OpsHandler(BaseHTTPRequestHandler):
     #: by both the metrics counter and the access line so the two never
     #: disagree across the slow-request threshold. ``None`` until measured.
     _answer_elapsed_ms: float | None = None
+    #: True when ``_answer_elapsed_ms`` is a 0.0 stand-in for a bad clock:
+    #: the access line prints it, but it must reach ``record_request`` as
+    #: unmeasured (NaN) so the figures decide nothing, never as instant.
+    _answer_unmeasured: bool = False
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
     #: Mutated only under ``OpsServer._idle`` so the claim/free check-then-clear
     #: cannot double-release the BoundedSemaphore under free-threaded builds.
@@ -864,6 +868,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         """Stamp a fresh request id and start timing before dispatch."""
         self._request_started = time.perf_counter()
         self._answer_elapsed_ms = None
+        self._answer_unmeasured = False
         self.request_id = next_request_id()
         self._idempotency_claim = None
         self._holds_slot = False
@@ -885,20 +890,23 @@ class OpsHandler(BaseHTTPRequestHandler):
         network, is what a slow call spent its time on.
         """
         elapsed_ms = self._answer_elapsed_ms
+        unmeasured = getattr(self, "_answer_unmeasured", False)
         if elapsed_ms is None:
             elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
             if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
                 elapsed_ms = 0.0
+                unmeasured = True
         route = self._route() if getattr(self, "server", None) is not None else "/unknown"
         op = escape_log_text(route.removeprefix("/")) or "-"
         logger.info(
-            "%s %s %s %s %.1fms trace_id=%s",
+            "%s %s %s %s %.1fms trace_id=%s%s",
             self.request_id,
             op,
             code,
             size,
             elapsed_ms,
             trace_id(),
+            " [latency unmeasured; figure decides nothing]" if unmeasured else "",
         )
         if elapsed_ms >= SLOW_REQUEST_MS:
             # An outlier or a degraded op, not a fault: the access line
@@ -957,15 +965,22 @@ class OpsHandler(BaseHTTPRequestHandler):
         # threshold, warning about (or missing) a slow request the
         # counter recorded the other way.
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+        unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+        if unmeasured:
+            # Keep 0.0 for the access line, but record unmeasured: passing
+            # the 0.0 stand-in as measured would land an instant sample in
+            # the first bucket and dilute every average.
             elapsed_ms = 0.0
         self._answer_elapsed_ms = elapsed_ms
+        self._answer_unmeasured = unmeasured
         with contextlib.suppress(AttributeError):
             server = typing.cast("OpsServer", self.server)
             # The span route (_route) names /health and /metrics apart;
             # folding them into /unknown here would lump the probes into the
             # unknown-op bucket and hide a slow or failing probe in it.
-            server.record_request(code, elapsed_ms, self._route())
+            server.record_request(
+                code, float("nan") if unmeasured else elapsed_ms, self._route()
+            )
         self.log_request(code, getattr(self, "_response_size", "-"))
         opened = telemetry.current()
         if opened is not None and opened.kind == telemetry.KIND_SERVER:

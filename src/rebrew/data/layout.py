@@ -2149,6 +2149,12 @@ def fix_ownership(
                 # global of the unit.
                 if recorded > cap:
                     continue  # it would overlap the next symbol
+                if recorded % elemsize:
+                    # typed_array_literal floors to whole elements: a
+                    # recorded extent that is not a whole number of
+                    # elements would emit a shorter definition and drop
+                    # the trailing bytes.
+                    continue
                 size = recorded
             else:
                 end = orig.find(b"\x00", off, off + cap)

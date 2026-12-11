@@ -3,7 +3,7 @@
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.metadata.data import iter_data_symbols
@@ -34,18 +34,36 @@ class TestDataDocuments:
             st.text(max_size=12), st.one_of(st.none(), st.integers(), st.text()), max_size=6
         )
     )
+    @example(doc={"format": 2, "S.0x10": {"size": 4}})
     @settings(max_examples=200)
     def test_untrusted_documents_are_valid_or_explicitly_rejected(  # type: ignore[misc]
         self, doc: dict[str, Any]
     ) -> None:
+        """Non-vacuity: fully random dicts essentially never carry
+        ``format = 2`` plus a ``MODULE.0xVA`` key with a known-field table
+        (0 accepted in 500 draws), so the ``except: return`` path alone
+        passed a parser rejecting every document. The ``@example`` pins
+        the accepted path: exact identity, fields, and detachment."""
         try:
             entries = list(iter_data_symbols(doc, None))
         except ValueError:
             return
         assert doc.get("format") == 2
+        assert entries
         assert all(
             module and va >= 0 and isinstance(fields, dict) for module, va, fields in entries
         )
+        for _module, _va, fields in entries:
+            fields["__probe__"] = 1
+        assert all("__probe__" not in row for row in doc.values() if isinstance(row, dict))
+
+    def test_known_document_rows_are_exact_and_detached(self) -> None:
+        doc: dict[str, Any] = {"format": 2, "S.0x10": {"name": "g", "size": 4, "section": ".data"}}
+        entries = list(iter_data_symbols(doc, None))
+        assert entries == [("S", 0x10, {"name": "g", "size": 4, "section": ".data"})]
+        entries[0][2]["name"] = "changed"
+        entries[0][2]["tags"] = ["x"]
+        assert doc["S.0x10"] == {"name": "g", "size": 4, "section": ".data"}
 
     @pytest.mark.parametrize(
         "key",
