@@ -267,7 +267,8 @@ repos:
           shellcheck --version >/dev/null 2>&1 ||
           { echo "SKIPPED-shellcheck: launcher present but broken (CI installs a working shellcheck)" >&2; exit 0; };
           files=$(git ls-files | grep -E "\.(sh|bash)$" || true);
-          [ -n "$files" ] || exit 0;
+          [ -n "$files" ] ||
+          { echo "SKIPPED-shellcheck-rules: no tracked shell files (git ls-files empty)" >&2; exit 0; };
           exec shellcheck $files' --
         language: system
         pass_filenames: false
@@ -335,7 +336,7 @@ repos:
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
-        files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
+        files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
