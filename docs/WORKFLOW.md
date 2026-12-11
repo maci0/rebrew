@@ -31,10 +31,12 @@ rebrew todo --category start-function    # uncovered functions, ranked by affect
 rebrew todo --stats              # coverage summary
 ```
 
-`rebrew todo` ranks setup first, then unfinished work, then linked-match
-audits, then documented work. Within a tier it ranks by affected bytes, then
-`roi_score` (the estimated-effort tie-break). Each item includes a
-`command`. See [queue ordering](CLI.md#rebrew-todo).
+`rebrew todo` ranks by tier (setup, then unfinished work, then linked-match
+audits, then documented work), then by affected bytes descending, then by
+`roi_score` descending. The score is an effort heuristic, not a cost estimate:
+a higher score ranks first, and within it a low match percentage and a small
+byte delta score higher because they usually need less work. Each item
+includes a `command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
@@ -114,7 +116,7 @@ rebrew match run src/target_name/my_func.c --generations 100 --pop-size 64
 # Batch flag sweep on NEAR_MATCHING functions; update CFLAGS after a confirmed byte match
 rebrew match batch --fix-cflags --algorithm flags
 
-# Near-miss batch: focus on NEAR_MATCHING functions with ≤5B delta
+# Near-miss batch: focus on NEAR_MATCHING functions with at most a 5-byte delta
 rebrew match batch --near-miss --threshold 5
 ```
 
@@ -154,7 +156,11 @@ or metadata API. See [metadata ownership](METADATA.md).
 ### 9. If still NEAR_MATCHING: prove semantic equivalence
 
 When the remaining diff is purely structural (register allocation, instruction
-reordering), verify equivalence with symbolic execution:
+reordering), verify equivalence with symbolic execution. A whole-function
+proof (not a slice) promotes STATUS to `PROVEN`; a slice proof only reports.
+`prove` accepts only `NEAR_MATCHING`, `SIZE_MISMATCH`, or a blocker-documented
+`STUB` function. An already byte-matched function is promoted to `EXACT` or
+`RELOC` instead. See the [proof scope and limits](MATCH_TYPES.md#proven).
 
 ```bash
 rebrew prove src/target_name/my_func.c                # prove and update STATUS → PROVEN
@@ -163,28 +169,32 @@ rebrew prove src/target_name/my_func.c --dry-run      # preview without updating
 rebrew prove my_func --timeout 120                    # allow 2 minutes for complex functions
 ```
 
-A completed equivalence proof can promote STATUS to `PROVEN`. See the
-[proof scope and limits](MATCH_TYPES.md#proven).
-
 > [!NOTE]
 > Install the [`prove` extra](../README.md#optional-features) in the
 > environment running Rebrew; `make setup` contributor environments
 > include it.
 
 > [!CAUTION]
-> The next byte verdict replaces `PROVEN`. An `EXACT` or `RELOC` result
-> clears the blocker when the source is readable and has no inline assembly. `status` counts
-> `PROVEN` separately, and `todo` lists it as improve-match work.
+> The next byte verdict replaces `PROVEN`. `prove` keeps the blocker when it
+> writes `PROVEN`, because the bytes still differ. A later `EXACT` or `RELOC`
+> result clears the blocker only when the source is readable and has no
+> inline assembly; an unreadable source, or one with inline assembly, keeps
+> it. `status` counts `PROVEN` separately, and `todo` lists it as
+> improve-match work.
 
 ### 10. Verify STATUS is current
 
 ```bash
 rebrew verify  # rechecks tracked functions, reusing unchanged verdicts; auto-updates drifted STATUS
+rebrew verify --no-cache  # ignore saved verdicts; the compiler-object cache may still be reused
 ```
 
 The writer preserves parked `SKIP`, `STUB` against `SIZE_MISMATCH` or
 `MISSING_SIZE`, and earned `EXACT`, `RELOC`, or `PROVEN` against tooling
-failures. See the [verdict writer rules](METADATA.md#who-owns-which-fact).
+failures (`INFRASTRUCTURE_STATUSES` or `MISSING_SIZE`). It does not preserve
+`PROVEN` against a byte verdict: the next `EXACT`, `RELOC`, `NEAR_MATCHING`,
+or `STUB` result replaces it. See the
+[verdict writer rules](METADATA.md#who-owns-which-fact).
 
 ### 11. Lint source bindings and metadata
 
