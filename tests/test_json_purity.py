@@ -182,6 +182,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 )
 def test_json_stdout_is_pure_json(project: Path, argv: str, exit_codes: set[int]) -> None:
     """stdout is exactly one JSON document: json.loads succeeds on it."""
+    if argv == "match partitions --json":
+        source = project / "src" / "SERVER" / "fcn.c"
+        write_source(
+            source,
+            source.read_text(encoding="utf-8"),
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x00401000": {"kind": "FUNCTION", "size": 11}},
+        )
     result = CliRunner().invoke(app, argv.split())
     assert result.exit_code in exit_codes, (
         f"rebrew {argv} exited {result.exit_code}, want {sorted(exit_codes)}:\n{result.output}"

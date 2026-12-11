@@ -127,8 +127,10 @@ class TestBinsyncExportBasic:
         cfg = load_config(root=tmp_path)
         original = state.local_sync_records
 
-        def records(cfg: Any, entries: Any) -> dict[str, dict[str, Any]]:
-            fields = next(iter(original(cfg, entries).values()))
+        def records(
+            cfg: Any, entries: Any, *, type_records: dict[str, dict[str, Any]] | None = None
+        ) -> dict[str, dict[str, Any]]:
+            fields = next(iter(original(cfg, entries, type_records=type_records).values()))
             result = {"function.WRONG.0x010001000": {**fields, "name": "wrong"}}
             if matching:
                 result["function.FIRST.0x10001000"] = {**fields, "name": "first"}

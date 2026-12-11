@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.c_syntax.float_const import FLOAT_OPCODES
@@ -429,17 +429,19 @@ def test_parse_va_whitespace_tolerance(va: int) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(alphabet="0123456789abcdefABCDEFxX", max_size=20))
+@example("7fffffffffffffff")
+@example("8000000000000000")
 def test_parse_va_invalid_rejects(raw: str) -> None:
-    """Within the generated ASCII alphabet, ``parse_va`` agrees with
-    ``int(raw.strip(), 16)`` on valid input and exits on malformed input."""
+    """Accept well-formed hex within the nonnegative signed 64-bit range."""
     import pytest
 
     from rebrew.cli import parse_va
 
-    stripped = raw.strip()
     try:
-        expected = int(stripped, 16)
+        expected = int(raw.strip(), 16)
     except ValueError:
+        expected = -1
+    if not 0 <= expected <= (1 << 63) - 1:
         with pytest.raises(typer.Exit):
             parse_va(raw)
     else:
