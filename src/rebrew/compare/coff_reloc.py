@@ -415,6 +415,42 @@ def build_symbol_resolver_with_extras(
 # binary off stale entries; ``lru_cache`` is thread-safe and holds 16 entries.
 _IAT_REGION_CACHE_MAX = 16
 
+# One-slot memo for the fingerprint itself: a fresh binary's fingerprint
+# embeds a whole-file SHA-256 (``binary_fingerprint``'s racy-stat lane), and
+# batch paths call ``build_iat_region`` per candidate only for the cache key.
+# The slot is keyed by the cheap stat identity (mtime, size, inode, ctime),
+# so a rewrite that changes any of them misses and re-fingerprints; only an
+# equal-stat rewrite could serve a stale hash, which is exactly the racy
+# case the embedded hash guards.  That residual is bounded by re-checking
+# the cheap identity on every call (no stale hit across a detected change)
+# and by the one-slot size: one binary per run in practice, so no thrash.
+_IAT_FINGERPRINT_LOCK = threading.Lock()
+_iat_fingerprint_slot: tuple[tuple[int, int, int, int], str, str] | None = None
+
+
+def _binary_fingerprint_cached(binary: str) -> str:
+    """``binary_fingerprint(binary)`` without re-hashing an unchanged file.
+
+    Keyed by ``(mtime_ns, size, inode, ctime_ns)`` as spelled by *binary*;
+    a miss delegates verbatim (including the racy-stat content hash), so the
+    result is byte-identical to the unmemoized call whenever the stat
+    identity is unchanged between the two calls.
+    """
+    global _iat_fingerprint_slot
+    try:
+        st = Path(binary).stat()
+    except OSError:
+        return binary_fingerprint(binary)
+    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    with _IAT_FINGERPRINT_LOCK:
+        slot = _iat_fingerprint_slot
+        if slot is not None and slot[0] == identity and slot[1] == binary:
+            return slot[2]
+    fingerprint = binary_fingerprint(binary)
+    with _IAT_FINGERPRINT_LOCK:
+        _iat_fingerprint_slot = (identity, binary, fingerprint)
+    return fingerprint
+
 
 @lru_cache(maxsize=_IAT_REGION_CACHE_MAX)
 def _iat_region(binary: str, thunks: tuple[int, ...], _fingerprint: str) -> frozenset[int]:
@@ -455,7 +491,7 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
         for va in (getattr(cfg, "iat_thunks", None) or [])
         if type(va) is int
     )
-    return _iat_region(str(binary), thunks, binary_fingerprint(binary))
+    return _iat_region(str(binary), thunks, _binary_fingerprint_cached(str(binary)))
 
 
 _ANNOTATION_FACT_FIELDS = ("va", "name", "symbol", "module", "kind", "filepath", "line")
@@ -919,15 +955,25 @@ def _validate_rel32(
 
 
 _CATALOG_VA_SET_LOCK = threading.Lock()
+#: Per-map VA sets, keyed by the map object itself (``id`` → ``(map, set)``).
+#: One slot thrashed when two callers alternated maps (verify/test batches
+#: share one ``build_name_to_va`` result, but GA/sweep workers hold a second
+#: bindings map), rebuilding a thousands-entry set per compare.  Holding the
+#: map in the value keeps ``id`` from being reused for a different dict while
+#: its entry lives; the bound drops the least-recently-used entry (and its
+#: map) whole, never evicting the set a hot caller holds.
+_CATALOG_VA_SET_CACHE_MAX = 8
+_catalog_va_set_cache: dict[int, tuple[dict[str, int], frozenset[int]]] = {}
 catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
 
 
 def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
-    """``set(name_to_va.values())``, memoised against the last map seen.
+    """``set(name_to_va.values())``, memoised per map object seen.
 
     Identity, not equality, so a fresh ``build_name_to_va`` result builds its
-    own set instead of comparing a full symbol map on every call.  A single
-    slot bounds the memory to one map and one set.
+    own set instead of comparing a full symbol map on every call.  Entries are
+    keyed by identity and bounded LRU (see ``_catalog_va_set_cache``), so two
+    alternating maps each keep their set instead of evicting each other.
 
     Identity does NOT detect an in-place edit: a caller that mutates the dict
     after the first call still gets the set taken before the edit.  Every
@@ -939,13 +985,24 @@ def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     if not name_to_va:
         return frozenset()
     # Build under the lock: workers share ``name_to_va``, so an unlocked
-    # ``set(values())`` could iterate a map being published or race the slot.
+    # ``set(values())`` could iterate a map being published or race the cache.
     with _CATALOG_VA_SET_LOCK:
         memo = catalog_va_set_memo
         if memo is not None and memo[0] is name_to_va:
             return memo[1]
+        key = id(name_to_va)
+        hit = _catalog_va_set_cache.get(key)
+        if hit is not None and hit[0] is name_to_va:
+            # Refresh recency so an alternating caller is not the LRU victim.
+            _catalog_va_set_cache[key] = _catalog_va_set_cache.pop(key)
+            catalog_va_set_memo = hit
+            return hit[1]
         result = frozenset(name_to_va.values())
-        catalog_va_set_memo = (name_to_va, result)
+        entry = (name_to_va, result)
+        _catalog_va_set_cache[key] = entry
+        while len(_catalog_va_set_cache) > _CATALOG_VA_SET_CACHE_MAX:
+            _catalog_va_set_cache.pop(next(iter(_catalog_va_set_cache)))
+        catalog_va_set_memo = entry
         return result
 
 
