@@ -3987,7 +3987,9 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
 
     Only the definition's own body is searched, so a call site or prototype
     of the same name never matches. Casts to non-pointer types, function
-    pointer casts, and parenthesized operands are not reported.
+    pointer casts, and parenthesized operands are not reported. A constant
+    outside the 32-bit pointer range (``0x100000000``) is not reported:
+    the target model truncates it to 0, a different address than written.
 
     :raises ImportError: tree-sitter is unavailable.
     """
@@ -4027,7 +4029,7 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
                 number = parse_c_integer_literal(node_text(value, parsed))
             except ValueError:
                 number = None
-            if number is not None:
+            if number is not None and -(1 << 31) <= number < (1 << 32):
                 found.append(
                     PointerCastLiteral(name, int(value.start_byte), int(value.end_byte), number)
                 )

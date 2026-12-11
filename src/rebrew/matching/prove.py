@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Never, cast, override
 lazy import contextlib
 lazy import functools
+lazy import math
 lazy import struct
 lazy import time
 lazy import warnings
@@ -777,7 +778,15 @@ def _run_simulation(
     # (wall-clock steps from NTP must not shrink or expand the budget).
 
     now = clock if clock is not None else time.monotonic
-    deadline = now() + timeout
+    # A huge programmatic timeout (10**320 s) overflows the float addition
+    # to OverflowError; saturate to +inf (unbounded) like sweep's deadline.
+    # NaN reads as unbounded too (nan comparisons are always false).
+    try:
+        deadline = now() + timeout
+    except OverflowError:
+        deadline = float("inf")
+    if not math.isfinite(deadline):  # inf or NaN: unbounded
+        deadline = float("inf")
     timed_out = False
 
     while sm.active:
