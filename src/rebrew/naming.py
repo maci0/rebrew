@@ -73,9 +73,32 @@ _NOP = 0x90
 # SEH prologue using fs segment: 64 A1 00 00 00 00 (mov eax, fs:[0])
 _SEH_FS = bytes([0x64, 0xA1, 0x00, 0x00, 0x00, 0x00])
 
+# Opcode prescreen for the disassembly scan in detect_unmatchable: every
+# encoding of bt/bts (0F A3/AB register, 0F BA immediate), repne scasb
+# (F2 AE) and rep movs* (F3 A4/A5) carries its opcode bytes contiguously
+# (prefixes before, ModRM after), so absence anywhere in the scan proves
+# the disassembly could not report those mnemonics. Presence still runs
+# the full disassembly, keeping the immediate false-positive guard.
+_UNMATCHABLE_OPCODE_RE = re.compile(rb"\x0f[\xba\xa3\xab]|\xf2\xae|\xf3[\xa4\xa5]")
+
 # Pre-compiled regex for sanitize_name (used in loops by todo/skeleton).
 _SANITIZE_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9_]")
-_SANITIZE_MULTI_UNDERSCORE_RE = re.compile(r"_+")
+# One pass: any run of non-alphanumeric/underscore chars becomes one "_".
+# Equivalent to invalid-chars -> "_" then collapsing "_" runs, in one scan.
+_SANITIZE_NON_ALNUM_RUN_RE = re.compile(r"[^a-zA-Z0-9]+")
+
+
+def _fold_preserving_case(value: str) -> str:
+    """Sharp-s expansion plus NFKD ASCII fold, skipped entirely for ASCII.
+
+    ASCII input contains no ``ß``/``ẞ`` and is already NFKD-stable, so the
+    replaces and the normalize+encode round-trip are identity scans that
+    only allocate. Non-ASCII takes the full path unchanged.
+    """
+    if value.isascii():
+        return value
+    value = unicodedata.normalize("NFC", value)
+    return ascii_fold_preserve_case(value.replace("ß", "ss").replace("ẞ", "SS"))
 
 
 def _blocker_delta_text(delta: int | None) -> str:
@@ -152,6 +175,8 @@ def detect_unmatchable(
     # ``if size else raw`` re-opened the padding window and falsely flagged
     # the next function's ``bt``/``bts`` as this one's.
     scan = raw[:size] if size > 0 else b""
+    if _UNMATCHABLE_OPCODE_RE.search(scan) is None:
+        return None
     for insn in md.disasm(scan, va):
         mnem = insn.mnemonic
         if mnem in ("bt", "bts"):
@@ -1152,9 +1177,8 @@ def sanitize_name(ghidra_name: str) -> str:
         # FUN_<hex> -> func_<hex>, then the shared pipeline (no consecutive
         # underscores, leading-digit guard, 64-char cap).
         ghidra_name = "func_" + ghidra_name[4:].lower()
-    folded = ascii_fold_preserve_case(ghidra_name.replace("ß", "ss").replace("ẞ", "SS"))
-    name = _SANITIZE_NON_ALNUM_RE.sub("_", folded)
-    name = _SANITIZE_MULTI_UNDERSCORE_RE.sub("_", name)
+    folded = _fold_preserving_case(ghidra_name)
+    name = _SANITIZE_NON_ALNUM_RUN_RE.sub("_", folded)
     name = name.strip("_")
     if name and name[0] in "0123456789":
         name = "_" + name
@@ -1180,8 +1204,7 @@ def make_filename(
     # path separators or dots into the output path.
     if custom_name:
         # ASCII custom names are already NFC (same skip as sanitize_name).
-        custom = custom_name if custom_name.isascii() else unicodedata.normalize("NFC", custom_name)
-        folded = ascii_fold_preserve_case(custom.replace("ß", "ss").replace("ẞ", "SS"))
+        folded = _fold_preserving_case(custom_name)
         base = _SANITIZE_NON_ALNUM_RE.sub("_", folded).strip("_") or "unnamed"
     else:
         base = sanitize_name(ghidra_name)
