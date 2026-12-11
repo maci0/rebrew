@@ -5252,10 +5252,19 @@ class TestCiPins:
         # biome.json includes the shipped .mjs pair, so an edit to either
         # must trigger the hook: dashboard_assets.py alone did not select
         # them (the hook matches staged paths), and a lint error in a
-        # shipped chunk passed the commit stage untouched.
-        assert "dashboard_(app|views)" in hook, (
-            "biome hook files must cover the shipped dashboard .mjs pair"
+        # shipped chunk passed the commit stage untouched. The pattern is
+        # a glob, not the pair by name: a third shipped script added to
+        # biome.json must trigger the hook without editing this list.
+        assert "dashboard_[^/]+" in hook, (
+            "biome hook files must cover shipped dashboard_*.mjs by glob"
         )
+        biome_files = re.search(r"(?m)^\s+files: (.+)$", hook).group(1)  # type: ignore[union-attr]
+        for shipped in (
+            "src/rebrew/coverage/dashboard_app.mjs",
+            "src/rebrew/coverage/dashboard_views.mjs",
+            "src/rebrew/coverage/dashboard_dom.mjs",
+        ):
+            assert re.match(biome_files, shipped), shipped
         # dashboard.py renders both shipped scripts into the wire copy
         # (placeholder/hash replacement in dashboard_assets.py, injected
         # into the shell here), so an edit weakening that rendering must
@@ -7310,7 +7319,7 @@ unshare() {
         # instead of passing the commit stage untouched.
         assert hook["files"] == (
             r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)"
-            r"|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.c)$"
+            r"|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$"
         ), hook["files"]
         # The compile-cost tool and its baseline copy are inputs the
         # format/tidy gates never read: c-compile-cost times each
@@ -7329,6 +7338,12 @@ unshare() {
             "tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c",
         )
         assert re.match(tool_pat, "src/rebrew/compiler/unshare_runner.c")
+        # A baseline header beside its .c is compiled with it: a
+        # header-only baseline edit must re-run the cost gate.
+        assert re.match(
+            tool_pat,
+            "tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.h",
+        )
         assert not re.match(tool_pat, "src/rebrew/compiler/unshare.py")
         check_recipe = _makefile_text().split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-c-compile-cost:" in check_recipe

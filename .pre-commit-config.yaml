@@ -412,9 +412,10 @@ repos:
       # files list too: it carries the biome-check/biome-format recipes,
       # so a recipe-only edit re-runs this same `biome check` here
       # instead of passing the commit stage untouched. The shipped
-      # .mjs pair is in the list too: biome.json includes both, so an
-      # edit to either must trigger the hook instead of passing the
-      # commit stage untouched. dashboard.py is in the list too: it
+      # dashboard scripts match by glob, not the current pair by name:
+      # biome.json includes them, so a third shipped script added there
+      # triggers the hook without editing this list. dashboard.py is in
+      # the list too: it
       # renders both shipped scripts into the wire copy (placeholder
       # and hash replacement in dashboard_assets.py, injected into the
       # shell here), so an edit weakening that rendering must re-run
@@ -429,7 +430,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_[^/]+\.mjs)$
 
       - id: ty
         name: ty type check
@@ -506,6 +507,9 @@ repos:
       # failing the push; CI installs them, so the skip cannot hold
       # there. A .clang-format-only edit pays only the cheap format
       # gate plus these compiles, never a second full `make check` run.
+      # Baseline headers match too: a baseline .c compiles against the
+      # headers beside it, so a header-only baseline edit must re-run
+      # the cost gate instead of triggering nothing.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
@@ -517,7 +521,7 @@ repos:
           make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.c)$
+        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
