@@ -1296,7 +1296,18 @@ def import_state(
                 for (mod, va), fields in function_fields.items()
             ],
         )
-        after_sync = local_sync_records(cfg)
+        # Reuse the before-scan's type projections only when the type
+        # import wrote no C sources; a rewrite would stale them.
+        type_records = (
+            {
+                k: v
+                for k, v in before_sync.items()
+                if k.split(".", 1)[0] in {"struct", "enum", "typedef"}
+            }
+            if not (applied_structs or applied_enums or applied_typedefs)
+            else None
+        )
+        after_sync = local_sync_records(cfg, type_records=type_records)
         if wanted_module is not None:
             after_sync = {
                 k: v
@@ -1321,6 +1332,7 @@ def import_state(
             after_sync,
             incoming_sync,
             peer=peer,
+            content_hash=origin.get("content_hash"),
         )
 
     return {

@@ -407,26 +407,35 @@ def render_block(text: str, block: _Block, ordered: list[str]) -> str:
         inner = sep.join(["", *ordered]) + "\n" + block.open_indent
         return text[: block.close_idx] + inner + text[block.close_idx :]
     sep = _entry_sep(text, block)
-    out = text
-    for j in range(len(spans) - 1, len(ordered) - 1, -1):
-        start, end, _ = spans[j]
-        gap = out[spans[j - 1][1] : start] if j > 0 else ""
-        if j > 0 and _COMMENT_RE.sub("", gap).strip():
-            out = out[:start] + out[end:]
-        else:
-            anchor = spans[j - 1][1] if j > 0 else start
-            out = out[:anchor] + out[end:]
-    for i in range(min(len(spans), len(ordered)) - 1, -1, -1):
+    keep = min(len(spans), len(ordered))
+    # One forward splice joining the pieces, not one string copy per entry:
+    # rebuilding ``out`` per span was O(n * block) on a CMakeLists block.
+    parts: list[str] = []
+    cursor = 0
+    for i in range(keep):
         start, end, raw = spans[i]
-        out = out[:start] + _quote(raw, ordered[i]) + out[end:]
-    if len(ordered) > len(spans):
-        anchor = spans[-1][1] + sum(
-            len(_quote(spans[i][2], ordered[i])) - (spans[i][1] - spans[i][0])
-            for i in range(len(spans))
+        parts.append(text[cursor:start])
+        parts.append(_quote(raw, ordered[i]))
+        cursor = end
+    for j in range(keep, len(spans)):
+        start, end, _ = spans[j]
+        gap = text[spans[j - 1][1] : start] if j > 0 else ""
+        # A surplus entry with real gap content (a comment) keeps the gap;
+        # otherwise its preceding separator goes with it.
+        cut = (
+            start
+            if j > 0 and _COMMENT_RE.sub("", gap).strip()
+            else (spans[j - 1][1] if j > 0 else start)
         )
+        parts.append(text[cursor:cut])
+        cursor = end
+    if len(ordered) > len(spans):
         extras = [_quote(spans[-1][2], ordered[k]) for k in range(len(spans), len(ordered))]
-        out = out[:anchor] + sep.join(["", *extras]) + out[anchor:]
-    return out
+        parts.append(text[cursor : spans[-1][1]])
+        parts.append(sep.join(["", *extras]))
+        cursor = spans[-1][1]
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def _drift_diff(current: list[str], ordered: list[str]) -> str:
