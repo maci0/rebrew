@@ -100,6 +100,7 @@ Index = dict[str, list[tuple[str, bytes, set[int]]]]
 
 
 _FRACTION_RATIO_CACHE: dict[float, Fraction] = {}
+_FRACTION_RATIO_LOCK = Lock()
 if TYPE_CHECKING:
     from fractions import Fraction
 
@@ -116,15 +117,22 @@ def _fraction_ratio(fraction: float) -> Fraction:
     """
     from fractions import Fraction
 
-    ratio = _FRACTION_RATIO_CACHE.get(fraction)
-    if ratio is None:
-        ratio = Fraction(str(float(fraction)))
-        # Bound the memo: callers pass one or two cuts per run, and an
-        # unbounded cache keyed on arbitrary floats would only grow.
-        if len(_FRACTION_RATIO_CACHE) >= 16:
-            _FRACTION_RATIO_CACHE.clear()
-        _FRACTION_RATIO_CACHE[fraction] = ratio
-    return ratio
+    # Lock the check-compute-store and the bounded clear together: scan
+    # workers share this memo, and an unlocked clear/insert races a peer's
+    # get (``RuntimeError: dictionary changed size during iteration`` is
+    # impossible here, but a clear between another thread's bound check and
+    # insert can exceed the bound and a free-threaded build can corrupt
+    # the dict mid-resize).
+    with _FRACTION_RATIO_LOCK:
+        ratio = _FRACTION_RATIO_CACHE.get(fraction)
+        if ratio is None:
+            ratio = Fraction(str(float(fraction)))
+            # Bound the memo: callers pass one or two cuts per run, and an
+            # unbounded cache keyed on arbitrary floats would only grow.
+            if len(_FRACTION_RATIO_CACHE) >= 16:
+                _FRACTION_RATIO_CACHE.clear()
+            _FRACTION_RATIO_CACHE[fraction] = ratio
+        return ratio
 
 
 def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:

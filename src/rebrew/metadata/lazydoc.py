@@ -59,6 +59,9 @@ class _Chunk:
         self.doc: TOMLDocument | None = None
 
     def parsed(self) -> TOMLDocument:
+        # Callers hold the owning document's lock; the check-then-publish
+        # here then runs under that lock, so two workers cannot publish
+        # two parses (or read a half-tombstoned chunk) concurrently.
         if self.doc is None:
             self.doc = tomlkit.parse(self.raw)
         return self.doc
@@ -87,6 +90,13 @@ class LazyDocument(MutableMapping[str, Any]):
         self._chunks = chunks
         self._index = {key: chunk for chunk in chunks for key in chunk.keys}
         self._plain = plain
+        # Serializes every mapping/render operation: concurrent metadata
+        # workers share one document, and unlocked chunk mutation
+        # (delete tombstone vs. render compaction, setitem append vs.
+        # __iter__, parsed() publish vs. render dumps) corrupts the
+        # document or raises IndexError/KeyError. RLock because peek
+        # re-enters through __getitem__.
+        self._lock = threading.RLock()
 
     def peek(self, key: str) -> Any:
         """Read-only view of a top-level record that parses nothing for an untouched one.
@@ -95,19 +105,25 @@ class LazyDocument(MutableMapping[str, Any]):
         already parsed for writing answers from its tomlkit table. Callers must not
         mutate the result: edits go through ``doc[key]``.
         """
-        chunk = self._index.get(key)
-        if chunk is None or chunk.doc is not None:
-            return self[key]
-        return self._plain[key]
+        with self._lock:
+            chunk = self._index.get(key)
+            if chunk is None or chunk.doc is not None:
+                return self[key]
+            return self._plain[key]
 
     @override
     def __getitem__(self, key: str) -> Any:
-        if key in self._preamble:
-            return self._preamble[key]
-        return self._index[key].parsed()[key]
+        with self._lock:
+            if key in self._preamble:
+                return self._preamble[key]
+            return self._index[key].parsed()[key]
 
     @override
     def __setitem__(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._setitem_locked(key, value)
+
+    def _setitem_locked(self, key: str, value: Any) -> None:
         if key in self._preamble:
             self._preamble[key] = value
         elif key in self._index:
@@ -155,6 +171,10 @@ class LazyDocument(MutableMapping[str, Any]):
 
     @override
     def __delitem__(self, key: str) -> None:
+        with self._lock:
+            self._delitem_locked(key)
+
+    def _delitem_locked(self, key: str) -> None:
         if key in self._preamble:
             del self._preamble[key]
             return
@@ -170,24 +190,30 @@ class LazyDocument(MutableMapping[str, Any]):
 
     @override
     def __iter__(self) -> Iterator[str]:
-        yield from self._preamble
-        for chunk in self._chunks:
-            if chunk.keys:
-                yield from chunk.keys
+        # Snapshot under the lock: yielding live chunks while a peer
+        # appends/tombstones them would race the caller's iteration.
+        with self._lock:
+            yield from list(self._preamble) + [
+                key for chunk in self._chunks if chunk.keys for key in chunk.keys
+            ]
 
     @override
     def __len__(self) -> int:
-        return len(self._preamble) + len(self._index)
+        with self._lock:
+            return len(self._preamble) + len(self._index)
 
     @override
     def __contains__(self, key: object) -> bool:
-        return key in self._preamble or key in self._index
+        with self._lock:
+            return key in self._preamble or key in self._index
 
     def unwrap(self) -> dict[str, Any]:
         """Plain Python values, like ``TOMLDocument.unwrap``."""
-        return {
-            key: value.unwrap() if isinstance(value, Item) else value for key, value in self.items()
-        }
+        with self._lock:
+            return {
+                key: value.unwrap() if isinstance(value, Item) else value
+                for key, value in self.items()
+            }
 
     def render(self) -> str:
         """The document text: untouched records verbatim, touched records re-dumped.
@@ -196,20 +222,22 @@ class LazyDocument(MutableMapping[str, Any]):
         from the pieces, so the replication digest of a write does not segment
         the whole document again.
         """
-        preamble = tomlkit.dumps(self._preamble)
-        live_chunks = [chunk for chunk in self._chunks if chunk.keys]
-        if len(live_chunks) != len(self._chunks):
-            self._chunks = live_chunks
-        pieces = [
-            chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc) for chunk in live_chunks
-        ]
-        text = preamble + "".join(pieces)
-        chunks = _rendered_chunks(preamble, live_chunks, pieces)
-        if chunks is not None:
-            split = _records(preamble, chunks)
-            if split is not None:
-                _remember_split(text, split)
-        return text
+        with self._lock:
+            preamble = tomlkit.dumps(self._preamble)
+            live_chunks = [chunk for chunk in self._chunks if chunk.keys]
+            if len(live_chunks) != len(self._chunks):
+                self._chunks = live_chunks
+            pieces = [
+                chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc)
+                for chunk in live_chunks
+            ]
+            text = preamble + "".join(pieces)
+            chunks = _rendered_chunks(preamble, live_chunks, pieces)
+            if chunks is not None:
+                split = _records(preamble, chunks)
+                if split is not None:
+                    _remember_split(text, split)
+            return text
 
 
 def _first_key(header: str) -> str | None:

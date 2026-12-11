@@ -364,14 +364,21 @@ def _parsed_member(
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
-        return cast("dict[str, Any]", clone_plain(cached))
+        # Clone under the cache lock: clone_plain walks the retained
+        # document, and a peer clone/replace on the same retained entry
+        # must not interleave with that walk (a LazyDocument retained
+        # here would otherwise be parsed/deepcopied concurrently).
+        with _PARSED_MEMBERS.lock:
+            return cast("dict[str, Any]", clone_plain(cached))
     document = _load_member(path, raw)
     if not clone:
         return document
     retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
-    # ``replace_where`` returns ours or a concurrent winner's; copy either
-    # way so callers never mutate an entry another thread validates.
-    return cast("dict[str, Any]", clone_plain(retained))
+    # Copy under the same lock as the get-hit path above: ``replace_where``
+    # returns ours or a concurrent winner's, and cloning must not walk a
+    # retained document a peer is cloning or replacing.
+    with _PARSED_MEMBERS.lock:
+        return cast("dict[str, Any]", clone_plain(retained))
 
 
 def _load_roundtrip(
