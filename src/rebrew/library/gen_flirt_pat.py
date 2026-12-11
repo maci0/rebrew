@@ -78,8 +78,6 @@ class ObjectFunction(NamedTuple):
 #: docstring.  Rows stored under another version describe other functions.
 FUNCTION_BOUNDARIES = 2
 
-#: Longest x86 instruction, in bytes.
-_X86_MAX_INSN = 15
 #: Instructions after which execution does not continue at the next byte.
 _X86_NO_FALLTHROUGH = frozenset(
     {"ret", "retf", "iret", "iretd", "iretq", "jmp", "ljmp", "ud2", "hlt", "int3"}

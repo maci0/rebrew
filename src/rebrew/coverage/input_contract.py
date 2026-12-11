@@ -19,6 +19,7 @@ lazy from typing import Any
 from rebrew.errors import RebrewError
 lazy from rebrew.config import inventory_path_for, load_config
 lazy from rebrew.utils import portable_path_parts
+lazy from rebrew.utils import sha256_file as _sha256_file
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -205,14 +206,6 @@ def verify_coverage_readset(root: Path, value: Any, required_paths: set[str]) ->
             raise CoverageInputError("coverage input size or type changed")
         if _sha256_file(root / name) != entry["digest"]:
             raise CoverageInputError("coverage input digest changed")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def rebrew_coverage_paths(root: Path, target: str) -> set[str]:

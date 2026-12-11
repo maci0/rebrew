@@ -430,7 +430,6 @@ SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
 
 # ``SYNC_FIELD_RULES`` is mutated live by plugins/tests; caching its flattening
 # at import would pin import-time rules and race mutation. Derive per call.
-_VERIF_REQUIRED: frozenset[str] = frozenset({"status", "writer", "input_hash"})
 _VERIF_COUNT_FIELDS: tuple[str, ...] = (
     "aligned_pairs",
     "target_instructions",

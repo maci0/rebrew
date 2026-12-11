@@ -13,7 +13,7 @@ backend creates functions accepted from the state directory.
 
 import io
 import logging
-from typing import Any, override
+from typing import Any
 lazy import contextlib
 lazy import sys
 lazy from pathlib import Path
@@ -90,14 +90,6 @@ def _probe_program_path(endpoint: str, program_path: str, json_output: bool) -> 
             f"MCP unreachable at {endpoint} ({detail}) — cannot apply Ghidra operations",
             json_mode=json_output,
         )
-
-
-class _JsonCapture(io.StringIO):
-    """Stdout stand-in that records one compact JSON document."""
-
-    @override
-    def isatty(self) -> bool:
-        return False
 
 
 def _load_captured_json(text: str) -> dict[str, Any]:
@@ -296,7 +288,7 @@ def execute_sync(
         chain_json = bool(create_functions and json_output)
         import_doc: dict[str, Any] | None = None
         if chain_json:
-            captured = _JsonCapture()
+            captured = io.StringIO()
             try:
                 with contextlib.redirect_stdout(captured):
                     print_import_result(result, json_output=True, dry_run=dry_run)

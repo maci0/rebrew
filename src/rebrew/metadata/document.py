@@ -444,14 +444,6 @@ def resume_cyclic_gc() -> None:
             gc.enable()
 
 
-def _gc_pause_enter() -> None:
-    pause_cyclic_gc()
-
-
-def _gc_pause_exit() -> None:
-    resume_cyclic_gc()
-
-
 def _read_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
@@ -498,14 +490,14 @@ def _read_doc_cache(
             raw = fh.read()
         # Decoded JSON contains only acyclic plain containers; pausing cyclic
         # GC avoids repeated Gen-2 scans over 150k+ freshly allocated dicts.
-        _gc_pause_enter()
+        pause_cyclic_gc()
         try:
             payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
             if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
                 return None
             return {(module, va): fields for module, va, fields in payload.rows}
         finally:
-            _gc_pause_exit()
+            resume_cyclic_gc()
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, msgspec.DecodeError) as exc:
