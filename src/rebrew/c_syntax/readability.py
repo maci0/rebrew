@@ -100,6 +100,16 @@ def findings(
     unknown_contexts = {
         name: {item["context"] for item in report["unknown"]} for name, report in reports.items()
     }
+    # Duplicate rows by source once: each changed file used to scan the full
+    # header_duplicates list for ``row["source"] == file``.
+    duplicates_by_source: dict[str, dict[str, list[tuple[Any, ...]]]] = {}
+    for name, report in reports.items():
+        by_source: dict[str, list[tuple[Any, ...]]] = {}
+        for row in report["header_duplicates"]:
+            by_source.setdefault(row["source"], []).append(
+                (row["line"], row["name"], row["header"])
+            )
+        duplicates_by_source[name] = by_source
     root = resolved_path(configs[0].root)
     items = []
     unavailable = []
@@ -117,9 +127,9 @@ def findings(
         relative = path.relative_to(root).as_posix()
         duplicates = [
             {
-                (row["line"], row["name"], row["header"])
-                for row in reports[cfg.target_name]["header_duplicates"]
-                if row["source"] == file and (selected is None or row["line"] in selected)
+                triple
+                for triple in duplicates_by_source[cfg.target_name].get(file, ())
+                if selected is None or triple[0] in selected
             }
             for cfg in targets
         ]

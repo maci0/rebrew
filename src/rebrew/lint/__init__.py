@@ -932,13 +932,28 @@ def main(
             # Per-function redundancies: attribute per file when we can.
             unattributed: list[RedundantFunctionCflags] = []
             w029_inline: list[str] = []
+            # Messages already emitted per dest: each hit used to rescan
+            # dest.warnings for the same W029 text.
+            w029_seen: dict[int, set[str]] = {}
             for fn_hit in fn_redundant:
                 located = va_to_result.get((fn_hit.module, fn_hit.va))
                 msg = fn_hit.message()
                 if located is not None:
                     dest, line = located
-                    if not any(c == "W029" and msg in m for _, c, m in dest.warnings):
+                    key = id(dest)
+                    seen = w029_seen.get(key)
+                    if seen is None:
+                        seen = {
+                            m[len("redundant cflags: ") :]
+                            if m.startswith("redundant cflags: ")
+                            else m
+                            for _, c, m in dest.warnings
+                            if c == "W029"
+                        }
+                        w029_seen[key] = seen
+                    if msg not in seen:
                         dest.warning(line, "W029", f"redundant cflags: {msg}")
+                        seen.add(msg)
                         warning_count += 1
                         if not json_output and not quiet:
                             # Show the newly added warnings inline (the batch

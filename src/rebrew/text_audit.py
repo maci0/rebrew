@@ -232,14 +232,21 @@ def audit_rounding(expected: dict[str, tuple[int, int]], actual: dict[str, int])
                 "following_shifted": 0,
             }
         )
-    for row in deviations:
-        deviation = row["deviation"]
-        actual_va = int(row["actual"], 16)
-        row["following_shifted"] = sum(
-            1
-            for name, va in ordered
-            if va > actual_va and name in expected and va - expected[name][0] == deviation
-        )
+    if deviations:
+        # VAs per shift once (ordered is VA-sorted): each deviation used to
+        # rescan every later symbol for the same offset.
+        from bisect import bisect_right
+
+        shift_vas: dict[int, list[int]] = {}
+        for name, va in ordered:
+            ref = expected.get(name)
+            if ref is not None:
+                shift_vas.setdefault(va - ref[0], []).append(va)
+        for row in deviations:
+            later = shift_vas.get(row["deviation"], ())
+            row["following_shifted"] = len(later) - bisect_right(
+                later, int(row["actual"], 16)
+            )
     earliest = deviations[0] if deviations else None
     return {
         "deviations": deviations,
