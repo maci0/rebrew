@@ -389,9 +389,11 @@ def _source_decls_by_va(
         if src_dir.exists()
         else []
     )
+    seen_files = set(files)
     for extra in extra_files or []:
-        if extra is not None and extra.is_file() and extra not in files:
+        if extra is not None and extra.is_file() and extra not in seen_files:
             files.append(extra)
+            seen_files.add(extra)
     for cfile in files:
         try:
             text, _ = read_source_text(cfile)

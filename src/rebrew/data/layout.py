@@ -2459,23 +2459,27 @@ def converge_layout(
     changes: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}
     # The build output does not change between rounds (see docstring), so its
-    # .data VA is read once, not re-parsed per round.
+    # .data VA is read once, not re-parsed per round. The object walk is the
+    # same fixed build, so measure it once too: rounds>1 re-read the rsp,
+    # re-stat'd every object, and rebuilt the filtered symbol dicts to
+    # recompute identical starts. Only source text (re-read per round below,
+    # since a round's own pad write changes it) varies between rounds.
     data_va = built_data_va(dll)
+    tot = 0
+    rows: list[tuple[Path, int, dict[str, int], int | None]] = []
+    for obj in link_objects(root, dll.name):
+        dsize, syms = obj_data_symbol_offsets(obj)
+        # Stat once here: the retry check below compared against this
+        # same object, re-statting it per TU with symbols (and per round).
+        try:
+            obj_mtime_ns: int | None = obj.stat().st_mtime_ns
+        except OSError:
+            obj_mtime_ns = None
+        rows.append(
+            (obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}, obj_mtime_ns)
+        )
+        tot += dsize
     for _rnd in range(rounds):
-        tot = 0
-        rows: list[tuple[Path, int, dict[str, int], int | None]] = []
-        for obj in link_objects(root, dll.name):
-            dsize, syms = obj_data_symbol_offsets(obj)
-            # Stat once here: the retry check below compared against this
-            # same object, re-statting it per TU with symbols (and per round).
-            try:
-                obj_mtime_ns: int | None = obj.stat().st_mtime_ns
-            except OSError:
-                obj_mtime_ns = None
-            rows.append(
-                (obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}, obj_mtime_ns)
-            )
-            tot += dsize
         for obj, start, syms, obj_mtime_ns in rows:
             if not syms:
                 continue
