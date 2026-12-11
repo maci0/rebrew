@@ -573,8 +573,31 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     )
 
 
+def _screens_x86_64_operands(info: BinaryInfo, starts: list[int]) -> bool:
+    """Whether the operand screen decides x86-64 instructions to decode.
+
+    Same hex-printing condition as :func:`_screens_operands`; x86-64 also
+    passes RIP-relative operands through the screen (see
+    :func:`_prints_image_address`), whose displacement prints in decimal
+    below 10.
+    """
+    return (
+        info.arch == "x86_64"
+        and info.format != "ne"
+        and bool(starts)
+        and starts[0] >= _FIRST_HEX_PRINTED
+    )
+
+
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:
-    """Whether *op_str* prints a value inside the merged image ranges."""
+    """Whether *op_str* prints a value inside the merged image ranges.
+
+    An x86-64 RIP-relative operand prints its displacement (decimal below
+    10), never the target, so any ``rip`` operand passes the screen and
+    the classifier computes the target itself.
+    """
+    if "rip" in op_str:
+        return True
     i = op_str.find("0x")
     if i < 0:
         # No lowercase literal: the regex below would find none either
@@ -592,6 +615,34 @@ def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bo
         )
     # The common case: exactly one hex literal, so no list allocation.
     return _inside_ranges(starts, ends, int(op_str[i + 2 : j], 16))
+
+
+def _rip_relative_target(from_va: int, size: int, op_str: str) -> int | None:
+    """Absolute target of a sole ``[rip + disp]`` operand in *op_str*, or None.
+
+    Capstone prints the displacement in hex at magnitude >= 10 and in
+    decimal below that (``[rip - 1]``, ``[rip]``); both parse here. Any
+    other bracket content (a base/index register, a scale) returns None
+    so the detail decoder decides. Wraps in 64 bits like
+    :func:`_mem_absolute`.
+    """
+    lb = op_str.find("[")
+    if lb < 0 or op_str.find("[", lb + 1) >= 0 or not op_str.endswith("]"):
+        return None
+    inner = op_str[lb + 1 : -1].strip()
+    # A segment override (``fs:[rip + 0x10]``) sits outside the brackets.
+    if inner == "rip":
+        disp = 0
+    elif inner.startswith(("rip + ", "rip - ")):
+        token = inner[6:].strip()
+        sign = -1 if inner[4] == "-" else 1
+        try:
+            disp = sign * (int(token, 16) if token.startswith("0x") else int(token))
+        except ValueError:
+            return None
+    else:
+        return None
+    return (from_va + size + disp) & 0xFFFFFFFFFFFFFFFF
 
 
 def _inside_ranges(starts: list[int], ends: list[int], va: int) -> bool:
@@ -712,6 +763,133 @@ def _parse_abs_mem_hex(operand: str) -> int | None:
     return None
 
 
+def _parse_decimal_imm(token: str) -> int | None:
+    """Parse a bare decimal immediate (Capstone prints values < 10 decimal)."""
+    if token and token.isdigit():
+        return int(token)
+    return None
+
+
+def _classify_x86_64_lite(
+    from_va: int, size: int, mnemonic: str, op_str: str
+) -> tuple[tuple[str, int, int], ...] | None:
+    """Fast-path x86-64 reference classification from ``disasm_lite`` text.
+
+    Returns the exact same tuple as :func:`_classify_insn` for the common
+    direct-immediate, RIP-relative, and moffs absolute forms, or ``None``
+    when full Capstone detail decoding is needed (base/index operands,
+    segment overrides on immediates, or more than two operands).
+    """
+    if mnemonic in ("call", "jmp"):
+        imm = _parse_pure_hex(op_str)
+        if imm is not None:
+            return ((mnemonic, from_va, imm),)
+        target = _rip_relative_target(from_va, size, op_str)
+        if target is not None:
+            return ((f"iat_{mnemonic}", from_va, target),)
+        return None
+    if mnemonic == "push":
+        imm = _parse_pure_hex(op_str)
+        if imm is not None:
+            return (("push", from_va, imm),)
+        target = _rip_relative_target(from_va, size, op_str)
+        if target is not None:
+            return (("push_mem", from_va, target),)
+        return None
+    if mnemonic == "mov":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        lhs = op_str[:sep]
+        rhs = op_str[sep + 2 :]
+        if ":" in lhs or ":" in rhs:
+            return None
+        rhs_imm = _parse_pure_hex(rhs)
+        if rhs_imm is not None:
+            if "[" not in lhs:
+                return (("mov", from_va, rhs_imm),)
+            lhs_addr = _rip_relative_target(from_va, size, lhs) or _parse_abs_mem_hex(lhs)
+            if lhs_addr is not None:
+                return (("mov", from_va, rhs_imm), ("mov_mem_store", from_va, lhs_addr))
+            return None
+        rhs_dec = _parse_decimal_imm(rhs)
+        if rhs_dec is not None and "[" in lhs:
+            lhs_addr = _rip_relative_target(from_va, size, lhs)
+            if lhs_addr is not None:
+                return (("mov", from_va, rhs_dec), ("mov_mem_store", from_va, lhs_addr))
+            return None
+        if "[" not in lhs:
+            rhs_addr = _rip_relative_target(from_va, size, rhs) or _parse_abs_mem_hex(rhs)
+            if rhs_addr is not None:
+                return (("mov_mem", from_va, rhs_addr),)
+            return None
+        if "[" not in rhs:
+            lhs_addr = _rip_relative_target(from_va, size, lhs) or _parse_abs_mem_hex(lhs)
+            if lhs_addr is not None:
+                return (("mov_mem_store", from_va, lhs_addr),)
+        return None
+    if mnemonic == "movabs":
+        # moffs absolute load/store: detail falls to the generic mem path,
+        # whose _mem_absolute masks the 64-bit moffs displacement to 32 bits.
+        # The immediate form (``movabs rax, imm64``) has no memory operand,
+        # so detail returns () there too.
+        addr = _parse_abs_mem_hex(op_str)
+        if addr is not None:
+            return (("movabs_mem", from_va, addr & 0xFFFFFFFF),)
+        if "[" not in op_str:
+            return ()
+        return None
+    if mnemonic == "lea":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        rhs = op_str[sep + 2 :]
+        if ":" in rhs:
+            return None
+        target = _rip_relative_target(from_va, size, rhs)
+        if target is not None:
+            return (("lea", from_va, target),)
+        return None
+    if mnemonic == "cmp":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        lhs = op_str[:sep]
+        rhs = op_str[sep + 2 :]
+        if ":" in lhs or ":" in rhs:
+            return None
+        rhs_imm = _parse_pure_hex(rhs)
+        if rhs_imm is not None:
+            if "[" not in lhs:
+                return (("cmp", from_va, rhs_imm),)
+            lhs_addr = _rip_relative_target(from_va, size, lhs)
+            if lhs_addr is not None:
+                return (("cmp", from_va, rhs_imm), ("cmp_mem", from_va, lhs_addr))
+            return None
+        rhs_dec = _parse_decimal_imm(rhs)
+        if rhs_dec is not None and "[" in lhs:
+            lhs_addr = _rip_relative_target(from_va, size, lhs)
+            if lhs_addr is not None:
+                return (("cmp", from_va, rhs_dec), ("cmp_mem", from_va, lhs_addr))
+            return None
+        if "[" not in lhs:
+            rhs_addr = _rip_relative_target(from_va, size, rhs)
+            if rhs_addr is not None:
+                return (("cmp_mem", from_va, rhs_addr),)
+        if "[" not in rhs:
+            lhs_addr = _rip_relative_target(from_va, size, lhs)
+            if lhs_addr is not None:
+                return (("cmp_mem", from_va, lhs_addr),)
+        return None
+    # Generic absolute memory operand (add/and/inc/test/... [rip + disp]):
+    # detail returns the first absolute mem operand's ``<mnemonic>_mem``.
+    if ":" not in op_str:
+        target = _rip_relative_target(from_va, size, op_str)
+        if target is not None:
+            return ((f"{mnemonic}_mem", from_va, target),)
+    return None
+
+
 def _classify_x86_32_lite(
     from_va: int, mnemonic: str, op_str: str
 ) -> tuple[tuple[str, int, int], ...] | None:
@@ -815,7 +993,7 @@ def scan_references(
     if target_va is not None and not slots and not _inside_ranges(starts, ends, target_va):
         return []
     md = capstone_for(info)
-    screen = _screens_operands(info, starts)
+    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
     md_lite = capstone_for(info, detail=False) if screen else None
     target_hex = (
         f"0x{target_va:x}" if (target_va is not None and not slots and md_lite is not None) else ""
@@ -841,18 +1019,23 @@ def scan_references(
 
         if md_lite is not None:
             # Two-phase: disasm_lite drops ~85% of instructions without detail
-            # CsInsn allocation; common x86-32 direct/abs forms classify directly
-            # from lite text, falling back to detail decode only for complex ops.
+            # CsInsn allocation; common direct/abs/RIP-relative forms classify
+            # directly from lite text, falling back to detail decode only for
+            # complex ops.
             code_slice = raw[start:] if start else raw
             if target_hex:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
                     code_slice, va + start
                 ):
-                    if mnemonic != "db" and target_hex in op_str:
+                    if mnemonic != "db" and (target_hex in op_str or "rip" in op_str):
                         lite_refs = (
                             None
                             if include_indexed
-                            else _classify_x86_32_lite(address, mnemonic, op_str)
+                            else (
+                                _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
+                                if info.arch == "x86_64"
+                                else _classify_x86_32_lite(address, mnemonic, op_str)
+                            )
                         )
                         if lite_refs is not None:
                             for kind, from_va, to_va in lite_refs:
@@ -873,7 +1056,11 @@ def scan_references(
                 ):
                     if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
                         if not include_indexed:
-                            lite_refs = _classify_x86_32_lite(address, mnemonic, op_str)
+                            lite_refs = (
+                                _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
+                                if info.arch == "x86_64"
+                                else _classify_x86_32_lite(address, mnemonic, op_str)
+                            )
                             if lite_refs is not None:
                                 if held is not None:
                                     held.observe_lite(address, mnemonic, op_str, lite_refs)
@@ -948,7 +1135,7 @@ def data_references(
     # instruction stream, the same offset scan_references skips.
     start = 2 if info.format == "ne" and len(raw) > 2 else 0
     starts, ends = _merged_ranges(info)
-    screen = _screens_operands(info, starts)
+    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
     out: list[Xref] = []
     if screen:
         md_lite = capstone_for(info, detail=False)
@@ -958,6 +1145,17 @@ def data_references(
         ):
             if mnemonic == "db" or not _prints_image_address(op_str, starts, ends):
                 continue
+            if not include_indexed:
+                lite_refs = (
+                    _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
+                    if info.arch == "x86_64"
+                    else _classify_x86_32_lite(address, mnemonic, op_str)
+                )
+                if lite_refs is not None:
+                    for kind, from_va, to_va in lite_refs:
+                        if _inside_ranges(starts, ends, to_va):
+                            out.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                    continue
             off = address - va
             insn = next(md.disasm(raw_view[off : off + insn_size], address, count=1), None)
             if insn is None:
@@ -1003,7 +1201,7 @@ def reachable_code(
     md_det: Any = None
     raw_mv = memoryview(raw)
     starts, ends = _merged_ranges(info)
-    screen = _screens_operands(info, starts)
+    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
     while pending:
         pc = pending.pop()
         chunk = 256
@@ -1030,13 +1228,27 @@ def reachable_code(
                 decoded[addr] = Insn(addr, insn_size, mnem, op_str, raw_insn)
                 advanced = addr + insn_size
                 if not screen or _prints_image_address(op_str, starts, ends):
-                    if md_det is None:
-                        md_det = capstone_for(info, detail=True)
-                    det = next(md_det.disasm(raw_insn, addr, count=1), None)
-                    if det is not None:
-                        for ref in _classify_insn(info, det, include_indexed=include_indexed):
+                    lite_refs = (
+                        (
+                            _classify_x86_64_lite(addr, insn_size, mnem, op_str)
+                            if info.arch == "x86_64"
+                            else _classify_x86_32_lite(addr, mnem, op_str)
+                        )
+                        if screen and not include_indexed
+                        else None
+                    )
+                    if lite_refs is not None:
+                        for ref in lite_refs:
                             if _inside_ranges(starts, ends, ref[2]):
                                 refs.append(Xref(*ref))
+                    else:
+                        if md_det is None:
+                            md_det = capstone_for(info, detail=True)
+                        det = next(md_det.disasm(raw_insn, addr, count=1), None)
+                        if det is not None:
+                            for ref in _classify_insn(info, det, include_indexed=include_indexed):
+                                if _inside_ranges(starts, ends, ref[2]):
+                                    refs.append(Xref(*ref))
                 base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
                 if base_mnem in _REACHABLE_STOP_MNEMONICS:
                     stopped = True
