@@ -227,8 +227,7 @@ class TestCommentConfiguration:
     def test_project_parse_cache_drops_stale_documents(self, tmp_path: Path) -> None:
         from rebrew.config import address_comments
 
-        address_comments.PROJECT_TOML.clear()
-        address_comments.PROJECT_LAYOUT.clear()
+        address_comments.clear_project_caches()
         projects = []
         for index in range(address_comments.PROJECT_CACHE_MAX + 3):
             root = tmp_path / f"proj{index}"
@@ -252,6 +251,47 @@ class TestCommentConfiguration:
         assert len(address_comments.PROJECT_LAYOUT) <= address_comments.PROJECT_CACHE_MAX
         assert live in address_comments.PROJECT_TOML
         assert live in address_comments.PROJECT_LAYOUT
+
+    def test_project_caches_survive_concurrent_clear(self, tmp_path: Path) -> None:
+        """Locked clear must not KeyError against a concurrent hit-path reinsert."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.config import address_comments
+
+        root = tmp_path / "proj"
+        root.mkdir()
+        (root / "rebrew-project.toml").write_text('[project.address_comments]\nstyle="cpp"\n')
+        source = root / "src" / "shared" / "a.c"
+        source.parent.mkdir(parents=True)
+        address_comments.clear_project_caches()
+        assert address_comments_for_file(source).style == "cpp"
+        errors: list[BaseException] = []
+        start = threading.Barrier(9, timeout=5)
+
+        def lookup() -> None:
+            start.wait()
+            try:
+                for _ in range(64):
+                    assert address_comments_for_file(source).style == "cpp"
+            except BaseException as exc:
+                errors.append(exc)
+
+        def clear() -> None:
+            start.wait()
+            try:
+                for _ in range(64):
+                    address_comments.clear_project_caches()
+            except BaseException as exc:
+                errors.append(exc)
+
+        with ThreadPoolExecutor(max_workers=9) as pool:
+            futs = [pool.submit(lookup) for _ in range(8)]
+            futs.append(pool.submit(clear))
+            for fut in futs:
+                fut.result(timeout=10)
+        assert errors == []
+        assert address_comments_for_file(source).style == "cpp"
 
     @pytest.mark.parametrize("module", ['"SERVER "', "7"])
     def test_module_follows_the_loader(self, tmp_path: Path, module: str) -> None:

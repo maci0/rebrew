@@ -30,6 +30,7 @@ lazy from rebrew.errors import (
     WorkerAddressCommentPatternError,
 )
 lazy from rebrew.utils import (
+    clone_plain,
     is_racy_stat,
     load_tomllib,
     path_is_relative_to,
@@ -201,6 +202,19 @@ def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> No
             del cache[next(iter(cache))]
 
 
+def clear_project_caches() -> None:
+    """Drop every retained project-toml and layout entry.
+
+    Callers that need an empty cache (tests, forced refresh) must go through
+    this helper: an unlocked ``PROJECT_TOML.clear()`` / ``PROJECT_LAYOUT.clear()``
+    races the hit path's pop-and-reinsert under :data:`_PROJECT_CACHE_LOCK`
+    (``KeyError``, or a torn dict under free-threading).
+    """
+    with _PROJECT_CACHE_LOCK:
+        PROJECT_TOML.clear()
+        PROJECT_LAYOUT.clear()
+
+
 def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp: S) -> T | None:
     """Value for *path* when its stamp still matches, moved to the tail."""
     with _PROJECT_CACHE_LOCK:
@@ -212,7 +226,13 @@ def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp
 
 
 def project_toml(path: Path) -> dict[str, Any]:
-    """Read-only parsed project config; callers must not mutate the result."""
+    """Parsed project config; each caller gets an owned copy.
+
+    The process cache retains one parse per path (see :data:`PROJECT_TOML`).
+    Returning that object shared would let one caller mutate nested tables
+    another ``verify -j`` / GA worker is reading; :func:`load_tomllib` already
+    clones for the same reason.
+    """
     st = path.stat()
     # ctime too: a same-length rewrite can keep mtime, size and inode. Inside
     # the racily-clean window the stamp adds a content hash
@@ -226,9 +246,13 @@ def project_toml(path: Path) -> dict[str, Any]:
     )
     raw = _touch_project_cache(PROJECT_TOML, path, stamp)
     if raw is not None:
-        return raw
+        isolated: dict[str, Any] = clone_plain(raw)
+        return isolated
     raw = load_tomllib(path)
-    remember_project_cache(PROJECT_TOML, path, (stamp, raw))
+    # Retain a private copy: ``load_tomllib`` already returns an owned parse on
+    # a TOML-cache miss, and we must not let a caller mutate the memo entry.
+    retained: dict[str, Any] = clone_plain(raw)
+    remember_project_cache(PROJECT_TOML, path, (stamp, retained))
     return raw
 
 
