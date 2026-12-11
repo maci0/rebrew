@@ -1956,6 +1956,30 @@ class TestProverCandidatesWithAngr:
         assert len(items) == 1
         assert items[0].va == 0x1000
 
+    def test_prover_gate_floored_percent_at_diff_cap_without_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Stored percents are floored to 6dp (floored_match_percent), so a
+        # true 16/24 share stores as 66.666666 and estimates 8.00000016 diff
+        # bytes — past the 8-byte cap by the floored step alone. The exact
+        # diff is at the cap and must not be skipped.
+        import sys
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())
+        existing = {0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": "24"}}
+        verify_entries = {
+            "0x00001000": SN(status="NEAR_MATCHING", match_percent=66.666666, delta=1)
+        }
+        items = _collect_prover_candidates(existing, {0x1000: 24}, verify_entries)
+        assert len(items) == 1
+        assert items[0].va == 0x1000
+        # One byte over the cap (15/24 = 62.5%, exact in binary) still skips.
+        verify_entries = {
+            "0x00001000": SN(status="NEAR_MATCHING", match_percent=62.5, delta=1)
+        }
+        assert _collect_prover_candidates(existing, {0x1000: 24}, verify_entries) == []
+
     def test_prover_candidates_empty_or_invalid_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import sys
         from types import SimpleNamespace as SN

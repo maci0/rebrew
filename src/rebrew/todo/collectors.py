@@ -539,9 +539,13 @@ def collect_prover_candidates(
             else:
                 est_diff = size * (100.0 - match_pct) / 100.0
                 # Tolerates float error (``2/3`` of 24B stores as
-                # ``66.66666666666666``, estimating 8.000000000000002); a real
-                # over-cap estimate clears the cap by far more.
-                if est_diff > PROVE_MAX_DIFF_BYTES + 1e-9:
+                # ``66.66666666666666``, estimating 8.000000000000002) and the
+                # floored-percent step: ``floored_match_percent`` sits up to
+                # 1e-6 percent below the true share, inflating the estimate
+                # by up to ``size * 1e-8`` bytes (24B at exactly the cap
+                # estimates 8.00000016). A real over-cap integer diff clears
+                # the cap by a whole byte, far more than either term.
+                if est_diff > PROVE_MAX_DIFF_BYTES + size * 1e-8 + 1e-9:
                     continue
 
         # Exact integer threshold with cached counts: the float percent rounds
