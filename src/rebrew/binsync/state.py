@@ -240,6 +240,9 @@ def load_binsync_state(
         parsed_global_size = try_parse_int(gvar.size) if gvar.size is not None else None
         if parsed_global_size is not None and parsed_global_size >= 0:
             record["size"] = str(parsed_global_size)
+        if gvar.size is not None and (parsed_global_size is None or parsed_global_size <= 0):
+            # Reconciliation can filter out size, but pull must still reject the row.
+            record["_invalid_size"] = gvar.size
         globals_map[parsed_addr] = record
 
     _fold_provenance_comments(

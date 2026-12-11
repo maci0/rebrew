@@ -4330,8 +4330,9 @@ class TestReconstructionOps:
         unread = "int __cdecl fwd(void)"
         signatures = {
             "f@8": "int __stdcall fwd(int a1, int a2)\n",
-            # 65,535 bytes popped by `ret imm16` plus two fastcall register words.
-            "f@65543": ", int a16385)\n",
+            # Largest dword-aligned count below the 65,543-byte limit.
+            "f@65540": ", int a16385)\n",
+            "f@65543": unread,
             "f@65544": unread,
             "f@4000000000": unread,
         }
@@ -4346,7 +4347,8 @@ class TestReconstructionOps:
             assert signature in source, (name, source[:400])
             if signature == unread:
                 assert "int a" not in source and len(source) < 4096, (name, source[:400])
-                assert f"tail call to {name}, whose decoration exceeds 65543" in source, source
+                assert f"tail call to {name}" in source, source
+                assert "not a usable stdcall argument-byte count" in source, source
         # The inventory loader drops a name with a line break, so the callee is unresolved.
         entries[1]["name"] = "g\n@8"
         inventory.write_text(json.dumps(entries), encoding="utf-8")
