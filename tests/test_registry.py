@@ -766,8 +766,8 @@ class TestCliRegistry:
         result = CliRunner().invoke(fresh, ["broken"])
         # Exit 2 alone also passes a Typer usage error; pin the stub body.
         assert result.exit_code == 2, result.output  # EXIT_ERROR
-        assert "could not load 'rebrew.no_such_module'" in result.output
-        assert "No module named 'rebrew.no_such_module'" in result.output
+        assert "could not load 'rebrew.no_such_module'" in " ".join(result.output.split())
+        assert "No module named 'rebrew.no_such_module'" in " ".join(result.output.split())
 
     def test_registry_error_at_import_degrades_to_stub(
         self, monkeypatch: pytest.MonkeyPatch
@@ -829,12 +829,12 @@ class TestCliRegistry:
         monkeypatch.undo()
         cmd = CliRunner().invoke(fresh, ["somecmd"])
         assert cmd.exit_code == 2, cmd.output
-        assert "could not load 'rebrew.diagnose'" in cmd.output
-        assert "duplicate toolchain registration" in cmd.output
+        assert "could not load 'rebrew.diagnose'" in " ".join(cmd.output.split())
+        assert "duplicate toolchain registration" in " ".join(cmd.output.split())
         grp = CliRunner().invoke(fresh, ["somegroup"])
         assert grp.exit_code == 2, grp.output
-        assert "could not load 'rebrew.library.cli'" in grp.output
-        assert "duplicate toolchain registration" in grp.output
+        assert "could not load 'rebrew.library.cli'" in " ".join(grp.output.split())
+        assert "duplicate toolchain registration" in " ".join(grp.output.split())
 
     def test_duplicate_does_not_shadow_builtin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A colliding plugin must NOT replace the packaged command.
