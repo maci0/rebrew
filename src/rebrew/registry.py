@@ -488,15 +488,20 @@ def refresh_all() -> dict[str, int]:
         with _entry_points_lock:
             _entry_points_snapshot = None
         counts: dict[str, int] = {}
+        modules: dict[str, Any] = {}
         for group, module, refresh, how in _REFRESH_STEPS:
+            mod = modules.get(module)
+            if mod is None:
+                mod = importlib.import_module(module)
+                modules[module] = mod
             if how is None:
-                getattr(importlib.import_module(module), refresh)()
+                getattr(mod, refresh)()
             elif how == "update":
-                counts.update(getattr(importlib.import_module(module), refresh)())
+                counts.update(getattr(mod, refresh)())
             elif how == "first_len":
-                counts[group] = len(getattr(importlib.import_module(module), refresh)()[0])
+                counts[group] = len(getattr(mod, refresh)()[0])
             else:
-                counts[group] = len(getattr(importlib.import_module(module), refresh)())
+                counts[group] = len(getattr(mod, refresh)())
         return counts
 
 

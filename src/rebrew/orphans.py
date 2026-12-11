@@ -144,10 +144,10 @@ def _block_was_stored(cfg: Any, module: str, va: int) -> bool:
 
 def _support_was_stored(cfg: Any, stored: str, module: str) -> bool:
     """True when a drop or prune snapshot holds *module*'s purpose of *stored*."""
-
+    module_key = preset_module_key(module)
     return any(
         stored_file_matches(file, stored)
-        and any(preset_module_key(m) == preset_module_key(module) for m in modules)
+        and any(preset_module_key(m) == module_key for m in modules)
         for doc in _snapshot_documents(cfg, "rebrew-functions.toml")
         for file, modules in doc.get("source", {}).get("files", {}).items()
     )
@@ -820,13 +820,13 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
     from rebrew.metadata.source_provenance import load_source_files, remove_source_files
 
     module = target_module(cfg)
+    module_key = preset_module_key(module)
     stored = identity_file(Path(file).absolute(), cfg.metadata_dir)
     record = next(
         (
             r
             for r in load_source_files(cfg.metadata_dir)
-            if stored_file_matches(r.file, stored)
-            and preset_module_key(r.module) == preset_module_key(module)
+            if stored_file_matches(r.file, stored) and preset_module_key(r.module) == module_key
         ),
         None,
     )
