@@ -115,27 +115,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
-            || stat -c %Y pyproject.toml 2>/dev/null \
-            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-unoptimized-check C_REQUIRE_VERDICT=1
       - name: C optimized check
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
-            || stat -c %Y pyproject.toml 2>/dev/null \
-            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-optimized-check C_REQUIRE_VERDICT=1
       - name: C sanitizer check
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
-            || stat -c %Y pyproject.toml 2>/dev/null \
-            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-sanitizer-check C_REQUIRE_VERDICT=1
       - name: C compile cost check
@@ -763,9 +757,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/coverage
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
-            || stat -c %Y pyproject.toml 2>/dev/null \
-            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1

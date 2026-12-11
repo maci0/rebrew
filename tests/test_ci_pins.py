@@ -4485,12 +4485,11 @@ class TestCiPins:
         line = next(ln for ln in text.splitlines() if ln.startswith("SOURCE_DATE_EPOCH ?="))
         assert "env -u GIT_DIR -u GIT_WORK_TREE" in line
         assert "git log -1 --pretty=%ct" in line
-        # A tree with no .git (git-archive extract) falls back to the
-        # tree stamp an archive carries on every file, GNU stat first
-        # (Linux), BSD stat second (macOS); epoch 0 would normalize a
-        # tarball rebuild to 1980 instead of the shipped epoch.
-        assert "stat -c %Y pyproject.toml" in line
-        assert "stat -f %m pyproject.toml" in line
+        # A tree with no .git falls back to fixed epoch 0, never a
+        # file mtime: a plain copy/extract carries copy time, so the
+        # mtime stamp would vary with extraction, not content.
+        assert "stat -c %Y pyproject.toml" not in line
+        assert "stat -f %m pyproject.toml" not in line
 
     def test_sbom_written_with_a_pinned_umask(self) -> None:
         """The BOM ships beside the wheel, so its mode is not the caller's.
@@ -9442,24 +9441,25 @@ class TestToolchainSync:
                     )
 
     def test_ci_uv_sync_epoch_falls_back_to_the_tree_stamp(self) -> None:
-        """A .git-less tree stamps like `make build`, not epoch 0.
+        """Every epoch resolver falls back to fixed 0, never an mtime.
 
-        The Makefile falls back `git log` -> `stat pyproject.toml` for a
-        git-archive extract; ci_uv_sync.sh stopped at `echo 0`, so the
-        sync's sdist objects carried 1980 while `make build` normalized
-        to the tree stamp, under one uv cache key.
+        The Makefile, ci_uv_sync.sh and ci.yml's four inline resolvers
+        all derived `git log` -> `stat pyproject.toml` -> 0. The stat
+        leg made a .git-less plain copy stamp its copy time, so
+        identical source bytes normalized differently per extraction
+        (the Makefile comment's stated ceiling). All resolvers now
+        stop at fixed 0; `build-repro`'s git-archive still stamps
+        from the real commit because that tree carries .git.
         """
         text = _ci_uv_sync_text()
-        assert "stat -c %Y pyproject.toml" in text
-        assert "stat -f %m pyproject.toml" in text
-        assert "git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml" in text
-        # ci.yml's C-gate and platforms epoch steps carried the same
-        # `|| echo 0` stop: a .git-less tree stamped 1980 there while
-        # `make build`/`ci_uv_sync.sh` stamp the tree time.
+        assert "stat -c %Y pyproject.toml" not in text
+        assert "stat -f %m pyproject.toml" not in text
+        assert "git log -1 --pretty=%ct 2>/dev/null || echo 0" in text
+        assert "stat -c %Y pyproject.toml" not in _makefile_text()
         ci = _ci_yml_text()
-        assert ci.count("stat -c %Y pyproject.toml") == 4
-        assert "stat -f %m pyproject.toml" in ci
-        assert "git log -1 --pretty=%ct 2>/dev/null || echo 0" not in ci
+        assert ci.count("stat -c %Y pyproject.toml") == 0
+        assert "stat -f %m pyproject.toml" not in ci
+        assert ci.count("git log -1 --pretty=%ct 2>/dev/null || echo 0") == 4
 
 
 class TestContributorToolPins:
@@ -9483,6 +9483,25 @@ class TestContributorToolPins:
             "uv run --frozen --managed-python --python 3.15.2 "
             "--no-default-groups --group dev ty check"
         ) in agents
+
+    def test_executable_python_tools_pin_the_interpreter(self) -> None:
+        """Executable tools/*.py must not float to the host python3.
+
+        ``tools/sync_decomp_flags.py`` is mode 100755 with a shebang, so
+        direct execution took whatever ``python3`` the host has (3.12
+        here: ``SyntaxError`` on ``lazy from``) instead of the pinned
+        3.15.2 every Makefile gate uses. The shebang must route through
+        the same locked uv invocation the docstring spells, and no other
+        executable tool may carry a bare ``env python3`` shebang.
+        """
+        pinned = "#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.2 python"
+        sync = ROOT / "tools" / "sync_decomp_flags.py"
+        assert sync.read_text(encoding="utf-8").splitlines()[0] == pinned
+        assert sync.stat().st_mode & 0o111, sync
+        for tool in sorted((ROOT / "tools").glob("*.py")):
+            if tool.stat().st_mode & 0o111:
+                first = tool.read_text(encoding="utf-8").splitlines()[0]
+                assert first.startswith("#!/usr/bin/env -S uv run --frozen"), (tool, first)
 
 
 class TestRequireExtras:

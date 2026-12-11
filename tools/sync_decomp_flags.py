@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.2 python
 """Sync compiler flag definitions from decomp.me into rebrew.
 
 Sparse depth-1 fetches one decomp.me commit, reads its flags.py, and generates
