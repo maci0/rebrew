@@ -562,25 +562,19 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
         return from_refs("imports", lambda refs: compute(refs, table))
 
     # Function-level pattern + calling convention (rebrew binary asm show's inference);
-    # the skip-vs-decompile decision at a glance.
+    # the skip-vs-decompile decision at a glance. One extent-window
+    # disassembly feeds both (pattern_and_convention_at).
     pattern: str | None = None
     convention: str | None = None
     if getattr(cfg, "arch", "") == "x86_32":
         try:
-            from rebrew.binary.asm import detect_function_pattern
+            from rebrew.binary.asm import pattern_and_convention_at
 
-            pattern = detect_function_pattern(cfg, va)
+            pattern, convention = pattern_and_convention_at(cfg, va)
+            convention = convention or None
         except Exception:  # best-effort tag
-            logger.debug("pattern detection failed at 0x%08x", va, exc_info=True)
+            logger.debug("pattern/convention inference failed at 0x%08x", va, exc_info=True)
             pattern = None
-        # Extent-based inference (shared helper): a fixed window truncates
-        # longer functions before the epilogue `ret`, yielding "unknown".
-        try:
-            from rebrew.binary.asm import calling_convention_at
-
-            convention = calling_convention_at(cfg, va) or None
-        except Exception:  # best-effort tag
-            logger.debug("calling-convention inference failed at 0x%08x", va, exc_info=True)
             convention = None
 
     dossier: dict[str, Any] = {

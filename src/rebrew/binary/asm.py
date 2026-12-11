@@ -428,25 +428,11 @@ class _LiteInsn(NamedTuple):
 _EMIT_BYTE_LINES: tuple[str, ...] = tuple(f"        _emit 0x{b:02x}" for b in range(256))
 
 
-def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
-    """Return the decomp-relevant codegen pattern for the function at *va*,
-    or ``None`` for plain code.  Function-level counterpart to ``_hint_for``:
-    the recognizable categories that decide skip-vs-decompile up front.
-    Best-effort (any disassembly failure → None).  x86-32 only."""
-    if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
+def _pattern_from_insns(insns: list[Any], va: int) -> str | None:
+    """Classify a disassembled window (first 64 bytes at *va*)."""
+    if not insns:
         return None
     try:
-        raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, 64)
-        if not raw:
-            return None
-
-        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
-        insns = [
-            _LiteInsn(addr, sz, mnem, ops, b"") for addr, sz, mnem, ops in md.disasm_lite(raw, va)
-        ]
-        if not insns:
-            return None
-
         i0 = insns[0]
         # Import thunk: jmp [IAT] (1-2 insns total).  A scaled index means the
         # jmp is a jump-table dispatch (`jmp dword ptr [eax*4 + 0x...]`), which
@@ -478,6 +464,27 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
         logger.debug("pattern scan failed at 0x%08x", va, exc_info=True)
         return None
     return None
+
+
+def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
+    """Return the decomp-relevant codegen pattern for the function at *va*,
+    or ``None`` for plain code.  Function-level counterpart to ``_hint_for``:
+    the recognizable categories that decide skip-vs-decompile up front.
+    Best-effort (any disassembly failure → None).  x86-32 only."""
+    if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
+        return None
+    try:
+        raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, 64)
+        if not raw:
+            return None
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
+        insns = [
+            _LiteInsn(addr, sz, mnem, ops, b"") for addr, sz, mnem, ops in md.disasm_lite(raw, va)
+        ]
+    except Exception:  # best-effort pattern tag
+        logger.debug("pattern scan failed at 0x%08x", va, exc_info=True)
+        return None
+    return _pattern_from_insns(insns, va)
 
 
 def ret_pop_count(op_str: str) -> int:
@@ -661,6 +668,22 @@ def calling_convention_at(cfg: ProjectConfig, va: int) -> str:
     if not insns:
         return "unknown"
     return calling_convention(insns, next_va=next_function_va(cfg, va))
+
+
+def pattern_and_convention_at(cfg: ProjectConfig, va: int) -> tuple[str | None, str]:
+    """Return ``(pattern, convention)`` from one extent-window disassembly.
+
+    The pattern classifier historically re-disassembled the first 64 bytes
+    on its own; the extent window covers that prefix (minimum window 48+96),
+    so restrict it to addresses < va+64 to keep the same classification.
+    """
+    insns, _kind = disassembled_extent_window(cfg, va)
+    if not insns:
+        return None, "unknown"
+    pattern = None
+    if getattr(cfg, "arch", "") == "x86_32":
+        pattern = _pattern_from_insns([i for i in insns if i.address < va + 64], va)
+    return pattern, calling_convention(insns, next_va=next_function_va(cfg, va))
 
 
 _HEX_OPERAND_RE = re.compile(r"0x([0-9a-fA-F]+)")

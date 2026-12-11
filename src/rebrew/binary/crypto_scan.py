@@ -259,6 +259,36 @@ _NAME_MATCHERS: tuple[tuple[str, str, str, tuple[str, ...] | None], ...] = tuple
     (group, pattern, pattern.lower(), _glob_parts(pattern)) for group, pattern in _NAME_PATTERNS
 )
 
+#: Matchers bucketed by required first letter of the lowered name. A glob
+#: matcher starting with ``*`` is a substring test in disguise — shipped
+#: patterns never do — so every glob here needs its prefix's first letter.
+#: Substring matchers can match at any offset, so they join every bucket
+#: plus a catch-all, preserving pattern order within each bucket: a name's
+#: first matching pattern is the same one a linear scan would return.
+#: First letters a glob prefix can start with, plus ``""`` (catch-all for
+#: names starting with any other letter, which only substring matchers hit).
+_MATCHER_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(m[3][0][0] for m in _NAME_MATCHERS if m[3] is not None and m[3][0])
+) + ("",)
+
+
+def _bucket_matchers() -> dict[str, tuple[tuple[str, str, str, tuple[str, ...] | None], ...]]:
+    buckets: dict[str, list[tuple[str, str, str, tuple[str, ...] | None]]] = {
+        key: [] for key in _MATCHER_KEYS
+    }
+    for matcher in _NAME_MATCHERS:
+        glob_parts = matcher[3]
+        if glob_parts is None or not glob_parts[0]:
+            for key in _MATCHER_KEYS:
+                buckets[key].append(matcher)
+        else:
+            buckets[glob_parts[0][0]].append(matcher)
+    return {key: tuple(buckets[key]) for key in _MATCHER_KEYS}
+
+
+_MATCHERS_BY_FIRST = _bucket_matchers()
+del _bucket_matchers
+
 
 def _glob_matches(parts: tuple[str, ...], lowered: str) -> bool:
     """Anchored ``*``-glob test: literal parts in order, ``\\n``-free gaps."""
@@ -280,7 +310,7 @@ def _glob_matches(parts: tuple[str, ...], lowered: str) -> bool:
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
     lowered = name.lower()
-    for group, pattern, needle, glob_parts in _NAME_MATCHERS:
+    for group, pattern, needle, glob_parts in _MATCHERS_BY_FIRST.get(lowered[:1], _MATCHERS_BY_FIRST[""]):
         if glob_parts is not None:
             if not _glob_matches(glob_parts, lowered):
                 continue
