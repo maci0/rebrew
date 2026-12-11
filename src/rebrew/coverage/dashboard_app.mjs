@@ -410,18 +410,31 @@ const rowHtml = (r) => {
 // slice: a target or filter change mid-append supersedes this render, and
 // its remaining slices must not land in the reset table. Counts advance
 // per slice actually inserted, so an abandoned append never claims rows it
-// did not add. Prefer scheduler.yield when present so pending input runs
-// before the next slice; requestAnimationFrame is the paint-aligned
+// did not add. Prefer scheduler.yield when input is actually pending
+// (isInputPending) so a queued keystroke/click runs before the next slice
+// without surrendering the frame otherwise; an unconditional yield
+// resumes as a fresh task that can still precede paint and starve the
+// "Loading…" feedback. requestAnimationFrame is the paint-aligned
 // fallback; the bun/node test DOM has neither and keeps the same
 // completion semantics via a microtask.
 const APPEND_CHUNK = 25;
 async function yieldForPaint() {
-  if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") {
-    await globalThis.scheduler.yield();
+  const scheduler = globalThis.scheduler;
+  if (
+    scheduler &&
+    typeof scheduler.yield === "function" &&
+    typeof scheduler.isInputPending === "function" &&
+    scheduler.isInputPending()
+  ) {
+    await scheduler.yield();
     return;
   }
   if (globalThis.requestAnimationFrame) {
     await new Promise((resolve) => requestAnimationFrame(resolve));
+    return;
+  }
+  if (scheduler && typeof scheduler.yield === "function") {
+    await scheduler.yield();
     return;
   }
   await Promise.resolve();

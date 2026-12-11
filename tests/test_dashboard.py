@@ -3086,7 +3086,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11252), ("br", 10020), ("gzip", None)],
+        [("zstd", 11283), ("br", 10059), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3156,6 +3156,9 @@ class TestEncodingNegotiation:
         assert "existing>0) await yieldForPaint()" in APP_JS_WIRE
         assert "async function yieldForPaint()" in APP_JS_WIRE
         assert "scheduler.yield" in APP_JS_WIRE
+        # The yield fires only when input is pending; otherwise paint (rAF)
+        # comes first, so the Show-more label is not starved behind a task.
+        assert "isInputPending" in APP_JS_WIRE
 
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:
         """The entry budget forbids decorative CSS and superseded prefixes.
