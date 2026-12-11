@@ -32,29 +32,36 @@ _PGSQL_PARSED_LOCK = threading.Lock()
 _TABLE = "public.rebrew_metadata_documents"
 #: Canonical-key CHECK on ``path``, matching the writer's
 #: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
-#: ``..`` segment), the SQLite CHECK and the isolated-database reader, so a
-#: hand-inserted key cannot surface through ``documents()``.
-#: ``_V4_PATH_CHECK`` is the previous form; the trailing-segment tests close
+#: ``..`` segment, no embedded NUL), the SQLite CHECK and the isolated-database
+#: reader, so a hand-inserted key cannot surface through ``documents()``.
+#: ``_V4_PATH_CHECK`` is the first prior form; the trailing-segment tests close
 #: its ``a/.``/``a/..`` hole. They use ``right`` because PostgreSQL's
 #: negative-start ``substr`` is not a tail (``substr('a/..', -3)`` is the
-#: whole string), unlike SQLite's.
+#: whole string), unlike SQLite's. ``_PRE_NUL_PATH_CHECK`` is the form that
+#: still admitted embedded NULs (SQLite rejects them with ``instr(path,
+#: char(0)) = 0``); ``position(chr(0) IN path) = 0`` closes that hole.
 _V4_PATH_CHECK = (
     "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
     "AND position('//' IN path) = 0 AND path NOT LIKE '%/./%' "
     "AND path NOT LIKE '%/../%' AND path <> '.' AND path <> '..' "
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
-_PATH_CHECK = _V4_PATH_CHECK + " AND right(path, 2) <> '/.' AND right(path, 3) <> '/..'"
+_PRE_NUL_PATH_CHECK = _V4_PATH_CHECK + " AND right(path, 2) <> '/.' AND right(path, 3) <> '/..'"
+_PATH_CHECK = _PRE_NUL_PATH_CHECK + " AND position(chr(0) IN path) = 0"
+#: Tenant key CHECK: nonempty without NUL, matching ``validate_pgsql_settings``.
+_PROJECT_CHECK = "project <> '' AND position(chr(0) IN project) = 0"
 #: CHECK names and source text. The names are those PostgreSQL gave the
 #: unnamed column CHECKs of older tables, so upgrades find both under one name.
 _PATH_CHECK_NAME = "rebrew_metadata_documents_path_check"
+_PROJECT_CHECK_NAME = "rebrew_metadata_documents_project_check"
 _CHECKS = {
+    _PROJECT_CHECK_NAME: f"CHECK ({_PROJECT_CHECK})",
     _PATH_CHECK_NAME: f"CHECK ({_PATH_CHECK})",
     "rebrew_metadata_documents_revision_check": "CHECK (revision > 0)",
     "rebrew_metadata_documents_schema_version_check": "CHECK (schema_version = 1)",
 }
 _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
-    project TEXT NOT NULL,
+    project TEXT NOT NULL CONSTRAINT {_PROJECT_CHECK_NAME} CHECK ({_PROJECT_CHECK}),
     path TEXT NOT NULL CONSTRAINT {_PATH_CHECK_NAME} CHECK ({_PATH_CHECK}),
     content TEXT NOT NULL,
     revision BIGINT NOT NULL DEFAULT 1
@@ -132,7 +139,13 @@ _DDL_LOCK = 7354829341
 #: Same-name table copy in the session's temporary schema, built from the same
 #: DDL, so the schema check is independent of the server's expression deparse.
 _REFERENCE_TABLE = "pg_temp.rebrew_metadata_documents"
-_V4_REFERENCE_NAME = "rebrew_metadata_documents_v4_path_check"
+#: Prior path-CHECK expressions a writer may replace under ``_PATH_CHECK_NAME``.
+#: Built as named constraints on the reference table so their deparsed form
+#: matches what ``pg_get_expr`` returns for a live table still on that form.
+_PRIOR_PATH_CHECKS = (
+    ("rebrew_metadata_documents_v4_path_check", _V4_PATH_CHECK),
+    ("rebrew_metadata_documents_pre_nul_path_check", _PRE_NUL_PATH_CHECK),
+)
 _COLUMNS_SQL = (
     "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute "
     "WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped "
@@ -189,7 +202,7 @@ class _Reference(NamedTuple):
 
     table: tuple[Any, ...]
     checks: dict[str, str]
-    v4_path_check: str
+    prior_path_checks: frozenset[str]
     indexes: dict[str, tuple[Any, ...]]
 
 
@@ -239,16 +252,19 @@ def _reference(connection: Any, dsn: str) -> _Reference:
                 connection.execute(ddl.replace(_TABLE, _REFERENCE_TABLE))
             table = _table_shape(connection, _REFERENCE_TABLE)
             indexes = _index_shapes(connection, _REFERENCE_TABLE)
-            connection.execute(
-                f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {_V4_REFERENCE_NAME} "
-                f"CHECK ({_V4_PATH_CHECK})"
-            )
+            for prior_name, prior_expr in _PRIOR_PATH_CHECKS:
+                connection.execute(
+                    f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {prior_name} "
+                    f"CHECK ({prior_expr})"
+                )
             checks = dict(connection.execute(_NAMED_CHECKS_SQL, (_REFERENCE_TABLE,)).fetchall())
             connection.execute(f"DROP TABLE {_REFERENCE_TABLE}")
         reference = _Reference(
             table=table,
             checks={name: str(checks[name]) for name in _CHECKS},
-            v4_path_check=str(checks[_V4_REFERENCE_NAME]),
+            prior_path_checks=frozenset(
+                str(checks[prior_name]) for prior_name, _expr in _PRIOR_PATH_CHECKS
+            ),
             indexes={name: indexes[name] for name, _ddl in _INDEXES},
         )
         _REFERENCES[key] = reference
@@ -538,7 +554,8 @@ class PgsqlStore:
         is looked up by name.  A missing one is added ``NOT VALID`` and then
         validated: validation scans existing rows and fails if any violates
         it, which rolls the whole transaction back and leaves the table as it
-        was (reject, never drop rows).  The v4 path CHECK is dropped and the
+        was (reject, never drop rows).  A prior path CHECK (v4, or the
+        trailing-segment form that still admitted NULs) is dropped and the
         current one added under the same name in the same transaction.  A
         CHECK under one of these names with any other definition is drift
         this upgrade does not own, and is refused.  Missing ``DEFAULT 1``
@@ -555,7 +572,7 @@ class PgsqlStore:
             for name, source in _CHECKS.items():
                 found = present.get(name)
                 if found is not None and found != reference.checks[name]:
-                    if name != _PATH_CHECK_NAME or found != reference.v4_path_check:
+                    if name != _PATH_CHECK_NAME or found not in reference.prior_path_checks:
                         raise MetadataStorageError("unsupported PostgreSQL metadata schema")
                     connection.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT {name}")
                     found = None

@@ -911,12 +911,19 @@ def build_coverage_data(
                     elif (sec_va + off) in thunk_offsets:
                         gap_state = "thunk"
                         gap_label = thunk_offsets[sec_va + off] or None
-                        # Extend to thunk's canonical size from registry
-                        thunk_size = (
+                        # Extend to thunk's canonical size from registry.
+                        # try_parse_int: a hand-built/corrupt registry float
+                        # (12.9) or bool True would mix into gap_end and invent
+                        # a 1-byte thunk cell; reject both like the function
+                        # size path above.
+                        raw_thunk = (
                             registry[sec_va + off].get("canonical_size", 0)
                             if registry and (sec_va + off) in registry
                             else 0
                         )
+                        thunk_size = try_parse_int(raw_thunk)
+                        if thunk_size is None or thunk_size <= 0:
+                            thunk_size = 0
                         if (sec_va + off) in import_thunks:
                             thunk_size = IMPORT_THUNK_SIZE
                         if thunk_size > 0:

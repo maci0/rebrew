@@ -1005,13 +1005,24 @@ def _resolve_annotation(
     # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
     # ``is not None``, not truthiness: ``--size 0`` must not fall through to the
     # annotation (``0 or ann_size`` would silently keep a positive SIZE).
-    size = size_override if size_override is not None else try_parse_int(ann.size or 0) or 0
+    # An in-process float/bool override (Typer normally coerces ``--size``)
+    # must refuse, not truncate or invent SIZE 1 from True.
+    if size_override is not None:
+        size = try_parse_int(size_override)
+        if size is None:
+            size = 0
+    else:
+        parsed = try_parse_int(ann.size if ann.size is not None else 0)
+        size = parsed if parsed is not None and parsed > 0 else 0
     if size <= 0:
         raise ValueError(
             f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"
         )
+    parsed_va = try_parse_int(ann.va)
+    if parsed_va is None:
+        raise ValueError(f"function annotation has a non-integer VA: {ann.va!r}")
     symbol = str(ann.symbol or ann.name or f"func_{ann.va:08x}")
-    return ann, int(ann.va), size, symbol
+    return ann, parsed_va, size, symbol
 
 
 def _build_context(cfg: Any, context_path: Path | None, no_context: bool) -> str:
