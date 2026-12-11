@@ -128,9 +128,18 @@ def _masked_key(
         is_branch = insn.mnemonic in _BRANCHES
     if not is_branch:
         return raw
-    imm_off = int(getattr(insn, "imm_offset", 0) or 0)
-    imm_sz = int(getattr(insn, "imm_size", 0) or 0)
-    if imm_off > 0 and imm_sz > 0 and imm_off + imm_sz <= len(raw):
+    # Capstone returns plain ints; bare int() would truncate a float mock
+    # (2.9 -> 2) or treat True as 1 and blank the wrong bytes. Reject anything
+    # that is not a non-negative int and fall back to whole-insn blanking.
+    imm_off = getattr(insn, "imm_offset", 0) or 0
+    imm_sz = getattr(insn, "imm_size", 0) or 0
+    if (
+        type(imm_off) is int
+        and type(imm_sz) is int
+        and imm_off > 0
+        and imm_sz > 0
+        and imm_off + imm_sz <= len(raw)
+    ):
         return raw[:imm_off] + (b"\x00" * imm_sz) + raw[imm_off + imm_sz :]
     return raw[:1] + b"\x00" * (len(raw) - 1)
 

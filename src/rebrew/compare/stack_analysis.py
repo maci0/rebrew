@@ -31,6 +31,7 @@ lazy from typing import Any
 lazy import capstone  # module-level: analyze_frame is a hot path (near-diag calls it per pair)
 
 lazy from rebrew.binary.analysis import capstone_handle
+lazy from rebrew.utils import parse_int_literal
 
 _BP_NAMES: frozenset[str] = frozenset(("bp", "ebp", "rbp"))
 _FP_MOV_OPS: frozenset[str] = frozenset(("ebp, esp", "bp, sp", "rbp, rsp"))
@@ -68,7 +69,9 @@ def _parse_bp_slot_fast(op_str: str) -> tuple[bool, int | None]:
     if " " in tail or "+" in tail or "-" in tail or "*" in tail:
         return False, None
     try:
-        disp = sign * int(tail, 0)
+        # parse_int_literal: Capstone prints decimal and 0x-hex; bare
+        # int(tail, 0) raises on a leading-zero decimal and accepts underscores.
+        disp = sign * parse_int_literal(tail)
     except ValueError:
         return False, None
     return True, disp if disp != 0 else None
@@ -163,7 +166,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
             elif mnem in ("sub", "add") and op_str.startswith(_SP_PREFIXES):
                 rhs = op_str.split(", ", 1)[1]
                 try:
-                    imm = int(rhs, 0)
+                    imm = parse_int_literal(rhs)
                     esp += -imm if mnem == "sub" else imm
                 except ValueError:
                     detail_insn = _detail_insn(addr, size)
@@ -204,7 +207,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
                         frame_pointer = True
             elif mnem == "ret" and op_str:
                 try:
-                    ret_popping = int(op_str, 0)
+                    ret_popping = parse_int_literal(op_str)
                 except ValueError:
                     detail_insn = _detail_insn(addr, size)
                     if detail_insn is not None:
