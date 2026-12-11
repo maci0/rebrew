@@ -184,14 +184,19 @@ _URL_REF_TYPES = (
 )
 
 
-def _project_component(version: str) -> dict[str, Any]:
+def _pyproject() -> dict[str, Any]:
+    """Parsed ``pyproject.toml``; ``build_bom`` reads once and passes the table down."""
+    return tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
+
+
+def _project_component(version: str, project: dict[str, Any] | None = None) -> dict[str, Any]:
     """The SBOM root component for this GitHub repository.
 
     Install is the README's git URL; release tags are ``v{version}``, so the
     purl is ``pkg:github/<owner>/<repo>@v<version>`` from
     ``project.urls.Repository``.
     """
-    data = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
+    data = {"project": project} if project is not None else _pyproject()
     urls = data["project"]["urls"]
     repo = str(urls["Repository"]).rstrip("/")
     prefix = "https://github.com/"
@@ -330,7 +335,9 @@ def _parse_lock(text: str) -> _LockGraph:
     return _LockGraph(components, edges)
 
 
-def _runtime_closure(edges: Mapping[str, frozenset[str]]) -> set[str]:
+def _runtime_closure(
+    edges: Mapping[str, frozenset[str]], project: dict[str, Any] | None = None
+) -> set[str]:
     """Canonical names reachable from the runtime requirements across platforms.
 
     Roots are pyproject's ``[project.dependencies]``, followed through the
@@ -342,8 +349,8 @@ def _runtime_closure(edges: Mapping[str, frozenset[str]]) -> set[str]:
     the safe error.
     """
     roots: set[str] = set()
-    project = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["project"]
-    declared = project.get("dependencies")
+    table = project if project is not None else _pyproject()["project"]
+    declared = table.get("dependencies")
     if not isinstance(declared, list):
         raise SystemExit("pyproject.toml [project].dependencies is missing or not a list")
     for spec in declared:
@@ -442,13 +449,14 @@ def build_bom(
     lock_text: str, project_version: str, created_epoch: int | None = None
 ) -> dict[str, Any]:
     graph = _parse_lock(lock_text)
-    closure = _runtime_closure(graph.edges)
+    project = _pyproject()["project"]
+    closure = _runtime_closure(graph.edges, project=project)
     components = graph.components
     for component in components:
         component["scope"] = (
             "required" if canonicalize(str(component["name"])) in closure else "optional"
         )
-    metadata: dict[str, Any] = {"component": _project_component(project_version)}
+    metadata: dict[str, Any] = {"component": _project_component(project_version, project=project)}
     if created_epoch is not None:
         # metadata.timestamp (RFC3339 UTC) from the caller's SOURCE_DATE_EPOCH,
         # so `make sbom` is byte-identical across machines and dates

@@ -280,9 +280,14 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
     Every input must yield at least one group and parse. An unreadable
     file, unparsable YAML, no shell bodies, or a missing parser is an
     error naming the file.
+
+    Bodies across *paths* share one ``parser -n`` probe per shell when
+    every body parses (the green gate path); a failed batch falls back to
+    per-body probes so the error still names the broken recipe or step.
     """
     errors: list[str] = []
     parser_cache: dict[str, str | None] = {}
+    by_parser: dict[str, list[tuple[str, str]]] = {}
     with tempfile.TemporaryDirectory(prefix="rebrew-shell-syntax-") as tmp:
         tmpdir = Path(tmp)
         for rel in paths:
@@ -316,7 +321,6 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
             if not groups:
                 errors.append(f"{rel}: no shell bodies extracted; selector drift refuses to pass")
                 continue
-            by_parser: dict[str, list[tuple[str, str]]] = {}
             for label, shell_name, script in groups:
                 if shell_name not in parser_cache:
                     parser_cache[shell_name] = _parser_for(shell_name)
@@ -337,13 +341,13 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                     )
                     continue
                 by_parser.setdefault(parser, []).append((label, script))
-            for parser, items in by_parser.items():
-                if len(items) > 1 and _batch_syntax_ok(parser, [s for _, s in items], tmpdir):
-                    continue
-                for label, script in items:
-                    problem = _syntax_ok(parser, script, tmpdir)
-                    if problem is not None:
-                        errors.append(f"{label}: shell syntax error:\n{problem}")
+        for parser, items in by_parser.items():
+            if len(items) > 1 and _batch_syntax_ok(parser, [s for _, s in items], tmpdir):
+                continue
+            for label, script in items:
+                problem = _syntax_ok(parser, script, tmpdir)
+                if problem is not None:
+                    errors.append(f"{label}: shell syntax error:\n{problem}")
     return errors
 
 

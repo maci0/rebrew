@@ -211,18 +211,19 @@ def main() -> int:
         help="exit 1 when a schema copy or DISPATCH_SCHEMA_SHA256 differs",
     )
     args = parser.parse_args()
-    current = SCHEMA.read_text(encoding="utf-8")
+    current_bytes = SCHEMA.read_bytes()
+    current = current_bytes.decode("utf-8")
     rendered = render(current)
     if args.check:
         if rendered != current:
             print(f"{SCHEMA} differs from the sets rebrew enforces", file=sys.stderr)
             return 1
-        if WORKER_SCHEMA.read_bytes() != SCHEMA.read_bytes():
+        if WORKER_SCHEMA.read_bytes() != current_bytes:
             print(f"{WORKER_SCHEMA} differs from {SCHEMA}", file=sys.stderr)
             return 1
         from rebrew.ops import core
 
-        if hashlib.sha256(SCHEMA.read_bytes()).hexdigest() != core.DISPATCH_SCHEMA_SHA256:
+        if hashlib.sha256(current_bytes).hexdigest() != core.DISPATCH_SCHEMA_SHA256:
             print(
                 f"rebrew.ops.core.DISPATCH_SCHEMA_SHA256 is not the SHA-256 of {SCHEMA}",
                 file=sys.stderr,

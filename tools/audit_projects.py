@@ -14,7 +14,7 @@ lazy import os
 lazy import tomllib
 lazy import warnings
 lazy from collections import Counter
-lazy from typing import override
+lazy from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -31,6 +31,7 @@ lazy from rebrew.config import (
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.workspace.status import KNOWN_STATUSES
 
 
@@ -71,13 +72,16 @@ def check_functions_txt(ft: Path) -> list[str]:
     return out
 
 
-def check_metadata(meta: Path) -> list[str]:
+def check_metadata(
+    meta: Path, entries: dict[tuple[str, int], dict[str, Any]] | None = None
+) -> list[str]:
+    """Validate function-store rows; reuse *entries* when the caller already loaded them."""
     issues = []
     try:
-        entries = load_metadata(meta.parent)
+        loaded = entries if entries is not None else load_metadata(meta.parent)
     except Exception as e:  # toml syntax / schema
         return [f"load_metadata failed: {e}"]
-    for key, v in entries.items():
+    for key, v in loaded.items():
         status = v.get("status")
         if status is not None and status not in KNOWN_STATUSES:
             issues.append(f"{key}: unknown status {status!r}")
@@ -87,7 +91,12 @@ def check_metadata(meta: Path) -> list[str]:
     return issues
 
 
-def check_data_metadata(meta: Path) -> list[str]:
+def check_data_metadata(
+    meta: Path, entries: dict[tuple[str, int], dict[str, Any]] | None = None
+) -> list[str]:
+    """Validate the data store loads; reuse *entries* when already loaded."""
+    if entries is not None:
+        return []
     try:
         load_data_metadata(meta.parent)
     except Exception as e:
@@ -163,28 +172,43 @@ def main(argv: list[str] | None = None) -> int:
                 if inv.exists():
                     for b in check_functions_txt(inv):
                         issues.append(f"[{t}] inventory: {b}")
-                # Metadata
+                # Metadata: load each store once, then reuse for status checks
+                # and every source binding (avoids per-file metadata reloads).
                 meta_root = cfg.metadata_dir
                 fn_meta = meta_root / "rebrew-functions.toml"
-                if fn_meta.exists():
-                    for b in check_metadata(fn_meta):
-                        issues.append(f"[{t}] metadata: {b}")
                 data_meta = meta_root / "rebrew-data.toml"
-                if data_meta.exists():
-                    for b in check_data_metadata(data_meta):
+                function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+                data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+                preload_ok = True
+                if fn_meta.exists() or data_meta.exists():
+                    try:
+                        function_entries = load_metadata(meta_root, deepcopy=False)
+                        data_entries = load_data_metadata(meta_root, deepcopy=False)
+                    except Exception as e:
+                        preload_ok = False
+                        issues.append(f"[{t}] metadata load failed: {e}")
+                if fn_meta.exists() and preload_ok:
+                    for b in check_metadata(fn_meta, entries=function_entries):
+                        issues.append(f"[{t}] metadata: {b}")
+                if data_meta.exists() and preload_ok:
+                    for b in check_data_metadata(data_meta, entries=data_entries):
                         issues.append(f"[{t}] data-metadata: {b}")
-                # Annotations parseability
+                # Annotations parseability (canonical source walk, shared store).
                 rdir = cfg.reversed_dir
                 if rdir.exists():
+                    sources = iter_sources(cfg)
                     bad_files = 0
-                    total_files = 0
-                    for c in sorted(rdir.rglob("*")):
-                        if c.suffix.lower() not in (".c", ".cpp"):
-                            continue
-                        total_files += 1
+                    total_files = len(sources)
+                    project_root = getattr(cfg, "root", None) or proj
+                    for c in sources:
                         try:
                             read_source_bindings(
-                                c, target_name=cfg.module or None, metadata_dir=meta_root
+                                c,
+                                target_name=cfg.module or None,
+                                metadata_dir=meta_root,
+                                project_root=project_root,
+                                function_entries=function_entries if preload_ok else None,
+                                data_entries=data_entries if preload_ok else None,
                             )
                         except Exception as e:
                             bad_files += 1
