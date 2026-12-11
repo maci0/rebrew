@@ -121,6 +121,11 @@ _PAGES: list[tuple[str, str]] = [
 _TABLE_PAGE_SIZE = 250
 
 
+def _available_cpus() -> int:
+    """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
+    return available_cpus()
+
+
 def _total_pages(total: int) -> int:
     """Ceiling page count for *total* rows at ``_TABLE_PAGE_SIZE`` rows/page.
 
