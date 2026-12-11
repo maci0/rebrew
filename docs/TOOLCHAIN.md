@@ -544,7 +544,7 @@ image; the configured execution backend and its profile restrictions still apply
 `rebrew toolchain` (see [CLI.md](CLI.md)) manages toolchains through one
 abstraction (`rebrew.compiler.toolchain`) on Godbolt's Compiler Explorer
 convention: **one container image per toolchain-version**, the compiler behind a
-wrapper inside. All 346 shipped toolchains are image-backed, each image
+wrapper inside. All 347 shipped toolchains are image-backed, each image
 supplying Wine, DOSBox, or a native Linux compiler. Docker is the default local
 backend; `execution_backend` selects Podman or, for supported 32-bit MSVC or Borland Wine
 profiles, [experimental unshare](#experimental-unshare-backend). Shipped

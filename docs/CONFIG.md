@@ -137,11 +137,11 @@ broken profiles or partial configurations.
 | `x86_64` | `CS_ARCH_X86, CS_MODE_64` | 8 | `0xCC, 0x90` |
 | `arm32` | `CS_ARCH_ARM, CS_MODE_ARM` | 4 | `0x00` |
 | `arm64` | `CS_ARCH_ARM64, CS_MODE_ARM` | 8 | `0x00` |
-| `mips32` | `CS_ARCH_MIPS, CS_MODE_MIPS32 \| CS_MODE_BIG_ENDIAN` | 4 | `0x00` |
-| `mips64` | `CS_ARCH_MIPS, CS_MODE_MIPS64 \| CS_MODE_BIG_ENDIAN` | 8 | `0x00` |
-| `ppc32` | `CS_ARCH_PPC, CS_MODE_32 \| CS_MODE_BIG_ENDIAN` | 4 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
-| `ppc64` | `CS_ARCH_PPC, CS_MODE_64 \| CS_MODE_BIG_ENDIAN` | 8 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
-| `sh2` | `CS_ARCH_SH, CS_MODE_SH2 \| CS_MODE_BIG_ENDIAN` | 4 | `0x00` |
+| `mips32` | `CS_ARCH_MIPS, CS_MODE_MIPS32` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 4 | `0x00` |
+| `mips64` | `CS_ARCH_MIPS, CS_MODE_MIPS64` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 8 | `0x00` |
+| `ppc32` | `CS_ARCH_PPC, CS_MODE_32` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 4 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
+| `ppc64` | `CS_ARCH_PPC, CS_MODE_64` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 8 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
+| `sh2` | `CS_ARCH_SH, CS_MODE_SH2` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 4 | `0x00` |
 | `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 4 | `0x00` |
 | `alpha64` | `CS_ARCH_ALPHA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 | `ia64` | `CS_ARCH_IA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
@@ -159,8 +159,10 @@ backend. The same applies to `xtensa` when the installed Capstone lacks
 MSVC 16-bit) or plain DOS MZ; `rebrew intake` sets `format = "ne"` (or `"mz"`) +
 `arch = "x86_16"` automatically.  See `docs/TOOLCHAIN.md` for the NE support matrix.
 
-MIPS, PPC, and SH2 disassembly is big-endian unless the target image header
-says otherwise (a little-endian ELF identity byte, for PlayStation MIPS).
+The presets above store only the base mode. `ProjectConfig.capstone_mode` and
+`capstone_config_for` OR in `CS_MODE_BIG_ENDIAN` for MIPS, PPC, and SH2
+unless the target image header says little-endian (a little-endian ELF
+identity byte, for PlayStation MIPS).
 ARM stays little-endian unless that header is big-endian. Xtensa stays
 little-endian and rejects big-endian objects. x86 never sets
 `CS_MODE_BIG_ENDIAN`: capstone rejects it.
@@ -304,7 +306,7 @@ and its library attribution. See [metadata precedence](METADATA.md#precedence-ru
 | `msvc-6.0` | 13 axes from decomp.me (excludes 7.x-only `/fp:*`, `/GS-`) | COFF | `_func` |
 | `msvc-7.0` | 15 axes from decomp.me (full set, incl. `/fp:*`, `/GS-`) | COFF | `_func` |
 | `gcc-14.2.0` | posix axes (`GCC_FLAGS` + `GCC_SWEEP_TIERS`) | ELF | `func` |
-| `clang-18.1.8` | posix axes (same GCC set) | ELF/Mach-O | `func` |
+| `clang-18.1.8` | posix axes (same GCC set) | ELF | `func` |
 
 Other profiles carry their own axis sets (`msvc-1.52` 16-bit, `watcom-2.0-win32`/`watcom-2.0-win16`,
 `borland-3.1`/`borland-2.0`/`borland-5.5`). `msvc-7.0-rtm`, `msvc-7.1` and `msvc-8.0` share the
@@ -351,10 +353,10 @@ profile = "msvc-7.0"
 |-----|------|---------|-------------|
 | `profile` | `string` | `"msvc-6.0"` | Selects the toolchain's docker image and the flag-sweep axes for `rebrew match run`. Must name a registered toolchain (`rebrew toolchain list`); an unknown or retired name raises a `ConfigError` (repair with `rebrew cfg target set-compiler`) |
 | `command` | `string` | `"wine CL.EXE"` | Host compiler invocation (resolved relative to project root). **Empty for image-backed profiles**: the image IS the compiler (that is what `rebrew init` writes for every shipped profile); only a plugin toolchain registered without an image sets a real command. The `wine CL.EXE` fallback default applies to MSVC and unregistered profiles only, and is inert for image-backed local backends (Docker, Podman, or experimental unshare/`edera`/`sbx`); another registered family defaults to empty |
-| `includes` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Include"` | Path to compiler include directory. For `msvc-6.0`/`msvc-7.0` the default resolves the best layout actually present (full master, then the vendored compile-only mirrors `toolchain/msvc/6.0-sp6-win32`/`toolchain/msvc/6.0-sp3-win32`/`toolchain/msvc/7.0-win32`): see `rebrew init` output and docs/TOOLCHAIN.md. Empty is valid ("no extra dir"; for example `mingw-16.2.0` ships its own headers). A registered non-MSVC profile (`borland-5.0`, `gcc-14.2.0`, ...) defaults to empty |
+| `includes` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Include"` | Path to compiler include directory. For `msvc-6.0` the default resolves the best layout actually present (full master `toolchain/msvc/6.0-win32`, then the compile-only mirrors `toolchain/msvc/6.0-sp6-win32`/`toolchain/msvc/6.0-sp3-win32`); for `msvc-7.0` it resolves `toolchain/msvc/7.0-win32`: see `rebrew init` output and docs/TOOLCHAIN.md. Empty is valid ("no extra dir"; for example `mingw-16.2.0` ships its own headers). A registered non-MSVC profile (`borland-5.0`, `gcc-14.2.0`, ...) defaults to empty |
 | `libs` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Lib"` | Path to compiler lib directory (empty is valid; the compile-only mirrors ship no `Lib/`). A registered non-MSVC profile defaults to empty |
 | `cflags` | `string` | `""` | Default compiler flags. When the key is absent, resolution falls back to `/O2 /Gd` for MSVC-style profiles and no flags for POSIX-style profiles; an explicit `cflags = ""` disables that fallback |
-| `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for the Borland and 16-bit Watcom profiles, which need it spelled out; that spelling is the project file's own value, not the loader's |
+| `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for `borland-2.0`, `borland-3.1`, `borland-5.5`, and `watcom-2.0-win16`; other Borland and Watcom profiles get `""` from `init`. That spelling is the project file's own value, not the loader's |
 | `execution_backend` | `string` | `""` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Unset inherits `REBREW_CONTAINER_RUNTIME`, which defaults to Docker, so the effective backend is Docker; explicit project and target values override the environment. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, `zine`, or empty; `REBREW_RUNNER` accepts the same three names). Auto-detected from `command` if not set explicitly. For image-backed profiles the runner is empty; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles, where a host PE runner is needed. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
 | `recompile_url` | `string` | `""` | Base URL of the recompile compile service (for example `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |

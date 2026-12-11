@@ -1236,6 +1236,7 @@ each entry is the child command line with its exit status.
 | `--apply` | flag | `False` | Auto-fix safe lanes (lint, link-order, orphans, twins). Records children that exit 0. Exits with the highest child status. Twins merge passes --force |
 | `--limit` | int | none | Maximum recommendations to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many recommendations before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Source
@@ -1305,6 +1306,7 @@ with bounded attribution, shared bindings and conflicts. Unauthenticated jump pr
 | --- | --- | --- | --- |
 | `--limit` | int | none | Maximum paths to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many paths before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source findings`
@@ -1326,6 +1328,7 @@ the unpaged total and adds `offset`, `limit`, and `truncated` for the page in
 | `--doc` | path (repeatable) | none | Document to search (repeatable; default: docs/**/*.md) |
 | `--limit` | int | none | Maximum hits to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many hits before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json` | flag | `False` | Output results as JSON |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
 
@@ -1939,6 +1942,7 @@ rebrew source security --offset 20 --limit 10 --json
 | `--min-severity` | str | `low` | Minimum severity to report (high, medium, or low) |
 | `--limit` | int | unlimited | Maximum findings to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many findings before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source split`
@@ -2305,6 +2309,7 @@ contexts become review items. Exit 1 means a failure or a review item;
 | `--allow-unvalidated` | flag | `False` | Allow review items when every completed check passes |
 | `--limit` | int | none | Maximum findings to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many findings before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source symbolize`
@@ -2586,6 +2591,7 @@ copy) and `--restore` (replaces the GA log).
 | `--restore` | path | none | Install a backup file made with --backup as the GA log (current log preserved) |
 | `--limit` | int | none | Maximum rows to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many rows before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match partitions`
@@ -2786,6 +2792,7 @@ Pass a file, directory (every source under it), symbol name, or hex VA.
 | `SOURCE_ARG` | str | required | Source file, directory, symbol name, or hex VA (0x…) |
 | `--limit` | int | none | Maximum sources to diagnose (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many sources before diagnosing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose probe`
@@ -3024,6 +3031,7 @@ was guessed; the 256-entry cap applies.
 | `--all` | flag | `False` | Every function-list entry in the selected target. Does not select other targets. |
 | `--limit` | int | none | Maximum `--all` hits to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many `--all` hits before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary functions`
@@ -3333,6 +3341,7 @@ rebrew binary xrefs 0x401000 --offset 20 --limit 10 --json
 | `--calls-from` | int | `0` | Instead of refs TO va, inventory calls FROM the function at va, for this many bytes (resolves register-cached imports) |
 | `--limit` | int | unlimited | Maximum references to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many references before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary function`
@@ -3680,6 +3689,7 @@ rebrew binary imports list --offset 20 --limit 10 --json
 | `BINARY` | path | none | Binary path (default: project target) |
 | `--limit` | int | unlimited | Maximum imports to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many imports before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary imports mark`
@@ -3726,6 +3736,7 @@ List un-reversed candidates.
 | `--max-size` | int | `50000` | Maximum function size |
 | `--limit` | int | unlimited | Maximum candidates to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many candidates before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
@@ -3817,6 +3828,7 @@ apply selected rows with `rebrew binary repair-extents`.
 | --- | --- | --- | --- |
 | `--limit` | int | none | Maximum rows to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many rows before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary repair-extents`
@@ -4142,6 +4154,7 @@ rebrew data list --offset 20 --limit 10 --json
 | `--summary` | flag | `False` | Show section-level summary only |
 | `--limit` | int | unlimited | Maximum globals to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many globals before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 `--all-targets` reports each target independently in configured order with its
@@ -6586,6 +6599,7 @@ Compare library-attributed functions with configured CRT reference sources.
 | `--index` | flag | `False` | Show CRT source index without matching |
 | `--limit` | int | none | Maximum index entries to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many index entries before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library match`
@@ -6658,6 +6672,7 @@ copies and masked wrappers can appear elsewhere.
 | `--min-fixed` | int | `48` | Minimum fixed bytes a body must have to be tested |
 | `--limit` | int | none | Maximum symbols to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many symbols before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library scan-signatures`
@@ -6766,6 +6781,7 @@ target (project `flirt_sigs/`, then the recondb checkout), so
 | `--imports-only` | flag | `False` | Only identify PE import thunks (skip FLIRT and CRT heuristics) |
 | `--limit` | int | none | Maximum candidates to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many candidates before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library signatures`
@@ -6836,6 +6852,7 @@ build\intel\mt_obj\initctyp.obj
 | `--defines` | str | none | List the members that define SYMBOL (section, absolute, COMMON, alias, import); excludes --refs |
 | `--limit` | int | none | Maximum members to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many members before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library vendor`
@@ -7519,6 +7536,7 @@ rebrew orphans list --offset 20 --limit 10 --json
 | --- | --- | --- | --- |
 | `--limit` | int | unlimited | Maximum orphans to list (`0` = none) |
 | `--offset` | int | `0` | Skip this many orphans before listing |
+| `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew orphans prune`
