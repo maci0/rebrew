@@ -272,7 +272,7 @@ def _iter_definitions(
 
 
 def extract_type_blocks(
-    filepath: Path, *, strict: bool = False
+    filepath: Path, *, strict: bool = False, code_bytes: bytes | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """Struct, typedef and enum blocks from one walk over *filepath*.
 
@@ -280,11 +280,21 @@ def extract_type_blocks(
     :func:`extract_structs_from_file`, :func:`extract_type_definitions` and
     :func:`extract_enums_from_file` yield individually, so concatenating them
     in that order gives the same blocks as three separate passes.
+
+    *code_bytes*, when given, is used instead of reading *filepath* again;
+    bulk callers that already read the file pass it so the file is read once.
     """
     structs: list[str] = []
     typedefs: list[str] = []
     enums: list[str] = []
-    for kinds, text in _definition_blocks(filepath, strict=strict):
+    blocks = (
+        definition_blocks_from_bytes(
+            code_bytes, "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+        )
+        if code_bytes is not None
+        else _definition_blocks(filepath, strict=strict)
+    )
+    for kinds, text in blocks:
         if "struct" in kinds:
             structs.append(text)
         if "typedef" in kinds:

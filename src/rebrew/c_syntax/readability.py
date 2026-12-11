@@ -204,7 +204,11 @@ def findings(
         counts = Counter((site.function, site.value) for site in sites)
         # One newline-offset scan serves every site; per-site prefix recounts
         # cost O(file x sites).
-        newline_offsets = [i for i, byte in enumerate(raw) if byte == 10]
+        newline_offsets: list[int] = []
+        _pos = raw.find(b"\n")
+        while _pos >= 0:
+            newline_offsets.append(_pos)
+            _pos = raw.find(b"\n", _pos + 1)
         casts = []
         for site in sites:
             line = bisect.bisect_left(newline_offsets, site.start) + 1

@@ -402,11 +402,11 @@ class TestDefinitionFileScan:
         checked: list[bytes] = []
         check_scope = state._unsafe_type_names_from_nodes
         scans: list[Path] = []
-        blocks = struct_parser._definition_blocks
+        blocks = struct_parser.extract_type_blocks
 
-        def counted_blocks(path: Path, *, strict: bool = False) -> Any:
+        def counted_blocks(path: Path, *, strict: bool = False, code_bytes: Any = None) -> Any:
             scans.append(path)
-            return blocks(path, strict=strict)
+            return blocks(path, strict=strict, code_bytes=code_bytes)
 
         def counted(root: Any, raw: bytes, nodes: Any) -> set[str]:
             checked.append(raw)
@@ -418,7 +418,8 @@ class TestDefinitionFileScan:
 
         monkeypatch.setattr(state, "_unsafe_type_names_from_nodes", counted)
         monkeypatch.setattr(state, "_unsafe_type_names", reparse)
-        monkeypatch.setattr(struct_parser, "_definition_blocks", counted_blocks)
+        monkeypatch.setattr(state, "extract_type_blocks", counted_blocks)
+        monkeypatch.setattr(struct_parser, "extract_type_blocks", counted_blocks)
         records = state.type_sync_records(cfg)  # ty: ignore[invalid-argument-type]
         aliases = state.type_aliases(cfg, local_records=records)  # ty: ignore[invalid-argument-type]
         assert aliases["uint_alias"] == "unsigned int"

@@ -2377,7 +2377,14 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] = {}
     for path in files:
         try:
-            type_blocks[path] = extract_type_blocks(path)
+            code_bytes = path.read_bytes()
+        except OSError:
+            type_blocks[path] = ([], [], [])
+            continue
+        try:
+            # Reuse the bytes just read: extract_type_blocks would read the
+            # file a second time (read_bytes bypasses read_source_text's memo).
+            type_blocks[path] = extract_type_blocks(path, code_bytes=code_bytes)
         except Exception:
             log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
     unsafe_cache: dict[Path, set[str]] = {}

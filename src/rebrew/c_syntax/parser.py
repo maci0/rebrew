@@ -4109,9 +4109,9 @@ def _code_tokens(code: bytes, root: Any) -> str:
     while pending:
         node = pending.pop()
         if node.type in {"comment", "string_literal", "char_literal", "system_lib_string"}:
-            masked[node.start_byte : node.end_byte] = bytes(
-                byte if byte in (10, 13) else 32 for byte in code[node.start_byte : node.end_byte]
-            )
+            masked[node.start_byte : node.end_byte] = code[
+                node.start_byte : node.end_byte
+            ].translate(_BLANK_NON_NEWLINE)
         else:
             pending.extend(node.children)
     return masked.decode("utf-8", errors="replace")
