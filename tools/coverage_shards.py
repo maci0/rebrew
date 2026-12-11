@@ -557,27 +557,6 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     return problems
 
 
-def junit_collected_count(record: Path) -> int:
-    """Testcase count in one junit record (0 on unreadable/missing).
-
-    An unreadable record is named on stderr: a bare 0 reads as a record
-    that collected no cases, so a gate counting cases against records
-    would pass a shard that never ran as an empty (passing) case set.
-    The fallback decides nothing; callers needing a verdict must refuse
-    on the named record instead.
-    """
-    try:
-        tree = ET.parse(record)
-    except (OSError, ET.ParseError) as error:
-        print(
-            f"coverage_shards.py: unreadable {record.name}: {error};"
-            " collected count decides nothing (0 is not a measured case count)",
-            file=sys.stderr,
-        )
-        return 0
-    return sum(1 for _ in tree.iter("testcase"))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fail-under", type=float, required=True, help="line coverage floor")

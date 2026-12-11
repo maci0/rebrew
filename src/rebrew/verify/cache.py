@@ -128,13 +128,6 @@ def cache_path_for(cfg: Any, *, for_read: bool = False) -> Path:
 _NULLABLE_FIELDS: frozenset[str] = frozenset({"context_hash"})
 
 
-def _toml_safe_str(value: str) -> str:
-    """Replace lone surrogates with U+FFFD so ``rtoml`` emits valid UTF-8 TOML."""
-    if value.isascii():
-        return value
-    return value.encode("utf-8", "replace").decode("utf-8")
-
-
 def toml_document(payload: Any) -> Any:
     """Return *payload* as a TOML-safe document.
 

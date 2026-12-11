@@ -1293,29 +1293,6 @@ def quick_validate(source: str) -> bool:
     return True
 
 
-def _block_has_C89_declaration_order(block: ts.Node) -> bool:
-    """True when every declaration in *block* precedes every statement.
-
-    C89 requires block-scope declarations before the first statement, so a
-    declaration after one is a hard error for MSVC6 (``error C2143: missing
-    ';' before 'type'``).  Most mutations that move declarations around can
-    produce it, and the compiler is the only other place it would be caught,
-    at the cost of a full compile.  ``type_definition`` counts as a
-    declaration; comments are skipped.
-    """
-    seen_statement = False
-    for node in block.named_children:
-        ntype = node.type
-        if ntype == "comment":
-            continue
-        if ntype in ("declaration", "type_definition"):
-            if seen_statement:
-                return False
-        else:
-            seen_statement = True
-    return True
-
-
 def _quick_validate_ast_checks(source: str) -> bool:
     """True when the parsed functions have no duplicate label and no C89
     declaration-order violation.

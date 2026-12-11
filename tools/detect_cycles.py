@@ -112,27 +112,6 @@ def _module_name(path: Path, package_root: str, file: str) -> str:
     return mod_name
 
 
-def _unparseable_modules(root: str) -> list[str]:
-    """Return module names whose files fail to parse, sorted.
-
-    The cycle walk reads imports through the AST, so an unparseable file
-    contributes no edges and its cycles go unseen. Naming it lets
-    main() refuse instead of reporting the graph clean.
-    """
-    bad: list[str] = []
-    package_root = str(Path(root).parent)
-    for dirpath, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
-        for file in files:
-            if not file.endswith(".py"):
-                continue
-            path = Path(dirpath) / file
-            _tree, failed = _parse_module(path)
-            if failed:
-                bad.append(_module_name(path, package_root, file))
-    return sorted(bad)
-
-
 def _collect_graph(root: str) -> tuple[dict[str, set[str]], list[str]]:
     """One walk: import edges plus unparseable module names.
 

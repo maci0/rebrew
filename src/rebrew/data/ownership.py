@@ -95,11 +95,6 @@ def _map_sections_lines(lines: list[str]) -> dict[int, list[tuple[int, int, str]
     return segments
 
 
-def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
-    """Segment number -> ``(start, end, section)`` rows from the map's segment table."""
-    return _map_sections_lines(text.splitlines())
-
-
 def decode_link_map(raw: bytes) -> str:
     """Decode linker-map bytes with the same detection as legacy sources.
 

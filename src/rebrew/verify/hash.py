@@ -806,23 +806,6 @@ _HEADERS_HASH_CACHE: dict[tuple[tuple[str, int, int, int, int] | str, ...], str]
 _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
 
 
-def clear_headers_hash_cache() -> None:
-    """Drop every retained header-tree digest and wake in-flight waiters.
-
-    Callers that need an empty cache (tests, forced refresh) must go through
-    this helper: an unlocked ``_HEADERS_HASH_CACHE.clear()`` races the
-    clear-then-store eviction under :data:`_HEADERS_HASH_CACHE_LOCK`
-    (``KeyError``, or a torn dict under free-threading). In-flight leaders'
-    events are set so waiters are not parked on a removed claim.
-    """
-    with _HEADERS_HASH_CACHE_LOCK:
-        _HEADERS_HASH_CACHE.clear()
-        pending = list(_HEADERS_HASH_INFLIGHT.values())
-        _HEADERS_HASH_INFLIGHT.clear()
-    for event in pending:
-        event.set()
-
-
 def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, int]]:
     """Return ``{C name: (VA, reference size)}`` for visible function bindings.
 

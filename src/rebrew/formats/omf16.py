@@ -37,7 +37,6 @@ import threading
 from dataclasses import dataclass, field
 lazy import logging
 lazy from bisect import bisect_left, bisect_right
-lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -188,19 +187,6 @@ def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
         if location is not None:
             slots[base + (locat & 0x3FF)] = location[1] if locat & 0x4000 else location[2]
     return slots
-
-
-def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
-    pos = 0
-    data_len = len(data)
-    while pos + 3 <= data_len:
-        t = data[pos]
-        ln = data[pos + 1] | (data[pos + 2] << 8)
-        end = pos + 3 + ln
-        if ln < 1 or end > data_len:
-            break
-        yield t, ln, data[pos + 3 : end]
-        pos = end
 
 
 def is_omf16(data: bytes) -> bool:
@@ -612,23 +598,6 @@ def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
         while len(_OBJECT_MEMO) > _OBJECT_MEMO_MAX:
             _OBJECT_MEMO.pop(next(iter(_OBJECT_MEMO)))
     return entry
-
-
-def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
-    """Decode *data* once per unchanged object; evict the oldest path past the cap.
-
-    Callers get a copy: the cached module's mutable fields are shared, so
-    handing it out would let one consumer's edit poison the next lookup.
-    """
-    cached = _get_memo_entry(path, data).mod
-    return Omf16Module(
-        code=cached.code,
-        publics=dict(cached.publics),
-        names=list(cached.names),
-        code_records=list(cached.code_records),
-        use32=cached.use32,
-        fixups=dict(cached.fixups),
-    )
 
 
 def omf_symbols(obj_path: str | Path) -> list[str]:

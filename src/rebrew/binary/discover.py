@@ -835,11 +835,6 @@ def _code_limit(info: Any, va: int) -> int | None:
     return None
 
 
-def _inside_data_directory(info: Any, va: int) -> bool:
-    """True when *va* lies inside a PE data directory the header declares."""
-    return any(d.va <= va < d.va + d.size for d in getattr(info, "data_directories", ()))
-
-
 def _validate_and_refine(
     info: Any,
     funcs: list[tuple[int, int, str]],

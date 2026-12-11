@@ -97,16 +97,6 @@ def _tokenize_op_str(
     return tuple(out)
 
 
-def _tokens(insn: Insn, registers: frozenset[str]) -> list[tuple[int, int, str, Any]]:
-    """``(start, end, kind, value)`` of each register and number in the operands.
-
-    A ``db`` tail's operands are raw hex bytes, not operands: it has none.
-    """
-    if insn.mnemonic == DATA_MNEMONIC or not insn.op_str:
-        return []
-    return list(_tokenize_op_str(insn.op_str, registers))
-
-
 def _masked(raw: bytes, start: int, relocs: set[int]) -> bytes:
     """*raw* (at offset *start* of the rebuilt code) with relocation bytes zeroed.
 

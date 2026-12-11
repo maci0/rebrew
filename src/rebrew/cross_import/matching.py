@@ -519,15 +519,6 @@ def range_contains_factory(spans: list[tuple[int, int]]) -> Callable[[int], bool
     return contains
 
 
-def _in_external_range(va: int, ranges: list[tuple[int, int]]) -> bool:
-    """True when *va* falls in a band the binary fills from a linked library.
-
-    Bands are inclusive ``[lo, hi]`` (config contract). Prefer
-    :func:`_destination_eligibility` when probing many VAs — it indexes once.
-    """
-    return any(lo <= va <= hi for lo, hi in ranges)
-
-
 def _destination_eligibility(cfg: ProjectConfig) -> Callable[[int], bool]:
     statuses = annotations_by_va(cfg)
     library = library_vas(cfg)

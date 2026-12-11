@@ -138,20 +138,6 @@ class NodeInfo(TypedDict):
     symbol: str
 
 
-def _func_key(entry: Any, fallback: str) -> str:
-    """Stable node key for one annotation entry: VA when known, else symbol."""
-    va = getattr(entry, "va", None)
-    if va is not None:
-        return f"va:0x{int(va):08x}"
-    symbol = getattr(entry, "symbol", "") or fallback
-    return f"sym:{symbol}"
-
-
-def _func_label(entry: Any, fallback: str) -> str:
-    """Display label for one annotation entry (symbol as written)."""
-    return getattr(entry, "symbol", "") or fallback
-
-
 def _register_spellings(name_lookup: dict[str, str], label: str, key: str) -> None:
     """Record *label* under every spelling a call site may use for it.
 

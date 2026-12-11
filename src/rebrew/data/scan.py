@@ -600,7 +600,6 @@ def _begin_json_cache(
     identity: str | None = None,
 ) -> dict[str, Any]:
     """Load a versioned JSON scan cache when the store fingerprint still matches."""
-    _note_scan_cache_dir(metadata_dir)
     stamp = _store_stamp(metadata_dir)
 
     def _matches(rec: dict[str, Any] | None) -> bool:
@@ -816,51 +815,6 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
     _flush_json_cache(
         cache, "data-scan-roles.json", ("stamp", "identity", "files"), "data-scan role cache"
     )
-
-
-#: Every metadata dir this process has begun a JSON scan cache under, so a
-#: cold clear can delete on-disk caches for records already evicted from the
-#: bounded in-memory stores (max 8 each): an evicted dir's warm JSON would
-#: otherwise survive ``cold=True`` and turn the next "cold" scan warm.
-_SCAN_CACHE_DIRS: set[Path] = set()
-_SCAN_CACHE_DIRS_LOCK = threading.Lock()
-
-
-def _note_scan_cache_dir(metadata_dir: Path) -> None:
-    with _SCAN_CACHE_DIRS_LOCK:
-        _SCAN_CACHE_DIRS.add(metadata_dir)
-
-
-def clear_scan_caches(*, cold: bool = False) -> None:
-    """Drop this process's name-cover and role-fact scan caches.
-
-    ``cold=True`` also deletes their on-disk JSON caches under each cached
-    metadata dir, so the next scan re-derives names/roles instead of
-    decoding a warm cache file. A benchmark claiming a cold scan must pass
-    it; the in-memory clear alone still hits the disk JSON. Dirs of records
-    evicted from the bounded in-memory stores are tracked separately, so
-    ``cold=True`` deletes their JSON too instead of leaving them warm.
-    """
-    dirs: list[Path] = []
-    if cold:
-        with _NAME_COVER_CACHE_LOCK:
-            dirs += [
-                rec["dir"] for rec in _NAME_COVER_CACHE.values() if isinstance(rec.get("dir"), Path)
-            ]
-        with _ROLE_FACT_CACHE_LOCK:
-            dirs += [
-                rec["dir"] for rec in _ROLE_FACT_CACHE.values() if isinstance(rec.get("dir"), Path)
-            ]
-        with _SCAN_CACHE_DIRS_LOCK:
-            dirs += list(_SCAN_CACHE_DIRS)
-        dirs = list(dict.fromkeys(dirs))
-    with _NAME_COVER_CACHE_LOCK:
-        _NAME_COVER_CACHE.clear()
-    with _ROLE_FACT_CACHE_LOCK:
-        _ROLE_FACT_CACHE.clear()
-    for metadata_dir in dirs:
-        for filename in ("name-map-cover.json", "data-scan-roles.json"):
-            (metadata_dir / ".rebrew" / filename).unlink(missing_ok=True)
 
 
 # Bump when the recorded fact shape or the parser inputs change.

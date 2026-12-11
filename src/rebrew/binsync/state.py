@@ -1722,30 +1722,6 @@ def _collect_member_type_edits(
     return edits
 
 
-def _expand_member_types(source_text: str, aliases: dict[str, str]) -> str:
-    """Expand member type identifiers without changing names, bounds or pragmas."""
-    from tree_sitter import QueryCursor
-
-    tree, source = parse_c_source(source_text)
-    _, expand_q, _, _ = _state_type_queries(tree.language)
-    captures = QueryCursor(expand_q).captures(tree.root_node)
-    edits = _collect_member_type_edits(
-        source, captures.get("struct", ()), captures.get("member_type", ()), aliases
-    )
-    if not edits:
-        return source_text
-    parts: list[bytes] = []
-    pos = 0
-    for start, end, replacement in edits:
-        if start < pos:
-            continue
-        parts.append(source[pos:start])
-        parts.append(replacement)
-        pos = end
-    parts.append(source[pos:])
-    return b"".join(parts).decode("utf-8", errors="surrogateescape")
-
-
 def _extract_expanded_struct_source_from_captures(
     source: bytes,
     captures: Mapping[str, Sequence[Any]],
