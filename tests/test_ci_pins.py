@@ -5472,6 +5472,28 @@ class TestCiPins:
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check" in recipe
 
+    def test_shipped_dashboard_nursery_matches_global(self) -> None:
+        """The shipped chunk's nursery override must not silently drop rules.
+
+        The global nursery block enables 20 rules the shipped override
+        omitted (now added there). The shipped override's own six extra
+        rules stay shipped-only. The shipped set must remain a superset
+        of the global set, so no globally enabled nursery rule is ever
+        silently dropped for the shipped files again.
+        """
+        config = json.loads(_repo_text(ROOT / "biome.json"))
+        global_nursery = set(config["linter"]["rules"]["nursery"])
+        shipped = [
+            override
+            for override in config["overrides"]
+            if "src/rebrew/coverage/dashboard_app.mjs" in override["includes"]
+        ]
+        assert len(shipped) == 1
+        shipped_nursery = set(shipped[0]["linter"]["rules"]["nursery"])
+        assert global_nursery <= shipped_nursery, (
+            f"shipped nursery override drops global rules: {sorted(global_nursery - shipped_nursery)}"
+        )
+
     def test_make_all_fails_without_ci_gate_tools(self) -> None:
         """`make all` claimed CI parity but its C/biome gates warn-skipped.
 

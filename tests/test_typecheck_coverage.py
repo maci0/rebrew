@@ -387,6 +387,21 @@ def _ty_files() -> tuple[str, ...]:
     return tuple(files)
 
 
+class TestRuffScope:
+    def test_b008_waived_only_for_src(self) -> None:
+        """B008 stays global; only the Typer-call-default tree is waived.
+
+        The waiver is per-file under ``src/rebrew/`` (verified
+        zero-finding on tools/ and tests/ with
+        ``ruff check --isolated --select B008 tools tests``), so a new
+        call-default anywhere else fails the gate instead of passing
+        under a global ignore.
+        """
+        lint = _pyproject()["tool"]["ruff"]["lint"]
+        assert "B008" not in lint["ignore"]
+        assert lint["per-file-ignores"]["src/rebrew/**"] == ["B008"]
+
+
 class TestTyScope:
     def test_library_and_tools_are_checked_whole(self) -> None:
         """A directory entry, not a file list: narrowing these has the same effect."""
