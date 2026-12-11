@@ -25,8 +25,8 @@ from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, Toolch
 #: image tag and the source pin (url, sha256, commit) that image builds from.
 #: Re-vendor it from a new release, not by hand: docs/TOOLCHAIN.md.
 TOOLCHAINS_MANIFEST = Path(__file__).with_name("toolchains.json")
-TOOLCHAINS_RELEASE = "1.20.0"
-TOOLCHAINS_MANIFEST_SHA256 = "324690f5568c774939bdb666a429a3cfc1ee307b7a25dc7e5c77763ec0edf328"
+TOOLCHAINS_RELEASE = "1.21.0"
+TOOLCHAINS_MANIFEST_SHA256 = "55f3274dd8c13bc399243ac84008f2c8aac32f8a36bca2b8e421180e83a34df8"
 
 #: Profiles ``rebrew toolchain vendor`` assembles on the host, with each pinned
 #: archive's extraction layout as the image's install recipe uses it
@@ -1814,6 +1814,19 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         arg_style="watcom",
         obj_ext=".obj",  # 16-bit OMF — parses via omf16/objconv
         description="Open Watcom 2.0 wcc (16-bit DOS, OMF) — docker image (native Linux)",
+    ),
+    "watcom-10.5-win16": ToolchainSpec(
+        name="watcom-10.5-win16",
+        image="rebrew/watcom:10.5-win16",
+        binary="wcc",
+        image_entrypoint="/usr/local/bin/wcc",
+        runtime="wibo",
+        bits=16,
+        flags_style="posix",
+        arg_style="watcom",
+        obj_ext=".obj",
+        tool_root="/opt/watcom-10.5-cd/BINNT",
+        description="Watcom C/C++ 10.5 CD (16-bit wcc, WLINK and LIB286 runtime, wibo)",
     ),
 }
 BUILTIN_TOOLCHAINS: Mapping[str, ToolchainSpec] = MappingProxyType(_BUILTIN_TOOLCHAINS)

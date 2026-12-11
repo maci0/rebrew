@@ -2748,7 +2748,7 @@ class TestTrustedToolchainDownload:
         """A published pin its own downloader rejects can never be vendored.
 
         ``toolchains.json`` has non-GitHub publishers (LLVM, GNU,
-        SourceForge, devkitPro, Bootlin, archive.org, a Launchpad PPA,
+        SourceForge, devkitPro, Bootlin, archive.org, a Launchpad PPA, WinWorld,
         tho-otto.de); an allow-list of only github/gnu made ``toolchain
         vendor`` refuse those 18 sources. Every manifest host must pass the
         download's first check.

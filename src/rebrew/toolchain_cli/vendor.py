@@ -95,6 +95,7 @@ TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES = frozenset(
         "llvm.org",
         "sourceforge.net",
         "tho-otto.de",
+        "winworldpc.com",
     }
 )
 
