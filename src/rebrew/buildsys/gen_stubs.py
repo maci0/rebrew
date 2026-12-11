@@ -49,7 +49,6 @@ lazy from collections.abc import Iterable, Iterator
 import typer
 
 lazy from rebrew.c_syntax.parser import (
-    CALLING_CONVENTION,  # ruff: ignore[unused-import] -- preserve the existing module export
     FILE_SCOPE_CONTAINERS,
     PREPROC_BRANCH_TYPES,
     array_type_shape,
@@ -69,7 +68,6 @@ lazy from rebrew.utils import (
     read_source_text,
     run_process_group,
     safe_shlex_split,
-    split_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
     strip_comment_blocks,
     try_parse_int,
 )

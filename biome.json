@@ -221,6 +221,7 @@
 				"noUnsafePlusOperands": "error",
 				"noUnsafeTypeAssertion": "error",
 				"noUnsafeUnaryMinus": "error",
+				"noUselessAssignment": "error",
 				"noUselessAwait": "error",
 				"noUselessCall": "error",
 				"noUselessDateGetTime": "error",

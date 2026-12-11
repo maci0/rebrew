@@ -63,10 +63,7 @@ lazy from rebrew.c_syntax.struct_recover import (
 lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.utils import (
     atomic_write_text,
-    join_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
-    parse_c_integer_literal,  # ruff: ignore[unused-import] -- re-exported for callers
     parse_int_literal,
-    split_source_lines,  # ruff: ignore[unused-import] -- re-exported for callers
     try_parse_int,
 )
 

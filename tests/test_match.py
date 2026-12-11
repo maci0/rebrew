@@ -3181,9 +3181,7 @@ class TestFlagSweepDeadline:
             # the one worker cannot deadlock on a Barrier(2).
             seen.extend(["/O2 serial-seed-a", "/O2 serial-seed-b"])
         serial = flag_sweep(**kwargs, n_jobs=1)  # type: ignore[arg-type]
-        serial_seen = [
-            s for s in seen if not s.endswith(("serial-seed-a", "serial-seed-b"))
-        ]
+        serial_seen = [s for s in seen if not s.endswith(("serial-seed-a", "serial-seed-b"))]
 
         assert banded == serial == []
         assert sorted(banded_seen) == sorted(serial_seen)
