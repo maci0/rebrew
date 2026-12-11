@@ -1651,6 +1651,8 @@ class TestFlagSweepIncludeDirs:
         assert sorted(seen) == sorted(combos)
         assert len(seen) == len(combos)
         assert worker_threads - {main_thread}
+        # Planted fault: dropping the first combo must fail the every-job compare.
+        assert sorted(seen) != sorted(combos[1:])
         seen.clear()
         serial = flag_sweep(
             "int f(void){return 0;}",

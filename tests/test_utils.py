@@ -2964,6 +2964,9 @@ class TestInterruptiblePool:
                 with lock:
                     assert sorted(seen) == jobs
                     assert len(seen) == size
+                    # Planted fault: dropping the first job must fail the every-job compare.
+                    if size > 1:
+                        assert sorted(seen) != sorted(jobs[1:])
 
     def test_submit_bands_really_run_on_workers_and_cover_noise(self) -> None:
         """Banded submits must use workers and overwrite every pre-filled lane.

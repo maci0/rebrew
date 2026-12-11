@@ -446,6 +446,8 @@ class TestGAReplay:
                 # a dropped or doubled submission breaks the count.
                 assert len(compiled) == len(serial_compiled)
                 assert sorted(compiled) == sorted(serial_compiled)
+                # Planted fault: dropping the first compile must fail the every-job compare.
+                assert sorted(compiled) != sorted(serial_compiled[1:])
                 assert snapshots[1] == snapshots[0]
 
         # Sanity: the serial run really wrote artifacts (else both snapshots trivial).
