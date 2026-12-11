@@ -42,9 +42,7 @@ class TestExtractCallees:
                 }
             },
         )
-        cfg = SimpleNamespace(
-            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
-        )
+        cfg = SimpleNamespace(metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None)
         _, edges, _ = build_graph(tmp_path, cfg=cfg)
         return edges
 
@@ -69,9 +67,7 @@ class TestExtractCallees:
                 "SERVER.0x10001000": {"size": 100, "symbol": "_FuncA", "status": "RELOC"}
             },
         )
-        cfg = SimpleNamespace(
-            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
-        )
+        cfg = SimpleNamespace(metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None)
         _, edges, _ = build_graph(tmp_path, cfg=cfg)
         assert edges == []
 
@@ -626,9 +622,7 @@ class TestEdgeCases:
             },
         )
         (tmp_path / "FuncA.c").unlink()
-        cfg = SimpleNamespace(
-            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
-        )
+        cfg = SimpleNamespace(metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None)
         _, edges, _ = build_graph(tmp_path, cfg=cfg)
         assert edges == []
 

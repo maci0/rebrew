@@ -992,9 +992,7 @@ def _check_file_api(
     # Zero matched on either cross-check is the same silent pass: the records
     # exist but name none of the File API sources (stale or foreign tree).
     if checked == 0:
-        against = (
-            str(build_ninja) if has_build_ninja else str(build_dir / "compile_commands.json")
-        )
+        against = str(build_ninja) if has_build_ninja else str(build_dir / "compile_commands.json")
         return _check_result(
             "not-configured",
             0,

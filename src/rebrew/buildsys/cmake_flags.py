@@ -184,9 +184,7 @@ def main(
             continue
         child = posix_child(path_str, root_str)
         emit[
-            child
-            if child is not None
-            else os.path.relpath(path_str, root_str).replace(os.sep, "/")
+            child if child is not None else os.path.relpath(path_str, root_str).replace(os.sep, "/")
         ] = flags
 
     if not json_output:

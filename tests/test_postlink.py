@@ -534,9 +534,7 @@ class TestImportsFixer:
                 data_va = secs[".data"].va
                 # Operands at every alignment, both ranges, mid-text.
                 for align, base_va in ((0, rdata_va), (1, data_va), (2, rdata_va), (3, data_va)):
-                    struct.pack_into(
-                        "<I", code, 1000 + align, _IMAGE_BASE + base_va + 16
-                    )
+                    struct.pack_into("<I", code, 1000 + align, _IMAGE_BASE + base_va + 16)
                 # Calls at the first scannable offset and just inside the
                 # tail edge (rel32 must fit: last site is len-6).
                 code[2] = 0xE9

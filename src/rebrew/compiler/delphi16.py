@@ -164,9 +164,7 @@ def compile_ne(
         # One listing serves both lookups: the .exe and .map searches each
         # sorted a fresh iterdir() of the same sandbox.
         sandbox_entries = sorted(sandbox.iterdir())
-        executable = next(
-            (p for p in sandbox_entries if fold_ident(p.name) == f"{stem}.exe"), None
-        )
+        executable = next((p for p in sandbox_entries if fold_ident(p.name) == f"{stem}.exe"), None)
         if executable is None:
             raise Delphi16Error(f"DCC produced no executable:\n{log}")
         map_path = None

@@ -1848,9 +1848,7 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
     for path_str, flags in files_str.items():
         child = posix_child(path_str, root_str)
         emit[
-            child
-            if child is not None
-            else os.path.relpath(path_str, root_str).replace(os.sep, "/")
+            child if child is not None else os.path.relpath(path_str, root_str).replace(os.sep, "/")
         ] = flags
     text = cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
     if cache_path is not None and cache_key is not None:

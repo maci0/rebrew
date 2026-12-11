@@ -1269,10 +1269,15 @@ class TestSkipFragments:
         return {va for va, _, _ in list_uncovered(ghidra, {}, cfg, **kw)}
 
     def test_data_start_skipped(self, tmp_path: Path, monkeypatch: Any) -> None:
-        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("13 24 90 90"), skip_fragments=True) == set()
+        assert (
+            self._vas(tmp_path, monkeypatch, bytes.fromhex("13 24 90 90"), skip_fragments=True)
+            == set()
+        )
 
     def test_prologue_start_kept(self, tmp_path: Path, monkeypatch: Any) -> None:
-        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("55 8b ec"), skip_fragments=True) == {0x1000}
+        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("55 8b ec"), skip_fragments=True) == {
+            0x1000
+        }
 
     def test_data_start_kept_without_flag(self, tmp_path: Path, monkeypatch: Any) -> None:
         assert self._vas(tmp_path, monkeypatch, bytes.fromhex("13 24 90 90")) == {0x1000}
