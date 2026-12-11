@@ -141,6 +141,9 @@ def _scan_skills_dir(skills_dir: Path, origin: str = "packaged") -> list[dict[st
                 "first_line": first_line,
                 "path": str(skill_md),
                 "origin": origin,
+                # Kept so ``skills show`` can reuse the scan bytes instead of
+                # reading SKILL.md a second time after _list_skills.
+                "text": text,
             }
         )
     return skills
@@ -184,10 +187,37 @@ def _list_skills() -> list[dict[str, Any]]:
     return [skills[name] for name in sorted(skills)]
 
 
+def _match_listed_skill(name: str, skills: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Resolve *name* against an already-scanned skill list (one disk walk).
+
+    Replays the legacy walk order: user origin first, then packaged; within an
+    origin, directory names sorted; each entry matches on directory name or
+    frontmatter ``name``. User overrides are already applied by
+    :func:`_list_skills`.
+    """
+    want = unicodedata.normalize("NFC", name)
+    by_origin: dict[str, list[dict[str, Any]]] = {"user": [], "packaged": []}
+    for entry in skills:
+        by_origin.setdefault(entry["origin"], []).append(entry)
+    for origin in ("user", "packaged"):
+        ordered = sorted(
+            by_origin.get(origin, ()),
+            key=lambda e: unicodedata.normalize("NFC", Path(e["path"]).parent.name),
+        )
+        for entry in ordered:
+            parent = unicodedata.normalize("NFC", Path(entry["path"]).parent.name)
+            if parent == want or entry["name"] == want:
+                return entry
+    return None
+
+
 def _find_skill(name: str) -> Path | None:
     """Return the SKILL.md path for the given skill name (by frontmatter name or dir name).
 
-    User skills are searched first so they override packaged ones."""
+    User skills are searched first so they override packaged ones. Directory
+    name matches return without reading SKILL.md so a known dir is one
+    ``iterdir`` pass, not a full frontmatter scan.
+    """
     roots = [r for r in (user_skills_dir(), _SKILLS_DIR) if r is not None]
     want = unicodedata.normalize("NFC", name)
     for root in roots:
@@ -289,28 +319,28 @@ def show_skill(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Pretty-print the SKILL.md for the named skill."""
-    skill_path = _find_skill(name)
-    if skill_path is None:
-        available = [s["name"] for s in _list_skills()]
+    # One tree walk serves lookup and the not-found available-names list;
+    # the previous path walked every SKILL.md twice on a miss.
+    skills = _list_skills()
+    match = _match_listed_skill(name, skills)
+    if match is None:
+        available = [s["name"] for s in skills]
         error_exit(
             f"Skill '{name}' not found. Available skills: {', '.join(available)}",
             json_mode=json_output,
         )
 
-    text = read_skill_md(skill_path)
+    skill_path = Path(match["path"])
+    text = match["text"]
 
     if json_output:
         fm = parse_frontmatter(text)
-        user_dir = user_skills_dir()
-        origin = (
-            "user" if (user_dir is not None and skill_path.is_relative_to(user_dir)) else "packaged"
-        )
         json_print(
             {
                 "name": fm.get("name", name),
                 "description": fm.get("description", ""),
                 "path": str(skill_path),
-                "origin": origin,
+                "origin": match["origin"],
                 "content": text,
             }
         )

@@ -347,13 +347,17 @@ def resolve_native_callees(
     for path in objects:
         if path.name in needed_owners:
             contents.setdefault(path.name, []).append(path.read_bytes())
+    # One LIEF COFF parse per owner: several matches often share a member, and
+    # re-parsing the same bytes for each symbol was pure N+1 work.
+    loaded_by_owner: dict[str, Any] = {}
+    for owner, blobs in contents.items():
+        loaded_by_owner[owner] = load_coff(blobs[0]) if len(blobs) == 1 else None
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
         calls: list[dict[str, Any]] = []
         record: dict[str, Any] = {"symbol": symbol, "object": owner, "calls": calls}
-        blobs = contents.get(owner, [])
-        loaded = load_coff(blobs[0]) if len(blobs) == 1 else None
+        loaded = loaded_by_owner.get(owner)
         if loaded is None:
             record["status"] = "unresolved"
         else:

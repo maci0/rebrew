@@ -48,6 +48,11 @@ log = logging.getLogger(__name__)
 # Pre-compiled regex for graph node ID sanitization.
 _NODE_ID_RE = re.compile(r"[^a-zA-Z0-9_]")
 
+#: Text form of ``ADDRESS_BYTES_MODULE_RE`` so the unindexed-source probe can
+#: go through :func:`read_source_text` (and its mtime memo) instead of a raw
+#: ``read_bytes`` that forces ``_parse_one`` to hit the disk again.
+_ADDRESS_MODULE_RE = re.compile(r"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
+
 # Mermaid init directive, so a graph opened in any viewer is painted the report
 # chrome rather than Mermaid's stock theme (Trebuchet labels, its own edge
 # grey, HTML foreignObject labels). ``htmlLabels: false`` is what puts the
@@ -539,21 +544,21 @@ def build_graph(
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))
-            from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE
 
             anchored_unindexed: list[Path] = []
             for cfile in unindexed:
+                # Prefer read_source_text so the later _parse_one pass hits the
+                # path+mtime memo instead of paying a second full-file read.
                 try:
-                    raw = cfile.read_bytes()
+                    text = read_source_text(cfile)[0]
                 except OSError:
                     continue
                 if not custom_syntax:
-                    if b"ADDRESS:" not in raw:
+                    if "ADDRESS:" not in text:
                         continue
                     if target_key and not any(
-                        (mod_s := m.group(1).decode("utf-8", errors="replace")) == target
-                        or _mod_key(mod_s) == target_key
-                        for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
+                        (mod_s := m.group(1)) == target or _mod_key(mod_s) == target_key
+                        for m in _ADDRESS_MODULE_RE.finditer(text)
                     ):
                         continue
                 anchored_unindexed.append(cfile)
