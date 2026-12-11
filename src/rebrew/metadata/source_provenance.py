@@ -95,9 +95,15 @@ _FN_DEF_QUERY_LOCK = threading.Lock()
 def _fn_def_query() -> Any:
     """Return compiled C-level ``(function_definition) @fn`` query lazily."""
     global _FN_DEF_QUERY
-    cached = _FN_DEF_QUERY
-    if cached is not None:
-        return cached
+    # Warm and cold paths both take the lock: an unlocked warm-path load can
+    # observe the query reference before its body is visible under
+    # free-threading (same barrier rule as BinaryInfo.data). Build the query
+    # outside the lock so concurrent first callers do not hold it across
+    # tree-sitter construction; last coherent publish wins.
+    with _FN_DEF_QUERY_LOCK:
+        cached = _FN_DEF_QUERY
+        if cached is not None:
+            return cached
     import tree_sitter_c
     from tree_sitter import Language, Query
 
