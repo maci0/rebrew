@@ -222,10 +222,7 @@ def _groups_exact_index(
     index = _source_key_index(groups, root)
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
-            if (
-                key not in _GROUPS_INDEX_CACHE
-                and len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX
-            ):
+            if key not in _GROUPS_INDEX_CACHE and len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX:
                 _GROUPS_INDEX_CACHE.pop(next(iter(_GROUPS_INDEX_CACHE)))
             _GROUPS_INDEX_CACHE[key] = (identity, index)
     return index

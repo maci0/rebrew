@@ -5303,6 +5303,12 @@ unshare() {
         assert "elif [ $$suite_rc -ne 0 ] || [ $$gates_rc -ne 0 ]; then" in recipe, (
             "suite/gate gaps alone must still exit zero with a named note"
         )
+        assert "host tools and setup ok; continue with make test-one" in recipe, (
+            "suite/gate-only gaps must not send contributors back through clone-resembl/setup"
+        )
+        assert "continue with make clone-resembl / make setup, then make test-one" not in recipe, (
+            "that path is for the setup bucket, not for suite/gate-only gaps"
+        )
         # A host-tool gap still fails: only setup/suite/gates may pass.
         assert "exit 1" in recipe and "environment incomplete" in recipe
 
@@ -8368,8 +8374,9 @@ class TestRequireExtras:
 
         Recipes scrub ambient ``UV_CACHE_DIR`` (an empty export breaks
         ``uv build``). Without a deliberate ``UV_NO_CACHE=1`` after that
-        scrub, ``make test-one`` / ``lint`` / ``format`` fail with uv's
+        scrub, frozen ``uv run`` / ``uv audit`` targets fail with uv's
         lock error on hosts that cannot write the default cache.
+        ``make setup`` / ``make build`` keep the default cache on purpose.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         test_one = text.split("\ntest-one:", 1)[1].split("\ntest-failed:", 1)[0]
@@ -8380,6 +8387,35 @@ class TestRequireExtras:
         assert "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" in test_one
         assert "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" in test_failed
         assert lint_block.count("UV_NO_CACHE=1 SOURCE_DATE_EPOCH=") == 4, lint_block
+        keep_cache = {
+            "setup",
+            "add-dep",
+            "build",
+            "sbom",
+            "smoke-wheel",
+            "sdist-check",
+            "build-repro",
+            "verify-dist",
+            "release-check",
+        }
+        missing: list[str] = []
+        for match in re.finditer(
+            r"(?m)^([a-zA-Z0-9_.-]+):([^\n]*\n)((?:\t.*\n)*)",
+            text,
+        ):
+            name, body = match.group(1), match.group(3)
+            if name in keep_cache:
+                continue
+            if "-u UV_CACHE_DIR" not in body:
+                continue
+            if "uv run" not in body and "uv audit" not in body:
+                continue
+            if "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" not in body:
+                missing.append(name)
+        assert not missing, (
+            "day-to-day frozen runs must set UV_NO_CACHE=1 after scrubbing "
+            f"UV_CACHE_DIR; missing in: {missing}"
+        )
 
 
 class TestBenchBuildModeGate:
