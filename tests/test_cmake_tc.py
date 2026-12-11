@@ -485,7 +485,17 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     rules = (tmp_path / "rules-rebrew-msvc.cmake").read_text(encoding="utf-8")
     assert 'CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26"' in rules
     assert "MINSIZEREL" in rules and "RELWITHDEBINFO" in rules
-    assert 'set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")' in rules
+    # Append /Brepro to CMake's stamped mode (/O2 Release, /Od Debug);
+    # assigning it alone would silently unoptimize a Release build.
+    assert (
+        'set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT} /Brepro")'
+        in rules
+    )
+    assert (
+        'set(CMAKE_${_rebrew_lang}_FLAGS_INIT "${CMAKE_${_rebrew_lang}_FLAGS_INIT} /Brepro")'
+        in rules
+    )
+    assert 'set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")' not in rules
     assert 'set(CMAKE_C_FLAGS_INIT "/Brepro")' not in rules
     # Pre-19.26 (every shipped profile): /Zi -> /Z7 and incremental
     # linking off in the configs CMake defaults them on, so a Debug

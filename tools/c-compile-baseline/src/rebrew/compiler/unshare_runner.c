@@ -130,7 +130,7 @@ static void write_file(const char *path, const char *s) {
   }
 }
 static int wait_child(pid_t pid) {
-  int status;
+  int status = 0;
   while (waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) {
       fail("waitpid");
@@ -191,8 +191,10 @@ static json_object *load(const char *path) {
   }
   json_object *u = field(p, "user");
   keys(u, "|uid||gid|");
-  if (json_object_get_int(field(u, "uid")) != 1000 ||
-      json_object_get_int(field(u, "gid")) != 1000) {
+  /* get_int64, not get_int: uid 4294968296 (= 2^32+1000) truncates to
+   * 1000 in the 32-bit getter and would pass as the required identity. */
+  if (json_object_get_int64(field(u, "uid")) != 1000 ||
+      json_object_get_int64(field(u, "gid")) != 1000) {
     reject("process uid/gid (requires 1000)");
   }
   char **argv = strings(field(p, "args"));
@@ -257,7 +259,7 @@ static json_object *load(const char *path) {
       reject("id mapping");
     }
   }
-  unsigned flags = 0u;
+  unsigned flags = 0U;
   json_object *ns = field(linux_cfg, "namespaces");
   if (!json_object_is_type(ns, json_type_array)) {
     reject("namespaces");
@@ -266,7 +268,7 @@ static json_object *load(const char *path) {
     json_object *n = json_object_array_get_idx(ns, i);
     keys(n, "|type|");
     unsigned f = (unsigned)namespace_flag(strfield(n, "type"));
-    if ((flags & f) != 0u) {
+    if ((flags & f) != 0U) {
       reject("duplicate namespace");
     }
     flags |= f;
@@ -359,12 +361,12 @@ static json_object *load(const char *path) {
         reject("writable external include mount");
       }
     } else {
-      if ((seen & (1u << (unsigned)index)) || strcmp(type, types[index])) {
+      if ((seen & (1U << (unsigned)index)) || strcmp(type, types[index])) {
         reject("runtime mount destination/type");
       }
-      seen |= 1u << (unsigned)index;
+      seen |= 1U << (unsigned)index;
     }
-    if ((index == 2 || index == 3) && !(seen & 2u)) {
+    if ((index == 2 || index == 3) && !(seen & 2U)) {
       reject("/dev mount must precede its children");
     }
     if (strcmp(type, "proc") && strcmp(type, "tmpfs") &&
@@ -396,7 +398,7 @@ static json_object *load(const char *path) {
       free(s);
     }
   }
-  if (seen != 255u) {
+  if (seen != 255U) {
     reject("missing runtime mount");
   }
   return cfg;
@@ -642,7 +644,7 @@ static void exec_process(json_object *cfg) {
   if (!argv[0]) {
     reject("process args");
   }
-  if (syscall(SYS_close_range, 3u, ~0u, 0)) {
+  if (syscall(SYS_close_range, 3U, ~0U, 0)) {
     fail("close_range");
   }
   execve(argv[0], argv, env);
@@ -654,8 +656,9 @@ static void exec_process(json_object *cfg) {
  * little-endian int32 reply (see serve() and _SessionWorker in
  * unshare.py). A widened request buffer or reply type would silently
  * desync the peer, so refuse the build instead. */
-_Static_assert(REQUEST_MAX == (size_t)128 * 1024,
-               "session REQUEST_MAX must stay 128 KiB (unshare.py _SESSION_REQUEST_MAX)");
+_Static_assert(
+    REQUEST_MAX == (size_t)128 * 1024, // NOLINT(misc-redundant-expression)
+    "session REQUEST_MAX must stay 128 KiB (unshare.py _SESSION_REQUEST_MAX)");
 _Static_assert(sizeof(int32_t) == 4, "session reply wire is int32");
 static void child_fail(const char *s) {
   dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
@@ -676,7 +679,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   if (chdir(cwd)) {
     child_fail("process cwd");
   }
-  if (syscall(SYS_close_range, 3u, ~0u, 0)) {
+  if (syscall(SYS_close_range, 3U, ~0U, 0)) {
     child_fail("close_range");
   }
   if (!argv || !argv[0]) {
@@ -687,7 +690,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   return -1;
 }
 static int finish(pid_t pid) {
-  int status;
+  int status = 0;
   while (waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) {
       fail("waitpid");
@@ -737,7 +740,7 @@ static void serve(json_object *cfg, int channel) {
       exit(0);
     }
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0u ||
+    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0U ||
         !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
         c->cmsg_len != CMSG_LEN(2 * sizeof(int))) {
       reject("session request");
@@ -782,8 +785,9 @@ struct child_context {
  * field added without updating the initializer in run() would read
  * uninitialized memory in the child. Pin the field count so the
  * initializer must grow with the struct. */
-_Static_assert(sizeof(struct child_context) ==
-                   sizeof(json_object *) + 4 * sizeof(const char *) + 6 * sizeof(int),
+_Static_assert(sizeof(struct child_context) == sizeof(json_object *) +
+                                                   4 * sizeof(const char *) +
+                                                   6 * sizeof(int),
                "child_context size changed; update its initializer in run()");
 static int init_child(void *opaque) {
   struct child_context *c = opaque;
@@ -796,7 +800,7 @@ static int init_child(void *opaque) {
   }
   close(c->go_write);
   close(c->ready_read);
-  char go;
+  char go = 0;
   if (read(c->go_read, &go, 1) != 1) {
     _exit(125);
   }
@@ -874,7 +878,7 @@ static int wait_serving(pid_t pid, int channel) {
     if (fds[0].revents) {
       break;
     }
-    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0u) {
+    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0U) {
       kill(pid, SIGKILL);
       break;
     }
@@ -967,7 +971,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   }
   write_all(go[1], "G", 1);
   close(go[1]);
-  char byte;
+  char byte = 0;
   ssize_t n = read(ready[0], &byte, 1);
   close(ready[0]);
   (void)n;
@@ -980,7 +984,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
 int main(int argc, char **argv) {
   int channel = -1;
   if (argc == 4 && !strcmp(argv[1], "--serve")) {
-    char *end;
+    char *end = NULL;
     errno = 0;
     long fd = strtol(argv[2], &end, 10);
     struct stat st;

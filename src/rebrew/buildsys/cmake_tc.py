@@ -1016,9 +1016,12 @@ set(CMAKE_C_LINK_EXECUTABLE
 # incremental link, in the two configs CMake defaults them on.
 if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26")
   foreach(_rebrew_lang C CXX)
-    set(CMAKE_${_rebrew_lang}_FLAGS_INIT "/Brepro")
+    # Append, never assign: the *_INIT values CMake stamped (/O2 in
+    # Release, /Od in Debug) are the build mode; overwriting them with
+    # /Brepro alone silently unoptimizes a Release configure.
+    set(CMAKE_${_rebrew_lang}_FLAGS_INIT "${CMAKE_${_rebrew_lang}_FLAGS_INIT} /Brepro")
     foreach(_rebrew_config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
-      set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")
+      set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT} /Brepro")
     endforeach()
   endforeach()
 else()
