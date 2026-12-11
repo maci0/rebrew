@@ -41,6 +41,7 @@ Usage:
 
 import re
 from functools import lru_cache
+lazy import contextlib
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -91,7 +92,6 @@ lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_c
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
-    available_cpus,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -99,6 +99,10 @@ lazy from rebrew.utils import (
     truncate_text,
     try_parse_int,
 )
+
+# Aliased: tests patch this seam to cap the write pool.
+# NOTE: keep the private-name import local to this module; do not surface it.
+lazy from rebrew.utils import available_cpus as _available_cpus
 
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
@@ -1024,8 +1028,12 @@ def _target_binary(cfg: ProjectConfig) -> Path | None:
     return path if path.is_file() else None
 
 
-def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
-    """16-bit NE summary for the report index (None for non-NE targets)."""
+def _ne_summary(cfg: ProjectConfig, *, binary_info: Any | None = None) -> dict[str, Any] | None:
+    """16-bit NE summary for the report index (None for non-NE targets).
+
+    *binary_info* is the build's one target parse when the caller has it;
+    ``None`` parses here.
+    """
     bin_p = _target_binary(cfg)
     if bin_p is None:
         return None
@@ -1033,7 +1041,7 @@ def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
         from rebrew.data.scan import find_dispatch_tables
         from rebrew.formats.binary_loader import load_binary, section_dict
 
-        info = load_binary(bin_p)
+        info = binary_info if binary_info is not None else load_binary(bin_p)
         if info.format != "ne":
             return None
         funcs = enumerate_ne_functions(info)
@@ -1256,7 +1264,7 @@ def _note_page(
     return _page(title, target, active, body, plain_table=bool(extra), note_only=not extra)
 
 
-def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
+def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> list[tuple[str, str]]:
     """Render strings.html (+ ``strings-pN.html`` when the table exceeds one page)."""
     target = _target_name(cfg)
 
@@ -1270,7 +1278,7 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
             "rebrew-project.toml, then regenerate this report."
         )
     try:
-        info = load_binary(binary)
+        info = binary_info if binary_info is not None else load_binary(binary)
         strings = iter_strings(info, min_len=4)
     except (OSError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).warning(
@@ -1608,6 +1616,7 @@ def _render_graph(
     trusted: Any = None,
     scanned: list[Path] | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    binary_info: Any | None = None,
 ) -> tuple[str, str | None, str | None]:
     """Render graph.html, optional adjacency.txt, and optional spilled Mermaid.
 
@@ -1685,7 +1694,7 @@ def _render_graph(
                     from rebrew.depgraph import binary_call_edges
                     from rebrew.formats.binary_loader import load_binary
 
-                    info = load_binary(bin_path)
+                    info = binary_info if binary_info is not None else load_binary(bin_path)
                     if info.format == "ne":
                         ranges = _ne_ranges(info)
                         edges.extend(binary_call_edges(info, ranges))
@@ -1810,7 +1819,7 @@ def _collect_bound_sources(
             )
         )
 
-    workers = min(available_cpus(), 8)
+    workers = min(_available_cpus(), 8)
     if len(sources) < 256 or workers <= 1:
         return _bind(sources)
 
@@ -1898,8 +1907,20 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     )
     target = _target_name(cfg)
 
+    # One target parse for the NE summary, strings scan, and NE call edges:
+    # each page re-entered load_binary (stat+realpath through its cache).
+    report_binary_info: Any = None
+    bin_p = _target_binary(cfg)
+    if bin_p is not None:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            report_binary_info = load_binary(bin_p)
+
     graph_html, adjacency, spilled_mermaid = _render_graph(
-        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+        cfg,
+        trusted=trusted,
+        scanned=scanned,
+        function_entries=function_entries,
+        binary_info=report_binary_info,
     )
     # Content kinds (SiteDataKind) per output: the function index lists names,
     # addresses, files, statuses, flags and blockers; strings pages list
@@ -1912,12 +1933,13 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             target,
             report,
             functions,
-            ne=_ne_summary(cfg),
+            ne=_ne_summary(cfg, binary_info=report_binary_info),
             reversed_dir=reversed_dir,
         )
     )
     page_files.extend(
-        (name, content, ("cross_references",)) for name, content in _render_strings(cfg)
+        (name, content, ("cross_references",))
+        for name, content in _render_strings(cfg, binary_info=report_binary_info)
     )
     page_files.extend((name, content, _NO_WITHHELD) for name, content in _render_imports(cfg))
     page_files.append(("graph.html", graph_html, ("call_graph",)))
@@ -1964,7 +1986,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         _write_sidecar(Path(str(item_path) + suffix), blob)
         return (item_name + suffix, item_kinds) if blob is not None else None
 
-    with ThreadPoolExecutor(max_workers=min(len(jobs), available_cpus(), 8)) as pool:
+    with ThreadPoolExecutor(max_workers=min(len(jobs), _available_cpus(), 8)) as pool:
         for sidecar in pool.map(_compress_one, jobs):
             if sidecar is not None:
                 declared[sidecar[0]] = sidecar[1]
