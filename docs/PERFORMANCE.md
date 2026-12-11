@@ -2912,13 +2912,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9941 bytes br-11 against 11454 gzip-9. HTML shell and `/app.js` are
+measures 10013 bytes br-11 against 11539 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
 Shell HTML (zstd-19): 3558 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2946).
+br-11: 2944).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
@@ -2931,7 +2931,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11149 bytes zstd / 9941 br / 11454 gzip, excluding the lazy
+totaled 11227 bytes zstd / 10013 br / 11539 gzip, excluding the lazy
 `/views.js` chunk (4130 zstd / 3609 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -2950,9 +2950,9 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11454 of 13600 budgeted body bytes, leaving 2146 (zstd 2451, br
-3659). With measured response headers (641 shell, 673 `/app.js`, each
-including `Server-Timing`) the two entry responses total about 12680 bytes,
+Gzip uses 11539 of 13600 budgeted body bytes, leaving 2061 (zstd 2373, br
+3587). With measured response headers (641 shell, 673 `/app.js`, each
+including `Server-Timing`) the two entry responses total about 12765 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
 asset. `test_cold_flight_fits_the_window_against_measured_headers` counts
@@ -3040,23 +3040,28 @@ re-reads the caller's stale probe, so a superseded first load stops instead
 of landing rows beside its replacement. Table virtualization and
 cross-request pooling were not measured.
 
-Show-more appends insert 25-row slices with `scheduler.yield` between them
-when present (`appendRows`, shared by Functions/Globals/History; otherwise
-`requestAnimationFrame`, else a microtask); each slice re-reads the
-caller's seq/abort probe, so a superseded append stops instead of landing
-rows in the reset table, and counts advance only for inserted slices.
-The classic `/app.js` publishes chunk-shared bindings on `globalThis`
-(`PAGE_*`, `$`, `lz`, counters) so the real `import('/views.js')` module
-sees the same state the concatenated bun harness already shared by scope.
-Chromium (390 px, 4x CPU throttle, 40-row first paint then one 500-row
-append, longtask observer): the single-task insert ran 148-155 ms; 50-row
-slices once ran no long task over 50 ms in either run (one 50 ms task in the
-pair), painted first new rows at 47-83 ms vs 42-92 ms, and finished at
-393-415 ms vs 211-262 ms. Later throttled traces still recorded a long task
-on every 500-row append, so the step dropped to 250 rows and the slice to 25.
-Total time buys responsiveness: click feedback and scrolling stay live during
-the append. Gates: the dashboard JS harness scripts (bun/node stub DOM,
-microtask fallback without `requestAnimationFrame`), and
+Show-more appends insert slices with `scheduler.yield` between them when
+present (`appendRows`, shared by Functions/Globals/History; otherwise
+`requestAnimationFrame`, else a microtask). The cold first-page slice stays
+25 rows; once the live table has 200 or 400 rows the slice shrinks to 15 or
+10 so layout work per turn stays short as the table grows. Growing a
+non-empty tbody also yields once before the first insert so the Show-more
+"Loading…" label and `aria-busy` paint instead of sharing the click task
+with the first slice. Each slice re-reads the caller's seq/abort probe, so
+a superseded append stops instead of landing rows in the reset table, and
+counts advance only for inserted slices. The classic `/app.js` publishes
+chunk-shared bindings on `globalThis` (`PAGE_*`, `$`, `lz`, counters) so
+the real `import('/views.js')` module sees the same state the concatenated
+bun harness already shared by scope. Chromium (390 px, 4x CPU throttle,
+40-row first paint then one 500-row append, longtask observer): the
+single-task insert ran 148-155 ms; 50-row slices once ran no long task over
+50 ms in either run (one 50 ms task in the pair), painted first new rows at
+47-83 ms vs 42-92 ms, and finished at 393-415 ms vs 211-262 ms. Later
+throttled traces still recorded a long task on every 500-row append, so the
+step dropped to 250 rows and the slice to 25, then adaptive sizing above.
+Total time buys responsiveness: click feedback and scrolling stay live
+during the append. Gates: the dashboard JS harness scripts (bun/node stub
+DOM, microtask fallback without `requestAnimationFrame`), and
 `test_append_chunk_and_show_more_step_stay_bounded`. The initial-window
 budget excludes the preloaded bootstrap from entry assets; the
 measured-header replay left 1106 B, more than the bootstrap's 776 B body at
@@ -3075,7 +3080,7 @@ only iOS Safari 12 and older while the stylesheet already requires Safari
 `test_entry_assets_fit_initial_congestion_window` forces the trade.
 
 At this checkpoint shell gzip is 3605 bytes (inline guard included) and
-`/app.js` gzip 7849 (full-line comments stripped from the served copy; the
+`/app.js` gzip 7934 (full-line comments stripped from the served copy; the
 harness source keeps them). Fixed `mtime=0` makes the bytes a function of
 content, so a restart never serves a different body under the same ETag.
 Gate:

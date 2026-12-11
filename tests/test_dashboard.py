@@ -3026,7 +3026,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11149), ("br", 9941), ("gzip", None)],
+        [("zstd", 11227), ("br", 10013), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3075,8 +3075,10 @@ class TestEncodingNegotiation:
         A 500-row step with 50-row slices, and later a 250-row step, still
         recorded a long task on every narrow 4×-CPU sample
         (docs/PERFORMANCE.md). The wire copy keeps the 100-row step (same as
-        the first page) and 25-row slice so a later edit cannot silently undo
-        that.
+        the first page) and 25-row cold slice so a later edit cannot silently
+        undo that. Growing tables shrink the slice (15 at 200 rows, 10 at
+        400) and yield once before the first insert so the Show-more loading
+        label paints instead of sharing the click task with layout.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
@@ -3085,6 +3087,10 @@ class TestEncodingNegotiation:
         assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
         assert "const PAGE_STEP=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
+        assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
+        assert "existingCount>=400" in APP_JS_WIRE
+        assert "existingCount>=200" in APP_JS_WIRE
+        assert "existing>0) await yieldForPaint()" in APP_JS_WIRE
         assert "async function yieldForPaint()" in APP_JS_WIRE
         assert "scheduler.yield" in APP_JS_WIRE
 

@@ -396,17 +396,20 @@ const rowHtml = (r) => {
 // Slices of 50 once kept every task under the threshold, but later throttled
 // traces still recorded a long task on every large append; 25-row slices
 // leave more headroom for layout/paint per frame and paint the first new
-// rows sooner. The stale probe is the caller's seq/abort check, re-read per
-// slice: a target or filter change mid-append supersedes this render, and
-// its remaining slices must not land in the reset table. Counts advance per
-// slice actually inserted, so an abandoned append never claims rows it did
-// not add. The initial (non-append) render inserts through the same slices:
-// its 100-row page is the first paint, so the first slice lands after one
-// 25-row insert instead of after the whole page's join and layout.
-// Prefer scheduler.yield when present so pending input runs before the next
-// slice; requestAnimationFrame is the paint-aligned fallback; the bun/node
-// test DOM has neither and keeps the same completion semantics via a
-// microtask.
+// rows sooner. Layout cost grows with live row count, so slices shrink past
+// a couple of pages (15 at 200+, 10 at 400+) while APPEND_CHUNK stays the
+// cold first-page size. When the tbody already has rows, yield once before
+// the first insert so the Show-more "Loading…" label and aria-busy paint
+// instead of sharing the click task with the first slice; an empty body is
+// the cold first page and keeps its first slice in this turn. The stale
+// probe is the caller's seq/abort check, re-read per slice: a target or
+// filter change mid-append supersedes this render, and its remaining
+// slices must not land in the reset table. Counts advance per slice
+// actually inserted, so an abandoned append never claims rows it did not
+// add. Prefer scheduler.yield when present so pending input runs before
+// the next slice; requestAnimationFrame is the paint-aligned fallback;
+// the bun/node test DOM has neither and keeps the same completion
+// semantics via a microtask.
 const APPEND_CHUNK = 25;
 async function yieldForPaint() {
   if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") {
@@ -419,13 +422,23 @@ async function yieldForPaint() {
   }
   await Promise.resolve();
 }
+function appendChunkSize(existingCount) {
+  if (existingCount >= 400) return 10;
+  if (existingCount >= 200) return 15;
+  return APPEND_CHUNK;
+}
 async function appendRows(body, rows, rowFn, stale, onSlice) {
-  for (let i = 0; i < rows.length; i += APPEND_CHUNK) {
+  let existing = body.childElementCount;
+  if (rows.length && existing > 0) await yieldForPaint();
+  for (let i = 0; i < rows.length; ) {
     if (stale && stale()) return false;
-    const slice = rows.slice(i, i + APPEND_CHUNK);
+    const chunk = appendChunkSize(existing);
+    const slice = rows.slice(i, i + chunk);
     body.insertAdjacentHTML("beforeend", slice.map(rowFn).join(""));
     onSlice(slice.length);
-    if (i + APPEND_CHUNK < rows.length) await yieldForPaint();
+    existing += slice.length;
+    i += slice.length;
+    if (i < rows.length) await yieldForPaint();
   }
   return !(stale && stale());
 }
