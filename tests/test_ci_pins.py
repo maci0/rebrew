@@ -5139,7 +5139,7 @@ class TestCiPins:
         )
         # The ecosystem version file carries the same pin so a fresh-clone
         # bun install (``bun`` reads .bun-version) cannot drift silently.
-        assert (ROOT / ".bun-version").read_text(encoding="utf-8").strip() == m.group(1)
+        assert _repo_text(ROOT / ".bun-version").strip() == m.group(1)
         assert re.search(r"(?m)^BUN_SHA256=\"[0-9a-f]{64}\"$", helper), (
             "tools/ci_install_bun.sh must pin the bun zip sha256"
         )
@@ -6775,7 +6775,7 @@ unshare() {
         )
         rc_directives = [
             line.strip()
-            for line in (ROOT / ".shellcheckrc").read_text(encoding="utf-8").splitlines()
+            for line in _repo_text(ROOT / ".shellcheckrc").splitlines()
             if line.strip() and not line.strip().startswith("#")
         ]
         assert rc_directives == ["enable=all"], (
@@ -9552,7 +9552,7 @@ class TestContributorToolPins:
         ty). The documented invocation must go through the frozen
         locked environment instead.
         """
-        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        agents = _repo_text(ROOT / "AGENTS.md")
         assert "uvx ty" not in agents
         # Omitting `--group dev` leaves `ty` uninstalled on a fresh venv
         # (`Failed to spawn: ty`); the line must spell the dev group and
@@ -9574,11 +9574,11 @@ class TestContributorToolPins:
         """
         pinned = "#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.2 python"
         sync = ROOT / "tools" / "sync_decomp_flags.py"
-        assert sync.read_text(encoding="utf-8").splitlines()[0] == pinned
+        assert _repo_text(sync).splitlines()[0] == pinned
         assert sync.stat().st_mode & 0o111, sync
         for tool in sorted((ROOT / "tools").glob("*.py")):
             if tool.stat().st_mode & 0o111:
-                first = tool.read_text(encoding="utf-8").splitlines()[0]
+                first = _repo_text(tool).splitlines()[0]
                 assert first.startswith("#!/usr/bin/env -S uv run --frozen"), (tool, first)
 
 

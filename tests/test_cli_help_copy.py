@@ -7,7 +7,7 @@ lazy from collections.abc import Iterator
 
 from rich.cells import cell_len
 from rich.text import Text
-from typer_command_cache import cached_command, fresh_command, fresh_runner
+from typer_command_cache import cached_command, fresh_runner
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS, DOMAIN_COMPONENTS
 from rebrew.app.main import app
@@ -27,7 +27,7 @@ def _surfaces(command: Any, route: str = "rebrew") -> Iterator[tuple[str, Any]]:
 
 class TestHelpCopy:
     def test_lint_help_names_current_function_and_data_formats(self) -> None:
-        result = fresh_runner().invoke(fresh_command(app), ["lint", "--help"])
+        result = fresh_runner().invoke(cached_command(app), ["lint", "--help"])
         assert result.exit_code == 0
         rendered = " ".join(result.stdout.split())
         assert f"format-{FUNCTION_FORMAT_VERSION} function metadata" in rendered

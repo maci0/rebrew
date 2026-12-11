@@ -151,12 +151,12 @@ class TestRootOutputTargetListing:
     def test_root_json_lists_targets_on_stdout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: list[str]
     ) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
         self._project(tmp_path, monkeypatch)
-        result = fresh_runner().invoke(fresh_command(app), [*prefix, "test", "--target"])
+        result = fresh_runner().invoke(cached_command(app), [*prefix, "test", "--target"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout) == {
             "items": ["alpha", "beta"],
@@ -169,13 +169,13 @@ class TestRootOutputTargetListing:
     def test_root_text_wins_over_command_json(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
         self._project(tmp_path, monkeypatch)
         result = fresh_runner().invoke(
-            fresh_command(app), ["-o", "text", "test", "--json", "--target"]
+            cached_command(app), ["-o", "text", "test", "--json", "--target"]
         )
         assert result.exit_code == 0, result.output
         # Text output is command output: it belongs on stdout, not beside
@@ -187,12 +187,12 @@ class TestRootOutputTargetListing:
     def test_command_json_still_lists_targets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
         self._project(tmp_path, monkeypatch)
-        result = fresh_runner().invoke(fresh_command(app), ["test", "--json", "--target"])
+        result = fresh_runner().invoke(cached_command(app), ["test", "--json", "--target"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["default_target"] == "beta"
         assert "Configured targets:" not in result.stderr

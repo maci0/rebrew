@@ -10,7 +10,7 @@ lazy from pathlib import Path
 import pytest
 from cli_json import cli_payload
 from session_cache import build_once
-from typer_command_cache import fresh_command, fresh_runner
+from typer_command_cache import cached_command, fresh_runner
 
 from rebrew.app.main import app
 
@@ -19,7 +19,7 @@ _REQUIRED = ("clispec", "name", "version", "output", "global_args", "commands", 
 
 def _invoke(argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(tmp_path)
-    return fresh_runner().invoke(fresh_command(app), argv)
+    return fresh_runner().invoke(cached_command(app), argv)
 
 
 def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

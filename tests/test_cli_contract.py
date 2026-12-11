@@ -391,12 +391,12 @@ class TestVersionFlag:
         assert not bad, f"command without --version: {bad}"
 
     def test_umbrella_subcommand_reports_version(self) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "--version"])
+        result = fresh_runner().invoke(cached_command(umbrella), ["diff", "--version"])
         assert result.exit_code == 0
         assert __version__ in result.stdout
 
@@ -409,12 +409,12 @@ class TestVersionFlag:
         ``-V``, so the one spelling a script learned from a subcommand
         exited 2 on the group.
         """
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = fresh_runner().invoke(fresh_command(umbrella), ["-V"])
+        result = fresh_runner().invoke(cached_command(umbrella), ["-V"])
         assert result.exit_code == 0, result.output
         assert __version__ in result.stdout
 
@@ -425,12 +425,12 @@ class TestVersionFlag:
         reaches the missing argument, so a script probing the install never
         sees a spurious exit 2.
         """
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "--version"])
+        result = fresh_runner().invoke(cached_command(umbrella), ["diff", "--version"])
         assert result.exit_code == 0, result.output
         assert "Missing argument" not in result.output
         assert __version__ in result.stdout
@@ -454,11 +454,11 @@ class TestVersionFlag:
         The eager version callback must not swallow a bad format value:
         ``-o bogus status`` already exits 2, so the version route must too.
         """
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
-        result = fresh_runner().invoke(fresh_command(umbrella), argv)
+        result = fresh_runner().invoke(cached_command(umbrella), argv)
         assert result.exit_code == 2, result.output
         assert "must be auto, text, or json" in result.output
 
@@ -504,13 +504,13 @@ class TestVerbosityFlags:
         """
         import logging
 
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew import cli
         from rebrew.app.main import app as umbrella
 
         cli.reset_verbosity()
-        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "-q", "nosuch.c"])
+        result = fresh_runner().invoke(cached_command(umbrella), ["diff", "-q", "nosuch.c"])
         assert "No such option" not in result.output
         assert cli.effective_log_level() == logging.WARNING
 
@@ -522,13 +522,13 @@ class TestVerbosityFlags:
         """
         import logging
 
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew import cli
         from rebrew.app.main import app as umbrella
 
         cli.reset_verbosity()
-        fresh_runner().invoke(fresh_command(umbrella), ["-vv", "diff", "nosuch.c"])
+        fresh_runner().invoke(cached_command(umbrella), ["-vv", "diff", "nosuch.c"])
         assert cli.effective_log_level() == logging.DEBUG, cli.effective_log_level()
 
 
@@ -780,13 +780,13 @@ class TestRowCountOptions:
     ) -> None:
         import json
 
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
         monkeypatch.chdir(tmp_path)
         result = fresh_runner().invoke(
-            fresh_command(app),
+            cached_command(app),
             ["source", "import-related", "--from", "OTHER", "--limit", "-1", "--json"],
         )
         assert result.exit_code == 2

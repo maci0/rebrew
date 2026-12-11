@@ -3,7 +3,7 @@
 from typing import Any
 
 import pytest
-from typer_command_cache import cached_command, fresh_command, fresh_runner
+from typer_command_cache import cached_command, fresh_runner
 
 
 def _command(route: list[str]) -> Any:
@@ -40,7 +40,7 @@ class TestFiniteChoices:
         from rebrew.app.main import app
 
         result = fresh_runner().invoke(
-            fresh_command(app), [*route, *arguments, flag, "not-a-choice"]
+            cached_command(app), [*route, *arguments, flag, "not-a-choice"]
         )
         assert result.exit_code == 2, result.output
         assert "Invalid value" in result.output

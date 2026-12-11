@@ -498,7 +498,7 @@ def test_rebrew_test_honours_the_project_pin_from_any_directory(
 ) -> None:
     """The pin comes from the project's build tree, not ``./build`` of the process
     (D-engines10-1606)."""
-    from typer_command_cache import fresh_command, fresh_runner
+    from typer_command_cache import cached_command, fresh_runner
 
     from rebrew.app.main import app
     from rebrew.compiler.compile import CompareResult
@@ -521,7 +521,7 @@ def test_rebrew_test_honours_the_project_pin_from_any_directory(
     monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
     monkeypatch.chdir(tmp_path / cwd)
     result = fresh_runner().invoke(
-        fresh_command(app), ["test", str(source), "--json", "--no-promote"]
+        cached_command(app), ["test", str(source), "--json", "--no-promote"]
     )
     assert result.exit_code == 0, result.output
     assert len(seen) == 1
@@ -559,7 +559,7 @@ def test_selected_raw_link_controls_test_and_diagnose_pins(tmp_path: Path) -> No
 def test_foreign_compile_command_cannot_promote_with_its_toolchain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from typer_command_cache import fresh_command, fresh_runner
+    from typer_command_cache import cached_command, fresh_runner
 
     from rebrew.app.main import app
     from rebrew.compiler.compile import CompareResult
@@ -592,7 +592,7 @@ def test_foreign_compile_command_cannot_promote_with_its_toolchain(
     monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
     monkeypatch.chdir(tmp_path)
     result = fresh_runner().invoke(
-        fresh_command(app), ["test", "0x401000", "--target", "good", "--json"]
+        cached_command(app), ["test", "0x401000", "--target", "good", "--json"]
     )
     assert result.exit_code == 0, (result.output, result.exception)
     evidence = get_entry(cfg, 0x401000, "GOOD")["verification"]
@@ -751,7 +751,7 @@ class TestQueryExecutionRefusals:
     def test_include_depth_is_fail_closed_with_real_make(
         self, tmp_path: Path, depth: int, unsafe: bool
     ) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
@@ -773,7 +773,7 @@ class TestQueryExecutionRefusals:
             text = f"include audit-{number + 1}.mk\n" if number < depth else leaf
             (build / f"audit-{number}.mk").write_text(text)
         result = fresh_runner().invoke(
-            fresh_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
+            cached_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
         )
         assert not (build / "audit-marker.txt").exists(), result.output
         payload = cli_payload(result)
@@ -793,7 +793,7 @@ class TestQueryExecutionRefusals:
     def test_recursive_recipe_forms_are_refused_with_real_make(
         self, tmp_path: Path, form: str, included: bool
     ) -> None:
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app
 
@@ -806,7 +806,7 @@ class TestQueryExecutionRefusals:
         if included:
             (build / "recipes.mk").write_text(text)
         result = fresh_runner().invoke(
-            fresh_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
+            cached_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
         )
         assert not (build / "audit-marker.txt").exists(), result.output
         assert result.exit_code == 2, result.output

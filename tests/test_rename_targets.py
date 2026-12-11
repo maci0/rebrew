@@ -19,7 +19,7 @@ from cli_json import cli_payload
 from hash_seeds import outputs_under_hash_seeds
 from source_util import SourceFixture, write_source
 from tree_snapshot import snapshot as _snapshot
-from typer_command_cache import fresh_command, fresh_runner
+from typer_command_cache import cached_command, fresh_runner
 
 if TYPE_CHECKING:
     from click.core import Command
@@ -81,7 +81,7 @@ def test_rename_file_uses_the_function_row_path_namespace(
     assert load_config(tmp_path).metadata_dir == metadata
     monkeypatch.chdir(tmp_path)
     result = fresh_runner().invoke(
-        fresh_command(app), ["source", "rename", "--json", "GAME.0x401000", "new_name"]
+        cached_command(app), ["source", "rename", "--json", "GAME.0x401000", "new_name"]
     )
     assert result.exit_code == 0, result.output
     new = source_dir / "new_name.c"
@@ -251,11 +251,15 @@ def _template(basetemp: Path) -> Path:
 
 
 def _umbrella() -> Command:
-    """A private umbrella tree per invoke: shared trees gain injected globals."""
+    """A private umbrella tree per invoke: shared trees gain injected globals.
+
+    ``cached_command`` clones the cached build per call, so the clone is
+    private to this invoke without rebuilding the 262-node tree.
+    """
 
     from rebrew.app.main import app
 
-    return cast("Command", fresh_command(app))
+    return cast("Command", cached_command(app))
 
 
 def _run(root: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:

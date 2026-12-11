@@ -512,7 +512,7 @@ def test_every_component_main_has_callback_decorator() -> None:
         mod_path = ROOT / "src" / "rebrew" / f"{mod_file}.py"
         if not mod_path.is_file():
             mod_path = ROOT / "src" / "rebrew" / mod_file / "__init__.py"
-        src = mod_path.read_text(encoding="utf-8")
+        src = _repo_text(mod_path)
         # An explicit component attribute names a callable or Typer app.
         # The implicit form declares a callback or command in the module.
         if component.attr:

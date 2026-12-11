@@ -934,7 +934,7 @@ class TestCollectedTestFiles:
             if path.name != "dashboard_dom.mjs"
         }
         assert scripts, "no dashboard interaction scripts found"
-        driver = (tests_dir / "test_dashboard.py").read_text(encoding="utf-8")
+        driver = read_test_file(tests_dir / "test_dashboard.py")
         driven = set(re.findall(r"_run_script\(\s*[\"'](dashboard_\w+\.mjs)[\"']", driver))
         assert scripts == driven, (
             "dashboard interaction scripts differ from the _run_script calls in "
@@ -970,8 +970,7 @@ class TestCollectedTestFiles:
             if (p.name.startswith("test_") or p.name.endswith("_test.py"))
             and p.name not in {this_file, "test_typecheck_coverage.py"}
             and (
-                (text := p.read_text(encoding="utf-8"))
-                and ("run_one_input" in text or "TestOneInput" in text)
+                (text := read_test_file(p)) and ("run_one_input" in text or "TestOneInput" in text)
             )
         ]
         seed = (tests_dir / "fixtures" / "mini_pe.exe").read_bytes()[:2048]
