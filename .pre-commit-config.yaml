@@ -533,7 +533,7 @@ repos:
           make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
+        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines

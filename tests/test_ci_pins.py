@@ -7348,7 +7348,8 @@ unshare() {
         # instead of passing the commit stage untouched.
         assert hook["files"] == (
             r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)"
-            r"|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$"
+            r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
+            r"|tools/c-compile-baseline/.*\.(c|h))$"
         ), hook["files"]
         # The compile-cost tool and its baseline copy are inputs the
         # format/tidy gates never read: c-compile-cost times each
@@ -7373,7 +7374,10 @@ unshare() {
             tool_pat,
             "tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.h",
         )
-        assert not re.match(tool_pat, "src/rebrew/compiler/unshare.py")
+        # compiler/unshare.py carries the shipped -O2/fortify flag set
+        # the C gates and c_compile_cost mirror: editing a flag there
+        # changes what the gates must exercise, so it triggers the hook.
+        assert re.match(tool_pat, "src/rebrew/compiler/unshare.py")
         check_recipe = _makefile_text().split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-c-compile-cost:" in check_recipe
         # The pre-commit job's named skip must say the lint job owns the
