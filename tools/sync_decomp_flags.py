@@ -273,17 +273,22 @@ from rebrew.flags import Checkbox, Flags, FlagSet
 _PRESERVED_TAIL_MARKER = "# --- Hand-maintained flag families below"
 
 
-def splice_preserved_tail(generated: str, output_path: Path) -> str:
+def splice_preserved_tail(generated: str, output_path: Path, *, existing: str | None = None) -> str:
     """Re-append the hand-maintained tail of an existing flag_data.py.
 
     ``generate_flag_data_py`` rebuilds only the MSVC sections; the
     hand-written Watcom / Borland / MSVC152 / GCC families below the marker
     must survive. Returns *generated* plus the existing tail from the marker,
-    or *generated* unchanged when the file is absent or has no marker."""
-    try:
-        existing = output_path.read_text(encoding="utf-8")
-    except OSError:
-        return generated
+    or *generated* unchanged when the file is absent or has no marker.
+
+    *existing* lets a caller that already read the committed file (the
+    ``--check`` drift diff) reuse it instead of reading the same file twice.
+    """
+    if existing is None:
+        try:
+            existing = output_path.read_text(encoding="utf-8")
+        except OSError:
+            return generated
     marker = existing.find(_PRESERVED_TAIL_MARKER)
     if marker < 0:
         return generated
@@ -374,17 +379,22 @@ def main() -> None:
         source = generate_flag_data_py(
             msvc_flags, msvc6_flags, timestamp, resolved_commit(repo_dir)
         )
+        # One read serves the tail splice and, under --check, the drift diff.
+        try:
+            existing_text: str | None = output_path.read_text(encoding="utf-8")
+        except OSError:
+            existing_text = None
         # Keep hand-maintained families (Watcom/Borland/MSVC152/GCC …): marker to EOF.
-        source = splice_preserved_tail(source, output_path)
+        source = splice_preserved_tail(source, output_path, existing=existing_text)
 
         if args.dry_run:
             print("\n--- Generated flag_data.py ---")
             print(source)
         elif args.check:
-            if not output_path.is_file():
+            if existing_text is None:
                 print(f"ERROR: {output_path} does not exist; run a sync first")
                 sys.exit(1)
-            diff = drifted_lines(output_path.read_text(encoding="utf-8"), source)
+            diff = drifted_lines(existing_text, source)
             if diff:
                 print(f"\nERROR: {output_path} is out of date with {source_desc}:")
                 print("\n".join(diff))

@@ -260,10 +260,13 @@ def build_schema(
             if not isinstance(group.name, str) or not group.name or group.name in names
         ]
     click_root = typer.main.get_command(root)
+    # Filter before _command: building every entry then dropping most
+    # wasted the per-command args/help work on commands a narrowed
+    # ``--path`` schema never returns.
     commands = [
         _command(name, cmd)
         for name, cmd in _walk(click_root, "")
-        if any(_matches(name, item) for item in wanted) or not wanted
+        if not wanted or any(_matches(name, item) for item in wanted)
     ]
     commands.sort(key=lambda item: item["name"])
     return {
