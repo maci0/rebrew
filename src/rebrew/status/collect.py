@@ -466,6 +466,20 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
     same way as ``ne_compare`` / ``merged_span_bytes``; when the probe is empty
     the chunked big-int XOR fallback keeps the same count.
     """
+    # Only byte-format contiguous buffers may take the lanes below: a
+    # strided memoryview raises BufferError in frombuffer/from_bytes, and
+    # a non-byte-format one counts elements while the lanes count bytes.
+    # Materializing via tobytes() keeps the byte contract for both.
+    if isinstance(reference, memoryview) and (
+        reference.format not in (None, "B", "b", "c")
+        or not reference.contiguous
+        or reference.ndim != 1
+    ):
+        reference = reference.tobytes()
+    if isinstance(built, memoryview) and (
+        built.format not in (None, "B", "b", "c") or not built.contiguous or built.ndim != 1
+    ):
+        built = built.tobytes()
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
@@ -1209,6 +1223,15 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
             import itertools
 
             try:
+                # int64 lanes truncate floats and coerce bools silently, so
+                # only exact int pairs may take them; anything else (and
+                # over-int64 ints, via OverflowError below) keeps scalar.
+                if not all(
+                    len(pair) == 2 and type(lo) is int and type(hi) is int
+                    for pair in claimed
+                    for lo, hi in (pair,)
+                ):
+                    raise TypeError("non-int claim")
                 arr = np.fromiter(
                     itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
                 ).reshape(-1, 2)
@@ -1231,7 +1254,7 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
                     out_starts[1:] = starts[gap_idx + 1]
                     out_ends[:-1] = max_ends[gap_idx]
                 return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
-            except OverflowError, ValueError:
+            except OverflowError, ValueError, TypeError:
                 pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
