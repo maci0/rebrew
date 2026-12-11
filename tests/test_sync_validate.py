@@ -65,7 +65,10 @@ class TestValidateProgramPath:
 
         monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", mock_fetch)
         result = validate_program_path(
-            cast("McpHttpClient", None), "http://localhost:8080/mcp/message", "/server.dll", ""
+            cast("McpHttpClient", _FakeClient(1.0)),
+            "http://localhost:8080/mcp/message",
+            "/server.dll",
+            "",
         )
         assert result == "/server.dll"
 

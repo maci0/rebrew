@@ -781,6 +781,16 @@ python-version = "3.15"
 python-platform = "all"
 extra-paths = ["tests"]
 
+[tool.ty.rules]
+# Real-defect warn-level rules promoted to error (verified tree-clean):
+# division-by-zero (the prove byte_width guards reject bool/non-int/<=0
+# widths before the floor divide, so a zero divisor can only merge by
+# bypassing the guard) and disjoint-cast (a cast from None to an
+# unrelated protocol type manufactured a fake client; the test now
+# passes a real _FakeClient stand-in).
+division-by-zero = "error"
+disjoint-cast = "error"
+
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
 # silence ty diagnostics (verified tree-clean with this flag, 2026-12).

@@ -50,7 +50,7 @@ class WriteObservations:
             if length is None:
                 # byte_width 0 would ZeroDivisionError and invent no write;
                 # treat it as unresolved rather than crashing the prove.
-                byte_width = getattr(state.arch, "byte_width", 0)
+                byte_width: Any = getattr(state.arch, "byte_width", 0)
                 if type(byte_width) is not int or byte_width <= 0:
                     self.unresolved[side] += 1
                     return

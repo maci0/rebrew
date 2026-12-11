@@ -5934,6 +5934,12 @@ unshare() {
         recipe = _makefile_text().split("\ntypes:", 1)[1].split("\n\n", 1)[0]
         assert re.search(r"\bty check --error-on-warning\s*$", recipe), recipe[-200:]
 
+    def test_ty_defect_rules_are_errors(self) -> None:
+        """division-by-zero/disjoint-cast are errors in config, not warnings nobody reads."""
+        rules = _pyproject_text().split("[tool.ty.rules]", 1)[1].split("[tool.ty.analysis]", 1)[0]
+        assert 'division-by-zero = "error"' in rules
+        assert 'disjoint-cast = "error"' in rules
+
     def test_types_preflights_the_similarity_group(self) -> None:
         """scoring.py imports rapidfuzz/resembl, both typed: silence would hide a real gap."""
         assert "ensure-extras" in _makefile_prereqs("types")

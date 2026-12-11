@@ -904,7 +904,7 @@ def _record_write(state: Any) -> None:
         # proof as a generic failure), and a bool/non-int width silently
         # mis-scales the byte length; both leave the store unbounded,
         # like prove_writes._observe. type() rejects bool.
-        byte_width = getattr(state.arch, "byte_width", 0)
+        byte_width: Any = getattr(state.arch, "byte_width", 0)
         if type(byte_width) is not int or byte_width <= 0:
             state.globals[_WRITTEN_KEY] = None
             return
