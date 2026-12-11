@@ -40,6 +40,7 @@ __all__ = [
     "registry",
     "same_va_preview_rows",
     "score_gap_at_least",
+    "score_gate_usable",
     "signature_for",
     "sizeless_dest_vas",
     "sizeless_warning",
