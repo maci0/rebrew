@@ -122,6 +122,12 @@ _PROFILING_TIMED_RE = re.compile(
     r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:(?:-\S+\s+|-[of]\s+\S+\s+)*?)?)"
     r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:(?:-\S+\s+|-[of]\s+\S+\s+)*?)?)?"
     r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
+    # Env assignments between ``time`` and its operand
+    # (``time PYTHONOPTIMIZE=1 python …``) price the timed command
+    # optimized; the pre-``time`` assignment chain above never saw
+    # them, so the bare timed form read clean while its
+    # ``PYTHONOPTIMIZE=1 time …`` twin failed.
+    r"(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*"
     r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
     r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
     r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
@@ -11464,6 +11470,15 @@ class TestBenchBuildModeGate:
             "time timeout 60 python -m pytest tests/\n"
             "time timeout -k 5 60s rebrew status --json\n"
             "time timeout --signal=KILL 60 uv run pytest tests/\n"
+            # Env assignments after ``time`` (``time PYTHONOPTIMIZE=1
+            # python …``) timed optimized: the gate's assignment chain
+            # sat before the ``time`` keyword, so the bare timed form
+            # read clean while ``PYTHONOPTIMIZE=1 time …`` failed. A
+            # standard assignment after ``time`` stays clean.
+            "time PYTHONOPTIMIZE=1 python x.py\n"
+            "time PYTHONOPTIMIZE=1 rebrew status --json\n"
+            "time PYTHONOPTIMIZE=1 pytest tests/\n"
+            "time PYTHONOPTIMIZE=0 python x.py\n"
             "env -u PYTHONOPTIMIZE command time rebrew status --json\n"
             "PYTHONOPTIMIZE=0 command time rebrew status --json\n"
             "PYTHONOPTIMIZE=0 hyperfine 'pytest tests/'\n"
@@ -11492,7 +11507,7 @@ class TestBenchBuildModeGate:
         offenders = [
             line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
         ]
-        assert len(offenders) == 22, offenders
+        assert len(offenders) == 25, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
