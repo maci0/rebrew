@@ -2287,8 +2287,11 @@ _HEADER_TIME_MACRO_MAX = 16384
 
 def _record_header_time_macro(content_digest: str, has_macro: bool) -> None:
     with _HEADER_TIME_MACRO_LOCK:
-        if len(_HEADER_TIME_MACRO_CACHE) >= _HEADER_TIME_MACRO_MAX:
-            _HEADER_TIME_MACRO_CACHE.clear()
+        if (
+            content_digest not in _HEADER_TIME_MACRO_CACHE
+            and len(_HEADER_TIME_MACRO_CACHE) >= _HEADER_TIME_MACRO_MAX
+        ):
+            _HEADER_TIME_MACRO_CACHE.pop(next(iter(_HEADER_TIME_MACRO_CACHE)))
         _HEADER_TIME_MACRO_CACHE[content_digest] = has_macro
 
 

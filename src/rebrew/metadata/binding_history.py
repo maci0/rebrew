@@ -202,9 +202,10 @@ def retired_keys(entries: dict[tuple[str, int], dict[str, Any]]) -> frozenset[tu
             cached = _RETIRED_KEYS.get(ident)
             if cached is not None:
                 return cached
-        if len(_RETIRED_KEYS) >= _RETIRED_KEYS_MAX:
-            _RETIRED_KEYS.clear()
-            _RETIRED_KEYS_OWNER.clear()
+        if ident not in _RETIRED_KEYS and len(_RETIRED_KEYS) >= _RETIRED_KEYS_MAX:
+            oldest = next(iter(_RETIRED_KEYS))
+            _RETIRED_KEYS.pop(oldest, None)
+            _RETIRED_KEYS_OWNER.pop(oldest, None)
         _RETIRED_KEYS[ident] = retired
         _RETIRED_KEYS_OWNER[ident] = entries
     return retired
@@ -338,9 +339,10 @@ def _retired_claims(
             cached = _RETIRED_CLAIMS.get(key)
             if cached is not None:
                 return cached
-        if len(_RETIRED_CLAIMS) >= _RETIRED_CLAIMS_MAX:
-            _RETIRED_CLAIMS.clear()
-            _RETIRED_CLAIMS_OWNER.clear()
+        if key not in _RETIRED_CLAIMS and len(_RETIRED_CLAIMS) >= _RETIRED_CLAIMS_MAX:
+            oldest = next(iter(_RETIRED_CLAIMS))
+            _RETIRED_CLAIMS.pop(oldest, None)
+            _RETIRED_CLAIMS_OWNER.pop(oldest, None)
         _RETIRED_CLAIMS[key] = index
         _RETIRED_CLAIMS_OWNER[key] = entries
     return index

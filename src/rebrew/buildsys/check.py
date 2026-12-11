@@ -222,8 +222,11 @@ def _groups_exact_index(
     index = _source_key_index(groups, root)
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
-            if len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX:
-                _GROUPS_INDEX_CACHE.clear()
+            if (
+                key not in _GROUPS_INDEX_CACHE
+                and len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX
+            ):
+                _GROUPS_INDEX_CACHE.pop(next(iter(_GROUPS_INDEX_CACHE)))
             _GROUPS_INDEX_CACHE[key] = (identity, index)
     return index
 
@@ -260,8 +263,8 @@ def _cmake_source_groups(
         return hit[1]
     model = _build_cmake_source_groups(build_dir, artifact)
     with _GROUPS_CACHE_LOCK:
-        if len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
-            _GROUPS_CACHE.clear()
+        if key not in _GROUPS_CACHE and len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
+            _GROUPS_CACHE.pop(next(iter(_GROUPS_CACHE)))
         _GROUPS_CACHE[key] = (identity, model)
     return model
 
@@ -411,8 +414,8 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
         return _copy_cc_entries(hit[1])
     entries = _parse_compile_commands_uncached(cc_path)
     with _CC_CACHE_LOCK:
-        if len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
-            _CC_CACHE.clear()
+        if key not in _CC_CACHE and len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
+            _CC_CACHE.pop(next(iter(_CC_CACHE)))
         _CC_CACHE[key] = (identity, _copy_cc_entries(entries))
     return entries
 

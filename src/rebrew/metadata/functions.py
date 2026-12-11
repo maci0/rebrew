@@ -2255,8 +2255,8 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
             isolated = clone_plain(cached[1])
             assert isinstance(isolated, dict)
             return isolated
-        if len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
-            _LIBRARY_META_CACHE.clear()
+        if key not in _LIBRARY_META_CACHE and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
+            _LIBRARY_META_CACHE.pop(next(iter(_LIBRARY_META_CACHE)))
         _LIBRARY_META_CACHE[key] = (fp, raw)
     # Deep copy: a shallow ``dict()`` shares nested values (including
     # unvalidated unknown keys) with the memo.

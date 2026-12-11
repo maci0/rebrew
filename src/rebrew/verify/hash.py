@@ -670,8 +670,11 @@ def headers_hash(cfg: ProjectConfig) -> str:
             cached = _HEADERS_HASH_CACHE.get(stat_fp)
             if cached is not None:
                 return cached
-            if len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX:
-                _HEADERS_HASH_CACHE.clear()
+            if (
+                stat_fp not in _HEADERS_HASH_CACHE
+                and len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX
+            ):
+                _HEADERS_HASH_CACHE.pop(next(iter(_HEADERS_HASH_CACHE)))
             _HEADERS_HASH_CACHE[stat_fp] = digest
         return digest
     finally:

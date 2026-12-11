@@ -50,6 +50,12 @@ def _anchor_pattern(regex: str) -> re.Pattern[str]:
     return re.compile(regex)
 
 
+@functools.lru_cache(maxsize=16)
+def _address_template(template: str) -> Template:
+    """Parsed address-comment template; one dialect per project, rebuilt per call was pure overhead."""
+    return Template(template)
+
+
 #: Metadata tags that may not appear as ``KEY: value`` comments.  Module scope
 #: keeps the ~40-entry set out of every per-file call; ``metadata_comments``
 #: runs once per source in anchor discovery.
@@ -141,7 +147,7 @@ def address_comment(module: str, va: int, *, syntax: AddressCommentFormat | None
         raise ValueError("an address anchor needs one target module name")
     if va < 0:
         raise ValueError("an address anchor cannot have a negative address")
-    return Template(syntax.render_template).substitute(
+    return _address_template(syntax.render_template).substitute(
         module=unicodedata.normalize("NFC", module), va=f"0x{va:08x}"
     )
 

@@ -249,6 +249,7 @@ _OBJ_TABLE_CACHE: dict[
     tuple[str, int, int, int, int],
     tuple[dict[int, str], dict[str, int], tuple[tuple[int, int, str], ...]],
 ] = {}
+_OBJ_TABLE_CACHE_MAX = 1024
 _OBJ_TABLE_LOCK = Lock()
 
 
@@ -277,8 +278,8 @@ def _obj_table(
     parsed = _parse_obj_sections_and_symbols(obj)
     if not racy:
         with _OBJ_TABLE_LOCK:
-            if len(_OBJ_TABLE_CACHE) >= 1024:
-                _OBJ_TABLE_CACHE.clear()
+            if key not in _OBJ_TABLE_CACHE and len(_OBJ_TABLE_CACHE) >= _OBJ_TABLE_CACHE_MAX:
+                _OBJ_TABLE_CACHE.pop(next(iter(_OBJ_TABLE_CACHE)))
             _OBJ_TABLE_CACHE[key] = parsed
         return dict(parsed[0]), dict(parsed[1]), parsed[2]
     return parsed

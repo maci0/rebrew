@@ -629,8 +629,8 @@ def is_16bit_target(info: ToolchainInfo, binary: Path | None) -> bool:
         return False
     if cache_key is not None:
         with _is16_cache_lock:
-            if len(_is16_cache) >= _IS16_CACHE_MAX:
-                _is16_cache.clear()
+            if cache_key not in _is16_cache and len(_is16_cache) >= _IS16_CACHE_MAX:
+                _is16_cache.pop(next(iter(_is16_cache)))
             _is16_cache[cache_key] = result
     return result
 

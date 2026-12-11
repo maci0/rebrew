@@ -1237,9 +1237,10 @@ def data_section_names_for(entries: dict[tuple[str, int], dict[str, Any]]) -> fr
         if name
     )
     with _DATA_SECTION_NAMES_LOCK:
-        if len(DATA_SECTION_NAMES) >= _DATA_SECTION_NAMES_MAX:
-            DATA_SECTION_NAMES.clear()
-            _DATA_SECTION_NAMES_OWNER.clear()
+        if key not in DATA_SECTION_NAMES and len(DATA_SECTION_NAMES) >= _DATA_SECTION_NAMES_MAX:
+            oldest = next(iter(DATA_SECTION_NAMES))
+            DATA_SECTION_NAMES.pop(oldest, None)
+            _DATA_SECTION_NAMES_OWNER.pop(oldest, None)
         DATA_SECTION_NAMES[key] = names
         _DATA_SECTION_NAMES_OWNER[key] = entries
     return names
