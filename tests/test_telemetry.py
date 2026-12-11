@@ -973,3 +973,12 @@ def test_ops_draining_health_is_not_up() -> None:
     assert status == 503
     assert payload["status"] == "draining"
     assert "rebrew_ops_draining 1" in metrics
+
+
+def test_latency_ns_from_ms_rejects_nonfinite_and_negative() -> None:
+    """NaN raised in round(), inf saturated, negatives inverted the sum."""
+    assert telemetry.latency_ns_from_ms(float("nan")) == 0
+    assert telemetry.latency_ns_from_ms(float("inf")) == 0
+    assert telemetry.latency_ns_from_ms(float("-inf")) == 0
+    assert telemetry.latency_ns_from_ms(-1.5) == 0
+    assert telemetry.latency_ns_from_ms(1.005) == 1_005_000

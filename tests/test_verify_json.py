@@ -342,3 +342,23 @@ class TestApplyOrPreviewStatus:
         }
         diff = diff_reports(previous, current)
         assert len(diff["regressions"]) == 1
+
+    def test_compare_exact_threshold_drop_is_not_regression(self) -> None:
+        """Exactly 5.0 down (5.2 -> 0.2) is at, not past, the threshold.
+
+        ``float(5.2) - 5.0`` is one ulp above ``float(0.2)``, so the
+        float subtraction read an exact-threshold wobble as a drop.
+        """
+        previous = {
+            "results": [
+                {"va": "0x1000", "name": "a", "status": "NEAR_MATCHING", "match_percent": 5.2}
+            ]
+        }
+        current = {
+            "results": [
+                {"va": "0x1000", "name": "a", "status": "NEAR_MATCHING", "match_percent": 0.2}
+            ]
+        }
+        diff = diff_reports(previous, current)
+        assert diff["regressions"] == []
+        assert diff["unchanged_count"] == 1

@@ -609,9 +609,20 @@ def _pct_dropped(previous: float, current: float) -> bool:
         return False
     if isinstance(previous, int) and isinstance(current, int):
         return previous - current > _COMPARE_DROP_PCT
+    # Compare as decimals: ``float(previous) - 5.0`` lifts an exact 5.0
+    # drop (5.2 -> 0.2) one ulp above current, reading a threshold-equal
+    # wobble as a regression. Shortest-repr decimals match floor_pct.
+    if (isinstance(previous, float) and not math.isfinite(previous)) or (
+        isinstance(current, float) and not math.isfinite(current)
+    ):
+        return False
     try:
-        return float(current) < float(previous) - _COMPARE_DROP_PCT
-    except OverflowError:
+        from decimal import Decimal
+
+        return Decimal(repr(float(current))) < (
+            Decimal(repr(float(previous))) - Decimal(repr(_COMPARE_DROP_PCT))
+        )
+    except OverflowError, ValueError:
         # A huge int past float range: positive dwarfs any finite percent,
         # negative sits below every finite percent minus the threshold.
         huge = previous if isinstance(previous, int) else current
