@@ -1874,10 +1874,15 @@ class VersionedGroup(TyperGroup):
                 continue
             if arg.startswith("--output="):
                 if arg.removeprefix("--output=") not in _OUTPUT_FORMAT_CHOICES:
-                    raise typer.BadParameter(f"must be auto, text, or json, got {arg.removeprefix('--output=')!r}", ctx=ctx)
+                    raise typer.BadParameter(
+                        f"must be auto, text, or json, got {arg.removeprefix('--output=')!r}",
+                        ctx=ctx,
+                    )
             elif arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--"):
                 if arg[2:].removeprefix("=") not in _OUTPUT_FORMAT_CHOICES:
-                    raise typer.BadParameter(f"must be auto, text, or json, got {arg[2:].removeprefix('=')!r}", ctx=ctx)
+                    raise typer.BadParameter(
+                        f"must be auto, text, or json, got {arg[2:].removeprefix('=')!r}", ctx=ctx
+                    )
             elif arg in value_options:
                 index += 2
                 continue

@@ -1370,9 +1370,7 @@ def _write_skeleton_metadata(
     )
 
 
-def _write_skeleton_metadata_batch(
-    cfg: ProjectConfig, rows: list[dict[str, Any]]
-) -> None:
+def _write_skeleton_metadata_batch(cfg: ProjectConfig, rows: list[dict[str, Any]]) -> None:
     """``_write_skeleton_metadata`` for a whole batch: one store rewrite, not one per file."""
     if not rows:
         return

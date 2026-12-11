@@ -1973,9 +1973,7 @@ def _unsafe_type_names(source: str) -> set[str]:
     return _unsafe_type_names_from_nodes(tree.root_node, raw, nodes)
 
 
-def _unsafe_names_for(
-    path: Path, unsafe_cache: dict[Path, set[str]] | None
-) -> set[str]:
+def _unsafe_names_for(path: Path, unsafe_cache: dict[Path, set[str]] | None) -> set[str]:
     """Return (and cache, if *unsafe_cache* is provided) unsafe type names in *path*."""
     if unsafe_cache is not None and path in unsafe_cache:
         return unsafe_cache[path]

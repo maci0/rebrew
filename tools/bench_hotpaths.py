@@ -2666,7 +2666,7 @@ def validate_current_rows(
         if _child_median_label:
             try:
                 _child_ok = _exact_median(_child_samples) == _child_median
-            except (OverflowError, ValueError, TypeError):
+            except OverflowError, ValueError, TypeError:
                 _child_ok = False
             if not _child_ok:
                 raise ValueError(
@@ -2933,15 +2933,16 @@ def validate_compare_baseline(
             if "child_cpu_seconds" in saved_row:
                 _child_median = saved_row["child_cpu_seconds"]
                 _child_median_label = "child_cpu_seconds"
-            elif isinstance(saved_row.get("child_cpu_ns"), dict) and "median" in saved_row[
-                "child_cpu_ns"
-            ]:
+            elif (
+                isinstance(saved_row.get("child_cpu_ns"), dict)
+                and "median" in saved_row["child_cpu_ns"]
+            ):
                 _child_median = saved_row["child_cpu_ns"]["median"]
                 _child_median_label = "child_cpu_ns.median"
             if _child_median_label:
                 try:
                     _child_ok = _exact_median(_child_samples) == _child_median
-                except (OverflowError, ValueError, TypeError):
+                except OverflowError, ValueError, TypeError:
                     _child_ok = False
                 if not _child_ok:
                     raise ValueError(

@@ -194,10 +194,14 @@ def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
                 raise typer.BadParameter(f"must be auto, text, or json, got {value!r}", ctx=ctx)
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
-                raise typer.BadParameter(f"must be auto, text, or json, got {token.removeprefix('--output=')!r}", ctx=ctx)
+                raise typer.BadParameter(
+                    f"must be auto, text, or json, got {token.removeprefix('--output=')!r}", ctx=ctx
+                )
         elif token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
             if token[2:].removeprefix("=") not in _OUTPUT_FORMATS:
-                raise typer.BadParameter(f"must be auto, text, or json, got {token[2:].removeprefix('=')!r}", ctx=ctx)
+                raise typer.BadParameter(
+                    f"must be auto, text, or json, got {token[2:].removeprefix('=')!r}", ctx=ctx
+                )
         elif not token.startswith("-"):
             break
 

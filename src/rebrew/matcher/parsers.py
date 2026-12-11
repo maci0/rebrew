@@ -74,9 +74,7 @@ def _extract_reloc_name(reloc: Any) -> str:
     return ""
 
 
-def _collect_relocs(
-    relocations: Iterable[Any], func_start: int, func_end: int
-) -> dict[int, str]:
+def _collect_relocs(relocations: Iterable[Any], func_start: int, func_end: int) -> dict[int, str]:
     """Relocation offsets inside a function's byte range, mapped to symbol names."""
     offsets: dict[int, str] = {}
     for reloc in relocations:

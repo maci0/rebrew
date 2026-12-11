@@ -1759,9 +1759,7 @@ class TestValidateCurrentRows:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         def workload() -> dict[str, Any]:
-            return _unit_workload(
-                cpu_samples=[2.0], wall_samples=[4.0], child_cpu_samples=[0.0]
-            )
+            return _unit_workload(cpu_samples=[2.0], wall_samples=[4.0], child_cpu_samples=[0.0])
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
