@@ -465,6 +465,23 @@ def _is_verbose_flag(token: str) -> bool:
     )
 
 
+def _bundled_root_short_flags(token: str) -> bool:
+    """True for a bundled token of root boolean shorts only (``-vq``, ``-qq``).
+
+    Click accepts ``-vq``/``-qq`` as two flags; the bare-root and
+    command-index scans must agree or ``rebrew -vq`` reports Missing
+    command while ``rebrew -v -q`` shows help. ``-o`` ends the bundle
+    (its value is the rest of the token or the next argv), so a token
+    containing ``o`` is not all-boolean and stays out.
+    """
+    return (
+        len(token) > 2
+        and token[0] == "-"
+        and token[1] != "-"
+        and all(ch in "vqhV" for ch in token[1:])
+    )
+
+
 def _before_command(args: list[str]) -> str | None:
     """First token that is not a root option: ``--``, a command, or None.
 
@@ -473,9 +490,13 @@ def _before_command(args: list[str]) -> str | None:
     """
     tokens = iter(args)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
-        elif _inline_root_option(token):
+        elif _inline_root_option(token) or _output_inline_form(token):
             continue
         else:
             return token
@@ -491,6 +512,49 @@ def _inline_root_option(token: str) -> bool:
         or _is_verbose_flag(token)
         or _attached_output_value(token) in _OUTPUT_FORMATS
         or _bundled_short(token)[0]
+        or _bundled_root_short_flags(token)
+    )
+
+
+def _output_inline_form(token: str) -> bool:
+    """True when *token* carries a valid root output value inline.
+
+    ``-ojson`` is the plain attached form; ``-vojson`` bundles root
+    boolean shorts before the ``o``, and Click still reads the value
+    after it. Only a valid format counts, so ``-ov``/``-vo`` stay
+    usage errors rather than being read as a command position.
+    """
+    if token.startswith("--output="):
+        return token.removeprefix("--output=") in _OUTPUT_FORMATS
+    if not token.startswith("-") or token.startswith("--"):
+        return False
+    # Walk the bundle: boolean shorts, then a final ``o`` whose remainder
+    # (optionally ``=``-prefixed) is the value; a bare trailing ``o``
+    # takes the next argv, so it is not inline.
+    index = 1
+    while index < len(token):
+        ch = token[index]
+        if ch == "o":
+            rest = token[index + 1 :]
+            return bool(rest) and rest.removeprefix("=") in _OUTPUT_FORMATS
+        if ch not in "vqhV":
+            return False
+        index += 1
+    return False
+
+
+def _bundled_before_output(token: str) -> bool:
+    """True for a bundled token ending in a bare ``o`` (``-vo``, ``-qvo``).
+
+    The ``o`` takes the next argv as its value, so scanners that skip
+    one token per option must consume that value too.
+    """
+    return (
+        len(token) >= 3
+        and token[0] == "-"
+        and token[1] != "-"
+        and token[-1] == "o"
+        and all(ch in "vqhV" for ch in token[1:-1])
     )
 
 
@@ -503,12 +567,18 @@ def _only_root_options(argv: list[str]) -> bool:
     """
     tokens = iter(argv)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short(token)[2]
+            or _bundled_before_output(token)
+        ):
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
                 return False
+        elif _output_inline_form(token):
+            continue
         elif (
             _attached_output_value(token) is not None
             and _attached_output_value(token) not in _OUTPUT_FORMATS
@@ -520,9 +590,13 @@ def _only_root_options(argv: list[str]) -> bool:
 def _root_command_index(argv: list[str]) -> int | None:
     tokens = iter(enumerate(argv))
     for index, token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
-        elif _inline_root_option(token):
+        elif _inline_root_option(token) or _output_inline_form(token):
             continue
         elif token.startswith("-"):
             return None
@@ -554,10 +628,21 @@ def _asks_only_version(argv: list[str]) -> bool:
     asked = False
     tokens = iter(argv)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
-        elif token in ("--version", "-V"):
+        elif token in ("--version", "-V") or (
+            token.startswith("-")
+            and not token.startswith("--")
+            and "V" in token[1:]
+            and all(ch in "vqhV" for ch in token[1:])
+        ):
             asked = True
+        elif _output_inline_form(token) or _inline_root_option(token):
+            continue
         elif not _inline_root_option(token):
             return False
     return asked
@@ -580,12 +665,18 @@ def _asks_only_root_help(argv: list[str]) -> bool:
             asked = True
         elif token in ("--version", "-V"):
             return False
-        elif token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
+        elif (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short(token)[2]
+            or _bundled_before_output(token)
+        ):
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
                 return False
+        elif _output_inline_form(token):
+            continue
         elif (
             _attached_output_value(token) is not None
             and _attached_output_value(token) not in _OUTPUT_FORMATS
@@ -2068,6 +2159,12 @@ def _fast_dispatch(argv: list[str]) -> bool:
     flag, bare ``--target``, or root option returns ``False`` and falls back to ``run_cli``.
     """
     if not argv or argv[0].startswith("-") or os.environ.get("TRACEPARENT"):
+        return False
+    # A completion probe must never run the command it is completing:
+    # ``_REBREW_COMPLETE=complete_bash rebrew status`` (argv present)
+    # would otherwise execute ``status`` and print its warnings instead
+    # of candidates. The full-app path below already excludes this.
+    if os.environ.get("_REBREW_COMPLETE"):
         return False
     cmd = argv[0]
     rest = argv[1:]
