@@ -394,7 +394,7 @@ def load_data(
                 continue
             existing[entry.va] = _existing_row(filename, entry)
             covered_vas[entry.va] = filename
-            if not target_key or _mod_key(entry.module or "") == target_key:
+            if not target_key or preset_module_key(entry.module or "") == target_key:
                 source_vas.add(entry.va)
 
     src_dir_str = _os.fspath(src_dir)
@@ -404,14 +404,6 @@ def load_data(
         else ""
     )
     src_prefix_len = len(src_prefix)
-    mod_keys: dict[str, str] = {"": ""}
-
-    def _mod_key(raw: str) -> str:
-        hit = mod_keys.get(raw)
-        if hit is None:
-            hit = preset_module_key(raw)
-            mod_keys[raw] = hit
-        return hit
 
     def _rel_display(path: Path, path_str: str) -> str:
         if src_prefix and path_str.startswith(src_prefix) and "\\" not in path_str:
@@ -493,9 +485,9 @@ def load_data(
     # Build a single-pass file index scoped to this target (plus external_libs
     # for library headers), while recording all indexed file paths so foreign-
     # bound files are not re-read as unindexed.
-    own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
+    own_modules = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
     if module_name:
-        own_modules.add(_mod_key(module_name))
+        own_modules.add(preset_module_key(module_name))
     indexed_files: set[str] = set()
     indexed_lib_files: set[str] = set()
     file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
@@ -504,7 +496,6 @@ def load_data(
     indexed_lib_add = indexed_lib_files.add
     file_index_get = file_index.get
     lib_index_get = lib_file_index.get
-    mod_keys_get = mod_keys.get
     nfc_norm = unicodedata.normalize
 
     if same_roots:
@@ -518,9 +509,7 @@ def load_data(
                 norm = nfc_norm("NFC", norm)
             indexed_add(norm)
             if eget("kind") == "LIBRARY":
-                mkey = mod_keys_get(module) if module else ""
-                if mkey is None:
-                    mkey = _mod_key(module)
+                mkey = preset_module_key(module) if module else ""
                 if not module_name or mkey in own_modules:
                     lbucket = lib_index_get(norm)
                     if lbucket is None:
@@ -534,9 +523,7 @@ def load_data(
                 else:
                     bucket.append((module, va, entry))
             else:
-                mkey = mod_keys_get(module)
-                if mkey is None:
-                    mkey = _mod_key(module)
+                mkey = preset_module_key(module)
                 if mkey == target_key:
                     bucket = file_index_get(norm)
                     if bucket is None:
@@ -554,9 +541,7 @@ def load_data(
             is_lib = entry.get("kind") == "LIBRARY"
             if is_lib:
                 indexed_lib_add(norm)
-                mkey = mod_keys_get(module) if module else ""
-                if mkey is None:
-                    mkey = _mod_key(module)
+                mkey = preset_module_key(module) if module else ""
                 if not module_name or mkey in own_modules:
                     lbucket = lib_index_get(norm)
                     if lbucket is None:
@@ -569,7 +554,7 @@ def load_data(
                     not target_key
                     or not module
                     or module == module_name
-                    or _mod_key(module) == target_key
+                    or preset_module_key(module) == target_key
                 ):
                     bucket = file_index_get(norm)
                     if bucket is None:
@@ -632,7 +617,7 @@ def load_data(
                     continue
                 existing[va] = _row_from_raw(rel_name, module, entry)
                 covered_vas[va] = rel_name
-                if not target_key or module == module_name or _mod_key(module or "") == target_key:
+                if not target_key or module == module_name or preset_module_key(module or "") == target_key:
                     source_vas_add(va)
 
         if unindexed:
@@ -663,7 +648,7 @@ def load_data(
                         continue
                     if target_key and not any(
                         (mod_s := m.group(1).decode("utf-8", errors="replace")) == module_name
-                        or _mod_key(mod_s) == target_key
+                        or preset_module_key(mod_s) == target_key
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
@@ -686,7 +671,7 @@ def load_data(
                     and (
                         not target_key
                         or a.module == module_name
-                        or _mod_key(a.module) == target_key
+                        or preset_module_key(a.module) == target_key
                     )
                     for a in anchors
                 ):

@@ -52,7 +52,7 @@ _IMPORT_SIGNATURE = b"\x00\x00\xff\xff"
 _IMPORT_HEADER = struct.Struct("<HHHHIIHH")
 # IMPORT_OBJECT_HEADER Type field: bits 0-1 import type, bits 2-4 name type.
 _IMPORT_TYPES = ("code", "data", "const")
-_NAME_ORDINAL, _NAME_NAME, _NAME_NOPREFIX, _NAME_UNDECORATE = range(4)
+_NAME_ORDINAL, _NAME_NAME, _NAME_NOPREFIX = range(3)
 # Section characteristics (PE/COFF spec).
 _SCN_CNT_UNINITIALIZED_DATA = 0x80
 _SCN_LNK_COMDAT = 0x1000

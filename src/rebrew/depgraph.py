@@ -452,14 +452,6 @@ def build_graph(
             else metadata_root_str
         )
         same_roots = project_root_str == metadata_root_str
-        mod_keys: dict[str, str] = {"": ""}
-
-        def _mod_key(raw: str) -> str:
-            hit = mod_keys.get(raw)
-            if hit is None:
-                hit = preset_module_key(raw)
-                mod_keys[raw] = hit
-            return hit
 
         indexed_files: set[str] = set()
         indexed_lib_files: set[str] = set()
@@ -485,7 +477,7 @@ def build_graph(
                 else:
                     lbucket.append((module, va, entry))
             if (same_roots or not is_lib) and (
-                not target_key or not module or module == target or _mod_key(module) == target_key
+                not target_key or not module or module == target or preset_module_key(module) == target_key
             ):
                 bucket = file_index.get(norm)
                 if bucket is None:
@@ -547,7 +539,7 @@ def build_graph(
                     if "ADDRESS:" not in text:
                         continue
                     if target_key and not any(
-                        (mod_s := m.group(1)) == target or _mod_key(mod_s) == target_key
+                        (mod_s := m.group(1)) == target or preset_module_key(mod_s) == target_key
                         for m in _ADDRESS_MODULE_RE.finditer(text)
                     ):
                         continue

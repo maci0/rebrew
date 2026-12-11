@@ -396,15 +396,3 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
     if parsed is None:
         return
     yield from prototypes_from_parsed(parsed)
-
-
-def extract_all_signatures(filepath: Path) -> tuple[list[tuple[str, str]], list[str]]:
-    """Definition and prototype signatures from one read/parse of a file.
-
-    export-context needs both views per file; the separate extractors
-    each read and tree-sitter-parsed the file, so both twice.
-    """
-    parsed = _parse_source(filepath)
-    if parsed is None:
-        return [], []
-    return list(signatures_from_parsed(parsed)), list(prototypes_from_parsed(parsed))
