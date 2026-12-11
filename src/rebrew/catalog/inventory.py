@@ -101,7 +101,9 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
     # this preview never emits, and re-folded each module string.
     mod_key_cache: dict[str, str] = {}
     matched: list[tuple[int, dict[str, Any]]] = []
-    for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+    # Hoisted: metadata_dir probes ancestors per access; read once per row loop.
+    metadata_dir = cfg.metadata_dir
+    for (row_module, va), row in load_metadata(metadata_dir, deepcopy=False).items():
         mod_key = mod_key_cache.get(row_module)
         if mod_key is None:
             mod_key = mod_key_cache[row_module] = preset_module_key(row_module)

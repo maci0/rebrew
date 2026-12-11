@@ -392,7 +392,9 @@ def _obsolete_body(
 
     if not current.get("file"):
         return None
-    root = cfg.root if current.get("kind") == "LIBRARY" else cfg.metadata_dir
+    # Hoisted: metadata_dir probes ancestors per access (see selection.py).
+    metadata_dir = cfg.metadata_dir
+    root = cfg.root if current.get("kind") == "LIBRARY" else metadata_dir
     old: Path = (root / current["file"]).absolute()
     resolved = resolved_path(old)
     if resolved == source or old.is_symlink() or not old.is_file():
@@ -401,18 +403,16 @@ def _obsolete_body(
         return None
     rows = [
         row
-        for (module, address), row in load_metadata(
-            cfg.metadata_dir, deepcopy=False, slim=True
-        ).items()
+        for (module, address), row in load_metadata(metadata_dir, deepcopy=False, slim=True).items()
         if (module, address) != (target_module(cfg), va)
-    ] + list(load_data_metadata(cfg.metadata_dir, deepcopy=False).values())
+    ] + list(load_data_metadata(metadata_dir, deepcopy=False).values())
     for row in rows:
-        base = cfg.root if row.get("kind") == "LIBRARY" else cfg.metadata_dir
+        base = cfg.root if row.get("kind") == "LIBRARY" else metadata_dir
         if row.get("file") and resolved_path(base / row["file"]) == resolved:
             return None
     if any(
-        resolved_path(cfg.metadata_dir / row.file) == resolved
-        for row in load_source_files(cfg.metadata_dir)
+        resolved_path(metadata_dir / row.file) == resolved
+        for row in load_source_files(metadata_dir)
     ):
         return None
     text, _ = read_source_text(old)
@@ -479,7 +479,9 @@ def _change(
 ) -> dict[str, Any]:
     module = target_module(cfg) or ""
     module_key = preset_module_key(module)
-    current = get_entry(cfg.metadata_dir, va, module)
+    # Hoisted: metadata_dir probes ancestors per access; this runs per row/file.
+    metadata_dir = cfg.metadata_dir
+    current = get_entry(metadata_dir, va, module)
     history = validate_binding_history(current.get("binding_history", []))
     identity = None
     inputs: dict[Path, str] = {}
@@ -572,7 +574,7 @@ def _change(
             raise ValueError(f"cannot read the replacement signature of {name!r}")
         pin(source, replacement_text)
         new_key = prototype_type_key(signature)
-        root = cfg.root if kind == "LIBRARY" else cfg.metadata_dir
+        root = cfg.root if kind == "LIBRARY" else metadata_dir
         identity = {
             "file": identity_file(source, root),
             "name": name,
@@ -587,7 +589,7 @@ def _change(
             other_texts: dict[Path, str] = {}
             other_parsed: dict[Path, ParsedSource] = {}
             for (other_module, other_va), other in load_metadata(
-                cfg.metadata_dir, deepcopy=False, slim=True
+                metadata_dir, deepcopy=False, slim=True
             ).items():
                 if other_va == va:
                     continue
@@ -598,7 +600,7 @@ def _change(
                     continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue
-                other_root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
+                other_root = cfg.root if other.get("kind") == "LIBRARY" else metadata_dir
                 other_path = resolved_path(other_root / other["file"])
                 if other_path == source:
                     if other.get("name") == name or other.get("symbol") == identity["symbol"]:
@@ -663,9 +665,9 @@ def _change(
                 }
             )
     if counterpart_va is not None:
-        other = get_entry(cfg.metadata_dir, counterpart_va, module)
+        other = get_entry(metadata_dir, counterpart_va, module)
         if other.get("file"):
-            root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
+            root = cfg.root if other.get("kind") == "LIBRARY" else metadata_dir
             counterpart = resolved_path(root / other["file"])
             text, _ = read_source_text(counterpart)
             if str(other.get("name") or "") not in function_definition_hashes(text):
@@ -680,7 +682,7 @@ def _change(
         exp_inputs: dict[Path, str] | None = None,
     ) -> dict[str, Any]:
         return change_source_binding(
-            cfg.metadata_dir,
+            metadata_dir,
             module,
             va,
             reason=reason,
@@ -733,7 +735,7 @@ def _change(
             file_changes.append({"file": identity_file(removed, cfg.root), "action": "remove"})
         rename_inputs = {Path(p) for p in retarget_plan.input_hashes} if retarget_plan else set()
         watched = sorted(({*inputs} | rename_inputs) - set(paths))
-        coordinated = coordinated_inputs(cfg.metadata_dir, paths, watched=watched)
+        coordinated = coordinated_inputs(metadata_dir, paths, watched=watched)
         for path, pinned in inputs.items():
             if coordinated.get(str(path)) != pinned:
                 raise ValueError(f"binding review input changed: {path}")
@@ -784,7 +786,7 @@ def _change(
                 raise ValueError("binding source discovery changed during publication")
 
         with coordinated_transaction(
-            cfg.metadata_dir,
+            metadata_dir,
             paths,
             expected_inputs=coordinated,
             watched=watched,
@@ -798,7 +800,7 @@ def _change(
             result = _apply_binding(cva=None, exp_digest=preview["input_digest"])
             if retarget_plan is not None:
                 rename_source_provenance(
-                    cfg.metadata_dir,
+                    metadata_dir,
                     {c.path: (c.old_text, c.new_text) for c in retarget_plan.files},
                     symbol_rename=(retarget_plan.old_name, retarget_plan.new_name),
                 )

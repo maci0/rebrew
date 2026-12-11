@@ -52,12 +52,14 @@ def materialize_anchors(
         for path in paths
     ):
         raise ValueError("select existing C/C++ sources inside the project")
-    inputs = set(metadata_store_paths(cfg.metadata_dir)) | set(paths)
-    config = cfg.root / "rebrew-project.toml"
+    # Hoisted: metadata_dir probes ancestors per access; root is a plain field.
+    metadata_dir = cfg.metadata_dir
+    project_root = cfg.root
+    inputs = set(metadata_store_paths(metadata_dir)) | set(paths)
+    config = project_root / "rebrew-project.toml"
     if config.exists():
         inputs.add(config)
     original = {path: snapshot_input(path) for path in inputs}
-    metadata_dir = cfg.metadata_dir
     entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     from rebrew.metadata.data import data_file_index, data_rows_for_path, load_data_metadata
 
@@ -73,7 +75,7 @@ def materialize_anchors(
             None,
             None,
             metadata_dir,
-            project_root=cfg.root,
+            project_root=project_root,
             function_entries=entries,
             data_entries=data_entries,
             preloaded_data_rows=preloaded_data,
@@ -82,11 +84,11 @@ def materialize_anchors(
 
     for path in paths:
         text, encoding = read_source_text(path)
-        syntax = address_comments_for_file(path, project_root=cfg.root)
+        syntax = address_comments_for_file(path, project_root=project_root)
         preloaded_data = data_rows_for_path(metadata_dir, path, index=data_index)
         _check_bindings(text, path, preloaded_data, syntax)
         definitions = find_c_function_definitions(text)
-        rows = function_rows_for_file(path, metadata_dir, entries, project_root=cfg.root)
+        rows = function_rows_for_file(path, metadata_dir, entries, project_root=project_root)
         # Fold each module spelling once per file: active, anchors, and the
         # write pass used to re-key the same rows three times.
         mod_key_cache: dict[str, str] = {}
@@ -155,8 +157,8 @@ def materialize_anchors(
     if not dry_run:
         if expected_digest is None:
             raise ValueError("apply requires --expected-digest from a reviewed --dry-run")
-        with metadata_write_lock(cfg.metadata_dir, "rebrew-functions.toml"):
-            if set(metadata_store_paths(cfg.metadata_dir)) | set(paths) | (
+        with metadata_write_lock(metadata_dir, "rebrew-functions.toml"):
+            if set(metadata_store_paths(metadata_dir)) | set(paths) | (
                 {config} if config.exists() else set()
             ) != inputs or any(snapshot_input(path) != raw for path, raw in original.items()):
                 raise ValueError("anchor inputs changed before publication")
