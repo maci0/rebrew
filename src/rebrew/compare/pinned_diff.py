@@ -53,8 +53,7 @@ class SequenceMatcherWithPins:
         for ai, bi in pinned_list:
             if ai not in range(len(self.a)) or bi not in range(len(self.b)):
                 raise ValueError(
-                    f"Pin ({ai}, {bi}) is out of range for "
-                    f"a={len(self.a)} b={len(self.b)} lines"
+                    f"Pin ({ai}, {bi}) is out of range for a={len(self.a)} b={len(self.b)} lines"
                 )
         valid_pins = iter(pinned_list)
         # Anchor the stream ends so pairwise() covers every island.

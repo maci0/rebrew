@@ -221,9 +221,7 @@ class TestLoadFunctionUnitsBatch:
             0x1100: {"canonical_size": len(code), "list_name": "b"},
         }
         monkeypatch.setattr(clones, "_registry", lambda cfg: registry)
-        monkeypatch.setattr(
-            binary_loader, "extract_bytes_many", lambda path, ranges: [code, b""]
-        )
+        monkeypatch.setattr(binary_loader, "extract_bytes_many", lambda path, ranges: [code, b""])
         cfg = SimpleNamespace(target_binary=None)
         units, skipped = clones.load_function_units(cfg)
         assert [u.name for u in units] == ["a"]

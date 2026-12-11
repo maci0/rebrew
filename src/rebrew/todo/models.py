@@ -300,9 +300,7 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
         elif size > 500:
             modifier -= 5.0
 
-    if match_pct >= 90.0 and (
-        delta is None or type(delta) is not int or delta < 0 or delta > 20
-    ):
+    if match_pct >= 90.0 and (delta is None or type(delta) is not int or delta < 0 or delta > 20):
         modifier -= 15.0
 
     final_score = base_score + modifier
