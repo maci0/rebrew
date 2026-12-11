@@ -56,10 +56,31 @@ _RESEMBL_TAG_DOCS = ("README.md", "CONTRIBUTING.md", "docs/CI.md", "docs/DEVELOP
 _RESEMBL_TAG_CONTEXT_LINES = 3
 
 
+@cache
+def _makefile_text() -> str:
+    """Makefile body; dozens of pin checks re-read the same file."""
+    return MAKEFILE.read_text(encoding="utf-8")
+
+
+@cache
+def _ci_yml_text() -> str:
+    return CI_YML.read_text(encoding="utf-8")
+
+
+@cache
+def _sync_yml_text() -> str:
+    return SYNC_YML.read_text(encoding="utf-8")
+
+
+@cache
+def _uv_env_action_text() -> str:
+    return UV_ENV_ACTION.read_text(encoding="utf-8")
+
+
+@cache
 def _makefile_prereqs(target: str) -> set[str]:
     """Prerequisites of a Makefile target (order-independent, no recipe lines)."""
-    text = MAKEFILE.read_text(encoding="utf-8")
-    match = re.search(rf"(?m)^{re.escape(target)}:(?P<deps>[^\n]*)$", text)
+    match = re.search(rf"(?m)^{re.escape(target)}:(?P<deps>[^\n]*)$", _makefile_text())
     assert match is not None, f"no {target} target in the Makefile"
     return set(match.group("deps").split())
 
@@ -140,7 +161,7 @@ def _makefile_uv_targets() -> set[str]:
     # `help` prints "uv sync" and "uv $(UV_VERSION)" inside quoted prose and
     # never runs either; nothing else in the file has uv inside a string.
     skipped = {"help"}
-    text = MAKEFILE.read_text(encoding="utf-8")
+    text = _makefile_text()
     found: set[str] = set()
     for match in _MAKEFILE_TARGET_RE.finditer(text):
         name = match.group("name")
@@ -152,7 +173,12 @@ def _makefile_uv_targets() -> set[str]:
 
 
 def _workflow_env(path: Path) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
+    if path == CI_YML:
+        text = _ci_yml_text()
+    elif path == SYNC_YML:
+        text = _sync_yml_text()
+    else:
+        text = path.read_text(encoding="utf-8")
     # Only the top-level workflow ``env:`` block (before ``jobs:``).
     head = text.split("\njobs:", 1)[0]
     return {m.group("key"): m.group("val") for m in _ENV_RE.finditer(head)}
@@ -162,26 +188,26 @@ def _uv_env_defaults() -> dict[str, str]:
     """Input-name -> default for the shared composite action (the pin site)."""
     import yaml
 
-    action = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))
+    action = yaml.safe_load(_uv_env_action_text())
     return {name: spec["default"] for name, spec in action["inputs"].items()}
 
 
 def _makefile_resembl_ref() -> str:
-    text = MAKEFILE.read_text(encoding="utf-8")
+    text = _makefile_text()
     m = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_REF missing from Makefile"
     return m.group(1)
 
 
 def _makefile_uv_version() -> str:
-    text = MAKEFILE.read_text(encoding="utf-8")
+    text = _makefile_text()
     m = re.search(r"(?m)^UV_VERSION\s*=\s*(\S+)\s*$", text)
     assert m is not None, "UV_VERSION missing from Makefile"
     return m.group(1)
 
 
 def _makefile_resembl_sha() -> str:
-    text = MAKEFILE.read_text(encoding="utf-8")
+    text = _makefile_text()
     m = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_SHA missing from Makefile"
     return m.group(1)
@@ -242,7 +268,7 @@ class TestCiPins:
         rustup auto-installed a missing channel mid-gate. The Makefile
         export pins the selection beside the RUSTFLAGS pin it already owns.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "export RUSTUP_TOOLCHAIN := $(RUST_VERSION)" in text
         assert "export RUSTUP_AUTO_INSTALL := 0" in text
 
@@ -259,7 +285,7 @@ class TestCiPins:
         forces ``CCACHE_DISABLE`` / ``SCCACHE_DISABLE`` so a cache wrapper
         on ``PATH`` cannot serve hits after ambient scrub drops those knobs.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "export ZERO_AR_DATE := 1" in text
         assert "export CCACHE_DISABLE := 1" in text
         assert "export SCCACHE_DISABLE := 1" in text
@@ -279,7 +305,7 @@ class TestCiPins:
         beside ``ZERO_AR_DATE`` so every recipe carries the same posture;
         TZ/LC_ALL stay per-recipe because ``build-repro`` varies them.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "export PYTHONHASHSEED := 0" in text
         assert "export PYTHONDONTWRITEBYTECODE := 1" in text
         assert "export PYTHONNOUSERSITE := 1" in text
@@ -305,7 +331,7 @@ class TestCiPins:
         """
         import yaml
 
-        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
         step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
         with_ = step["with"]
         assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
@@ -363,7 +389,7 @@ class TestCiPins:
         # toolchain-sync.yml reads the pin from .python-version at run time
         # (as tools/ci_uv_sync.sh does); a literal would drift silently on a
         # bump, so forbid it and require the read-back.
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         assert 'python_pin="$(cat .python-version)"' in sync
         assert "3.15" not in sync, "toolchain-sync.yml spells a Python literal"
 
@@ -376,7 +402,7 @@ class TestCiPins:
         sha = _uv_env_defaults()["resembl-sha"]
         assert _SHA_REF_RE.match(sha)
         assert _makefile_resembl_sha() == sha
-        recipe = MAKEFILE.read_text(encoding="utf-8").split("ensure-resembl: ensure-uv\n", 1)[1]
+        recipe = _makefile_text().split("ensure-resembl: ensure-uv\n", 1)[1]
         recipe = recipe.split("\nensure-nasm:", 1)[0]
         assert "rev-parse HEAD" in recipe
         assert "RESEMBL_SHA" in recipe
@@ -384,7 +410,7 @@ class TestCiPins:
         # RESEMBL_DIR must bridge to the pyproject-pinned sibling: uv resolves
         # ../resembl regardless, so validating without linking let `make setup
         # RESEMBL_DIR=<path>` pass ensure-resembl then fail inside uv.
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         assert "RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)" in makefile
         assert 'ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)"' in recipe
         assert "conflicts with existing" in recipe
@@ -448,7 +474,7 @@ class TestCiPins:
             .split("\n## ", 1)[0]
         )
         documented = set(re.findall(r"(?m)^\| `([a-z0-9-]+)` \|", section))
-        jobs = set(yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"])
+        jobs = set(yaml.safe_load(_ci_yml_text())["jobs"])
         assert documented == jobs, (
             f"docs/CI.md names {sorted(documented)}, ci.yml defines {sorted(jobs)}"
         )
@@ -463,16 +489,16 @@ class TestCiPins:
         assert _uv_env_defaults()["python-version"] == python_version
         # Only the test matrix may override it, and only with the matrix value
         # (the first hit is the matrix declaration itself).
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         overrides = re.findall(r"(?m)^\s+python-version: (.+)$", ci)
         assert overrides == [f'["{python_version}"]', "${{ matrix.python-version }}"], overrides
         assert f"matrix.python-version == '{python_version}'" in ci
-        assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
+        assert "python-version:" not in _sync_yml_text()
         # The drift verdict's `--python` must carry the same pin: the assertion
         # above guards the setup-uv input key, not `uv run --python <pin>`.
         # The workflow reads .python-version at run time (as
         # tools/ci_uv_sync.sh does), so a bump moves it; forbid any literal.
-        sync_text = SYNC_YML.read_text(encoding="utf-8")
+        sync_text = _sync_yml_text()
         spelled = re.findall(r"--python (\S+)", sync_text)
         assert spelled == ['"$python_pin"'], spelled
         assert 'python_pin="$(cat .python-version)"' in sync_text
@@ -530,7 +556,7 @@ class TestCiPins:
         covered. Pin the GA labels (macos-15, windows-2025) like
         ubuntu-24.04 above; bump them deliberately on deprecation.
         """
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         assert "macos-latest" not in text
         assert "windows-latest" not in text
         assert "macos-15" in text
@@ -608,7 +634,7 @@ class TestCiPins:
         """
         import yaml
 
-        action = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))
+        action = yaml.safe_load(_uv_env_action_text())
         setup_uv = next(
             step
             for step in action["runs"]["steps"]
@@ -628,7 +654,7 @@ class TestCiPins:
         """
         import yaml
 
-        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
         setup_uv = next(
             i
             for i, step in enumerate(steps)
@@ -677,7 +703,7 @@ class TestCiPins:
         """
         import yaml
 
-        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
         setup = next(
             step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
         )
@@ -705,9 +731,9 @@ class TestCiPins:
             head = text.split("\njobs:", 1)[0]
             assert "contents: read" in head, path.name
             assert ": write" not in head, path.name
-        sync_text = SYNC_YML.read_text(encoding="utf-8")
+        sync_text = _sync_yml_text()
         assert ": write" not in sync_text, SYNC_YML.name
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         package_job = ci.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         without_package = ci.replace(package_job, "", 1)
         assert ": write" not in without_package
@@ -724,18 +750,18 @@ class TestCiPins:
                 f"{path.name}: GH_TOKEN must not be workflow-wide "
                 "(scope it to clone / API steps only)"
             )
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         package_job = ci.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         assert "GH_TOKEN:" not in package_job
         assert "github-token:" not in package_job, (
             "the package job never clones resembl and must not receive the token"
         )
         # Inside the action the token is a step-level env on the clone step only.
-        action = UV_ENV_ACTION.read_text(encoding="utf-8")
+        action = _uv_env_action_text()
         assert "GH_TOKEN: ${{ inputs.github-token }}" in action
         clone_step, _, uv_step = action.partition("- name: Set up uv\n")
         assert "GH_TOKEN" in clone_step and "GH_TOKEN" not in uv_step
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         drift = sync.rsplit("name: Check toolchain source drift\n", 1)[1]
         assert "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in drift.split("run: |", 1)[0]
 
@@ -747,7 +773,7 @@ class TestCiPins:
             encoding="utf-8"
         )
         suffixes, all_extras = {}, set()
-        for name, job in yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"].items():
+        for name, job in yaml.safe_load(_ci_yml_text())["jobs"].items():
             for step in job["steps"]:
                 if step.get("uses") == UV_ENV_USES:
                     suffixes[name] = step.get("with", {}).get("cache-suffix", "")
@@ -765,7 +791,7 @@ class TestCiPins:
         """Verified wheel/sdist/SBOM/buildinfo must be retained after smoke."""
         import yaml
 
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         assert "actions/upload-artifact@" in package_job
         assert "dist/rebrew.cdx.json" in package_job
@@ -774,7 +800,7 @@ class TestCiPins:
         # Fixed name rebrew-dist-<sha>: re-running the failed package job
         # re-uploads in the same run, which upload-artifact rejects
         # without overwrite, stranding the attest steps after it.
-        package = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["package"]
+        package = yaml.safe_load(_ci_yml_text())["jobs"]["package"]
         upload = next(
             step
             for step in package["steps"]
@@ -794,7 +820,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         package = ci["jobs"]["package"]
         assert package["permissions"] == {
             "contents": "read",
@@ -834,7 +860,7 @@ class TestCiPins:
             if name == "package":
                 continue
             assert ": write" not in str(job.get("permissions", "")), name
-        sync = yaml.safe_load(SYNC_YML.read_text(encoding="utf-8"))
+        sync = yaml.safe_load(_sync_yml_text())
         for name, job in sync["jobs"].items():
             assert ": write" not in str(job.get("permissions", "")), name
 
@@ -849,7 +875,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         needs = ci["jobs"]["package"].get("needs")
         assert needs == ["lint", "test", "platforms", "pre-commit", "cli-contract"], needs
         assert set(needs) == set(ci["jobs"]) - {"package"}
@@ -864,7 +890,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         steps = ci["jobs"]["package"]["steps"]
         attest = [
             i
@@ -889,7 +915,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         steps = ci["jobs"]["package"]["steps"]
         gate = (
             "github.event_name != 'pull_request' || "
@@ -934,7 +960,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         steps = ci["jobs"]["platforms"]["steps"]
         notice = next(
             step for step in steps if step["name"] == "Report pinned Rust skipped on this leg"
@@ -955,7 +981,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         job = ci["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert step.get("shell") == "bash", step
@@ -969,7 +995,7 @@ class TestCiPins:
         ``if-no-files-found: error`` stays green because the wheel, sdist and
         buildinfo patterns still match.
         """
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         steps = package_job.split("\n      - name: ")[1:]
         sbom = next(i for i, step in enumerate(steps) if "make sbom" in step)
@@ -988,7 +1014,7 @@ class TestCiPins:
             "the SBOM step must re-verify the regenerated BOM against buildinfo"
         )
 
-        pr_check = MAKEFILE.read_text(encoding="utf-8")
+        pr_check = _makefile_text()
         deps = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", pr_check)
         assert deps is not None
         order = deps.group("deps").split()
@@ -1031,7 +1057,7 @@ class TestCiPins:
         # Keep the Makefile sibling-suggest recipes in the same spelling.
         assert "CDPATH=''" in text
         assert "CDPATH= " not in text
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         assert "CDPATH=''" in makefile
         assert "CDPATH= " not in makefile
         # The dest refusal is the stronger guard: a caller that would rm -rf
@@ -1056,14 +1082,14 @@ class TestCiPins:
         assert text.index(
             'staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.'
         ) < text.index('rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"')
-        assert "bash tools/ci_clone_resembl.sh" in UV_ENV_ACTION.read_text(encoding="utf-8")
+        assert "bash tools/ci_clone_resembl.sh" in _uv_env_action_text()
         for path in (CI_YML, SYNC_YML):
             wf = path.read_text(encoding="utf-8")
             assert "git clone --depth 1 --branch" not in wf, path.name
         # Makefile error/help text must not teach the bare tag clone either:
         # it skips the helper's SHA check (a moved tag would install) and
         # its clone hooks, so every instruction names `make clone-resembl`.
-        assert "git clone --depth 1 --branch" not in MAKEFILE.read_text(encoding="utf-8")
+        assert "git clone --depth 1 --branch" not in _makefile_text()
 
     def test_env_installs_assert_the_lock_is_current(self) -> None:
         """``uv sync --frozen`` never compares ``uv.lock`` to ``pyproject.toml``.
@@ -1076,14 +1102,14 @@ class TestCiPins:
         runtime dependencies. Re-resolving would require ``../resembl``,
         which the package job deliberately does not clone.
         """
-        workflows = CI_YML.read_text(encoding="utf-8") + SYNC_YML.read_text(encoding="utf-8")
+        workflows = _ci_yml_text() + _sync_yml_text()
         installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", workflows)
         assert installs, "no uv sync install step found in the workflows"
         assert [step for step in installs if "--locked" not in step] == [
             "--frozen --no-default-groups --no-install-project"
         ]
 
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         assert (
             "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)"
             in makefile
@@ -1108,7 +1134,7 @@ class TestCiPins:
         The package job uploads ``rebrew-dist-<sha>``. Cancelling that run
         drops the verified wheel for that commit.
         """
-        head = CI_YML.read_text(encoding="utf-8").split("\njobs:", 1)[0]
+        head = _ci_yml_text().split("\njobs:", 1)[0]
         assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in head
         assert "cancel-in-progress: true" not in head
 
@@ -1139,7 +1165,7 @@ class TestCiPins:
         # the coverage gate never measures it.
         assert "def discover_test_files" in shards
         assert "discover_test_files(root" in shards
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["if"] == "${{ always() && matrix.python-version == '3.15.2' }}"
@@ -1177,7 +1203,7 @@ class TestCiPins:
         """
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         steps = job["steps"]
         restore = next(
             step for step in steps if step["name"] == "Restore previous per-test timings"
@@ -1187,7 +1213,7 @@ class TestCiPins:
         # dawidd6's cross-run search); an empty run-id (first run) downloads
         # nothing, and the report step names it a skip.
         assert restore["uses"].startswith("actions/download-artifact@")
-        assert "dawidd6" not in CI_YML.read_text(encoding="utf-8")
+        assert "dawidd6" not in _ci_yml_text()
         assert restore["with"]["name"] == "coverage-timings"
         assert restore["with"]["path"] == ".scratch/coverage-timings"
         assert "PREVIOUS_RUN_ID" in restore["with"]["run-id"]
@@ -1243,10 +1269,10 @@ class TestCiPins:
             in report["run"]
         )
         assert "printf 'COVERAGE_TIMINGS_DIR=\\n' >> \"$GITHUB_ENV\"" in report["run"]
-        assert "hashFiles('.scratch/coverage-timings" not in CI_YML.read_text(encoding="utf-8")
+        assert "hashFiles('.scratch/coverage-timings" not in _ci_yml_text()
         assert "COVERAGE_TIMINGS_DIR unset" in coverage["run"]
         assert "env" not in coverage or "COVERAGE_TIMINGS_DIR" not in (coverage.get("env") or {})
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         assert "COVERAGE_TIMINGS_DIR ?=" in makefile
         assert "--timings-dir $(COVERAGE_TIMINGS_DIR)" in makefile
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
@@ -1267,9 +1293,9 @@ class TestCiPins:
         reads, and names the directory in the recipe (``mkdir -p``) so the
         write cannot fail on a clean tree.
         """
-        assert "--junitxml=build/coverage/junit-test.xml" in MAKEFILE.read_text(encoding="utf-8")
+        assert "--junitxml=build/coverage/junit-test.xml" in _makefile_text()
         test_recipe = (
-            MAKEFILE.read_text(encoding="utf-8").split("\ntest:", 1)[1].split("\n\n", 1)[0]
+            _makefile_text().split("\ntest:", 1)[1].split("\n\n", 1)[0]
         )
         assert "mkdir -p build/coverage" in test_recipe
         # The record must feed the balancer: ``coverage_shards`` reads shard
@@ -1294,7 +1320,7 @@ class TestCiPins:
         ``--durations`` plus a junit record under ``build/coverage`` and
         name the skip reasons, with the directory created first.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         for target, record in (
             ("platforms:", "junit-platforms.xml"),
             ("cli-contract:", "junit-clispec.xml"),
@@ -1306,7 +1332,7 @@ class TestCiPins:
             assert "mkdir -p build/coverage" in recipe, target
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         assert "--junitxml=build/coverage/junit-platforms.xml" in step["run"]
         assert "--durations=20" in step["run"]
@@ -1322,7 +1348,7 @@ class TestCiPins:
         directory created first so the write cannot fail on a clean tree.
         """
         recipe = (
-            MAKEFILE.read_text(encoding="utf-8")
+            _makefile_text()
             .split("\ngen-skills-check:", 1)[1]
             .split("\n\n", 1)[0]
         )
@@ -1343,7 +1369,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         for job_name, step_name, record in (
             ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
             ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
@@ -1387,7 +1413,7 @@ class TestCiPins:
         """
         import yaml
 
-        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        ci = yaml.safe_load(_ci_yml_text())
         expectations = (
             (
                 "test",
@@ -1460,7 +1486,7 @@ class TestCiPins:
         """
         import yaml
 
-        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
         clone = next(step for step in steps if "ci_clone_resembl" in str(step.get("run", "")))
         assert clone["if"] == "inputs.clone-resembl == 'true'"
         notice = next(
@@ -1484,7 +1510,7 @@ class TestCiPins:
         """
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         steps = job["steps"]
         notice = next(
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
@@ -1516,7 +1542,7 @@ class TestCiPins:
         for a contributor without the tool, so the gate is enforced by
         installing it, not by turning the skip into a failure.
         """
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         assert "bash tools/ci_install_vnu.sh" in ci
         assert '>> "$GITHUB_PATH"' in ci
         # One matrix entry, like the coverage floor and the fixture sweep:
@@ -1741,7 +1767,7 @@ class TestCiPins:
         assert 'echo "${bin_dir}"' in text
         # The workflow installs through the helper and caches the result,
         # keyed on the helper so a pin bump misses the cache.
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         assert "bash tools/ci_install_biome.sh" in ci
         assert '>> "$GITHUB_PATH"' in ci
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
@@ -1752,7 +1778,7 @@ class TestCiPins:
         assert "runner.arch" not in cache
         assert "npm install" not in ci
         # The Makefile contributor path wraps the same helper.
-        assert "tools/ci_install_biome.sh" in MAKEFILE.read_text(encoding="utf-8")
+        assert "tools/ci_install_biome.sh" in _makefile_text()
 
     def test_install_helpers_refuse_non_install_dest(self, tmp_path: Path) -> None:
         """``rm -rf`` must not run against a path that is not the tool's install dir.
@@ -2262,14 +2288,14 @@ class TestCiPins:
         ``fetch-tags`` on a depth-1 checkout fetches tag objects that are not
         ancestors of HEAD, so ``git describe`` still fails.
         """
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         test_job = text.split("\n  test:\n", 1)[1].split("\n  pre-commit:\n", 1)[0]
         assert "fetch-depth: 0" in test_job
         assert "fetch-tags: true" in test_job
 
     def test_makefile_recipes_are_posix_sh(self) -> None:
         """Make invokes /bin/sh; on Debian/Ubuntu that is dash (no pipefail)."""
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "pipefail" not in text, (
             "Makefile recipes must stay POSIX sh (set -eu); pipefail is bash-only "
             "and breaks make on stock Debian/Ubuntu where /bin/sh is dash"
@@ -2328,7 +2354,7 @@ class TestCiPins:
         cached different objects locally than CI (where the workflow env
         supplies them) and dict/set iteration order depended on the host.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for target in ("test:", "test-one:", "coverage:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert (
@@ -2346,7 +2372,7 @@ class TestCiPins:
         caller's exported env.  `format` rewrites the tree, so an
         ambient shadow there is worse than a wrong verdict in `test`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         # Every recipe drops PYTHONOPTIMIZE: timing-figure recipes
         # (test/test-one/coverage) also drop it, so their --durations/junit
         # figures must be the shipped (standard) interpreter's, never an
@@ -2390,7 +2416,7 @@ class TestCiPins:
         list everywhere, no duplicate ``-u`` entries, and the inline
         ``unset`` spellings carry the same names.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         scrubs: list[list[str]] = []
         for line in text.splitlines():
             stripped = line.strip()
@@ -2433,7 +2459,7 @@ class TestCiPins:
             "CARGO_HOME",
             "RUSTUP_HOME",
         )
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for name in rust_vars:
             assert f"-u {name}" in text, name
         helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
@@ -2465,7 +2491,7 @@ class TestCiPins:
         reaching the uv cache key or dist/rebrew.buildinfo. The helper now
         owns the Makefile's full list; keep the two lists equal.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         full: list[str] = []
         for line in text.splitlines():
             names = _ENV_UNSET_FLAG_RE.findall(line)
@@ -2521,7 +2547,7 @@ class TestCiPins:
         output no gate reproduced.  The buildinfo ``ambient-env`` line
         records the neutralization; keep it in step.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         plain = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
         assert plain not in text, "recipe still inherits ambient PYTHONOPTIMIZE"
         assert (
@@ -2538,7 +2564,7 @@ class TestCiPins:
         so the environment they built or judged depended on the shell
         that launched them while every other recipe neutralized it.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         ambient = (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
@@ -2583,7 +2609,7 @@ class TestCiPins:
         buildinfo unset loop must carry it, not only the pinned targets
         asserted above.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for line in text.splitlines():
             stripped = line.strip()
             if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
@@ -2630,7 +2656,7 @@ class TestCiPins:
             "HOST_AR",
             "CMAKE_ARGS",
         )
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         # Join backslash continuations so a multi-line scrub reads as one
         # logical line (the c-check scrubs wrap onto a second line).
         logical = []
@@ -2661,7 +2687,7 @@ class TestCiPins:
         # Windows): it must drop the same family.
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         for name in (*flags, "CPATH"):
             assert f" {name} " in step["run"] or f" {name}\n" in step["run"], name
@@ -2791,7 +2817,7 @@ class TestCiPins:
             "UV_PYTHON_PREFERENCE",
             "UV_VENV_RELOCATABLE",
         )
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for line in text.splitlines():
             stripped = line.strip()
             if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
@@ -2824,7 +2850,7 @@ class TestCiPins:
             assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
         assert (
             'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
-            in UV_ENV_ACTION.read_text(encoding="utf-8")
+            in _uv_env_action_text()
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
@@ -2847,7 +2873,7 @@ class TestCiPins:
         """
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["package"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["package"]
         for name in (
             "Build sdist and wheel",
             "Verify wheel and sdist reproducibility (second build, other path)",
@@ -2868,7 +2894,7 @@ class TestCiPins:
         exit; CI must install its prerequisites or the target's skip
         reads green.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nc-sanitizer-check:", 1)[1].split("\n\n", 1)[0]
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
@@ -2915,7 +2941,7 @@ class TestCiPins:
         assert "helper usage run did not print usage" in recipe
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
         install = next(
@@ -2942,7 +2968,7 @@ class TestCiPins:
         the comparison wheel or the BOM while the shipped artifacts stayed
         mapped, and the gate reported a drift that names no source change.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for target in ("sdist-check:", "sbom:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
@@ -2960,7 +2986,7 @@ class TestCiPins:
         compiler flags, so the same tree compared differently under
         `CFLAGS=-O0` than under `make build`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         family = (
             "CPATH",
             "C_INCLUDE_PATH",
@@ -3010,7 +3036,7 @@ class TestCiPins:
         than in CI, and the spelled-out CI platforms step pinned only
         PYTHONHASHSEED, so local and CI disagreed in both directions.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         timing_ambient = (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
@@ -3050,7 +3076,7 @@ class TestCiPins:
         assert " -u " not in recipe.split("unset ", 1)[1].split(";", 1)[0], "cli-contract:"
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         for knob in (
             "TZ=UTC",
@@ -3079,7 +3105,7 @@ class TestCiPins:
         file rule therefore carries the build's inputs, minus the __pycache__
         and egg-info a test run or a bare `uv build` writes on every pass.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "BUILD_INPUTS :=" in text
         assert "-not -path '*/__pycache__/*'" in text
         assert "-not -path '*.egg-info/*'" in text
@@ -3201,7 +3227,7 @@ class TestCiPins:
         removed, or renamed, and it settles again as soon as it does, so a
         test run does not put the rule into a rebuild loop.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "BUILD_INPUT_DIRS :=" in text
         dirs = text.split("BUILD_INPUT_DIRS :=", 1)[1].split("\n\n", 1)[0]
         assert "find src -type d" in dirs
@@ -3218,7 +3244,7 @@ class TestCiPins:
         A `set -eu;` line with no `\\` continuation sets the options in a shell
         that exits at once, so it binds none of the lines after it.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert ".ONESHELL" not in text
         offenders = re.findall(r"(?m)^\t[@-]*set -\w+;?[ \t]*$", text)
         assert not offenders, offenders
@@ -3235,7 +3261,7 @@ class TestCiPins:
         exists for) and raced the phony `build` against the recursive one
         behind dist/rebrew.buildinfo.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert ".NOTPARALLEL:" in text
 
     def test_shipped_wheel_is_built_from_the_source_tree(self) -> None:
@@ -3248,7 +3274,7 @@ class TestCiPins:
         wheel missing `agent-skills/`.  Two `uv build` calls, one per format,
         each from the source tree, restore the independence.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# CycloneDX", 1)[0]
         invocations = re.findall(r"(?m)^\t+uv build (?P<flags>.*)$", build)
         assert len(invocations) == 2, build
@@ -3283,7 +3309,7 @@ class TestCiPins:
         error` then fails, or an upload without them ships).  Depending on
         the buildinfo file triggers a rebuild when it is missing or stale.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert _makefile_prereqs("sdist-check") == {"dist/rebrew.buildinfo", "ensure-uv"}
         assert "dist/rebrew.buildinfo:" in text, (
             "dist/rebrew.buildinfo needs a rule that rebuilds it when it is missing or stale"
@@ -3302,7 +3328,7 @@ class TestCiPins:
         prerequisite triggers a rebuild if buildinfo is missing or stale.
         Running `sbom` last leaves the BOM in `dist/`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         match = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", text)
         assert match is not None
         deps = match.group("deps").split()
@@ -3319,7 +3345,7 @@ class TestCiPins:
         Makefile, and the smoke install through ``make smoke-wheel`` for the
         same reason.
         """
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         assert "make build" in package_job
         assert "setuptools=80.10.2" not in package_job
@@ -3329,7 +3355,7 @@ class TestCiPins:
         assert "uv venv .venv-pkg" not in package_job
         assert ".venv-pkg/bin/python" not in package_job
         recipe = (
-            MAKEFILE.read_text(encoding="utf-8").split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
+            _makefile_text().split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
         )
         assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
         assert "uv pip install --python .venv-pkg --no-deps --no-index" in recipe
@@ -3348,7 +3374,7 @@ class TestCiPins:
         for a result that cannot differ.  Same posture as the coverage floor.
         """
         test_job = (
-            CI_YML.read_text(encoding="utf-8")
+            _ci_yml_text()
             .split("\n  test:\n", 1)[1]
             .split("\n  pre-commit:\n", 1)[0]
         )
@@ -3367,7 +3393,7 @@ class TestCiPins:
         ``.scratch/rebuild`` outlives it. An EXIT trap covers the build
         failure, the mismatch, and the happy path alike.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
@@ -3421,7 +3447,7 @@ class TestCiPins:
         only fault is the working tree. The guard runs before the copy is
         extracted, and before `build` can drop the existing dist/.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
@@ -3446,7 +3472,7 @@ class TestCiPins:
         The gate stays dependency-free: the tool is consulted only on the
         failure path and its absence is a hint, never a skip of the diff.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
@@ -3474,7 +3500,7 @@ class TestCiPins:
         archive (and the dirty check) resolve against that other repository,
         so the comparison builds a different tree and blames the build.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
@@ -3496,7 +3522,7 @@ class TestCiPins:
         source-commit and source-dirty are excluded because the copy is a
         `git archive` extraction with no .git of its own and records `n/a`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
@@ -3532,7 +3558,7 @@ class TestCiPins:
         with everything else.
         """
         package_job = (
-            CI_YML.read_text(encoding="utf-8")
+            _ci_yml_text()
             .split("\n  package:\n", 1)[1]
             .split("\n  cli-contract:\n", 1)[0]
         )
@@ -3545,7 +3571,7 @@ class TestCiPins:
         assert "SOURCE_DATE_EPOCH=" in step
         assert "export SOURCE_DATE_EPOCH" in step
         pr_check = re.search(
-            r"(?m)^pr-check:(?P<deps>[^\n]*)$", MAKEFILE.read_text(encoding="utf-8")
+            r"(?m)^pr-check:(?P<deps>[^\n]*)$", _makefile_text()
         )
         assert pr_check is not None
         assert "build-repro" in pr_check.group("deps").split()
@@ -3563,7 +3589,7 @@ class TestCiPins:
         """
         offenders = [
             f"{i}: {line.strip()}"
-            for i, line in enumerate(MAKEFILE.read_text(encoding="utf-8").splitlines(), 1)
+            for i, line in enumerate(_makefile_text().splitlines(), 1)
             if line.startswith("\t#")
         ]
         assert not offenders, (
@@ -3581,7 +3607,7 @@ class TestCiPins:
         ``rebrew-<old>-*.whl`` next to a manifest claiming the new version and
         every gate stayed green on the wrong pair.
         """
-        build = MAKEFILE.read_text(encoding="utf-8")
+        build = _makefile_text()
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         version_line = next(
             line for line in build.splitlines() if line.strip().startswith("ver=$$(")
@@ -3609,7 +3635,7 @@ class TestCiPins:
         sibling temp file, move it into place, and let the trap take the temp
         back on every exit path.
         """
-        build = MAKEFILE.read_text(encoding="utf-8")
+        build = _makefile_text()
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert '} > "$$tmpinfo"; \\' in build
         assert 'mv -f "$$tmpinfo" dist/rebrew.buildinfo' in build
@@ -3631,7 +3657,7 @@ class TestCiPins:
         assignment takes the command's exit status, so both toolchain
         versions are captured before the block of echoes.
         """
-        build = MAKEFILE.read_text(encoding="utf-8")
+        build = _makefile_text()
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert "uv_ver=$$(uv --version); \\" in build
         assert (
@@ -3653,7 +3679,7 @@ class TestCiPins:
         second path.  The build env still carries the real map; only the
         recorded line is a placeholder.
         """
-        build = MAKEFILE.read_text(encoding="utf-8")
+        build = _makefile_text()
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."' in build
         assert 'echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."' in build
@@ -3675,7 +3701,7 @@ class TestCiPins:
         ``$(UV_RUN_TOOLS)``, which pins ``--python`` to ``.python-version``, the
         same pin ``uv build`` resolves its isolated build env from.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "PYTHON_PIN := $(shell cat .python-version)" in text
         assert (
             "UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)" in text
@@ -3694,7 +3720,7 @@ class TestCiPins:
         assert "uv python find)" not in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "dist/rebrew.buildinfo" in text
         assert "rm -rf build rebrew.egg-info" in text
         # Clean before building too: setuptools packs leftover build/lib files
@@ -3734,7 +3760,7 @@ class TestCiPins:
         to record.  A leading ``umask 022;`` on each recipe shell covers the
         whole recipe, the archives included.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         shells = re.findall(r"(?m)^\t@(?:umask 022; )?set -eu; \\$", build)
         assert len(shells) == 2, build
@@ -3759,7 +3785,7 @@ class TestCiPins:
         recorded source-commit at another tree while the manifest claimed
         ``ambient-env=neutralized``.  The unset loop must precede them.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         unset_at = build.index('unset "$$v"')
         assert unset_at < build.index("git status --porcelain")
@@ -3777,7 +3803,7 @@ class TestCiPins:
         correctly built this tree, so the recorded knobs described a stamp
         the artifacts were not normalized with.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         line = next(ln for ln in text.splitlines() if ln.startswith("SOURCE_DATE_EPOCH ?="))
         assert "env -u GIT_DIR -u GIT_WORK_TREE" in line
         assert "git log -1 --pretty=%ct" in line
@@ -3797,7 +3823,7 @@ class TestCiPins:
         wheel is the same provenance inconsistency the buildinfo had: the
         artifact's bytes stop depending only on ``make build``.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
@@ -3815,7 +3841,7 @@ class TestCiPins:
         not tell whether the provenance described them, and a rebuild attempt
         had no lock to reproduce the dependency set from.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for key in ("uv-lock-sha256=", "wheel-sha256=", "sdist-sha256=", "sbom-sha256="):
             assert f'echo "{key}' in text, key
         assert "lksum=$$(sha uv.lock)" in text
@@ -3835,7 +3861,7 @@ class TestCiPins:
         )
         # CI's package job runs the target that re-reads them; see
         # test_verify_dist_compares_the_manifest_to_the_files_on_disk.
-        package_job = CI_YML.read_text(encoding="utf-8")
+        package_job = _ci_yml_text()
         assert "make verify-dist" in package_job
 
     def test_buildinfo_records_the_rust_toolchain(self) -> None:
@@ -3850,7 +3876,7 @@ class TestCiPins:
         captures fall back to `n/a`, so a Python-only build never fails
         or records an empty value for a missing toolchain.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         for var in ("rust_ver", "cargo_ver", "rustup_ver", "maturin_ver"):
             assert var + "=$$(("[:-1] in build, var
@@ -3875,7 +3901,7 @@ class TestCiPins:
         """
         (tmp_path / "src").mkdir()
         (tmp_path / "dist").mkdir()
-        (tmp_path / "Makefile").write_text(MAKEFILE.read_text(encoding="utf-8"), encoding="utf-8")
+        (tmp_path / "Makefile").write_text(_makefile_text(), encoding="utf-8")
         (tmp_path / "build-constraints.txt").write_text("setuptools==0\n", encoding="utf-8")
         (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
         wheel = tmp_path / "dist" / "rebrew-1.0-py3-none-any.whl"
@@ -3998,7 +4024,7 @@ class TestCiPins:
         it was not built from, and the failure surfaced later as an unrelated
         reproducibility mismatch.
         """
-        build = MAKEFILE.read_text(encoding="utf-8")
+        build = _makefile_text()
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         lines = build.splitlines()
         warn = next(line for line in lines if "uncommitted changes" in line)
@@ -4079,7 +4105,7 @@ class TestCiPins:
         """slipcover ignores [tool.slipcover]; ``make coverage`` passes the floor."""
         import tomllib
 
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)
         assert m is not None, "COV_FLOOR missing from Makefile"
         assert "--fail-under $(COV_FLOOR)" in text
@@ -4134,7 +4160,7 @@ class TestCiPins:
         traceback; the checks live in tools/ so a failure names a file and a
         line, and the repo keeps one language per command.
         """
-        text = CI_YML.read_text(encoding="utf-8")
+        text = _ci_yml_text()
         assert "python -c" not in text, "move the check into tools/ and call it"
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         # make sbom owns the SBOM build; generate_sbom.py validates its own
@@ -4152,7 +4178,7 @@ class TestCiPins:
         when it broke, and both now call a tools/ script. Pin the Makefile to
         the same policy the workflows already hold.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "python -c" not in text, "move the check into tools/ and call it"
         for script in ("require_extras.py", "release_check.py"):
             assert (ROOT / "tools" / script).is_file(), f"{script} is missing"
@@ -4190,7 +4216,7 @@ class TestCiPins:
 
     def test_makefile_setup_warns_without_nasm(self) -> None:
         """Bootstrap should name the nasm host dep before the first test failure."""
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "warn-nasm" in text
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
         assert "Before a PR: make pr-check" in text
@@ -4200,7 +4226,7 @@ class TestCiPins:
         `test_package_metadata` then rejects; `--bounds major` writes the
         ceiling alongside the floor so the helper cannot create the
         invalid state the gate exists to refuse."""
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nadd-dep: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "uv add --bounds major $(ADD_DEP_SPEC)" in recipe
 
@@ -4213,7 +4239,7 @@ class TestCiPins:
         ``rustc  differs``, and let ``make setup`` fail later inside
         maturin with no pointer at the toolchain.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nensure-rust:\n", 1)[1].split("\n\n", 1)[0]
         assert "rustc --version | awk" not in recipe
         assert "rustc_out=$$(env -u RUSTUP_HOME -u CARGO_HOME rustc --version" in recipe
@@ -4301,7 +4327,7 @@ class TestCiPins:
         # A broken nasm stub on PATH passes ``command -v`` while the
         # asm tests still fail opaquely: both the hard gate and the
         # soft warn must probe that nasm runs.
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for target in (
             "ensure-nasm",
             "warn-nasm",
@@ -4330,7 +4356,7 @@ class TestCiPins:
         while CI executes those same scripts.  Same posture
         as nasm: hard for the suite, soft for a single file.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "ensure-bun" in _makefile_prereqs("test")
         assert "ensure-bun" in _makefile_prereqs("coverage")
         assert "warn-bun" in _makefile_prereqs("test-one")
@@ -4359,7 +4385,7 @@ class TestCiPins:
         # having skipped every one of those scripts.
         test_job = next(
             block
-            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", CI_YML.read_text(encoding="utf-8"))
+            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", _ci_yml_text())
             if block.splitlines()[0].strip().rstrip(":") == "test"
         )
         assert "tools/ci_install_bun.sh" in test_job
@@ -4401,7 +4427,7 @@ class TestCiPins:
         """
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         sync = next(step for step in job["steps"] if "ci_uv_sync.sh" in step.get("run", ""))
         assert "--group m2c" in sync["run"], (
             "CI test job must sync --group m2c or test_m2c_end_to_end runs nowhere"
@@ -4416,7 +4442,7 @@ class TestCiPins:
         advice CI never enforced. Drift builds the sdist with a different
         compiler than a contributor's `make setup`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         m = re.search(r"(?m)^RUST_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "RUST_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
@@ -4436,7 +4462,7 @@ class TestCiPins:
         # ci.yml, plus toolchain-sync's check-updates job. A sync without
         # the install builds python-flirt with the runner image's rustup
         # on a cold cache instead of the recorded channel.
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         assert ci.count("bash tools/ci_install_rust.sh") == 5, (
             "every ci.yml uv-sync job must install the pinned Rust before syncing"
         )
@@ -4512,7 +4538,7 @@ class TestCiPins:
         while rustc reported the real pin. Command-line overrides
         (``make FOO=bar``) still win over ``=``.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for name in (
             "RESEMBL_REF",
             "RESEMBL_SHA",
@@ -4556,7 +4582,7 @@ class TestCiPins:
         warn-biome's hint installs the same pin.  Drift installs different
         linters.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         m = re.search(r"(?m)^BIOME_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BIOME_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_biome.sh").read_text(encoding="utf-8")
@@ -4649,7 +4675,7 @@ class TestCiPins:
         assert "biome-format-check" in _makefile_prereqs("all")
         assert "biome-format-check" not in _makefile_prereqs("check")
         assert "warn-biome" in _makefile_prereqs("all")
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nbiome-format-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "biome check" in recipe
         assert "SKIPPED-biome:" in recipe
@@ -4667,7 +4693,7 @@ class TestCiPins:
         assert "ensure-local-gates" in _makefile_prereqs("all")
         assert "ensure-local-gates" not in _makefile_prereqs("check")
         assert "ensure-local-gates" not in _makefile_prereqs("test-one")
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "ensure-local-gates" in phony
         recipe = text.split("\nensure-local-gates:\n", 1)[1].split("\n\n", 1)[0]
@@ -4708,7 +4734,7 @@ class TestCiPins:
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         install = next(
             step
             for step in job["steps"]
@@ -4733,7 +4759,7 @@ class TestCiPins:
         """
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         install = next(
             step
             for step in job["steps"]
@@ -4759,7 +4785,7 @@ class TestCiPins:
         for target in ("test-one", "test-failed"):
             assert "warn-cmake" in _makefile_prereqs(target), target
             assert "warn-objdump" in _makefile_prereqs(target), target
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         assert "SKIPPED-cmake:" in makefile
         assert "SKIPPED-objdump:" in makefile
         assert "SKIPPED-strip:" in makefile
@@ -4819,7 +4845,7 @@ class TestCiPins:
         test-one`` stays soft via ``warn-unshare-build``) and names the
         sysctl fix docs/TOOLCHAIN.md documents.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("ensure-unshare-build:\n", 1)[1].split(
             "\n# `rebrew library vendor`", 1
         )[0]
@@ -4848,7 +4874,7 @@ class TestCiPins:
         """The ephemeral runner must exercise namespaces, not hide denied tests."""
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
         steps = job["steps"]
         setup = next(step for step in steps if step["name"] == "Enable native namespace tests")
         assert "if" not in setup
@@ -4902,7 +4928,7 @@ unshare() {
         """
         offenders = [
             f"{number}: {line.strip()}"
-            for number, line in enumerate(MAKEFILE.read_text(encoding="utf-8").splitlines(), 1)
+            for number, line in enumerate(_makefile_text().splitlines(), 1)
             if re.search(r'echo "[^"]*`', line)
         ]
         assert offenders == []
@@ -4919,7 +4945,7 @@ unshare() {
         were never opened.  A warn-level preflight costs a contributor without
         the jar nothing, and names the one command that closes the gap.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "command -v vnu" in text
         assert "warn-vnu" in _makefile_prereqs("test")
         assert "warn-vnu" in _makefile_prereqs("coverage")
@@ -4967,7 +4993,7 @@ unshare() {
         # a bare "Kuna decompiler tests" line hid which suite paths
         # never ran (mingw/toolchains already pin their paths in CI).
         warn_kuna = text.split("\nwarn-kuna:\n", 1)[1].split("\n\n", 1)[0]
-        ci_text = CI_YML.read_text(encoding="utf-8")
+        ci_text = _ci_yml_text()
         for name in (
             "tests/test_named_snapshot.py",
             "tests/test_decompiler.py",
@@ -5092,7 +5118,7 @@ unshare() {
         mid-install. Like the other warn-level host tools, a missing JDK
         warns (the HTML tests skip without vnu) but doctor names it.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "command -v java" in text
         assert "warn-java" in _makefile_prereqs("vnu")
         assert "warn-java" in _makefile_prereqs("setup")
@@ -5114,7 +5140,7 @@ unshare() {
         analysis verdicts) read as the same coverage while CI ran the
         pin. Each warns on a version line off the CI payload.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for target, needle in (
             ("warn-clang", "Ubuntu clang version 18."),
             ("warn-clang-format", "Ubuntu clang-format version 18."),
@@ -5155,7 +5181,7 @@ unshare() {
         package-data carries, so a wheel missing ``agent-skills/`` or
         ``py.typed`` installs and runs fine and only fails for the user.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         match = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", text)
         assert match is not None
         deps = match.group("deps").split()
@@ -5207,7 +5233,7 @@ unshare() {
 
     def test_clone_resembl_preflights_bash(self) -> None:
         """``tools/ci_clone_resembl.sh`` is bash; the target says so, the shell does not."""
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "ensure-bash" in _makefile_prereqs("clone-resembl")
         assert "command -v bash" in text
         assert (
@@ -5225,7 +5251,7 @@ unshare() {
         the clone retry loop and about curl only after ``make setup``
         succeeded. Same shape as the bash/JDK preflights.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "command -v git" in text
         assert "command -v curl" in text
         assert "command -v tar" in text
@@ -5248,7 +5274,7 @@ unshare() {
         installs build-essential) ran the ASan/UBSan gate. Doctor and
         ``make check`` must name gcc up front, like clang-tidy.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "command -v gcc" in text
         assert "warn-gcc" in _makefile_prereqs("check")
         doctor_line = next(line for line in text.splitlines() if "for check in" in line)
@@ -5265,7 +5291,7 @@ unshare() {
         doctor list is a copy, so a new preflight target added later would be
         absent from the one place a contributor is told to look.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\ndoctor:\n", 1)[1].split("\n# ", 1)[0]
         checked = set(re.findall(r"(?m)^\tfor check in ([^;]+);", recipe)[0].split())
         used = {
@@ -5303,7 +5329,7 @@ unshare() {
         and test-one only warn, so doctor must not treat them as host blockers
         that tell contributors to fix AppArmor before `make setup`.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\ndoctor:\n", 1)[1].split("\n# ", 1)[0]
         assert "ensure-resembl|ensure-extras) bucket=setup" in recipe, (
             "doctor must bucket the two checks the bootstrap steps install"
@@ -5370,7 +5396,7 @@ unshare() {
         }
         hard_gated = {"setup", "audit", "types", "test", "coverage", "release-check"}
         soft_gated = _makefile_uv_targets() - sibling_free - hard_gated
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nwarn-resembl: ensure-uv\n", 1)[1].split("\n\n", 1)[0]
         assert "SKIPPED-resembl" in recipe and "exit 1" not in recipe, (
             "warn-resembl must warn, never fail the default-group loop"
@@ -5405,7 +5431,7 @@ unshare() {
 
         for target in ("setup", "build", "sbom", "add-dep"):
             assert "warn-uv-version" in _makefile_prereqs(target), target
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         recipe = text.split("\nwarn-uv-version:", 1)[1].split("\nensure-resembl:", 1)[0]
         assert "exit 1" in recipe
         assert "ERROR: uv" in recipe
@@ -5444,7 +5470,7 @@ unshare() {
         The documented Windows/macOS ``platforms`` line in CONTRIBUTING
         carries the same flag or it fails the same way.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         for target, binary in (
             ("lint:", "ruff check ."),
             ("format:", "ruff format ."),
@@ -5478,12 +5504,12 @@ unshare() {
         import yaml
 
         recipe = (
-            MAKEFILE.read_text(encoding="utf-8").split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
+            _makefile_text().split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
         )
         assert "--managed-python --python $(PYTHON_PIN)" in recipe
         assert "--no-default-groups --group dev" in recipe
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert f"--managed-python --python {pin}" in step["run"], step["run"]
         assert "--no-default-groups --group dev" in step["run"], step["run"]
@@ -5532,7 +5558,7 @@ unshare() {
 
     def test_types_fails_on_a_ty_warning(self) -> None:
         """A ty warning is a finding: ``make types`` (CI's type gate) exits non-zero on one."""
-        recipe = MAKEFILE.read_text(encoding="utf-8").split("\ntypes:", 1)[1].split("\n\n", 1)[0]
+        recipe = _makefile_text().split("\ntypes:", 1)[1].split("\n\n", 1)[0]
         assert re.search(r"\bty check --error-on-warning\s*$", recipe), recipe[-200:]
 
     def test_types_preflights_the_similarity_group(self) -> None:
@@ -5592,7 +5618,7 @@ unshare() {
         assert validator.get("stages", ["pre-commit"]) == ["pre-commit"]
         # `make check` is `pre-commit run --all-files`, so a stage-gated hook
         # is one no gate invokes.
-        assert "pre-commit run --all-files" in MAKEFILE.read_text(encoding="utf-8")
+        assert "pre-commit run --all-files" in _makefile_text()
 
     def test_skills_ref_hook_covers_rendered_tree(self) -> None:
         """A rendered `.agents/skills/` SKILL.md edit must validate locally.
@@ -5730,7 +5756,7 @@ unshare() {
             " ignores a typo'd directive key, so any other content weakens"
             " the gate with no red step"
         )
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         pre_commit_job = next(
             block
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
@@ -5939,7 +5965,7 @@ unshare() {
         # hooks skip without yamllint, so the warn must name yaml-config
         # too or a green doctor log never says the rule set went unchecked.
         warn_yaml = (
-            MAKEFILE.read_text(encoding="utf-8")
+            _makefile_text()
             .split("\nwarn-yamllint:\n", 1)[1]
             .split("\n\n", 1)[0]
         )
@@ -5958,7 +5984,7 @@ unshare() {
         assert "exclude: ^tests/fixtures/review_fixes/garbage\\.yaml$" in check_yaml, (
             "check-yaml hook must exclude the binary garbage.yaml seed"
         )
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         pre_commit_job = next(
             block
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
@@ -6009,7 +6035,7 @@ unshare() {
         make. The pre-commit CI job echoes the same line for its own
         SKIP, since its lint-job reason is not in the Makefile recipe.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-hooks:" in recipe
         # A SKIP env must also name that `make check` itself adds no
@@ -6052,7 +6078,7 @@ unshare() {
         assert "ensure-resembl ensure-extras" in recipe
         assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,ty" in pre_commit_job
         assert "SKIPPED-check-hooks:" in pre_commit_job
@@ -6076,7 +6102,7 @@ unshare() {
         ``pytest``/``idempotency-check`` absent from ``SKIP`` is named,
         and hooks already in ``SKIP`` stay named by ``SKIPPED-hooks``.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert 'missing=""' in recipe
         assert 'missing="pytest"' in recipe
@@ -6099,7 +6125,7 @@ unshare() {
         wins (pytest keeps the last value), and the record path is
         overridable.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert "TEST_ONE_JUNITXML ?=" in makefile
         assert "--junitxml=$(TEST_ONE_JUNITXML)" in recipe
@@ -6120,7 +6146,7 @@ unshare() {
         loop into a full-suite run. The recipe names the usage and the
         ``make test`` spelling before pytest starts.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert '[ -z "$(T)" ]' in recipe
         assert "make test-one needs a target" in recipe
@@ -6145,7 +6171,7 @@ unshare() {
         time on the critical chain — so the job must not spell it.
         """
         assert "format-check" in _makefile_prereqs("lint")
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make lint" in lint_job
         assert "make format-check" not in lint_job, (
@@ -6228,7 +6254,7 @@ unshare() {
         the whole tree. The recipe names the ``FLAGS=`` spelling before
         pytest starts, like the empty-target guard above.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert 'case "$(T)" in' in recipe
         assert "-*)" in recipe
@@ -6287,7 +6313,7 @@ unshare() {
         recipe keeps that code but names the cause (T/FLAGS/junit) so a
         wrong filter is visible instead of a bare "119 deselected".
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert "collected no tests" in recipe
         assert "pytest_rc" in recipe
@@ -6311,7 +6337,7 @@ unshare() {
         so a `--lf` run over a mixed live/stale record would pass while
         leaving the stale tail to refuse the next invocation.
         """
-        makefile = MAKEFILE.read_text(encoding="utf-8")
+        makefile = _makefile_text()
         recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
         assert 'pytest "$$@"' in recipe
         assert "printf '{}' > .pytest_cache/v/cache/lastfailed" in recipe
@@ -6357,7 +6383,7 @@ unshare() {
         """
         import yaml
 
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         pre_commit_job = next(
             block
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
@@ -6552,11 +6578,15 @@ unshare() {
             # options sit between ``time`` and the command, so the
             # adjacent-only shape never matched and an ambient export
             # silently optimized the timed run.
+            # ``(?<![\w.-])time`` refuses compiler flags such as
+            # ``-Wdate-time``: a bare ``\btime\b`` still matches after
+            # the hyphen, and the joined ``c-fast`` recipe was flagged
+            # as a silent-mix ``time`` command.
             r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
             r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
             r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
-            r"(?:time\s+(?:-p\s+)?|(?:\S*/)?time\s+(?:-\S+\s+)*?)"
-            r"(?:(?:\S*/)?time\s+(?:-\S+\s+)*?)?"
+            r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)"
+            r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)?"
             r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
             r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
             r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
@@ -6570,7 +6600,7 @@ unshare() {
         standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
         timed_hint = re.compile(
             r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
-            r"|pyinstrument|valgrind|benchmark|slipcover|coverage|time|profile"
+            r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
         )
         export_re = re.compile(r"^\s*export\b")
         offenders = []
@@ -6670,7 +6700,7 @@ unshare() {
             assert entry.count("uv run") == entry.count("-u UV_CACHE_DIR"), entry
             assert entry.count("uv run") == entry.count("-u PYTHONPATH"), entry
             assert entry.count("uv run") == entry.count("-u PYTHONOPTIMIZE"), entry
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         for line in sync.splitlines():
             if "uv run" in line and "rebrew" in line:
                 assert "env -u PYTHONOPTIMIZE" in line, line
@@ -6692,7 +6722,7 @@ unshare() {
         mode, and the wiring into ``all``. It runs the gate itself when
         cc/pkg-config/json-c are present, mirroring the yaml gate above.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "c-unoptimized-check" in _makefile_prereqs("all")
         assert "c-unoptimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
@@ -6751,7 +6781,7 @@ unshare() {
         every gate stayed green. Pin the same derivation here, and that no
         shipped file is hard-coded in either recipe.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
         for target in ("clang-format-check", "clang-tidy-check"):
@@ -6780,7 +6810,7 @@ unshare() {
         # Every -o path stays under the recipe's mktemp dir so an empty
         # project output directory stays empty (the contract the comment
         # above the target states).
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "c-fast" in phony
         assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
@@ -6829,7 +6859,7 @@ unshare() {
         are refused). The Makefile target and the CI lint job must both
         run it, and the tool must refuse -O figures.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert "tools/c_compile_cost.py" in recipe
@@ -6874,7 +6904,7 @@ unshare() {
         assert '"CCACHE_DISABLE": "1"' in tool
         assert '"SCCACHE_DISABLE": "1"' in tool
         lint_job = (
-            CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+            _ci_yml_text().split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
         assert "make c-compile-cost" in lint_job
         # One check per lint run, required to verdict: re-timing and
@@ -6894,7 +6924,7 @@ unshare() {
         source; the Makefile default checks it, ``C_COMPILE_REFRESH=1``
         rewrites it in place for a reviewable commit, and CI only checks it.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline\n" in text
         assert "--check" in text
         baseline = ROOT / "tools/c-compile-baseline"
@@ -6902,7 +6932,7 @@ unshare() {
         shipped = {p.relative_to(ROOT) for p in ROOT.glob("src/**/*.c")}
         copies = {p.relative_to(baseline) for p in baseline.rglob("*.c")}
         assert shipped and copies == shipped
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-compile-cost C_COMPILE_REFRESH" not in lint_job
         assert "git diff --exit-code -- tools/c-compile-baseline" not in lint_job
@@ -6920,7 +6950,7 @@ unshare() {
         an -O0-only error reaches the edit loop first. Pin the install
         before the step.
         """
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-unoptimized-check" in lint_job
         assert lint_job.index(
@@ -6943,7 +6973,7 @@ unshare() {
         wiring into ``all`` and the CI lint job (`check` repeats no mode);
         run the gate itself when cc/pkg-config/json-c are present.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "c-optimized-check" in _makefile_prereqs("all")
         assert "c-optimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-optimized-check:\n", 1)[1].split("\n\n", 1)[0]
@@ -7013,7 +7043,7 @@ unshare() {
         assert "helper usage run did not print usage" in recipe
         import yaml
 
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        job = yaml.safe_load(_ci_yml_text())["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C optimized check")
         assert "make c-optimized-check" in step["run"]
         install = next(
@@ -7052,7 +7082,7 @@ unshare() {
         (clang-config is SKIPPED there), so it installs neither clang-tidy
         nor the headers.
         """
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         tidy = lint_job.index("make clang-tidy-check")
         install = lint_job[:tidy].index("Install native build and C gate prerequisites")
@@ -7155,7 +7185,7 @@ unshare() {
         import yaml
 
         skipped = {"ruff-check", "ruff-format", "ruff-config", "ty", "clang-config"}
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         match = re.search(r"(?m)^\s*SKIP: (?P<ids>[^\n#]+)$", pre_commit_job)
         assert match is not None, "the pre-commit job no longer declares SKIP"
@@ -7196,7 +7226,7 @@ unshare() {
         """
         import yaml
 
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", job)
         # Retried by the helper (run 46510346097): still no extra.
@@ -7430,7 +7460,7 @@ class TestCiAptInstall:
             assert "apt-get install" not in text, (
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
-        ci = CI_YML.read_text(encoding="utf-8")
+        ci = _ci_yml_text()
         ci_joined = re.sub(r"\\\n[ \t]*", " ", ci)
         assert ci.count("bash tools/ci_apt_install.sh") == 4, ci
         ci_apt_lines = re.findall(
@@ -7451,7 +7481,7 @@ class TestCiAptInstall:
             "gh",
         ):
             assert pkg in ci_apt_pkgs, pkg
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         assert "bash tools/ci_apt_install.sh jq" in sync
 
     def test_documented_packages_match_the_installed_ones(self) -> None:
@@ -8044,7 +8074,7 @@ class TestToolchainSync:
         fails every run until the image is pinned differently. Same posture
         as the shellcheck install in ci.yml's pre-commit job.
         """
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         _, _, rest = sync.partition("      - name: Install jq (drift result gate)")
         assert rest, "no jq install step in toolchain-sync.yml"
         step, _, drift = rest.partition("      - name: Check toolchain source drift\n")
@@ -8068,7 +8098,7 @@ class TestToolchainSync:
             STATUS_STATIC_ASSET,
         )
 
-        sync = SYNC_YML.read_text(encoding="utf-8")
+        sync = _sync_yml_text()
         m = re.search(r"(?m)^          ok='(?P<list>\[[^']*\])'$", sync)
         assert m, "no ok= allowlist in the drift step"
         assert json.loads(m.group("list")) == [
@@ -8085,7 +8115,7 @@ class TestToolchainSync:
 
     def test_drift_gate_names_the_failing_sources(self) -> None:
         """A red nightly must say which source failed, not just exit 1."""
-        drift = SYNC_YML.read_text(encoding="utf-8").rsplit(
+        drift = _sync_yml_text().rsplit(
             "name: Check toolchain source drift\n", 1
         )[1]
         assert "sources that are neither current nor static:" in drift
@@ -8107,7 +8137,7 @@ class TestToolchainSync:
     def test_drift_gate(self, status: str | None, drifted: list[str], expected: int) -> None:
         if not shutil.which("jq"):
             pytest.skip("jq is required by the Ubuntu workflow")
-        script = textwrap.dedent(SYNC_YML.read_text(encoding="utf-8").rsplit("run: |\n", 1)[1])
+        script = textwrap.dedent(_sync_yml_text().rsplit("run: |\n", 1)[1])
         # The workflow wraps the call in `env -u PYTHONOPTIMIZE uv ...`,
         # and `env` runs an executable, not a shell function (an exported
         # function does not survive `env` either): shadow uv with a stub
@@ -8384,7 +8414,7 @@ class TestRequireExtras:
         A missing selected environment is a refusal or warning and is not
         probed: no python3, and no uv run that would create .venv.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         block = text.split("ensure-extras: ensure-uv", 1)[1].split(
             "\n# Whole-environment preflight", 1
         )[0]
@@ -8423,7 +8453,7 @@ class TestRequireExtras:
         lock error on hosts that cannot write the default cache.
         ``make setup`` / ``make build`` keep the default cache on purpose.
         """
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         test_one = text.split("\ntest-one:", 1)[1].split("\ntest-failed:", 1)[0]
         test_failed = text.split("\ntest-failed:", 1)[1].split("\ncoverage:", 1)[0]
         lint_block = text.split("\nlint: format-check warn-resembl ensure-uv\n", 1)[1].split(

@@ -52,11 +52,17 @@ def _files(root: Path) -> dict[str, Path]:
 
 
 @cache
+def _texts(root: Path) -> dict[str, str]:
+    """File contents for one skill tree; several tests re-read the same paths."""
+    return {rel: path.read_text(encoding="utf-8") for rel, path in _files(root).items()}
+
+
+@cache
 def _skills() -> dict[str, str]:
     """Every packaged SKILL.md, keyed by its skill name (its directory)."""
     return {
-        rel.split("/")[0]: path.read_text(encoding="utf-8")
-        for rel, path in _files(_SRC).items()
+        rel.split("/")[0]: text
+        for rel, text in _texts(_SRC).items()
         if rel.endswith("/SKILL.md")
     }
 
@@ -112,9 +118,10 @@ class TestSkillsSync:
 
     def test_contents_match_after_substitution(self) -> None:
         stale = []
-        for rel, src_path in sorted(_files(_SRC).items()):
-            want = _render(src_path.read_text(encoding="utf-8"))
-            got = _files(_RENDERED)[rel].read_text(encoding="utf-8")
+        rendered = _texts(_RENDERED)
+        for rel, want_src in sorted(_texts(_SRC).items()):
+            want = _render(want_src)
+            got = rendered[rel]
             if want != got:
                 stale.append(rel)
         assert stale == [], (
@@ -124,10 +131,10 @@ class TestSkillsSync:
     def test_skill_files_stay_under_the_fetch_budget(self) -> None:
         """PRD 08: SKILL.md stays under 250 lines so an agent loads it whole."""
         oversized: dict[str, int] = {}
-        for rel, path in sorted(_files(_SRC).items()):
-            if path.suffix != ".md":
+        for rel, text in sorted(_texts(_SRC).items()):
+            if not rel.endswith(".md"):
                 continue
-            lines = len(path.read_text(encoding="utf-8").splitlines())
+            lines = len(text.splitlines())
             if lines > MAX_SKILL_LINES:
                 oversized[rel] = lines
         assert oversized == {}, (
@@ -227,9 +234,7 @@ class TestSkillFacts:
     def test_workflow_lists_every_metadata_field(self) -> None:
         from rebrew.metadata.functions import METADATA_FIELDS
 
-        text = (_SRC / "rebrew-workflow/references/annotation-format.md").read_text(
-            encoding="utf-8"
-        )
+        text = _texts(_SRC)["rebrew-workflow/references/annotation-format.md"]
         missing = sorted(f for f in METADATA_FIELDS if f not in text)
         assert missing == [], (
             f"rebrew-workflow annotation-format.md metadata key list lacks {missing}"
@@ -238,14 +243,14 @@ class TestSkillFacts:
     def test_workflow_lists_every_todo_category(self) -> None:
         from rebrew.todo import CATEGORY_COLORS
 
-        text = (_SRC / "rebrew-workflow" / "SKILL.md").read_text(encoding="utf-8")
+        text = _skills()["rebrew-workflow"]
         missing = sorted(c for c in CATEGORY_COLORS if c not in text)
         assert missing == [], f"rebrew-workflow SKILL.md 'todo -c' list lacks {missing}"
 
     def test_intake_lists_every_decompiler_backend(self) -> None:
         from rebrew.decompiler import BACKENDS
 
-        text = (_SRC / "rebrew-intake" / "SKILL.md").read_text(encoding="utf-8")
+        text = _skills()["rebrew-intake"]
         missing = sorted(b for b in (*BACKENDS, "ghidra", "auto") if b not in text)
         assert missing == [], f"rebrew-intake SKILL.md --decomp-backend list lacks {missing}"
 
@@ -259,7 +264,7 @@ class TestSkillFacts:
         """
         from rebrew.config import GHIDRA_MCP_ENDPOINT_ENV
 
-        text = (_SRC / "rebrew-ghidra-sync" / "SKILL.md").read_text(encoding="utf-8")
+        text = _skills()["rebrew-ghidra-sync"]
         assert GHIDRA_MCP_ENDPOINT_ENV in text, (
             f"rebrew-ghidra-sync SKILL.md lacks {GHIDRA_MCP_ENDPOINT_ENV}"
         )
@@ -276,7 +281,7 @@ class TestSkillFacts:
         import rebrew.matcher.compiler as compiler
         from rebrew.matcher import MSVC_SWEEP_TIERS
 
-        text = (_SRC / "rebrew-matching/references/flag-sweep.md").read_text(encoding="utf-8")
+        text = _texts(_SRC)["rebrew-matching/references/flag-sweep.md"]
         documented = {
             tier: int(count.replace(",", ""))
             for tier, count in _FLAG_SWEEP_TIER_RE.findall(text)
@@ -299,9 +304,7 @@ class TestSkillFacts:
         from rebrew.metadata.bindings import DATA_KINDS
         from rebrew.metadata.data import DATA_STORAGE_KINDS
 
-        text = (_SRC / "rebrew-data-analysis/references/data-annotations.md").read_text(
-            encoding="utf-8"
-        )
+        text = _texts(_SRC)["rebrew-data-analysis/references/data-annotations.md"]
         missing_storage = sorted(k for k in DATA_STORAGE_KINDS if f"`{k}`" not in text)
         missing_kind = sorted(k for k in DATA_KINDS if f"`{k}`" not in text)
         assert missing_storage == [], (
@@ -318,7 +321,7 @@ class TestSkillFacts:
         )
         from rebrew.matcher.scoring import _PROLOGUE_BONUS
 
-        text = (_SRC / "rebrew-matching/references/codegen-hints.md").read_text(encoding="utf-8")
+        text = _texts(_SRC)["rebrew-matching/references/codegen-hints.md"]
         for weight in (
             WEIGHT_LEN_DIFF,
             WEIGHT_BYTE,
@@ -342,8 +345,8 @@ class TestSkillFacts:
 
         from rebrew.matching import cli as matching_cli
 
-        text = (_SRC / "rebrew-matching/SKILL.md").read_text(encoding="utf-8")
-        text += (_SRC / "rebrew-matching/references/flag-sweep.md").read_text(encoding="utf-8")
+        texts = _texts(_SRC)
+        text = texts["rebrew-matching/SKILL.md"] + texts["rebrew-matching/references/flag-sweep.md"]
         for func_name, param in (
             ("run", "mutation_focus"),
             ("batch", "mutation_focus"),
@@ -366,7 +369,7 @@ class TestSkillFacts:
         """
         dashed = {
             rel: n
-            for rel, path in sorted(_files(_SRC).items())
-            if path.suffix == ".md" and (n := path.read_text(encoding="utf-8").count("\u2014"))
+            for rel, text in sorted(_texts(_SRC).items())
+            if rel.endswith(".md") and (n := text.count("\u2014"))
         }
         assert dashed == {}, f"{dashed} carry em dashes; reword with a colon, comma, or hyphen"

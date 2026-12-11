@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +30,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
 MANIFEST = ROOT / "MANIFEST.in"
 PKG = ROOT / "src" / "rebrew"
+
+
+@cache
+def _pkg_py_files() -> tuple[Path, ...]:
+    """Packaged ``*.py`` paths; several packaging scans re-walk the same tree."""
+    return tuple(sorted(PKG.rglob("*.py")))
 
 _BREAKING_PREFIX = "- **Breaking:** "
 
@@ -1054,7 +1061,7 @@ class TestPackagingMetadata:
         assert install_lines, "fetch_m2c no longer documents how to install m2c"
         for line in install_lines:
             assert f"m2c.git@{rev}" in line, f"unpinned m2c install: {line.strip()}"
-        for path in sorted(PKG.rglob("*.py")):
+        for path in _pkg_py_files():
             for line in path.read_text(encoding="utf-8").splitlines():
                 if "matt-kempster/m2c.git" not in line or "pip install" not in line:
                     continue
@@ -1990,7 +1997,7 @@ class TestPackagedDataFiles:
         trigger distro package linter warnings (non-executable-script).
         """
         shebang_files: list[str] = []
-        for path in PKG.rglob("*.py"):
+        for path in _pkg_py_files():
             # Only the first two bytes decide a shebang; skip reading the body.
             with path.open("rb") as handle:
                 if handle.read(2) == b"#!":
@@ -2041,7 +2048,7 @@ class TestUserFacingDocPointers:
     def test_console_doc_pointers_name_the_repo(self) -> None:
         unqualified = [
             f"{path.relative_to(ROOT)}:{lineno}"
-            for path in sorted(PKG.rglob("*.py"))
+            for path in _pkg_py_files()
             for lineno, text in self._user_facing_strings(path)
             if self._POINTER.search(text) and "rebrew repo" not in text
         ]

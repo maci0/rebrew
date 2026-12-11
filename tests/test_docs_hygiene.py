@@ -136,7 +136,7 @@ def test_every_lint_code_documented() -> None:
     )
     errors = sum(1 for code in codes if code.startswith("E"))
     warnings = len(codes) - errors
-    cli = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    cli = _cli_md()
     assert f"{errors} E-codes, {warnings} W-codes" in cli, (
         "docs/CLI.md lint section should quote the emitted code counts: "
         f"{errors} E-codes, {warnings} W-codes"
@@ -158,7 +158,7 @@ def test_every_builtin_component_has_valid_panel() -> None:
 def test_every_cli_command_documented() -> None:
     names = {c.name for c in BUILTIN_COMPONENTS}
     assert names, "no CLI commands found — the manifest is empty"
-    cli = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    cli = _cli_md()
     missing = sorted(
         n for n in names if f"### `rebrew {n}`" not in cli and f"## `rebrew {n}`" not in cli
     )
@@ -202,7 +202,7 @@ def test_every_nested_cli_route_is_documented() -> None:
     pending: list[tuple[tuple[str, ...], Command]] = [
         ((name,), command) for name, command in root.commands.items() if name in builtin_names
     ]
-    reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    reference = _cli_md()
     missing: list[str] = []
     while pending:
         path, command = pending.pop()
@@ -224,7 +224,7 @@ def test_every_cli_option_documented() -> None:
     from rebrew.app.main import app
 
     root = typer.main.get_command(app)
-    reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    reference = _cli_md()
     headings = list(_CLI_HEADING_RE.finditer(reference))
     global_options = {"--help", "--version", "--verbose", "--quiet"}
     problems: list[str] = []
@@ -302,7 +302,7 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
             leaves += 1
 
     walk(root)
-    cli = " ".join((ROOT / "docs" / "CLI.md").read_text(encoding="utf-8").split())
+    cli = " ".join(_cli_md().split())
     expected = (
         f"The CLI exposes {groups + leaves} surfaces: {leaves} leaf commands "
         f"and {groups} groups, including the root."
@@ -311,7 +311,7 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
     # The Entry Points table counts each top-level command (group plus nested
     # operations); pin each to the tree so a new subcommand cannot leave the
     # table summing short of the header.
-    reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    reference = _cli_md()
 
     def surface_count(command: object) -> int:
         if isinstance(command, TyperGroup):
@@ -368,7 +368,7 @@ def test_architecture_diagram_format_pointer_resolves() -> None:
     deleted.  Only the format pointer is checked: the diagram also names docs
     in a sibling ``ai-decomp`` wiki, which no file here owns.
     """
-    diagram = (ROOT / "docs" / "architecture.drawio").read_text(encoding="utf-8")
+    diagram = _architecture_drawio()
     missing = [
         name
         for name in re.findall(r"format: (\S+\.md)", diagram)
@@ -388,7 +388,7 @@ def test_architecture_diagram_cli_routes_resolve() -> None:
     from rebrew.app.main import app
 
     root = typer.main.get_command(app)
-    diagram = (ROOT / "docs" / "architecture.drawio").read_text(encoding="utf-8")
+    diagram = _architecture_drawio()
     labels = _MXCELL_VALUE_RE.findall(diagram)
     segments: list[str] = []
     for label in labels:
@@ -583,6 +583,7 @@ _ADR_HEADER_FIELD_RE = re.compile(r"^- \*\*([^*]+)\*\*:", re.M)
 _ADR_LINK_RE = re.compile(r"\((\d{3}-[\w-]+\.md)\)")
 _ADR_INDEX_ROW_RE = re.compile(r"^\| (\d{3}) \|", re.M)
 _ADR_INDEX_CLAIM_RE = re.compile(r"\[(\d{3})\]\(")
+_ADR_RECORD_RE = re.compile(r"\[ADR-(\d{3})\]\(")
 
 _ADR_REQUIRED_SECTIONS = ("## Context", "## Decision", "## Consequences")
 
@@ -599,24 +600,62 @@ def _prd_files() -> tuple[Path, ...]:
     return tuple(sorted(p for p in d.glob("[0-9]*.md") if not p.name.startswith("00-")))
 
 
+@cache
+def _adr_texts() -> dict[str, str]:
+    """ADR bodies by filename; several ADR tests re-read every record."""
+    return {p.name: p.read_text(encoding="utf-8") for p in _adr_files()}
+
+
+@cache
+def _prd_texts() -> dict[str, str]:
+    """PRD bodies by filename; the listing/status check re-reads each once."""
+    return {p.name: p.read_text(encoding="utf-8") for p in _prd_files()}
+
+
+@cache
+def _adr_index_text() -> str:
+    return (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
+
+
+@cache
+def _prd_index_text() -> str:
+    return (ROOT / "docs" / "prd" / "README.md").read_text(encoding="utf-8")
+
+
+@cache
+def _cli_md() -> str:
+    """``docs/CLI.md``; half a dozen CLI hygiene tests re-read it."""
+    return (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+
+
+@cache
+def _makefile_text() -> str:
+    """Makefile body; phony/help/target checks each re-read it."""
+    return (ROOT / "Makefile").read_text(encoding="utf-8")
+
+
+@cache
+def _architecture_drawio() -> str:
+    return (ROOT / "docs" / "architecture.drawio").read_text(encoding="utf-8")
+
+
 def test_every_adr_has_lifecycle_fields() -> None:
     """Every ADR carries a Status from the convention and a dated header.
 
     An accepted record that is silently reversed by the code is worse than a
     missing one, because readers trust the status and build on it.
     """
-    adrs = _adr_files()
-    assert adrs, "no ADR files found — the glob may be stale"
+    texts = _adr_texts()
+    assert texts, "no ADR files found — the glob may be stale"
     bad: list[str] = []
-    for path in adrs:
-        text = path.read_text(encoding="utf-8")
+    for name, text in texts.items():
         if not _ADR_STATUS_LINE_RE.search(text):
-            bad.append(f"{path.name}: no Status ({_ADR_STATUS})")
+            bad.append(f"{name}: no Status ({_ADR_STATUS})")
         if not _ADR_DATE_LINE_RE.search(text):
-            bad.append(f"{path.name}: no `YYYY-MM` Date line")
+            bad.append(f"{name}: no `YYYY-MM` Date line")
         missing = [s for s in _ADR_REQUIRED_SECTIONS if s not in text]
         if missing:
-            bad.append(f"{path.name}: missing section(s) {missing}")
+            bad.append(f"{name}: missing section(s) {missing}")
     assert not bad, "ADR lifecycle/structure problems:\n  " + "\n  ".join(bad)
 
 
@@ -629,12 +668,11 @@ def test_every_adr_header_is_exactly_status_and_date() -> None:
     blocks that disagree, because only one of them is the convention's.
     """
     bad: list[str] = []
-    for path in _adr_files():
-        text = path.read_text(encoding="utf-8")
+    for name, text in _adr_texts().items():
         preamble = text.split("## Context", 1)[0]
         fields = _ADR_HEADER_FIELD_RE.findall(preamble)
         if fields != ["Status", "Date"]:
-            bad.append(f"{path.name}: header fields {fields} (expected ['Status', 'Date'])")
+            bad.append(f"{name}: header fields {fields} (expected ['Status', 'Date'])")
     assert not bad, "ADR header drift from the convention:\n  " + "\n  ".join(bad)
 
 
@@ -644,8 +682,8 @@ def test_adr_index_lists_every_record() -> None:
     An index that lags the directory is how a superseded record stays
     readable as current.
     """
-    index = (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
-    on_disk = {p.name[:3] for p in _adr_files()}
+    index = _adr_index_text()
+    on_disk = {name[:3] for name in _adr_texts()}
     listed = set(_ADR_INDEX_ROW_RE.findall(index))
     missing = sorted(on_disk - listed)
     stale = sorted(listed - on_disk)
@@ -657,13 +695,12 @@ def test_adr_index_lists_every_record() -> None:
 
 def test_adr_cross_references_resolve() -> None:
     """Every ``NNN-short-title.md`` link in an ADR or its index names a real record."""
-    adr_dir = ROOT / "docs" / "adr"
-    targets = {p.name for p in _adr_files()}
+    targets = set(_adr_texts())
     dangling: list[str] = []
-    for path in [*_adr_files(), adr_dir / "README.md"]:
-        for link in _ADR_LINK_RE.findall(path.read_text(encoding="utf-8")):
+    for name, text in (*_adr_texts().items(), ("README.md", _adr_index_text())):
+        for link in _ADR_LINK_RE.findall(text):
             if link not in targets:
-                dangling.append(f"{path.name} -> {link}")
+                dangling.append(f"{name} -> {link}")
     assert not dangling, "ADR links to a record that does not exist:\n  " + "\n  ".join(dangling)
 
 
@@ -674,7 +711,6 @@ def test_adr_lifecycle_links_are_bidirectional() -> None:
     vice versa — sends a reader of one record to a story the other
     record does not tell. The index row and the record must agree too.
     """
-    record_re = re.compile(r"\[ADR-(\d{3})\]\(")
 
     def status_block(text: str) -> str:
         block: list[str] = []
@@ -692,9 +728,9 @@ def test_adr_lifecycle_links_are_bidirectional() -> None:
             return set()
         tail = block[start + len(verb) :]
         end = tail.find(". ")
-        return set(record_re.findall(tail[:end] if end >= 0 else tail))
+        return set(_ADR_RECORD_RE.findall(tail[:end] if end >= 0 else tail))
 
-    status = {p.name[:3]: status_block(p.read_text(encoding="utf-8")) for p in _adr_files()}
+    status = {name[:3]: status_block(text) for name, text in _adr_texts().items()}
     bad: list[str] = []
     for num, block in status.items():
         for other in linked(block, "Amended by"):
@@ -709,7 +745,7 @@ def test_adr_lifecycle_links_are_bidirectional() -> None:
         for other in linked(block, "Supersedes"):
             if num not in linked(status.get(other, ""), "Superseded by"):
                 bad.append(f"ADR-{num} supersedes ADR-{other}, no Superseded by back")
-    index = (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
+    index = _adr_index_text()
     for line in index.splitlines():
         row = _ADR_INDEX_ROW_RE.match(line)
         if row is None:
@@ -742,17 +778,16 @@ def test_adr_dead_command_names_are_gone() -> None:
         "rebrew crt-match",
     )
     bad: list[str] = []
-    for path in _adr_files():
-        text = path.read_text(encoding="utf-8")
+    for name, text in _adr_texts().items():
         for token in dead:
             if f"`{token}`" in text:
-                bad.append(f"{path.name}: dead command `{token}`")
+                bad.append(f"{name}: dead command `{token}`")
         for line in text.splitlines():
             for token in ("rebrew cross-import", "rebrew lib-match"):
                 if f"`{token}`" in line and not any(
                     word in line for word in ("became", "renamed", "was", "landed as")
                 ):
-                    bad.append(f"{path.name}: `{token}` outside a rename note")
+                    bad.append(f"{name}: `{token}` outside a rename note")
     assert not bad, "ADR dead command names:\n  " + "\n  ".join(bad)
 
 
@@ -762,16 +797,16 @@ def test_every_prd_is_listed_and_carries_status() -> None:
     The PRDs are the record of what ships; a PRD missing from the index or
     missing a status is a requirement set nobody can date or trust.
     """
-    prds = _prd_files()
-    assert prds, "no PRD files found — the glob may be stale"
-    index = (ROOT / "docs" / "prd" / "README.md").read_text(encoding="utf-8")
-    unlisted = [p.name for p in prds if p.name not in index]
+    texts = _prd_texts()
+    assert texts, "no PRD files found — the glob may be stale"
+    index = _prd_index_text()
+    unlisted = [name for name in texts if name not in index]
     assert not unlisted, f"PRD(s) absent from docs/prd/README.md: {unlisted}"
     bad = [
-        f"{p.name}: missing {line}"
-        for p in prds
+        f"{name}: missing {line}"
+        for name, text in texts.items()
         for line in ("- **Status**:", "- **Date**:", "- **Owner**:")
-        if line not in p.read_text(encoding="utf-8")
+        if line not in text
     ]
     assert not bad, "PRD header problems:\n  " + "\n  ".join(bad)
 
@@ -911,7 +946,7 @@ def test_no_module_imports_another_modules_private_name() -> None:
 def _unknown_make_targets(docs: tuple[Path, ...]) -> tuple[list[str], int]:
     """Make targets ``docs`` name that the Makefile does not define, and how
     many target references were seen (so a stale regex cannot pass silently)."""
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    makefile = _makefile_text()
     defined = set(_MAKE_TARGET_DEF_RE.findall(makefile))
     unknown: list[str] = []
     named = 0
@@ -969,7 +1004,7 @@ def test_every_makefile_target_is_phony() -> None:
     missing-prerequisite message that never prints.  ``layering-check`` sat
     outside the list for exactly this long.
     """
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    makefile = _makefile_text()
     block = _PHONY_BLOCK_RE.search(makefile)
     assert block is not None, "no .PHONY declaration in the Makefile"
     declared = set(block.group(1).replace("\\", " ").split())
@@ -993,7 +1028,7 @@ def test_every_contributor_target_is_in_make_help() -> None:
 
     Check that every contributor target appears in that list.
     """
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    makefile = _makefile_text()
     defined = set(_MAKE_SIMPLE_DEF_RE.findall(makefile))
     listed = set(_MAKE_HELP_LISTED_RE.findall(makefile))
     public = {
