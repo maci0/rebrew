@@ -668,7 +668,16 @@ class TestLinkSweepTemplate:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, ["--link-cmd", template, "--json"])
         assert result.exit_code == 2
-        assert "error" in cli_payload(result)
+        payload = cli_payload(result)
+        assert payload["code"] == 2
+        # The unclosed-brace template surfaces the formatter's own message;
+        # every other invalid shape names the placeholder rule.
+        if template.endswith("{out"):
+            assert payload["error"] == "expected '}' before end of string"
+        else:
+            assert payload["error"] == (
+                "--link-cmd must contain {options} and {out}, with no other placeholders"
+            )
         assert list(tmp_path.iterdir()) == []
 
     def test_template_can_repeat_valid_placeholders(self) -> None:

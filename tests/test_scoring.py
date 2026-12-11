@@ -931,19 +931,52 @@ class TestScoringFuzzing:
             b1 = rng.randbytes(len1)
             b2 = rng.randbytes(len2)
 
-            # Score and similarity must not crash on malformed/random bytes
+            # Score and similarity must not crash on malformed/random
+            # bytes, and their verdicts must stay exact: ``>= 0`` / type
+            # checks alone pass a scorer that charges nothing for a real
+            # diff (or accepts empty inputs at the exact gate).
             score = score_candidate(b1, b2)
             assert isinstance(score, Score)
             assert score.length_diff == abs(len1 - len2)
-            assert score.length_diff >= 0
             assert score.byte_score >= 0.0
             assert isinstance(score.total, float)
+            if not b1 and not b2:
+                assert score.total == sys.float_info.max
+                assert not score.total < EXACT_SCORE_THRESHOLD
+            elif b1 == b2:
+                assert (score.byte_score, score.reloc_score, score.mnemonic_score) == (
+                    0.0,
+                    0.0,
+                    0.0,
+                )
+                assert score.total < EXACT_SCORE_THRESHOLD
+            else:
+                assert (
+                    score.length_diff
+                    or score.byte_score
+                    or score.reloc_score
+                    or score.mnemonic_score
+                ), (len1, len2, score)
+                assert not score.total < EXACT_SCORE_THRESHOLD, (len1, len2, score.total)
+                expected = (
+                    score.length_diff * 3.0
+                    + score.byte_score * 1000.0
+                    + score.reloc_score * 500.0
+                    + score.mnemonic_score * 200.0
+                    + score.prologue_bonus
+                )
+                assert score.total == pytest.approx(expected, abs=0.01)
 
             sim = structural_similarity(b1, b2)
             assert isinstance(sim, StructuralSimilarity)
             assert sim.total_insns >= 0
             assert 0.0 <= sim.mnemonic_match_ratio <= 1.0
             assert 0.0 <= sim.structural_ratio <= 1.0
+            assert (
+                sim.exact + sim.reloc_only + sim.register_only + sim.structural == sim.total_insns
+            ), sim
+            if b1 == b2 and b1:
+                assert sim.mnemonic_match_ratio == 1.0 or sim.total_insns == 0, sim
 
     def test_extreme_edge_cases(self) -> None:
         """Test with extreme edge cases (all zeros, all 0xFF, size mismatches)."""

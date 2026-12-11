@@ -132,7 +132,12 @@ def test_pat_line_rejects_tampered_bytes(code: bytes, reloc_offsets: list[int]) 
 
     line = bytes_to_pat_line("_f", bytes(obj), relocs)
     sigs = flirt.parse_pat(line + "\n---\n")
-    matches = flirt.compile(sigs).match(bytes(tampered))
+    matcher = flirt.compile(sigs)
+    # Baseline first: a signature that never matches even the untampered
+    # bytes (broken lead/CRC) would pass the tamper rejection vacuously.
+    untampered = matcher.match(bytes(obj))
+    assert len(untampered) == 1 and untampered[0].names[0][0] == "_f"
+    matches = matcher.match(bytes(tampered))
     assert len(matches) == 0
 
 

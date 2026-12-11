@@ -3865,7 +3865,14 @@ class TestSourceVA:
             ],
         )
         assert result.exit_code == 2, result.output
-        assert "error" in result.output
+        payload = cli_payload(result)
+        assert payload["code"] == 2
+        if source_va == "bad-address":
+            assert payload["error"] == "Invalid hex VA: 'bad-address'"
+        else:
+            assert payload["error"] == (
+                f"source VA {source_va} is not an available EXACT/RELOC donor in target 'SRC'"
+            )
 
     def test_explicit_donor_still_obeys_score_threshold(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3911,7 +3918,10 @@ class TestSourceVA:
             ["source", "import-related", "--from", "SRC", *extra, "--dry-run", "--json"],
         )
         assert result.exit_code == 2, result.output
-        assert "error" in result.output
+        assert cli_payload(result) == {
+            "error": "--min-score and --min-gap must be finite numbers",
+            "code": 2,
+        }
 
 
 class TestSameVaPreview:

@@ -344,4 +344,7 @@ class TestCryptoScanCli:
         )
         assert result.exit_code == 2
         payload = cli_payload(result)
-        assert "error" in payload
+        assert payload == {
+            "error": f"binary not found: {tmp_path / 'absent.exe'}",
+            "code": 2,
+        }

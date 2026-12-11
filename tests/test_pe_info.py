@@ -754,7 +754,10 @@ class TestPeInfoCli:
         )
         assert result.exit_code == 2
         payload = cli_payload(result)
-        assert "error" in payload
+        assert payload == {
+            "error": f"binary not found: {tmp_path / 'absent.exe'}",
+            "code": 2,
+        }
 
     def test_unsupported_binary_exits_two(self, tmp_path: Path) -> None:
         path = tmp_path / "notes.txt"
@@ -762,4 +765,6 @@ class TestPeInfoCli:
         result = runner.invoke(rebrew.app.main.app, ["binary", "pe", str(path), "--json"])
         assert result.exit_code == 2
         payload = cli_payload(result)
-        assert "error" in payload
+        assert payload["code"] == 2
+        assert payload["error"].startswith(f"cannot inspect {path}: ")
+        assert "Cannot detect binary format" in payload["error"]

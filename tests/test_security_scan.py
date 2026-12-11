@@ -424,7 +424,10 @@ class TestSecurityScanCli:
             ["source", "security", str(tmp_path), "--min-severity", "bogus", "--json"],
         )
         assert result.exit_code == 2
-        assert "error" in cli_payload(result)
+        assert cli_payload(result) == {
+            "error": "invalid --min-severity 'bogus'; expected one of: high, medium, low",
+            "code": 2,
+        }
 
     def test_missing_directory_errors(self, tmp_path: Path) -> None:
         result = runner.invoke(
@@ -432,7 +435,10 @@ class TestSecurityScanCli:
             ["source", "security", str(tmp_path / "absent"), "--json"],
         )
         assert result.exit_code == 2
-        assert "error" in cli_payload(result)
+        assert cli_payload(result) == {
+            "error": f"source directory not found: {tmp_path / 'absent'}",
+            "code": 2,
+        }
 
     def test_default_directory_from_project(self, tmp_path: Path, monkeypatch: Any) -> None:
         (tmp_path / "rebrew-project.toml").write_text(

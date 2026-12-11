@@ -227,7 +227,11 @@ class TestVendor:
 
     def test_io_failure_has_json_error(self, tmp_path: Path) -> None:
         result = CliRunner().invoke(app, ["--root", str(tmp_path), "--json", "missing.toml"])
-        assert result.exit_code == 2 and "error" in cli_payload(result)
+        assert result.exit_code == 2
+        assert cli_payload(result) == {
+            "error": f"[Errno 2] No such file or directory: '{tmp_path / 'missing.toml'}'",
+            "code": 2,
+        }
 
     def test_nested_files_and_shared_checksums(self, tmp_path: Path) -> None:
         manifest = _tree(tmp_path)
