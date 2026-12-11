@@ -1185,9 +1185,7 @@ def check(
         has_flags_make = any(
             (d / "flags.make").is_file() for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
         )
-        if has_flags_make and not (build_dir / "build.ninja").is_file():
-            pass
-        else:
+        if not (has_flags_make and not (build_dir / "build.ninja").is_file()):
             return _check_file_api(build_dir, api, project_root, objects=objects)
 
     # Every compile target of the Makefile generator has a flags.make; utility

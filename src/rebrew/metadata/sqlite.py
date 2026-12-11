@@ -1169,6 +1169,27 @@ def _is_upgradable_v2(location: Path) -> bool:
     )
 
 
+def _is_upgradable(location: Path) -> bool:
+    """Whether *location* is any pre-current schema eligible for the in-place upgrade chain."""
+    return _is_migratable_legacy(location) or any(
+        probe(location)
+        for probe in (
+            _is_upgradable_v2,
+            _is_upgradable_v3,
+            _is_upgradable_v4,
+            _is_upgradable_v5,
+            _is_upgradable_v6,
+            _is_upgradable_v7,
+            _is_upgradable_v8,
+            _is_upgradable_v9,
+            _is_upgradable_v10,
+            _is_upgradable_v11,
+            _is_upgradable_v12,
+            _is_upgradable_v13,
+        )
+    )
+
+
 def _connections() -> dict[Path, sqlite3.Connection]:
     connections: dict[Path, sqlite3.Connection] | None = getattr(_CONNECTIONS, "active", None)
     if connections is None:
@@ -1320,21 +1341,7 @@ class SqliteStore:
                 # tests) and v5 (no type guards) databases upgrade in place on
                 # first access, even reads: the read-only check rejects them,
                 # so upgrade via the write path and retry the read.
-                if not (
-                    _is_migratable_legacy(self.location)
-                    or _is_upgradable_v2(self.location)
-                    or _is_upgradable_v3(self.location)
-                    or _is_upgradable_v4(self.location)
-                    or _is_upgradable_v5(self.location)
-                    or _is_upgradable_v6(self.location)
-                    or _is_upgradable_v7(self.location)
-                    or _is_upgradable_v8(self.location)
-                    or _is_upgradable_v9(self.location)
-                    or _is_upgradable_v10(self.location)
-                    or _is_upgradable_v11(self.location)
-                    or _is_upgradable_v12(self.location)
-                    or _is_upgradable_v13(self.location)
-                ):
+                if not _is_upgradable(self.location):
                     raise
                 with self.transaction():
                     pass

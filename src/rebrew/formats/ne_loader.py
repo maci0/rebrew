@@ -333,11 +333,9 @@ def parse_entry_table(data: bytes, ne_offset: int, header: NeHeader) -> list[tup
             if pos + size > end:
                 return out
             ordinal += 1
-            if indicator == _ENTRY_CONSTANT:
-                pass
-            elif indicator == _ENTRY_MOVABLE:
+            if indicator == _ENTRY_MOVABLE:
                 out.append((ordinal, data[pos + 3], u16(data, pos + 4)))
-            else:
+            elif indicator != _ENTRY_CONSTANT:
                 out.append((ordinal, indicator, u16(data, pos + 1)))
             pos += size
     return out

@@ -3444,6 +3444,18 @@
                         }
                       ]
                     },
+                    "then": {
+                      "enum": [
+                        "download",
+                        "verdict",
+                        "final",
+                        "wait",
+                        "retry",
+                        "new_key",
+                        "new_key_wait"
+                      ],
+                      "type": "string"
+                    },
                     "type": {
                       "type": "string"
                     }
@@ -15967,6 +15979,18 @@
                   }
                 ]
               },
+              "then": {
+                "enum": [
+                  "download",
+                  "verdict",
+                  "final",
+                  "wait",
+                  "retry",
+                  "new_key",
+                  "new_key_wait"
+                ],
+                "type": "string"
+              },
               "type": {
                 "type": "string"
               }
@@ -17136,6 +17160,18 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "then": {
+                      "enum": [
+                        "download",
+                        "verdict",
+                        "final",
+                        "wait",
+                        "retry",
+                        "new_key",
+                        "new_key_wait"
+                      ],
+                      "type": "string"
                     },
                     "type": {
                       "type": "string"

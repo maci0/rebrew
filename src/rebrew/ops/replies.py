@@ -282,6 +282,7 @@ class NotRunError(TypedDict, total=False):
     error_code: str | None
     retry_after: float | None
     cost: Literal["billed", "free", "unknown"]
+    then: Literal["download", "verdict", "final", "wait", "retry", "new_key", "new_key_wait"]
 
 
 class FileDigest(TypedDict):

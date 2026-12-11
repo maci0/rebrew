@@ -704,10 +704,9 @@ class VerifyCacheEntry:
             # widening the exact-type test must spell out.
             value_type = type(value)
             accepted = kinds[name]
-            if value_type in accepted or (value_type is int and float in accepted):
-                pass
-            elif not isinstance(value, accepted) or (
-                isinstance(value, bool) and bool not in accepted
+            if not (value_type in accepted or (value_type is int and float in accepted)) and (
+                not isinstance(value, accepted)
+                or (isinstance(value, bool) and bool not in accepted)
             ):
                 raise TypeError(
                     f"verify cache field {name!r} holds {type(value).__name__}, "

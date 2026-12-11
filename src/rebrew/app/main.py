@@ -934,12 +934,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
                 sys.stdout.write(_render_root_help_plain(ordered_components, width))
                 sys.stdout.flush()
             except BrokenPipeError:
-                try:
-                    devnull = os.open(os.devnull, os.O_WRONLY)
-                    os.dup2(devnull, sys.stdout.fileno())
-                    os.close(devnull)
-                except OSError:
-                    pass
+                _redirect_stdout_to_devnull()
                 sys.exit(141)
             except KeyboardInterrupt:
                 sys.exit(130)
@@ -1136,12 +1131,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
         sys.stdout.write("\n")
         sys.stdout.flush()
     except BrokenPipeError:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            os.close(devnull)
-        except OSError:
-            pass
+        _redirect_stdout_to_devnull()
         sys.exit(141)
     except KeyboardInterrupt:
         sys.exit(130)
@@ -1160,6 +1150,16 @@ def _stderr_pipe_closed() -> bool:
     except BrokenPipeError, ValueError, OSError:
         return True
     return False
+
+
+def _redirect_stdout_to_devnull() -> None:
+    """Point stdout's fd at /dev/null so interpreter shutdown stays quiet after EPIPE."""
+    with contextlib.suppress(OSError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, sys.stdout.fileno())
+        finally:
+            os.close(devnull)
 
 
 def _silence_stdout_pipe() -> None:
