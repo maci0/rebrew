@@ -6505,8 +6505,40 @@ unshare() {
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert "nested quotes" in recipe
         assert "FLAGS='-k \\\"foo or bar\\\"'" in recipe
+        # FLAGS with embedded quotes must not expand inside " $(FLAGS) ".
+        assert "flags_val='$(FLAGS)'" in recipe
+        assert 'case " $$flags_val " in' in recipe
         assert recipe.index("collected no tests") < recipe.index("nested quotes")
         assert recipe.index("nested quotes") < recipe.index("exit $$pytest_rc")
+
+    def test_test_one_refuses_dangling_flags_option(self) -> None:
+        """Bare ``FLAGS=-k`` must refuse before pytest's usage error.
+
+        ``make test-one ... FLAGS=-k single_value`` assigns ``FLAGS=-k`` and
+        treats ``single_value`` as another make goal, so pytest used to die
+        on ``argument -k: expected one argument`` with no quote hint.
+        ``ensure-flags-value`` names the quoted spelling before soft-warns
+        and is shared with ``test-failed``.
+        """
+        makefile = _makefile_text()
+        early = makefile.split("\nensure-flags-value:", 1)[1].split("\n\n", 1)[0]
+        assert "ends with" in early
+        assert 'FLAGS=\\"-k single_value\\"' in early
+        assert "Unquoted FLAGS=-k" in early
+        # Copy FLAGS through a single-quoted shell var so nested
+        # FLAGS='-k "foo or bar"' does not break "$(FLAGS)" expansion.
+        assert "flags_val='$(FLAGS)'" in early
+        assert "ensure-flags-value" in _makefile_prereqs("test-one")
+        assert "ensure-flags-value" in _makefile_prereqs("test-failed")
+        # Before host soft-warns, like ensure-test-one-t.
+        deps = re.search(r"(?m)^test-one:(?P<deps>[^\n]*)$", makefile)
+        assert deps is not None
+        dep_line = deps.group("deps")
+        assert dep_line.index("ensure-flags-value") < dep_line.index("warn-resembl")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert "flags_val='$(FLAGS)'" in recipe
+        assert 'case " $$flags_val " in' in recipe
+        assert 'case " $(FLAGS) " in' not in recipe
 
     def test_test_failed_reruns_recorded_failures(self) -> None:
         """``make test-failed`` reruns ``--lf`` instead of the whole suite.

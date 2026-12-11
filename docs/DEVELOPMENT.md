@@ -162,7 +162,7 @@ reports them; `make help` lists contributor targets. Notes found only here:
 
 ```bash
 make setup  # installs pre-push hooks for make test and make idempotency-check
-make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/nodeid (T=, FLAGS="-k ..." to narrow)
+make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/nodeid (T=, FLAGS="-k ..." to narrow; quotes required)
 make test-failed  # rerun only the failures recorded by the last make test/test-one run
 make lint   # ruff check . + ruff format --check (make format for the formatter, make fix for auto-fixable findings incl. biome-format)
 make biome-check  # biome check on dashboard JS (make biome-format writes; make biome installs the pin)

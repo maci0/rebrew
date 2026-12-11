@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check types audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	ensure-test-one-t \
+	ensure-test-one-t ensure-flags-value \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
 	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
 	vnu biome rust \
@@ -102,6 +102,8 @@ BIOME_VERSION = 2.6.6
 #   make test-one T=tests/test_annotation_roundtrip.py
 #   make test-one T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target
 #   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"
+# Quotes on FLAGS are required: bare FLAGS=-k expr makes make treat expr as
+# another goal and leaves FLAGS=-k (pytest then dies on "expected one argument").
 # No default: bare `make test-one` (or T=) refuses instead of silently
 # running a fixed file the caller did not ask for.
 T ?=
@@ -292,7 +294,7 @@ help:
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
 		'  make clean              # remove build/dist artifacts and caches' \
 		'  make test               # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
-		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target (nasm/bun/extras optional)' \
+		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target; FLAGS="-k …" to narrow (quotes required)' \
 		'  make test-failed        # rerun only the failures from the last make test/test-one run (--lf)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
 		'  make lint               # ruff check . + ruff format --check (CI lint job steps)' \
@@ -1403,7 +1405,23 @@ ensure-test-one-t:
 	    exit 1 ;; \
 	esac
 
-test-one: ensure-test-one-t warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+# Refuse FLAGS that end with a pytest option needing a value. Bare
+# `FLAGS=-k expr` makes make treat `expr` as another goal and leaves
+# FLAGS=-k, so pytest dies on "argument -k: expected one argument" with
+# no pointer at the quote spelling. Same shape for --tb/--maxfail/etc.
+ensure-flags-value:
+	@flags_val='$(FLAGS)'; \
+	flags_tail=$$(printf '%s\n' "$$flags_val" | awk '{print $$NF}'); \
+	case "$$flags_tail" in \
+	  -k|-m|-n|--maxfail|--tb|--junitxml|--dist|-p|--basetemp|-o) \
+	    echo "ERROR: FLAGS ends with $$flags_tail but has no value (got: $$flags_val)."; \
+	    echo "Unquoted FLAGS=-k expr makes make treat 'expr' as another goal, leaving FLAGS=-k."; \
+	    echo "Quote the assignment: FLAGS=\"-k single_value\""; \
+	    echo "For spaces in -k: FLAGS='-k \"foo or bar\"'"; \
+	    exit 1 ;; \
+	esac
+
+test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -1479,11 +1497,12 @@ test-one: ensure-test-one-t warn-resembl warn-nasm warn-bun warn-patch warn-unsh
 		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest "$$@" --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(TEST_ONE_NO_PLUGINS) $(FLAGS); \
 	pytest_rc=$$?; \
 	set -e; \
+	flags_val='$(FLAGS)'; \
 	if [ $$pytest_rc -eq 5 ]; then \
-	  echo "ERROR: make test-one collected no tests (T='$(T)' FLAGS='$(FLAGS)'); the filter named nothing that ran. Re-run with a -k expr matching a test in $(T), or T=<file>::<test>. (junit: $(TEST_ONE_JUNITXML))" >&2; \
+	  echo "ERROR: make test-one collected no tests (T='$(T)' FLAGS=$$flags_val); the filter named nothing that ran. Re-run with a -k expr matching a test in $(T), or T=<file>::<test>. (junit: $(TEST_ONE_JUNITXML))" >&2; \
 	fi; \
 	if [ $$pytest_rc -ne 0 ] && [ $$pytest_rc -ne 5 ]; then \
-	  case " $(FLAGS) " in \
+	  case " $$flags_val " in \
 	    *" or "*|*" and "*|*" not "*) \
 	      echo "HINT: FLAGS=-k expressions with spaces need nested quotes so make keeps one argv, e.g. FLAGS='-k \"foo or bar\"' (bare 'or'/'and'/'not' otherwise become extra pytest paths)." >&2 ;; \
 	  esac; \
@@ -1503,7 +1522,7 @@ test-one: ensure-test-one-t warn-resembl warn-nasm warn-bun warn-patch warn-unsh
 # rerun re-records exactly the live ids instead of the stale ones.
 # FLAGS follows every default, as in test-one, so a caller's
 # --junitxml=/--durations=/--tb=/-q still wins.
-test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
 	  echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
 	  echo "Run 'make test' or 'make test-one T=<node>' first; test-failed reruns only its failures."; \
