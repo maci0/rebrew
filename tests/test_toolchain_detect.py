@@ -151,12 +151,17 @@ class TestDetectionText:
         """
         import ast
 
+        from stmt_walk import iter_statements
+
         import rebrew.toolchain_detect as detect
 
         tree = ast.parse(Path(detect.__file__).read_text(encoding="utf-8"))
+        # Docstring owners are statements (plus the module root); collecting
+        # them through the statement walk avoids a first full ``ast.walk``
+        # over every expression just to name those constants.
         docstrings = {
             id(node.body[0].value)
-            for node in ast.walk(tree)
+            for node in (tree, *iter_statements(tree))
             if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))
             and node.body
             and isinstance(node.body[0], ast.Expr)

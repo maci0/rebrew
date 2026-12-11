@@ -1648,21 +1648,26 @@ class TestMetadataTransfer:
 
 class TestStorageBoundary:
     def test_domain_consumers_do_not_import_the_file_backend(self) -> None:
+        from stmt_walk import iter_statements
+
         root = Path(__file__).resolve().parents[1] / "src/rebrew"
+        backends = {
+            "metadata/files.py",
+            "metadata/storage.py",
+            "metadata/replication.py",
+        }
         violations = []
         scanned = 0
         for path in root.rglob("*.py"):
             scanned += 1
-            if path.relative_to(root).as_posix() in {
-                "metadata/files.py",
-                "metadata/storage.py",
-                "metadata/replication.py",
-            }:
+            if path.relative_to(root).as_posix() in backends:
                 continue
             source = path.read_text()
             if "rebrew.metadata.files" not in source:
                 continue  # cannot import it; parsing every file dominated the cost
-            for node in ast.walk(ast.parse(source)):
+            # Statements only: every import is one, and ``ast.walk`` also
+            # visits each expression the gate never reads.
+            for node in iter_statements(ast.parse(source)):
                 if isinstance(node, ast.ImportFrom) and node.module == "rebrew.metadata.files":
                     violations.append(str(path.relative_to(root)))
         assert scanned > 100, f"scanned only {scanned} modules — the walk is broken"

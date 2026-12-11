@@ -47,6 +47,9 @@ _NOT_ENV_VARS = frozenset(
         "REBREW_FLIRT_SIGS_DIR_ENV",
         "REBREW_PROJECTS_ROOT_ENV",
         "REBREW_SKILLS_DIR_ENV",
+        # Shell-local in the CI installers (``REBREW_ROOT="$(pwd)"``), spent only
+        # on the ``--remap-path-prefix``/``BUILD_PATH_PREFIX_MAP`` exports.
+        "REBREW_ROOT",
         "REBREW_SOURCES",
         "REBREW_STATE_VERSION",
         "REBREW_TOML",
