@@ -144,6 +144,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
                 "wall_samples": tight_old,
                 "child_cpu_samples": [0.0] * len(tight_old),
                 "output_sha256": output,
+                "cache_state": "cold: test stub",
             }
         },
     }
@@ -202,6 +203,7 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
                 "wall_samples": tight_old,
                 "child_cpu_samples": [0.0] * len(tight_old),
                 "output_sha256": output,
+                "cache_state": "cold: test stub",
             }
         },
     }

@@ -222,6 +222,8 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "wall_samples_seconds": tight_old,
             "child_cpu_samples_seconds": [0.0] * len(tight_old),
             "output_sha256": bench.EXPECTED_DIGEST[name],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     baseline = {
@@ -294,6 +296,8 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
             "wall_samples_seconds": tight_old,
             "child_cpu_samples_seconds": [0.0] * len(tight_old),
             "output_sha256": bench.EXPECTED_DIGEST[name],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     baseline = {
