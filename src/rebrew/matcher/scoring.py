@@ -124,7 +124,15 @@ def normalize_with_reloc_offsets(
         start = ro
         end = min(ro + width, code_len)
         if start < end:
-            out[start:end] = b"\x00" * (end - start)
+            # Prefer the shared 4-byte zero; otherwise write in place so the
+            # GA/flag-sweep hot path does not allocate a fresh zeros bytes
+            # per reloc slot.
+            span = end - start
+            if span == 4:
+                out[start:end] = _ZERO4
+            else:
+                for i in range(start, end):
+                    out[i] = 0
     return bytes(out)
 
 
@@ -845,7 +853,7 @@ def score_candidate(
         # Negative offsets (reloc before function start) are ignored as
         # elsewhere; `idx >= 0` alone would keep their in-range TAIL (ro=-2,
         # pointer_size=4 → 0,1 survive) and mask bytes no reloc covers.
-        offsets = np.asarray([ro for ro in list(reloc_offsets) if ro >= 0], dtype=np.int64)
+        offsets = np.asarray([ro for ro in reloc_offsets if ro >= 0], dtype=np.int64)
         if offsets.size:
             if reloc_widths:
                 valid = offsets[offsets < min_len]

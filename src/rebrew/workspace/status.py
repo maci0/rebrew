@@ -208,6 +208,14 @@ INFRASTRUCTURE_STATUSES: tuple[str, ...] = (
     "NOT_RUN",
 )
 
+#: Membership index for the earned-work guard: tooling failures plus
+#: ``MISSING_SIZE``. Built once so :func:`effective_status` (and any sibling
+#: that used to spell ``(*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")``) does not
+#: allocate a fresh tuple on every overlay.
+INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
+    (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
+)
+
 # Machine verdicts meaning only "this stub has no real body yet"; a documented
 # STUB is not demoted to one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
@@ -277,7 +285,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
         return ann
-    if ann in EARNED_STATUSES and cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
+    if ann in EARNED_STATUSES and cache in INFRASTRUCTURE_OR_MISSING_SIZE:
         return ann
     return cache or ann or "STUB"
 

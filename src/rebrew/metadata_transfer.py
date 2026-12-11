@@ -168,13 +168,24 @@ def migrate_metadata(
     root = cfg.root.resolve()
     config_path = root / "rebrew-project.toml"
 
-    def prepare() -> tuple[
-        tuple[MetadataStore, ...], list[tuple[Path, dict[str, Any]]], dict[str, Any]
+    def prepare(
+        stores: tuple[MetadataStore, ...] | None = None,
+        destinations: tuple[MetadataStore, ...] | None = None,
+    ) -> tuple[
+        tuple[MetadataStore, ...],
+        tuple[MetadataStore, ...],
+        list[tuple[Path, dict[str, Any]]],
+        dict[str, Any],
     ]:
         source = metadata_store(root / "rebrew-functions.toml").name
         metadata_format(root / "rebrew-functions.toml")
-        stores = _stores(cfg)
-        destinations = _stores(cfg, backend)
+        # Callers that already walked the tree (write path below) pass the
+        # lists through so lock / digest / snapshot / obsolete share one
+        # discovery per backend instead of rediscovering four times.
+        if stores is None:
+            stores = _stores(cfg)
+        if destinations is None:
+            destinations = _stores(cfg, backend)
         digest = _input_digest(stores, destinations, config_path)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError("metadata inputs changed since preview; review a new preview")
@@ -190,6 +201,7 @@ def migrate_metadata(
             raise ValueError("metadata changed while preparing transfer; retry")
         return (
             stores,
+            destinations,
             documents,
             {
                 "source": source,
@@ -210,14 +222,18 @@ def migrate_metadata(
     # A preview, or a migration onto the selected backend, only reports. A transfer reads its
     # sources once, under the locks it writes with: each format-preserving read is a full parse.
     if dry_run or metadata_store(root / "rebrew-functions.toml").name == backend:
-        return prepare()[2]
+        return prepare()[3]
+    # Discover each backend's stores once: ``project_metadata_stores(..., recursive=True)``
+    # walks the tree; lock, prepare, snapshot and obsolete all share these lists.
+    source_stores = _stores(cfg)
+    destination_stores = _stores(cfg, backend)
     with project_toml_lock(root), contextlib.ExitStack() as locks:
         for store in sorted(
-            {store.location: store for store in _stores(cfg)}.values(),
+            {store.location: store for store in source_stores}.values(),
             key=lambda store: str(store.location),
         ):
             locks.enter_context(store.transaction())
-        _, documents, report = prepare()
+        _, destinations, documents, report = prepare(source_stores, destination_stores)
         if not report["changed"]:
             return report
         destination = metadata_store(root / "rebrew-functions.toml", backend=backend, root=root)
@@ -226,12 +242,12 @@ def migrate_metadata(
         # the replaced bytes. Written atomically and verified; a failed copy
         # aborts before any write.
         if backend != "pgsql":
-            _snapshot_destination(root, backend, _stores(cfg, backend))
+            _snapshot_destination(root, backend, destinations)
         with destination.transaction():
             if backend == "pgsql":
-                _snapshot_destination(root, backend, _stores(cfg, backend))
+                _snapshot_destination(root, backend, destinations)
             current_paths = {path for path, _doc in documents}
-            for obsolete in _stores(cfg, backend):
+            for obsolete in destinations:
                 if obsolete.path not in current_paths:
                     obsolete.remove()
             for path, doc in documents:

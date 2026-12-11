@@ -546,7 +546,10 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
     tier_ids = tiers[tier]  # None = all axes
     axes = _flags_to_axes(flags, tier_ids)
 
-    # Sample large products deterministically without materializing them.
+    # Sample large products deterministically without walking every tuple:
+    # ``islice(product(...), step)`` still advances the odometer through the
+    # discarded slots, so a 10M-combo full tier paid for all 10M yields before
+    # keeping ~100k. Mixed-radix indexing jumps straight to every *step*-th.
     total = math.prod(len(a) for a in axes)
     if total > _MAX_SWEEP_COMBOS:
         # Integer ceil: ``total / MAX`` in float raises OverflowError once
@@ -559,10 +562,19 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
             axis_lcm = axis_lcm * len(_axis) // math.gcd(axis_lcm, len(_axis))
         while math.gcd(step, axis_lcm) != 1:
             step += 1
+        axis_lens = [len(a) for a in axes]
         combos = set()
-        for combo in itertools.islice(itertools.product(*axes), None, None, step):
-            flags_str = " ".join(f for f in combo if f)
-            combos.add(flags_str)
+        for index in range(0, total, step):
+            remaining = index
+            parts: list[str] = []
+            # Rightmost axis varies fastest, matching ``itertools.product``.
+            for axis, length in zip(reversed(axes), reversed(axis_lens), strict=True):
+                remaining, choice = divmod(remaining, length)
+                flag = axis[choice]
+                if flag:
+                    parts.append(flag)
+            parts.reverse()
+            combos.add(" ".join(parts))
         warnings.warn(
             f"Flag sweep tier '{tier}' produces {total:,} combinations; "
             f"sampling every {step}th combination down to {len(combos):,} "

@@ -605,18 +605,29 @@ def load_function_units(
     # Collect the eligible functions first, then read their bytes in one
     # batch: per-function extract_raw_bytes re-resolved and re-scanned the
     # section table for every function in the pass.
-    eligible: list[tuple[int, int, str]] = []
-    skipped = 0
-    for va, entry in sorted(registry.items()):
+    #
+    # Filter without sorting the whole registry, then take the lowest-*limit*
+    # VAs: a full ``sorted(registry)`` then truncating paid O(n log n) even
+    # when only ``MAX_CLUSTER_CANDIDATES`` (4000) units are kept.
+    candidates: list[tuple[int, int, str]] = []
+    for va, entry in registry.items():
         if entry.get("is_thunk"):
             continue
         size = try_parse_int(entry.get("canonical_size", 0)) or 0
         if size <= 0:
             continue
-        if len(eligible) >= limit:
-            skipped += 1
-            continue
-        eligible.append((va, size, str(entry.get("list_name") or "")))
+        candidates.append((va, size, str(entry.get("list_name") or "")))
+    if limit <= 0:
+        eligible: list[tuple[int, int, str]] = []
+        skipped = len(candidates)
+    elif len(candidates) <= limit:
+        eligible = sorted(candidates, key=lambda row: row[0])
+        skipped = 0
+    else:
+        import heapq
+
+        eligible = heapq.nsmallest(limit, candidates, key=lambda row: row[0])
+        skipped = len(candidates) - limit
     from rebrew.formats.binary_loader import extract_bytes_many
 
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])

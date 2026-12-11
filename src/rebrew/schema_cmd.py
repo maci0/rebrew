@@ -33,6 +33,15 @@ def main(
     joined = " ".join(words)
     document = build_schema(root, path=joined or None)
     if joined and not document["commands"]:
+        # A single unmatched token cannot be several paths: skip the full
+        # rebuild that existed only to feed the multi-path segmenter.
+        if len(words) < 2:
+            error_exit(
+                f"no command matches {joined!r}",
+                json_mode=json_mode_active(),
+                kind="usage",
+                hint="Run rebrew schema with no path to list every command.",
+            )
         # Fall back to several complete paths given as separate words
         # (`schema test verify`): segment the words into known commands,
         # longest first, so `schema binary functions` stays one path.
