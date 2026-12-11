@@ -2314,34 +2314,48 @@ def extra_durable_sources(root: Path) -> list[Path]:
       (``best.c``, ``<symbol>.best.c``). Losing them restarts a hours-long
       search from scratch on the restored tree.
     """
-    sources = []
+    sources: list[Path] = []
+    # Path membership for dedup: each ``p not in sources`` used to rescan the
+    # growing list (snapshot globs and flirt trees can add hundreds of paths).
+    seen_sources: set[str] = set()
+
+    def _add_source(path: Path) -> None:
+        key = os.fspath(path)
+        if key not in seen_sources:
+            seen_sources.add(key)
+            sources.append(path)
+
+    def _add_sources(paths: list[Path]) -> None:
+        for path in paths:
+            _add_source(path)
+
     ga_runs = root / _GA_RUNS_REL
     if _kept(ga_runs):
-        sources.append(ga_runs)
+        _add_source(ga_runs)
     rebrew_dir_root = root / ".rebrew"
     if rebrew_dir_root.is_dir():
         # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
         # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
         # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
         # ``_kept`` drops ``.before-restore`` copies.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in rebrew_dir_root.iterdir()
-                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p) and p not in sources
+                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p)
             )
         )
     uploads = root / _UPLOADS_REL
     if _kept(uploads):
-        sources.append(uploads)
+        _add_source(uploads)
     for name in ("metadata-journal.toml", "metadata-replication.toml"):
         state = root / ".rebrew" / name
         if _kept(state):
-            sources.append(state)
+            _add_source(state)
     for rel in (_VERIFY_CACHE_REL, _VERIFY_BASELINE_REL):
         candidate = root / rel
         if _kept(candidate):
-            sources.append(candidate)
+            _add_source(candidate)
     targets_dir = root / _VERIFY_TARGETS_REL
     if targets_dir.is_dir():
         # One walk collects all four carried names (not four rglob passes);
@@ -2362,14 +2376,14 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # sidecar too, so a stray one rides, else restore would silently drop
         # bytes a manual copy kept.
         for bucket in carried.values():
-            sources.extend(sorted(bucket))
+            _add_sources(sorted(bucket))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
-        sources.append(ghidra_state)
+        _add_source(ghidra_state)
     for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL, _INCLUDE_CLOSURES_REL):
         candidate = root / rel
         if _kept(candidate):
-            sources.append(candidate)
+            _add_source(candidate)
     # Scan/document caches sit beside the stores (metadata_dir, possibly
     # nested); collect at root and every dir holding one. Walk-based, not
     # toml_store_trees, so SQLite bundles (no TOML trees) find the same dirs.
@@ -2389,29 +2403,29 @@ def extra_durable_sources(root: Path) -> list[Path]:
         for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL):
             candidate = cache_dir / rel
             if _kept(candidate):
-                sources.append(candidate)
+                _add_source(candidate)
         doc_cache_dir = cache_dir / ".rebrew" / "metadata-doc"
         if doc_cache_dir.is_dir():
             # Parsed-document caches carry input fingerprints; a
             # stale copy degrades to a re-parse, never a wrong verdict.
-            sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
+            _add_sources(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL
     if sync_dir.is_dir():
-        sources.extend(
+        _add_sources(
             sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
         )
     pgsql_snapshots = root / _PGSQL_SNAPSHOT_DIR_REL
     if pgsql_snapshots.is_dir():
         # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a
         # later transfer rotated aside so they were not overwritten.
-        sources.extend(
+        _add_sources(
             sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
         )
     prune_snapshots = root / _PRUNE_SNAPSHOT_DIR_REL
     if prune_snapshots.is_dir():
         # ``*.before-prune`` is the latest snapshot, ``*.before-prune.<n>``
         # rotated ones; ``_kept`` admits them as the only copy of deleted rows.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in prune_snapshots.rglob("*")
@@ -2426,19 +2440,19 @@ def extra_durable_sources(root: Path) -> list[Path]:
 
     for snapshot_dir in (rebrew_dir, root):
         if snapshot_dir.is_dir():
-            sources.extend(
+            _add_sources(
                 sorted(
                     p
                     for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB, _BEFORE_RESTORE_GLOB)
                     for p in snapshot_dir.glob(pattern)
-                    if p.is_file() and _kept(p) and p not in sources
+                    if p.is_file() and _kept(p)
                 )
             )
     if rebrew_dir.is_dir():
         # ``preserve_corrupt`` salvage of the metadata database itself
         # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
         # opaque bytes like the TOML-store salvage beside each store.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for pattern in (
@@ -2446,7 +2460,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
                     DATABASE_FILENAME + ".*.corrupt",
                 )
                 for p in rebrew_dir.glob(pattern)
-                if p.is_file() and _kept(p) and p not in sources
+                if p.is_file() and _kept(p)
             )
         )
     source_backups = root / _SOURCE_BACKUP_DIR_REL
@@ -2457,7 +2471,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # what remains is the only copy of bytes the live tree no longer
         # holds.  ``*.before-restore`` is what the last restore displaced
         # and is not a second source of truth.
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in source_backups.iterdir()
@@ -2467,20 +2481,15 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
 
-    seen_sources: set[str] = {os.fspath(p) for p in sources}
-
     def _add_coverage_tomls(directory: Path) -> None:
         for p in sorted(directory.iterdir(), key=os.fspath):
-            p_str = os.fspath(p)
             if (
-                p_str not in seen_sources
-                and p.is_file()
+                p.is_file()
                 and p.name.casefold().startswith("coverage-")
                 and p.suffix.casefold() == ".toml"
                 and _kept(p)
             ):
-                seen_sources.add(p_str)
-                sources.append(p)
+                _add_source(p)
 
     snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
@@ -2518,47 +2527,40 @@ def extra_durable_sources(root: Path) -> list[Path]:
             for sibling in sorted(
                 store_file.parent.glob(store_file.name + ".before-transfer*"), key=os.fspath
             ):
-                s_str = os.fspath(sibling)
-                if s_str not in seen_sources and sibling.is_file() and _kept(sibling):
-                    seen_sources.add(s_str)
-                    sources.append(sibling)
+                if sibling.is_file() and _kept(sibling):
+                    _add_source(sibling)
             # ``preserve_corrupt`` salvage: ``<store>.corrupt`` plus
             # timestamped ``<store>.<ns>.corrupt`` from repeat corruption. The
             # store-name glob excludes unrelated ``<other>.corrupt``.
             for sibling in sorted(store_file.parent.glob(store_file.name + ".*.corrupt")):
-                if sibling.is_file() and _kept(sibling) and sibling not in sources:
-                    sources.append(sibling)
+                if sibling.is_file() and _kept(sibling):
+                    _add_source(sibling)
             corrupt = store_file.parent / (store_file.name + ".corrupt")
-            if _kept(corrupt) and corrupt not in sources:
-                sources.append(corrupt)
+            if _kept(corrupt):
+                _add_source(corrupt)
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
-        sources.append(verify_json)
+        _add_source(verify_json)
     # Root baseline sidecar: no current writer, but restore clears one beside
     # a restored baseline (below), so it rides the bundle to stay restorable.
     baseline_json = root / Path(str(_VERIFY_BASELINE_REL) + ".json")
     if _kept(baseline_json):
-        sources.append(baseline_json)
+        _add_source(baseline_json)
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
-        sources.append(flirt_ledger)
+        _add_source(flirt_ledger)
     flirt_dir = root / _FLIRT_DIR_REL
     if flirt_dir.is_dir():
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in flirt_dir.rglob("*")
-                if (
-                    p.is_file()
-                    and p.suffix.casefold() in (".sig", ".pat")
-                    and _kept(p)
-                    and p not in sources
-                )
+                if p.is_file() and p.suffix.casefold() in (".sig", ".pat") and _kept(p)
             )
         )
     for rel in _ga_output_dirs(root):
         ga_root = root / rel
-        sources.extend(
+        _add_sources(
             sorted(
                 p
                 for p in ga_root.rglob("*")
@@ -3261,7 +3263,16 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
         raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
     verified = {Path(name) for name in verify_backup_manifest(bundle)}
     planned: list[Path] = []
+    # Companion set for ``rel not in planned``: extras and BinSync trees can
+    # add hundreds of paths, and each probe used to scan the growing list.
+    planned_set: set[Path] = set()
     collections: set[Path] = set()
+
+    def _plan(rel: Path) -> None:
+        if rel not in planned_set:
+            planned_set.add(rel)
+            planned.append(rel)
+
     config = bundle / _PROJECT_CONFIG_NAME
     has_config = Path(_PROJECT_CONFIG_NAME) in verified
     trees = toml_store_trees(bundle)
@@ -3270,7 +3281,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             load_tomllib(config)
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
-        planned.append(config.relative_to(bundle))
+        _plan(config.relative_to(bundle))
     for directory, tree in trees:
         for source in tree:
             relative = source.relative_to(bundle)
@@ -3280,27 +3291,25 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                 load_tomllib(source)
             except (ValueError, OSError) as exc:
                 raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
-            planned.append(relative)
+            _plan(relative)
             collections.add(
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
     if has_config:
         _warn_missing_restored_binaries(bundle, verified)
     for rel in target_binary_relpaths(bundle, required=True) if has_config else ():
-        if rel in verified and rel not in planned:
-            planned.append(rel)
+        if rel in verified:
+            _plan(rel)
     for rel in binsync_state_relpaths(bundle, required=True) if has_config else ():
-        planned.extend(
-            entry
-            for entry in sorted(verified)
-            if entry.is_relative_to(rel) and entry not in planned
-        )
+        for entry in sorted(verified):
+            if entry.is_relative_to(rel):
+                _plan(entry)
     extras = extra_durable_sources(bundle)
     for source in extras:
         rel = source.relative_to(bundle)
-        if rel in verified and rel not in planned:
+        if rel in verified and rel not in planned_set:
             _validate_extra(source)
-            planned.append(rel)
+            _plan(rel)
     if not collections:
         raise FileNotFoundError(f"no metadata stores in backup bundle at {bundle}")
     with contextlib.ExitStack() as locks:

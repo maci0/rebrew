@@ -1354,9 +1354,10 @@ def scan_globals(
         for name in definitions | uses:
             for entry in entries_by_name.get(name, ()):
                 # For TU-local names at distinct VAs, associate only that TU's facts.
-                if len(entries_by_name[name]) > 1 and fname not in entry.declared_in:
+                # Membership uses ``_declared`` (O(1)); ``declared_in`` stays ordered.
+                if len(entries_by_name[name]) > 1 and fname not in entry._declared:
                     continue
-                if name in definitions and fname in entry.declared_in:
+                if name in definitions and fname in entry._declared:
                     entry.defined_in.append(fname)
                 if name in uses:
                     entry.referenced_in.append(fname)
