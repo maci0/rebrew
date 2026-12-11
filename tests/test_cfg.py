@@ -982,7 +982,9 @@ class TestCLISet:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         doc, path = load_toml(tmp_path)
-        doc["metadata"] = {"pgsql": {"dsn": "postgres://u:dsn-secret@h/db", "project": "p"}}
+        doc["metadata"] = {
+            "pgsql": {"dsn": "postgres://u:dsn-secret@h/db?sslmode=require", "project": "p"}
+        }
         doc["custom"] = {"tokens": ["list-secret"]}
         save_toml(doc, path)
         for args in (

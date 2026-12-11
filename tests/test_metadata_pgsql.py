@@ -73,6 +73,11 @@ class TestPgsqlConfig:
             {"dsn": "", "project": "game"},
             {"dsn": "service=test", "project": ""},
             {"dsn": "service=test", "project": "game", "typo": True},
+            # Non-loopback without a forcing sslmode (libpq default is prefer).
+            {"dsn": "host=db.example.com dbname=rebrew", "project": "game"},
+            {"dsn": "postgres://u:p@db.example.com/rebrew", "project": "game"},
+            # service= hides the host; sslmode must appear in the DSN string.
+            {"dsn": "service=rebrew", "project": "game"},
         ],
     )
     def test_invalid_settings(self, settings: dict[str, str | bool] | None) -> None:
@@ -81,8 +86,28 @@ class TestPgsqlConfig:
 
     def test_connection_can_be_configured_before_migration(self) -> None:
         assert backend_routes(
-            {"backend": "toml", "pgsql": {"dsn": "service=rebrew", "project": "game"}}
+            {
+                "backend": "toml",
+                "pgsql": {"dsn": "service=rebrew sslmode=require", "project": "game"},
+            }
         ) == (("toml",), ("toml",))
+
+    @pytest.mark.parametrize(
+        "dsn",
+        [
+            "host=127.0.0.1 dbname=rebrew",
+            "postgresql://127.0.0.1/rebrew",
+            "host=/var/run/postgresql dbname=rebrew",
+            "host=db.example.com sslmode=require dbname=rebrew",
+            "postgres://u:p@db.example.com/rebrew?sslmode=verify-full",
+            "service=rebrew sslmode=require",
+        ],
+    )
+    def test_tls_gate_admits_loopback_unix_and_forced_ssl(self, dsn: str) -> None:
+        assert backend_routes({"backend": "toml", "pgsql": {"dsn": dsn, "project": "game"}}) == (
+            ("toml",),
+            ("toml",),
+        )
 
     def test_driver_is_optional_and_error_has_install_hint(
         self, monkeypatch: pytest.MonkeyPatch

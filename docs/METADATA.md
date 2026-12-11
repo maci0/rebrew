@@ -167,12 +167,14 @@ Connection settings belong in `rebrew-project.toml`:
 backend = "pgsql"
 
 [metadata.pgsql]
-dsn = "service=rebrew"
+dsn = "service=rebrew sslmode=require"
 project = "my-game"
 ```
 
 `dsn` accepts a libpq connection string or PostgreSQL URI; a libpq service and
-password file keep credentials out of the committed config. `project` is a
+password file keep credentials out of the committed config. Non-loopback hosts
+and bare `service=` names must set `sslmode=require` (or `verify-ca` /
+`verify-full`); loopback and Unix-socket DSNs may omit it. `project` is a
 required stable namespace: checkouts with the same database and key share
 documents, different keys stay separate. The database must already exist. The
 role needs access to `public.rebrew_metadata_documents` and permission to create
@@ -213,7 +215,7 @@ read_backends = ["sqlite", "pgsql", "toml"]
 write_backends = ["sqlite", "pgsql", "toml"]
 
 [metadata.pgsql]
-dsn = "service=rebrew"
+dsn = "service=rebrew sslmode=require"
 project = "my-game"
 ```
 
