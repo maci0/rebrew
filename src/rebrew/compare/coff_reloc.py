@@ -21,7 +21,13 @@ lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import binary_fingerprint, numpy_module, preset_module_key, sha256_file
+lazy from rebrew.utils import (
+    binary_fingerprint,
+    numpy_module,
+    preset_module_key,
+    resolved_path,
+    sha256_file,
+)
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -592,7 +598,7 @@ def build_name_to_va(
                 uncached_keys: dict[Path, str] = {}
                 for path in sources:
                     try:
-                        fact_key = str(path.resolve())
+                        fact_key = str(resolved_path(path))
                     except OSError:
                         fact_key = str(path)
                     cached_rows = (

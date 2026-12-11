@@ -16,7 +16,7 @@ lazy from collections.abc import Mapping, Sequence
 lazy from types import MappingProxyType
 lazy from typing import Any
 
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import parse_int_literal, resolved_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,15 +149,22 @@ class TrustedCoverage:
                 raise ValueError("unsupported or unbound trusted verification")
         bound: set[int] = set()
         result = []
-        root = Path(cfg.root).resolve()
+        root = resolved_path(Path(cfg.root))
         reversed_dir = Path(cfg.reversed_dir)
+        # Many entries share one filepath: resolve each distinct path once
+        # (memoized resolver) instead of a syscall walk per function row.
+        resolved_by_filepath: dict[str, Path] = {}
         for entry in entries:
             if not entry.is_data and entry.va not in inventory:
                 continue
             rec = records.get(entry.va)
             matched = False
             if rec is not None and not entry.is_data:
-                source = (reversed_dir / entry.filepath).resolve()
+                source = resolved_by_filepath.get(entry.filepath)
+                if source is None:
+                    source = resolved_by_filepath[entry.filepath] = resolved_path(
+                        reversed_dir / entry.filepath
+                    )
                 matched = (
                     source.is_relative_to(root)
                     and source.relative_to(root).as_posix() == rec.source

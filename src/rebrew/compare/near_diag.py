@@ -31,7 +31,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.compare.near_analysis import analyze, blocker_text, catalog_markdown
 lazy from rebrew.metadata.bindings import find_source_binding_by_symbol
-lazy from rebrew.utils import TerminalTable, truncate_text, untrusted_ident
+lazy from rebrew.utils import TerminalTable, resolved_path, truncate_text, untrusted_ident
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -92,7 +92,7 @@ def _diagnose_one(
 
     toolchain, cflags = resolve_compile_overrides(
         cfg,
-        Path(source_path).resolve().parent,
+        resolved_path(Path(source_path)).parent,
         getattr(ann, "toolchain", ""),
         getattr(ann, "cflags", ""),
         getattr(ann, "module", ""),
