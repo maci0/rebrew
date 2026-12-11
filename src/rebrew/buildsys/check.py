@@ -204,6 +204,24 @@ _GROUPS_INDEX_CACHE: dict[
 _GROUPS_INDEX_CACHE_LOCK = threading.Lock()
 
 
+def _copy_groups_model(
+    model: tuple[Path | None, dict[str, list[list[str]]]] | None,
+) -> tuple[Path | None, dict[str, list[list[str]]]] | None:
+    """Fresh groups dict and token lists for one cached File API parse.
+
+    Same contract as :func:`_copy_cc_entries`: the memoized model is shared
+    process-wide, so handing it out by identity let one caller mutate a
+    token list that every later reader (and a concurrent ``check``/pin)
+    treated as recorded.
+    """
+    if model is None:
+        return None
+    root, groups = model
+    return root, {
+        path: [list(tokens) for tokens in group_lists] for path, group_lists in groups.items()
+    }
+
+
 def _groups_exact_index(
     build_dir: Path,
     artifact: Path | None,
@@ -271,7 +289,7 @@ def _cmake_source_groups(
     with _GROUPS_CACHE_LOCK:
         hit = _GROUPS_CACHE.get(key)
     if hit is not None and hit[0] == identity:
-        return identity, hit[1]
+        return identity, _copy_groups_model(hit[1])
     model = _build_cmake_source_groups(build_dir, artifact)
     # A reconfigure while the File API was read must not publish the new
     # bytes under the pre-parse stamp (or the reverse): restoring the old
@@ -282,7 +300,7 @@ def _cmake_source_groups(
     with _GROUPS_CACHE_LOCK:
         if key not in _GROUPS_CACHE and len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
             _GROUPS_CACHE.pop(next(iter(_GROUPS_CACHE)))
-        _GROUPS_CACHE[key] = (identity, model)
+        _GROUPS_CACHE[key] = (identity, _copy_groups_model(model))
     return identity, model
 
 

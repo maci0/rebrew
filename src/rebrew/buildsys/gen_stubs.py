@@ -1012,6 +1012,11 @@ _FACTS_QUERY_NO_WRITES: typing.Any = None
 #: assignment (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery`).
 #: Compilation itself runs under the lock so only one handle is published.
 _FACTS_QUERY_LOCK = threading.Lock()
+#: Serializes facts-cache publish in this process before the sidecar ``flock``.
+#: Parallel ``gen-stubs`` / source walks otherwise last-write the whole JSON and
+#: drop another process's newer per-file stamps (same ``file_lock`` pairing as
+#: BinSync sync baselines).
+_FACTS_CACHE_THREAD_LOCK = threading.Lock()
 _FACTS_CACHE_VERSION = 1
 _FACTS_CACHE_MIN_FILES = 64
 
@@ -1093,15 +1098,41 @@ def _load_facts_cache(cache_path: Path) -> dict[str, list[typing.Any]]:
     return files if isinstance(files, dict) else {}
 
 
+def _facts_entry_mtime_ns(entry: typing.Any) -> int:
+    """``mtime_ns`` from a facts-cache file entry's stamp, or ``-1`` if absent."""
+    if not isinstance(entry, list) or not entry:
+        return -1
+    stamp = entry[0]
+    if not isinstance(stamp, list) or len(stamp) < 2:
+        return -1
+    try:
+        return int(stamp[1])
+    except TypeError, ValueError:
+        return -1
+
+
 def _save_facts_cache(cache_path: Path, entries: dict[str, list[typing.Any]]) -> None:
+    """Publish *entries*, merging under lock so a concurrent walk cannot clobber newer stamps."""
     try:
         import msgspec
 
-        from rebrew.utils import atomic_write_bytes
+        from rebrew.utils import atomic_write_bytes, file_lock
 
-        payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": entries})
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(cache_path, payload)
+        lock_path = cache_path.with_suffix(cache_path.suffix + ".lock")
+        with _FACTS_CACHE_THREAD_LOCK, file_lock(lock_path):
+            # Reload under the lock: another walk may have published since we
+            # started. Keep the newer stamp per path; retain peers' keys we
+            # did not touch so a partial walk cannot wipe their work.
+            merged: dict[str, list[typing.Any]] = dict(_load_facts_cache(cache_path))
+            for key, entry in entries.items():
+                previous = merged.get(key)
+                if previous is None or _facts_entry_mtime_ns(entry) >= _facts_entry_mtime_ns(
+                    previous
+                ):
+                    merged[key] = entry
+            payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": merged})
+            atomic_write_bytes(cache_path, payload)
     except Exception:
         return
 
