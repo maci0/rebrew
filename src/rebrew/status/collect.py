@@ -408,9 +408,7 @@ class StatusReport:
 # ---------------------------------------------------------------------------
 
 
-def compare_file_bytes(
-    reference: bytes | memoryview, built: bytes | memoryview
-) -> tuple[int, int]:
+def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview) -> tuple[int, int]:
     """Same-offset match count and span.
 
     The span is the longer length. Bytes the shorter file does not have are

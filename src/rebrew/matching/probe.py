@@ -145,9 +145,7 @@ def main(
     ptr_size = getattr(cfg, "pointer_size", 4) or 4
     if not isinstance(ptr_size, int) or isinstance(ptr_size, bool) or ptr_size < 1:
         ptr_size = 4
-    generous = matched_reloc_count(
-        ref_raw, cb, {r + i for r in valid for i in range(ptr_size)}, n
-    )
+    generous = matched_reloc_count(ref_raw, cb, {r + i for r in valid for i in range(ptr_size)}, n)
 
     ref_insns = disasm_insns(ref_raw, va_int, cfg.capstone_arch, cfg.capstone_mode)
     obj_insns = disasm_insns(cb, va_int, cfg.capstone_arch, cfg.capstone_mode)

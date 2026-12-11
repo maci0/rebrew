@@ -207,9 +207,7 @@ def residue_report(
             after = int(np.searchsorted(diffs, extents[-1][1], side="left"))
             # Guard the empty-after case the same way: overlapping attribution
             # can leave outside > 0 with no diff past the last end.
-            first_outside = (
-                int(diffs[0]) if after >= int(diffs.size) else int(diffs[after])
-            )
+            first_outside = int(diffs[0]) if after >= int(diffs.size) else int(diffs[after])
         else:
             first_outside = int(diffs[0])
         counts["<outside the non-matching functions>"] = outside

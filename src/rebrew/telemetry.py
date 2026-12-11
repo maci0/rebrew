@@ -305,9 +305,7 @@ class _Exporter:
                 self._losing = True
                 first_drop = self._dropped == 1
         if first_drop:
-            logger.warning(
-                "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
-            )
+            logger.warning("trace queue full (%d); spans dropped until it drains", QUEUE_SIZE)
 
     @property
     def queued_spans(self) -> int:

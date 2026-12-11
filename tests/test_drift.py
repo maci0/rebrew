@@ -305,9 +305,7 @@ class TestDriftCommand:
         # Empty bindings so ``--va`` supplies the address without a stored
         # integer size that would short-circuit the SIZE metadata path.
         monkeypatch.setattr(drift_cli, "read_source_bindings", lambda *_a, **_k: [])
-        result = CliRunner().invoke(
-            drift_cli.app, ["--va", "0x10001000", "--json", str(src)]
-        )
+        result = CliRunner().invoke(drift_cli.app, ["--va", "0x10001000", "--json", str(src)])
         assert result.exit_code != 0
         error = cli_payload(result)["error"]
         assert "12.9" in error

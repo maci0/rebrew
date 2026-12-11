@@ -491,7 +491,7 @@ def _http_timeout(timeout: Any, *, default: float = 60.0) -> float:
         if timeout <= 0:
             return default
         return float(timeout)
-    except (TypeError, OverflowError, ValueError):
+    except TypeError, OverflowError, ValueError:
         return default
 
 

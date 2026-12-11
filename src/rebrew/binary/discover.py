@@ -1271,8 +1271,9 @@ def main(
             # ``msvcrt.locking`` raises after its retry window, so concurrent
             # in-process writers (ops workers, parallel discover) must wait
             # on a process lock instead of failing the inventory publish.
-            with _DISCOVER_OUTPUT_LOCK, file_lock(
-                destination.with_suffix(destination.suffix + ".lock")
+            with (
+                _DISCOVER_OUTPUT_LOCK,
+                file_lock(destination.with_suffix(destination.suffix + ".lock")),
             ):
                 if destination.exists():
                     import msgspec

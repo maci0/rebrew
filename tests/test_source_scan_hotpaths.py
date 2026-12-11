@@ -130,9 +130,7 @@ class TestTraversalBudgets:
         # must fail the same comparison the live gate uses. Without this, a
         # weakened `reads <= N * count` still passes while work goes quadratic.
         bindings = 100
-        assert _data_lookup_within_budget(
-            _DATA_LOOKUP_READS_PER_BINDING * bindings, bindings
-        )
+        assert _data_lookup_within_budget(_DATA_LOOKUP_READS_PER_BINDING * bindings, bindings)
         assert not _data_lookup_within_budget(
             _DATA_LOOKUP_READS_PER_BINDING * bindings + 1, bindings
         )

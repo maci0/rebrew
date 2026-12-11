@@ -1482,6 +1482,12 @@ test-one: ensure-test-one-t warn-resembl warn-nasm warn-bun warn-patch warn-unsh
 	if [ $$pytest_rc -eq 5 ]; then \
 	  echo "ERROR: make test-one collected no tests (T='$(T)' FLAGS='$(FLAGS)'); the filter named nothing that ran. Re-run with a -k expr matching a test in $(T), or T=<file>::<test>. (junit: $(TEST_ONE_JUNITXML))" >&2; \
 	fi; \
+	if [ $$pytest_rc -ne 0 ] && [ $$pytest_rc -ne 5 ]; then \
+	  case " $(FLAGS) " in \
+	    *" or "*|*" and "*|*" not "*) \
+	      echo "HINT: FLAGS=-k expressions with spaces need nested quotes so make keeps one argv, e.g. FLAGS='-k \"foo or bar\"' (bare 'or'/'and'/'not' otherwise become extra pytest paths)." >&2 ;; \
+	  esac; \
+	fi; \
 	exit $$pytest_rc
 
 # Re-run only the failures recorded by the last pytest run (--lf).

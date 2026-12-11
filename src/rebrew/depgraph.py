@@ -512,14 +512,18 @@ def build_graph(
             cfile_str = os.fspath(cfile)
             res_parent, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = (
+                posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            )
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile)
                     continue
                 rows = file_index.get(meta_rel)
             else:
-                proj_rel = posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                proj_rel = (
+                    posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                )
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile)
                     continue
@@ -703,10 +707,14 @@ def build_graph(
             existing_header_rels.add(header_rel)
             existing_header_names.add(fname)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            proj_rel = posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            proj_rel = (
+                posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            )
             lib_rows = lib_file_index.get(proj_rel)
             if not same_roots:
-                meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                meta_rel = (
+                    posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                )
                 extra = lib_file_index.get(meta_rel)
                 if lib_rows and extra:
                     seen_keys = {(r[0], r[1]) for r in lib_rows}

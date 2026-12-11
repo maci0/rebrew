@@ -6479,6 +6479,21 @@ unshare() {
         assert recipe.index('pytest "$$@"') < recipe.index("pytest_rc")
         assert recipe.index("collected no tests") < recipe.index("exit $$pytest_rc")
 
+    def test_test_one_hints_unquoted_k_expression(self) -> None:
+        """Bare ``FLAGS=-k foo or bar`` must not die as a cryptic path error.
+
+        Make word-splits ``$(FLAGS)``, so an unquoted ``or``/``and``/``not``
+        becomes an extra pytest path (``file or directory not found: or``).
+        The recipe keeps the pytest exit code and names the nested-quote
+        spelling after any non-zero that is not the empty-collection case.
+        """
+        makefile = _makefile_text()
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert "nested quotes" in recipe
+        assert "FLAGS='-k \\\"foo or bar\\\"'" in recipe
+        assert recipe.index("collected no tests") < recipe.index("nested quotes")
+        assert recipe.index("nested quotes") < recipe.index("exit $$pytest_rc")
+
     def test_test_failed_reruns_recorded_failures(self) -> None:
         """``make test-failed`` reruns ``--lf`` instead of the whole suite.
 
@@ -8771,9 +8786,7 @@ class TestBenchBuildModeGate:
             return False
         if any(undo in seg for undo in TestBenchBuildModeGate._SHIPPED_HELPER_UNDO):
             return True
-        return any(
-            flag not in seg for flag in TestBenchBuildModeGate._SHIPPED_HELPER_OBJECT_FLAGS
-        )
+        return any(flag not in seg for flag in TestBenchBuildModeGate._SHIPPED_HELPER_OBJECT_FLAGS)
 
     def _offenders(self, path: Path) -> list[str]:
         hits: list[str] = []

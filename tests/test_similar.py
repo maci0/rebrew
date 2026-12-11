@@ -211,9 +211,7 @@ class TestFindSimilar:
         assert similar_mod.find_similar(cfg, 0x1000, min_score=95.0) == []
         assert 0x2000 not in seen
 
-    def test_float_canonical_size_is_not_truncated(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_float_canonical_size_is_not_truncated(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # int(12.9) invented a 12-byte query and sliced the image; a
         # fractional inventory size must read as absent (no candidates).
         registry: dict[int, dict[str, Any]] = {

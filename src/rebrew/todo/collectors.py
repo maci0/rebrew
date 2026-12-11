@@ -1002,7 +1002,7 @@ def zero_fill_tail_checker(
             sec_va = int(sec.va)
             extent = int(sec.size or sec.raw_size)
             raw_size = int(sec.raw_size)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return False
         offset = parsed_addr - sec_va
         if offset < 0 or offset >= extent:

@@ -1949,12 +1949,8 @@ def _compile_via_recompile(
                 # on some platforms — catch that too. Unmeasured reads as 0.
                 waited_ms = (time.monotonic() - waited_from) * 1000.0
                 try:
-                    wait_ms = (
-                        round(waited_ms)
-                        if math.isfinite(waited_ms) and waited_ms >= 0
-                        else 0
-                    )
-                except (OverflowError, ValueError):
+                    wait_ms = round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0
+                except OverflowError, ValueError:
                     wait_ms = 0
                 remote.record(call, outcome=outcome, wait_ms=wait_ms)
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}

@@ -116,9 +116,7 @@ def _shared_string(
         return False
     # isdisjoint avoids allocating a fresh intersection set per right VA.
     return any(
-        not left_strings.isdisjoint(strings)
-        for va in right
-        if (strings := func_strings.get(va))
+        not left_strings.isdisjoint(strings) for va in right if (strings := func_strings.get(va))
     )
 
 

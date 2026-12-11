@@ -907,9 +907,7 @@ class ServiceGate:
             try:
                 now = max(slept_until, time.monotonic())
                 if deadline is not None and now >= deadline:
-                    raise _deadline_refusal(
-                        "no compile slot came free before the call's deadline"
-                    )
+                    raise _deadline_refusal("no compile slot came free before the call's deadline")
                 with self._lock:
                     if self._not_before <= now:
                         hold = False

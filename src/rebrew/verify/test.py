@@ -1078,10 +1078,7 @@ def _name_map_identity(cfg: ProjectConfig) -> str:
             (va, name)
             for va, name in exports.items()
             # Reject bool: True is an int subclass and would hash as VA 1.
-            if isinstance(name, str)
-            and name
-            and isinstance(va, int)
-            and not isinstance(va, bool)
+            if isinstance(name, str) and name and isinstance(va, int) and not isinstance(va, bool)
         )
     )
     raw_modules = getattr(cfg, "target_modules", None) or ()
