@@ -214,12 +214,16 @@ def covered_bytes(
                 continue
             e0 = vas[0]
             e0_size = e0["size"] if type(e0) is dict else e0.size
-        canonical = sizes_get(va)
-        if not canonical:
-            canonical = e0_size
-        if not canonical or canonical < 0:
+        # try_parse_int: a bool True is truthy and ``True < 0`` is false, so
+        # ``va + True`` would claim one invented byte; a non-integral float
+        # (12.9) would mix into the span math. Corrupt/missing registry sizes
+        # fall back to the annotation size, same as a zero entry.
+        parsed = try_parse_int(sizes_get(va))
+        if parsed is None or parsed <= 0:
+            parsed = try_parse_int(e0_size)
+        if parsed is None or parsed <= 0:
             continue
-        ranges.append((va, va + canonical))
+        ranges.append((va, va + parsed))
     if not ranges:
         return 0
     return merged_span_bytes(ranges, section)
@@ -590,19 +594,29 @@ def build_coverage_data(
             e_updated_at = e.updated_at
 
         reg = reg_get(va) if reg_get is not None else None
-        canonical_size = reg.get("canonical_size", 0) if reg is not None else 0
-        if not canonical_size:
+        # try_parse_int: bool True is truthy and ``True <= 0`` is false, so a
+        # corrupt size would keep a 1-byte cell; a non-integral float would
+        # enter the span/hash arithmetic. Reject both at each candidate.
+        canonical_size = try_parse_int(reg.get("canonical_size", 0) if reg is not None else 0)
+        parsed_e_size = try_parse_int(e_size)
+        if canonical_size is None or canonical_size <= 0:
             f_entry = funcs_by_va_get(va)
-            canonical_size = f_entry["size"] if f_entry is not None else e_size
-        elif e_status in matched_statuses and e_size > canonical_size:
+            canonical_size = (
+                try_parse_int(f_entry["size"]) if f_entry is not None else parsed_e_size
+            )
+        elif (
+            parsed_e_size is not None
+            and e_status in matched_statuses
+            and parsed_e_size > canonical_size
+        ):
             # A matched annotation's size is measured by `rebrew test`; a sweep
             # size truncated by a jump-table split (srv_LogWinsockError: 40 of
             # 768) must not shorten the cell, or case bodies become "none" gaps.
-            canonical_size = e_size
+            canonical_size = parsed_e_size
 
         # Skip entries with no resolvable size (e.g. library header markers
         # not present in the function list or registry)
-        if canonical_size <= 0:
+        if canonical_size is None or canonical_size <= 0:
             continue
 
         fn_hash = ""

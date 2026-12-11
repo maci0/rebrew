@@ -88,10 +88,21 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     conflicts: list[dict[str, Any]] = []
     for index, function in enumerate(ordered):
         va = _va_of(function)
-        size = try_parse_int(function.get("size") or 0) or 0
         if va < 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})
             continue
+        # Missing size may be bounded by the next VA; a present but unparseable
+        # size (12.9, True, "inf") must refuse — ``try_parse_int(...) or 0``
+        # collapsed those to 0 and then invented ``next_va - va``.
+        raw_size = function.get("size")
+        if raw_size is None or raw_size == "":
+            size = 0
+        else:
+            parsed_size = try_parse_int(raw_size)
+            if parsed_size is None:
+                refused.append({"function_va": va, "reason": "no bounded extent"})
+                continue
+            size = parsed_size
         if index + 1 < len(ordered):
             next_va = _va_of(ordered[index + 1])
             size = min(size, next_va - va) if size > 0 else next_va - va
