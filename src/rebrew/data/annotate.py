@@ -518,8 +518,12 @@ def gen_globals_header(
                 continue
 
             section = ann.section or str(se.get("section", ""))
-            # try_parse_int: int() truncates a hand-edited float size (12.9 -> 12).
-            size = ann.size or try_parse_int(se.get("size", 0) or 0) or 0
+            # try_parse_int: bare int() truncates 12.9→12 / True→1; a truthy
+            # ann.size of -5 or 12.9 used to land in the header comment as-is.
+            # Falsy ann.size (None/0) still falls through to metadata size.
+            raw_size = ann.size if ann.size else se.get("size", 0)
+            parsed_size = try_parse_int(raw_size)
+            size = max(parsed_size, 0) if parsed_size is not None else 0
             note = str(se.get("note", ""))
             type_str = source_types.get(va) or str(se.get("type", ""))
 

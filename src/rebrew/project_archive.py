@@ -292,6 +292,15 @@ def _members(
                         " which rebrew cannot read"
                     ) from None
                 with reader:
+                    # Zip headers store sizes as unsigned; a hostile ZipInfo
+                    # mutation or future parser quirk with a negative size
+                    # would skip the byte-budget pre-check (``n > bound`` is
+                    # false for negatives) and shrink nothing useful.
+                    if type(info.file_size) is not int or info.file_size < 0:
+                        raise ProjectArchiveError(
+                            f"archive member {info.filename[:200]!r} declares a"
+                            " negative or non-integer size"
+                        )
                     yield info.filename, False, info.file_size, _DecodedReader(reader), ""
         return
     with archive.open("rb") as raw, _decompressed(raw) as stream:
@@ -301,6 +310,14 @@ def _members(
                 if member.isdir():
                     yield member.name, True, 0, None, ""
                 elif member.isreg():
+                    # A negative size (pax override or mutated TarInfo) would
+                    # shrink the header bound and pass ``declared > remaining``
+                    # because negatives compare below every non-negative budget.
+                    if type(member.size) is not int or member.size < 0:
+                        raise ProjectArchiveError(
+                            f"archive member {member.name[:200]!r} declares a"
+                            " negative or non-integer size"
+                        )
                     bounded.limit += member.size
                     source = tarred.extractfile(member)
                     if source is None:
@@ -400,7 +417,9 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
         dirs.update("/".join(parts[:depth]).casefold() for depth in range(1, len(parts) + is_dir))
         target = into.joinpath(*parts)
-        if declared > ARCHIVE_MAX_BYTES - total:
+        # Declared size is the member's uncompressed claim. Negatives must not
+        # skip this gate (``-1 > bound`` is false) and invent a free pass.
+        if type(declared) is not int or declared < 0 or declared > ARCHIVE_MAX_BYTES - total:
             raise ProjectArchiveError(f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes")
         # Member reads raise ProjectArchiveError (_DecodedReader), so an OSError
         # here is the worker's own write failing, not the archive's damage.
