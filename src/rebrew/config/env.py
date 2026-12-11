@@ -427,7 +427,11 @@ def check_env_jobs_addr(raw: str) -> None:
     host, sep, port = value.rpartition(":")
     if not sep or not host or not port.isascii() or not port.isdecimal():
         raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port")
-    if not 1 <= int(port) <= 65535:
+    # Bound digits before int(): a port string past
+    # sys.get_int_max_str_digits() raised ValueError instead of the
+    # ConfigError other bad ports get (env_knob_errors collects ValueError,
+    # so the leak surfaced as a bare digit-limit crash, not a knob error).
+    if len(port.lstrip("0")) > 5 or not 1 <= int(port) <= 65535:
         raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port")
     host = host.strip("[]")
     if host == "localhost":

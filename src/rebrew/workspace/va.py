@@ -36,6 +36,17 @@ def parse_va_candidates(raw: str) -> list[int]:
     )
     candidates: list[int] = []
     for base in bases:
+        # Bound significant digits before int(): a string past
+        # sys.get_int_max_str_digits() raises ValueError, which
+        # contextlib.suppress would misread as "unparseable" only by luck --
+        # and a 5000-digit hex string is valid int() fodder that builds a
+        # huge int just to drop it. 19 decimal / 16 hex digits bound
+        # int64; leading zeros (printf %016x padding) stay valid.
+        digits = raw[1:] if raw.startswith(("-", "+")) else raw
+        if digits[:2].lower() == "0x":
+            digits = digits[2:]
+        if len(digits.lstrip("0")) > (16 if base == 16 else 19):
+            continue
         with contextlib.suppress(ValueError):
             parsed = int(raw, base)
             if VA_MIN <= parsed <= VA_MAX and parsed not in candidates:

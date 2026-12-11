@@ -746,8 +746,14 @@ def _console_width_from_env() -> int | None:
     if ``width=`` was given.
     """
     raw = os.environ.get("COLUMNS", "")
-    if raw.isdigit():
-        width = int(raw)
+    # ASCII digits only (``"²".isdigit()`` passes but ``int()`` raises), and
+    # bound significant digits before ``int()``: a digit string past
+    # ``sys.get_int_max_str_digits()`` raises ValueError instead of keeping
+    # Rich's auto-detect. A width with more significant digits than any
+    # terminal (say 10**6) is a typo spelling, not a width to honour.
+    significant = raw.lstrip("0") if raw.isascii() else raw
+    if raw.isascii() and raw.isdigit() and len(significant) <= 6:
+        width = int(significant or "0")
         if width > 0:
             return width
     return None
