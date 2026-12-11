@@ -681,6 +681,16 @@ def apply_compare_verdicts(
         # where both sides are in hand; a legitimate compare carries
         # identical labels under the runner fingerprint.
         for _label in ("cache_state", "dimensions", "inputs"):
+            if (_label in saved[name]) != (_label in row):
+                # A baseline that drops the label (deleted/edited report)
+                # states no timed work beside this run's claim; the shape
+                # check above passes on absence, so refuse the one-sided
+                # pair here: different claims, or none, cannot verdict.
+                parser.error(
+                    f"{name}: baseline {_label} missing on one side"
+                    f" (baseline has {_label in saved[name]}, current has {_label in row});"
+                    " refusing to compare timings of different work"
+                )
             if _label in saved[name] and _label in row and saved[name][_label] != row[_label]:
                 parser.error(
                     f"{name}: baseline {_label} differs from this run"

@@ -528,6 +528,29 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "baseline cache_state differs" in capsys.readouterr().err
 
+    def test_compare_rejects_baseline_with_deleted_cache_state(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Deleting the label dodged both guards: the shape check passes
+        # on absence and the equality check needs both sides present, so
+        # a baseline stripped of its work claim verdicted this run.
+        # Refuse the one-sided label pair.
+        def workload() -> dict[str, Any]:
+            return _unit_workload(cache_state="warm: unit")
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        del tampered["benchmarks"]["unit"]["cache_state"]
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "baseline cache_state missing on one side" in capsys.readouterr().err
+
     def test_compare_rejects_baseline_without_output_proof(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
