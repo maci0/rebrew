@@ -14,6 +14,7 @@
 # Prints the `rustc --version` line. Exits 1 when rustup is missing, the
 # install exhausts retries, or the installed rustc is not the pin.
 set -euo pipefail
+shopt -s inherit_errexit
 
 RUST_VERSION="1.99.1"
 

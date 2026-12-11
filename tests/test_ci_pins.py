@@ -1980,6 +1980,25 @@ class TestCiPins:
         )
         assert "set -eu" in text
 
+    def test_ci_bash_helpers_inherit_errexit(self) -> None:
+        """Every ``tools/ci_*.sh`` enables ``inherit_errexit`` after fail-fast.
+
+        ``set -euo pipefail`` alone leaves command substitutions ignoring
+        ``-e`` (bash default), so a failing ``sed|head`` or ``printf|base64``
+        inside ``$(...)`` can leave an empty pin and continue. The download
+        helpers already set ``shopt -s inherit_errexit``; keep every CI bash
+        helper on that posture.
+        """
+        helpers = sorted((ROOT / "tools").glob("ci_*.sh"))
+        assert helpers, "no tools/ci_*.sh helpers found"
+        for path in helpers:
+            text = path.read_text(encoding="utf-8")
+            assert "set -euo pipefail" in text, path.name
+            assert "shopt -s inherit_errexit" in text, path.name
+            assert text.index("set -euo pipefail") < text.index("shopt -s inherit_errexit"), (
+                path.name
+            )
+
     def test_workflow_multiline_steps_fail_fast(self) -> None:
         """Every multi-line CI ``run: |`` step starts ``set -euo pipefail``.
 
@@ -2179,11 +2198,13 @@ class TestCiPins:
         for needle in (
             "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0",
             "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1",
+            "export ZERO_AR_DATE=1",
             'SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct',
             'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."',
         ):
             assert needle in helper, needle
         assert helper.index("export TZ=UTC") < helper.index("uv sync --managed-python")
+        assert helper.index("export ZERO_AR_DATE=1") < helper.index("uv sync --managed-python")
         action = (ROOT / ".github/actions/uv-env/action.yml").read_text(encoding="utf-8")
         assert "'tools/ci_uv_sync.sh'," in action
 

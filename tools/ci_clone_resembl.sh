@@ -16,6 +16,7 @@
 # run programs from the unverified tree. Clone in sibling staging, check SHA,
 # then replace dest. Any failure preserves the existing checkout.
 set -euo pipefail
+shopt -s inherit_errexit
 
 ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"
 want_sha="${RESEMBL_SHA:?RESEMBL_SHA is required (the commit RESEMBL_REF must resolve to)}"

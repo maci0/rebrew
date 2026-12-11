@@ -25,6 +25,7 @@
 # on every retry). Without this gate a future caller passing neither would
 # silently re-resolve from live PyPI on each attempt, bypassing review.
 set -euo pipefail
+shopt -s inherit_errexit
 
 LOCK_POLICY=0
 for arg in "$@"; do
@@ -139,6 +140,11 @@ unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
 # sync differently from the artifacts `make build` normalizes.
 # tests/test_ci_pins.py holds this equal to the Makefile setup line.
 export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+# ZERO_AR_DATE=1: Darwin ar stamps member mtimes from the clock otherwise;
+# GNU ar already honors SOURCE_DATE_EPOCH below, and the pin is a no-op there.
+# The python-flirt sdist build shells out to ar during the maturin link, so
+# leave this beside the other clock pins rather than only on the C gates.
+export ZERO_AR_DATE=1
 SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
 case "${SOURCE_DATE_EPOCH}" in
   ''|*[!0-9]*) SOURCE_DATE_EPOCH=0 ;;
