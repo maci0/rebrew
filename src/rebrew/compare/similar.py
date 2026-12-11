@@ -327,7 +327,14 @@ def _unscale_cosine(scaled: float) -> float:
     return min(1.0, max(0.0, raw))
 
 
-def _ratio(a: int, b: int) -> float:
+#: Ints outside ``(-n, n)`` are not all exact as float64. The int fast path
+#: keeps exact ratios there (see ``test_ratio_unequal_huge_counts_do_not_read_as_equal``);
+#: ``clean_count`` / ``score_matrix`` collapse some unequal pairs to 1.0. The
+#: ``__debug__`` parity check below only covers the exact-float window.
+_RATIO_EXACT_INT = 1 << 53
+
+
+def _ratio(a: Any, b: Any, *, _via_clean_count: bool = False) -> float:
     """1.0 when equal (including both zero), min/max otherwise, 0.0 when exactly one side is zero.
 
     A negative count is not a count: treating it as zero keeps the term
@@ -338,11 +345,15 @@ def _ratio(a: int, b: int) -> float:
     is NaN, which then poisoned the score, its ``--min-score`` gate
     (``NaN >= m`` is always False) and its JSON output (``NaN`` is not
     valid JSON).
+
+    ``_via_clean_count`` forces the ``clean_count`` lane so a caller can prove
+    the plain-int fast path keeps the same answers inside the exact-float
+    window (``_RATIO_EXACT_INT``).
     """
     # Fast path for plain-int counts (every real signature): ``type(v) is
     # int`` excludes ``bool`` by design; other inputs fall through below so
     # float/NaN/huge-int semantics are unchanged.
-    if type(a) is int and type(b) is int:
+    if not _via_clean_count and type(a) is int and type(b) is int:
         a = max(a, 0)
         b = max(b, 0)
         if a == b:
@@ -375,6 +386,38 @@ def _ratio(a: int, b: int) -> float:
     # Same cap as the int lane: unequal sides dividing to 1.0 read as
     # the equal-counts term this function reserves 1.0 for.
     return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
+
+
+if __debug__:
+
+    def _check_ratio_int_fast_path_matches_clean() -> None:
+        # Exact-float window only: past ``_RATIO_EXACT_INT`` the int lane keeps
+        # distinct ratios the clean_count float lane collapses (pinned by
+        # ``test_ratio_unequal_huge_counts_do_not_read_as_equal``).
+        cases = (
+            (0, 0),
+            (1, 1),
+            (2, 4),
+            (4, 2),
+            (-1, 5),
+            (5, -1),
+            (-2, -10),
+            (0, 3),
+            (3, 0),
+            (_RATIO_EXACT_INT - 1, _RATIO_EXACT_INT - 2),
+            (True, True),  # bool is not the int fast path
+            (1, 2.0),
+        )
+        for a, b in cases:
+            fast = _ratio(a, b)
+            slow = _ratio(a, b, _via_clean_count=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"ratio int fast path diverged from clean_count reference "
+                    f"for a={a!r} b={b!r}: fast={fast!r} slow={slow!r}"
+                )
+
+    _check_ratio_int_fast_path_matches_clean()
 
 
 def similarity_score(

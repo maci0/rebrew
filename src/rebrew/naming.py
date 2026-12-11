@@ -615,8 +615,9 @@ def load_data(
 
             anchored_unindexed: list[Path] = []
             for cfile_str in unindexed:
+                cfile = Path(cfile_str)
                 try:
-                    raw = Path(cfile_str).read_bytes()
+                    raw = cfile.read_bytes()
                 except OSError:
                     continue
                 if not custom_syntax:
@@ -628,7 +629,6 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
-                cfile = Path(cfile_str)
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),
@@ -751,19 +751,22 @@ def load_data(
             filtered = []
             for func in ghidra_funcs:
                 raw = None
+                # type() rejects bool: ``0 < True < 16`` is true and would
+                # treat a corrupt size as a 1-byte padding candidate.
+                size = func.size if type(func.size) is int else 0
                 if (
                     func.va not in protected
                     and func.name in ("", f"fcn.{func.va:08x}")
-                    and 0 < func.size < 16
+                    and 0 < size < 16
                     and info.text_va
                     <= func.va
-                    < func.va + func.size
+                    < func.va + size
                     <= info.text_va + info.text_size
-                    and (func.va + func.size) % 16 == 0
-                    and func.va + func.size in starts
+                    and (func.va + size) % 16 == 0
+                    and func.va + size in starts
                 ):
-                    raw = extract_bytes_at_va(info, func.va, func.size, trim_padding=False)
-                if raw is None or len(raw) != func.size or not is_x86_padding_bytes(raw):
+                    raw = extract_bytes_at_va(info, func.va, size, trim_padding=False)
+                if raw is None or len(raw) != size or not is_x86_padding_bytes(raw):
                     filtered.append(func)
             ghidra_funcs = filtered
     return ghidra_funcs, existing, covered_vas

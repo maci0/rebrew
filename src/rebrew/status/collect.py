@@ -475,6 +475,9 @@ def linker_produced_match(
     ``splice`` is a half-open ``[start, end)`` in each buffer. Dropping it
     from the span means copied answer-key bytes cannot raise the score. A
     tail past the shorter file still counts as unmatched.
+
+    Compares head and tail windows via ``memoryview`` so a multi-MiB image
+    never allocates concatenated copies of the cut buffers.
     """
     if splice is None:
         return compare_file_bytes(reference, built)
@@ -482,12 +485,32 @@ def linker_produced_match(
     if start < 0 or end < start:
         return compare_file_bytes(reference, built)
 
-    def cut(buf: bytes) -> bytes:
-        if start >= len(buf):
-            return buf
-        return buf[:start] + buf[min(end, len(buf)) :]
+    n_ref, n_built = len(reference), len(built)
+    if start >= n_ref and start >= n_built:
+        return compare_file_bytes(reference, built)
 
-    return compare_file_bytes(cut(reference), cut(built))
+    def _cut_len(length: int) -> int:
+        if start >= length:
+            return length
+        return start + (length - min(end, length))
+
+    # start past only one buffer: that side is unspliced, so the first
+    # min(shorter, start) bytes of the cut longer side are a plain prefix.
+    if start >= n_ref:
+        matched, _ = compare_file_bytes(reference, memoryview(built)[:n_ref])
+        return matched, max(n_ref, _cut_len(n_built))
+    if start >= n_built:
+        matched, _ = compare_file_bytes(memoryview(reference)[:n_built], built)
+        return matched, max(_cut_len(n_ref), n_built)
+
+    head_matched, _ = compare_file_bytes(
+        memoryview(reference)[:start], memoryview(built)[:start]
+    )
+    tail_matched, tail_span = compare_file_bytes(
+        memoryview(reference)[min(end, n_ref) :],
+        memoryview(built)[min(end, n_built) :],
+    )
+    return head_matched + tail_matched, start + tail_span
 
 
 def find_built_image(root: Path, target_name: str, raw_link: Path | None = None) -> Path | None:
@@ -818,6 +841,11 @@ def _similarity_mean(values: list[float]) -> float:
     """
     finite: list[float] = []
     for value in values:
+        # bool is an int subclass: float(True) is 1.0 and would invent a
+        # 1% mean from a hand-edited ``similarity = true``. Non-finite
+        # floats are skipped the same way.
+        if isinstance(value, bool):
+            continue
         # Check in the input type first: math.isfinite coerces to float and
         # raises OverflowError past float range; such an entry reads as
         # unmeasured instead of crashing the report.
@@ -825,7 +853,7 @@ def _similarity_mean(values: list[float]) -> float:
             continue
         try:
             finite.append(float(value))
-        except OverflowError:
+        except (TypeError, ValueError, OverflowError):
             continue
     if not finite:
         return 0.0
@@ -1292,7 +1320,12 @@ def postlink_copied_ranges(
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
-    if iat_size:
+    # try_parse_int: a corrupt bool/float directory size must not invent a
+    # 1-byte cut (True) or a truncated extent (12.9 -> 12).
+    iat_va = try_parse_int(iat_va) or 0
+    iat_size = try_parse_int(iat_size) or 0
+    imp_va = try_parse_int(imp_va) or 0
+    if iat_size > 0:
         copied.append((iat_va, iat_va + iat_size))
     if imp_va and rdata_end > imp_va:
         copied.append((imp_va, rdata_end))
@@ -1474,7 +1507,12 @@ def collect_status(
     similarity_values: dict[str, list[float]] = {}
     # Single pass: status breakdown + byte-level coverage.
     status_counts: dict[str, int] = {}
-    size_by_va: dict[int, int] = {f.va: f.size for f in ghidra_funcs}
+    # type() rejects bool: isinstance(True, int) would store size 1 and move
+    # matched_bytes; a float size would poison integer byte totals. Same rule
+    # as naming._clip_to_next_start for inventory extents.
+    size_by_va: dict[int, int] = {
+        f.va: f.size if type(f.size) is int and f.size >= 0 else 0 for f in ghidra_funcs
+    }
     loaded = target_binary(cfg)
     text_section = loaded[1].sections.get(".text") if loaded is not None else None
     # Pseudo-functions (switch arms inside an annotated function) are not
@@ -1483,8 +1521,16 @@ def collect_status(
     next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     inventory_starts = sorted(size_by_va) if text_section is not None else []
 
-    text_lo = text_section.va if text_section is not None else 0
-    text_hi = (text_section.va + text_section.size) if text_section is not None else 0
+    # try_parse_int: bare section.size can be a corrupt float/bool on a
+    # hand-built BinaryInfo; .data/.rdata already sanitize the same way.
+    if text_section is not None:
+        text_lo = try_parse_int(text_section.va) or 0
+        _text_size = try_parse_int(text_section.size) or 0
+        text_hi = text_lo + _text_size
+    else:
+        text_lo = 0
+        text_hi = 0
+        _text_size = 0
 
     def _span(va: int, info: dict[str, str]) -> tuple[int, int]:
         """Start and size of *va*, clipped to .text and the next function.
@@ -1612,10 +1658,16 @@ def collect_status(
             # the mean and breaks JSON output (allow_nan=False). Out-of-range
             # values (metadata field is 0..100) would invent a mean no stored
             # verdict could produce — e.g. 500 beside 50 averages to 275.
-            try:
-                score_value = float(score)
-            except TypeError, ValueError, OverflowError:
+            # bool True is an int subclass: float(True) is 1.0 and would
+            # invent a 1% similarity from ``similarity = true``. Annotation
+            # rows still carry numeric strings (``"75.0"``); float() those.
+            if isinstance(score, bool):
                 score_value = math.nan
+            else:
+                try:
+                    score_value = float(score)
+                except (TypeError, ValueError, OverflowError):
+                    score_value = math.nan
             if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
 
@@ -1673,7 +1725,7 @@ def collect_status(
     report.naked_matched = naked_matched
     report.naked_bytes = naked_bytes
     report.total_text_bytes = (
-        text_section.size if text_section is not None else compute_text_size(cfg)
+        _text_size if text_section is not None else compute_text_size(cfg)
     )
     # Functions nobody has started (not pseudo-functions, not library code).
     for va in ghidra_vas - existing.keys() - library_vas - pseudo_vas:
@@ -1706,8 +1758,8 @@ def collect_status(
     # the next known start: only bytes no other span claims (coarse inventory
     # functions and started rows win), never past .text.
     if derived_starts and text_section is not None:
-        text_lo = text_section.va
-        text_hi = text_section.va + text_section.size
+        # Reuse the sanitized .text bounds from above; do not re-read raw
+        # section fields that try_parse_int already refused.
         # Sort once: the same unique VAs feed known_starts and the unclaimed walk.
         derived_unique = sorted(derived_starts)
         known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_unique} | {text_hi})
@@ -1777,9 +1829,12 @@ def collect_status(
             and fields_get("storage_kind") in {"span", "object", "literal"}
         ):
             extent = fields_get("size")
-            end = text_section.va + min(text_section.size, text_section.raw_size)
+            # Prefer the sanitized .text bounds; raw_size still needs a
+            # try_parse_int gate so a corrupt float cannot widen the window.
+            raw_size = try_parse_int(text_section.raw_size) or 0
+            end = text_lo + min(_text_size, raw_size)
             # type() rejects bool: isinstance(True, int) invents a 1-byte span.
-            if type(extent) is int and extent > 0 and text_section.va <= va < va + extent <= end:
+            if type(extent) is int and extent > 0 and text_lo <= va < va + extent <= end:
                 embedded.append((va, va + extent))
         if not fields_get("name"):
             continue

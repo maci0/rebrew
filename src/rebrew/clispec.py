@@ -877,6 +877,9 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
 
 
 def _plain(text: str) -> str:
+    # Most help strings carry no Rich markup; skip Text.from_markup then.
+    if "[" not in text:
+        return " ".join(text.split())
     try:
         plain = Text.from_markup(text).plain
     except MarkupError:
