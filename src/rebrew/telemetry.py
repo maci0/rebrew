@@ -87,7 +87,10 @@ def latency_ns_from_ms(elapsed_ms: float) -> int:
     (and every mean derived from it) with a negative contribution.
     ``min(inf, MAX)`` alone would invent a saturating sample from a
     clock fault (callers already drop non-finite before this, but the
-    converter must not crash or invent on its own).
+    converter must not crash or invent on its own). An int past float
+    range saturates the same way: ``min(10**400, MAX)`` is ``MAX`` and
+    the product converts it to float, so no huge-int intermediate is
+    formed from the corrupt value itself.
     """
     if isinstance(elapsed_ms, bool) or not isinstance(elapsed_ms, (int, float)):
         return 0
@@ -95,6 +98,12 @@ def latency_ns_from_ms(elapsed_ms: float) -> int:
         return 0
     if elapsed_ms <= 0:
         return 0
+    # Compare in the input type before any float conversion: a huge int
+    # past float range must saturate (``min`` keeps it an int, and the
+    # multiply then raises OverflowError only to be caught below), not
+    # materialize ``10**400 * 1_000_000`` as an exact huge int.
+    if isinstance(elapsed_ms, int) and elapsed_ms > MAX_LATENCY_MS:
+        return round(MAX_LATENCY_MS * 1_000_000)
     try:
         return round(min(elapsed_ms, MAX_LATENCY_MS) * 1_000_000)
     except OverflowError:

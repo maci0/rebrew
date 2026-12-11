@@ -561,9 +561,30 @@ class OpsServer(ThreadingHTTPServer):
         # stand-in enters no latency aggregate (measured-only avg/max/
         # buckets); bump ``_unmeasured_latency_count`` so
         # ``metrics_snapshot`` publishes ``latency_figures_decide_nothing``.
-        unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+        # Type-check before isfinite: ``math.isfinite(10**400)`` raises
+        # OverflowError and ``math.isfinite(True)`` is True, so a corrupt
+        # huge-int/bool elapsed would crash the answer path or land a
+        # phantom measured sample (bool max, first bucket) beside real
+        # ones. Non-numeric reads unmeasured like every other lane.
+        unmeasured = (
+            isinstance(elapsed_ms, bool)
+            or not isinstance(elapsed_ms, int | float)
+            or (isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms))
+            or elapsed_ms < 0
+        )
+        if (
+            isinstance(elapsed_ms, int)
+            and not isinstance(elapsed_ms, bool)
+            and elapsed_ms > 10**308
+        ):
+            # Past float range: isfinite(converted) would overflow; the
+            # ns converter saturates, but max/buckets must not carry the
+            # huge int. Reading it as unmeasured loses no finite sample.
+            unmeasured = True
         if unmeasured:
             elapsed_ms = 0.0
+        elif isinstance(elapsed_ms, int):
+            elapsed_ms = float(elapsed_ms)
         # Accumulate in integer nanoseconds: a float running sum drifts
         # (each add rounds) on a long-lived server; integer ns sums
         # exactly and the snapshot converts to float ms once.

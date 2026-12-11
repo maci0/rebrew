@@ -5288,8 +5288,19 @@ class TestSlowRequestLine:
             handler.log_request(200, 1024)
             handler._request_started = float("-inf")
             handler.log_request(200, 1024)
+            # Corrupt non-numeric/bool/huge-int starts: subtracting them
+            # raised out of the access log, and ``perf_counter() - True``
+            # invented a whole-uptime phantom slow sample.
+            handler._request_started = True  # type: ignore[assignment]
+            handler.log_request(200, 1024)
+            handler._request_started = 10**400  # type: ignore[assignment]
+            handler.log_request(200, 1024)
+            handler._request_started = "x"  # type: ignore[assignment]
+            handler.log_request(200, 1024)
             totals = served_totals()
-            assert totals["requests"] == 3
+            assert totals["requests"] == 6
+            # Per-route counters are ints, not floats that freeze at 2**53.
+            assert type(_Handler._per_route["/unknown"]["requests"]) is int
             assert totals["latency_ms_total"] == 0.0
             assert totals["latency_ms_avg"] == 0.0
             assert totals["slowest_ms"] == 0.0

@@ -10393,11 +10393,16 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.record_request(200, float("nan"))
         server.record_request(200, float("inf"))
         server.record_request(200, -5.0)
+        # Corrupt huge-int/bool elapsed: ``isfinite(10**400)`` raised
+        # OverflowError out of the answer path, and ``True`` landed a
+        # phantom measured sample in the first bucket.
+        server.record_request(200, 10**400)  # type: ignore[arg-type]
+        server.record_request(200, True)  # type: ignore[arg-type]
         server.record_request(200, 10.0, "/ping")
         metrics, buckets, per_op = server.metrics_snapshot()
         assert per_op["/ping"]["latency_ms_max"] == 10.0
         assert per_op["/ping"]["latency_ms"] == 10.0
-        assert metrics["request_count"] == 4
+        assert metrics["request_count"] == 6
         assert math.isfinite(metrics["latency_ms_avg"])
         # Avg/buckets are over measured samples only (like the dashboard):
         # 10ms / 1 measured, not diluted to 2.5 by three 0.0 stand-ins.
@@ -10418,6 +10423,7 @@ def test_latency_ns_from_ms_drops_nonfinite_and_negative() -> None:
     assert latency_ns_from_ms(float("-inf")) == 0
     assert latency_ns_from_ms(-5.0) == 0
     assert latency_ns_from_ms(0.0) == 0
+    assert latency_ns_from_ms(True) == 0
     assert latency_ns_from_ms(1.005) == 1_005_000
 
 

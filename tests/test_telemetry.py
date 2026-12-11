@@ -981,4 +981,7 @@ def test_latency_ns_from_ms_rejects_nonfinite_and_negative() -> None:
     assert telemetry.latency_ns_from_ms(float("inf")) == 0
     assert telemetry.latency_ns_from_ms(float("-inf")) == 0
     assert telemetry.latency_ns_from_ms(-1.5) == 0
+    # Huge int past float range saturates; bool is not 1ms.
+    assert telemetry.latency_ns_from_ms(10**400) == round(telemetry.MAX_LATENCY_MS * 1_000_000)
+    assert telemetry.latency_ns_from_ms(True) == 0
     assert telemetry.latency_ns_from_ms(1.005) == 1_005_000

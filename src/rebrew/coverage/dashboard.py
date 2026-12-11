@@ -2349,19 +2349,31 @@ class _Handler(BaseHTTPRequestHandler):
     ) -> None:  # (http.server API)
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
-        # A missing start, or a backwards/non-finite clock step, would poison
-        # lifetime totals (negative mean, NaN/inf in JSON and Prometheus):
-        # count the request with latency unmeasured (0.0), as the ops server
-        # does, and bump ``_unmeasured_latency_count`` so avg/max/buckets are
-        # never read as a latency verdict while stand-ins are mixed in.
-        if started is None:
+        # A missing/corrupt start, or a backwards/non-finite clock step,
+        # would poison lifetime totals (negative mean, NaN/inf in JSON and
+        # Prometheus): count the request with latency unmeasured (0.0), as
+        # the ops server does, and bump ``_unmeasured_latency_count`` so
+        # avg/max/buckets are never read as a latency verdict while
+        # stand-ins are mixed in. The start must be a real float/int here:
+        # ``perf_counter() - True`` invents a whole-uptime phantom sample,
+        # and subtracting a huge int or str raises out of the access log.
+        if (
+            isinstance(started, bool)
+            or not isinstance(started, int | float)
+            or (isinstance(started, float) and not math.isfinite(started))
+        ):
             unmeasured = True
             elapsed_ms = 0.0
         else:
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
-            if unmeasured:
+            try:
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+            except OverflowError, TypeError, ValueError:
+                unmeasured = True
                 elapsed_ms = 0.0
+            else:
+                unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+                if unmeasured:
+                    elapsed_ms = 0.0
         # Integer ns (float sums drift), converted at snapshot; saturates
         # past float-max ns while buckets/max keep the finite sample.
         elapsed_ns = telemetry.latency_ns_from_ms(elapsed_ms)
@@ -2401,12 +2413,12 @@ class _Handler(BaseHTTPRequestHandler):
             entry = type(self)._per_route.setdefault(
                 route,
                 {
-                    "requests": 0.0,
-                    "server_errors": 0.0,
-                    "client_errors": 0.0,
+                    "requests": 0,
+                    "server_errors": 0,
+                    "client_errors": 0,
                     "latency_ns_total": 0,
                     "latency_ms_max": 0.0,
-                    "slow_requests": 0.0,
+                    "slow_requests": 0,
                     "latency_samples": 0,
                     "unmeasured_latency": 0,
                 },
