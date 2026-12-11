@@ -67,7 +67,7 @@ for supported combinations, migrations, and backups.
 
 | Attribute | Source | Description |
 |-----------|--------|-------------|
-| `target_name` | Key under `[targets]` | Active target name (e.g. `"game_dll"`) |
+| `target_name` | Key under `[targets]` | Active target name (for example `"game_dll"`) |
 | `all_targets` | All keys under `[targets]` | List of all available target names |
 | `project_name` | `[project].name` | Project name (informational; defaults to `""`) |
 | `module` | `[targets.<name>].module` | Target namespace. See [module defaults and validation](#target-module-module). |
@@ -84,8 +84,8 @@ for supported combinations, migrations, and backups.
 | `shared_dir` | `[project].shared_dir` | Project-level shared-sources root (`src/shared` by default); sources here are scanned for every target. Each target's identity is a `MODULE.0xVA` row naming that file. Optional ADDRESS anchors may be stacked one per target; state is metadata-only. Empty value disables shared sources. When the whole tree is the source root (`reversed_dir` is `src` itself), the TOMLs may live inside it |
 | `metadata_dir` | Derived: the outermost existing function store from `reversed_dir` through the project root. With no store, defaults to the project root for an in-project source tree; otherwise its parent (grandparent when that parent is named `src`) | Canonical home of `rebrew-functions.toml` / `rebrew-data.toml`; the loaders do no walk-up, so callers must pass it explicitly |
 | `capstone_arch` / `capstone_mode` | Derived from `arch` and the target image header | Capstone disassembly constants. MIPS, PPC, and SH2 set `CS_MODE_BIG_ENDIAN` unless the image header is little-endian; ARM sets it only when the image is big-endian |
-| `padding_bytes` | Derived from `arch` | List of padding bytes, e.g. `[0xCC, 0x90]` for x86_32/x86_64. See [Architecture Presets](#architecture-presets). |
-| `external_libs` | `[targets.<name>].external_libs` | External `.lib` code: `module = "link-spec"` table (e.g. `LIBCMT = "LIBCMT.lib"`, `D3DX8 = "references/dxsdk8/lib/d3dx8.lib"`, `MSVCRT = ""` for identified-only).  The one flag for "not our work": rows attributed to these modules leave the progress accounting, `rebrew library match` ingests the archives by default, and `rebrew build cmake-sources` emits the non-empty specs as `REBREW_EXTERNAL_LIBS` for `target_link_libraries`; config order is link order (static archives last) |
+| `padding_bytes` | Derived from `arch` | List of padding bytes, for example `[0xCC, 0x90]` for x86_32/x86_64. See [Architecture Presets](#architecture-presets). |
+| `external_libs` | `[targets.<name>].external_libs` | External `.lib` code: `module = "link-spec"` table (for example `LIBCMT = "LIBCMT.lib"`, `D3DX8 = "references/dxsdk8/lib/d3dx8.lib"`, `MSVCRT = ""` for identified-only). The one flag for "not our work": rows attributed to these modules leave the progress accounting, `rebrew library match` ingests the archives by default, and `rebrew build cmake-sources` emits the non-empty specs as `REBREW_EXTERNAL_LIBS` for `target_link_libraries`; config order is link order (static archives last) |
 | `crt_sources` | `[targets.<name>].crt_sources` | Maps module names to reference source directories for CRT cross-matching |
 | `external_ranges` | `[targets.<name>].external_ranges` | Inclusive address bands (`["0x5e0000-0x64ffff"]`) the binary fills from a statically linked library rather than project sources; tools that enumerate work left skip them |
 | `defines` | `[targets.<name>].defines` | Per-target compile-time defines (`["CLIENT"]`, `["CLIENT=1"]`) for shared multi-version sources (ADR-010). Each entry is `NAME` or `NAME=value` with no whitespace; anything else fails at load instead of compiling the wrong `#ifdef` side. `NAME=value` is emitted as `/DNAME=value` (or `-DNAME=value`) |
@@ -351,13 +351,13 @@ profile = "msvc-7.0"
 |-----|------|---------|-------------|
 | `profile` | `string` | `"msvc-6.0"` | Selects the toolchain's docker image and the flag-sweep axes for `rebrew match run`. Must name a registered toolchain (`rebrew toolchain list`); an unknown or retired name raises a `ConfigError` (repair with `rebrew cfg target set-compiler`) |
 | `command` | `string` | `"wine CL.EXE"` | Host compiler invocation (resolved relative to project root). **Empty for image-backed profiles**: the image IS the compiler (that is what `rebrew init` writes for every shipped profile); only a plugin toolchain registered without an image sets a real command. The `wine CL.EXE` fallback default applies to MSVC and unregistered profiles only, and is inert for image-backed local backends (Docker, Podman, or experimental unshare/`edera`/`sbx`); another registered family defaults to empty |
-| `includes` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Include"` | Path to compiler include directory. For `msvc-6.0`/`msvc-7.0` the default resolves the best layout actually present (full master, then the vendored compile-only mirrors `toolchain/msvc/6.0-sp6-win32`/`toolchain/msvc/6.0-sp3-win32`/`toolchain/msvc/7.0-win32`): see `rebrew init` output and docs/TOOLCHAIN.md. Empty is valid ("no extra dir"; e.g. `mingw-16.2.0` ships its own headers). A registered non-MSVC profile (`borland-5.0`, `gcc-14.2.0`, ...) defaults to empty |
+| `includes` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Include"` | Path to compiler include directory. For `msvc-6.0`/`msvc-7.0` the default resolves the best layout actually present (full master, then the vendored compile-only mirrors `toolchain/msvc/6.0-sp6-win32`/`toolchain/msvc/6.0-sp3-win32`/`toolchain/msvc/7.0-win32`): see `rebrew init` output and docs/TOOLCHAIN.md. Empty is valid ("no extra dir"; for example `mingw-16.2.0` ships its own headers). A registered non-MSVC profile (`borland-5.0`, `gcc-14.2.0`, ...) defaults to empty |
 | `libs` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Lib"` | Path to compiler lib directory (empty is valid; the compile-only mirrors ship no `Lib/`). A registered non-MSVC profile defaults to empty |
 | `cflags` | `string` | `""` | Default compiler flags. When the key is absent, resolution falls back to `/O2 /Gd` for MSVC-style profiles and no flags for POSIX-style profiles; an explicit `cflags = ""` disables that fallback |
 | `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for the Borland and 16-bit Watcom profiles, which need it spelled out; that spelling is the project file's own value, not the loader's |
 | `execution_backend` | `string` | `""` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Unset inherits `REBREW_CONTAINER_RUNTIME`, which defaults to Docker, so the effective backend is Docker; explicit project and target values override the environment. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, `zine`, or empty; `REBREW_RUNNER` accepts the same three names). Auto-detected from `command` if not set explicitly. For image-backed profiles the runner is empty; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles, where a host PE runner is needed. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
-| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |
+| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (for example `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |
 | `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and raises `ConfigError` at load |
 | `recompile_retries` | `integer` | `2` | Number of ordinary retry attempts, clamped to 20. Capacity waits have a separate deadline. |
 | `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1; not clamped to local CPUs). |
@@ -414,7 +414,7 @@ overrides, and an empty string remains a valid preset value.
 
 ### Per-Target Compiler Overrides
 
-When different targets need different compilers (e.g. one DLL was built with MSVC6 and another with MSVC 7.0):
+When different targets need different compilers (for example one DLL was built with `msvc-6.0` and another with `msvc-7.0`):
 
 ```toml
 [targets."server.dll"]
@@ -498,7 +498,7 @@ keys warn.
 
 ```toml
 [llm]
-endpoint = ""                             # e.g. "http://localhost:11434/v1"; "" disables seeding
+endpoint = ""                             # for example "http://localhost:11434/v1"; "" disables seeding
 api_key = ""                              # bearer key; prefer REBREW_LLM_API_KEY, do not commit
 model = "gpt-4o-mini-2024-07-18"          # dated id; exact latest/auto/default aliases raise
 max_requests = 32                         # process-wide call ceiling (0 disables LLM calls)
@@ -590,7 +590,7 @@ by the CLI layer and win for that invocation.
 - `REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_MAX_TOKENS`, and `REBREW_LLM_TIMEOUT`
   override the [LLM budgets](#llm-seeding-llm).
 - `REBREW_RECOMPILE_URL`: base URL of the remote compile service
-  (e.g. `http://localhost:8000`). See [compiler settings](#compiler-keys)
+  (for example `http://localhost:8000`). See [compiler settings](#compiler-keys)
   and the precedence table above.
 - `REBREW_RECOMPILE_API_KEY`: bearer key for an authenticated recompile
   service; optional, HTTPS-only, set it in the environment and never commit it.
@@ -678,7 +678,7 @@ by the CLI layer and win for that invocation.
   required with `REBREW_MANAGED_RECOMPILE_URL`. Must be an int in `1..1000`.
 - `REBREW_MANAGED_COMPILERS`: allowed compilers for managed compile,
   required with `REBREW_MANAGED_RECOMPILE_URL`. Comma-separated,
-  non-empty entries (e.g. `msvc-6.0,gcc-14.2.0`).
+  non-empty entries (for example `msvc-6.0,gcc-14.2.0`).
 - `REBREW_WORKSPACE` / `REBREW_JOB_DIR`: required by `rebrew-jobs`, the
   workspace it copies/seals and the private job directory outside it.
   Use absolute paths. The workspace must exist. The service can create the
@@ -772,14 +772,14 @@ rebrew receives.
 ### Host-wine / cmake (host-only plugin toolchains and the cmake bridge)
 
 - `REBREW_WINE_HEADLESS`: set to `0` (or `false`/`no`/`off`) to disable
-  headless wine (run bare wine, e.g. if you genuinely want the window).
+  headless wine (run bare wine, for example if you genuinely want the window).
   Any other non-empty value except `1`/`true`/`yes`/`on` is a
   `ConfigError`. By default, Wine compiles
   against a persistent `Xvfb` virtual display whenever the `Xvfb` binary
   is on PATH. Shipped image-backed profiles never reach this path; only a
   plugin toolchain registered without an `image` whose command is `wine`
   does (`rebrew/compiler/headless.py` stays live for that case).
-- `REBREW_XVFB_DISPLAY`: display (e.g. `:99`) of the virtual X server
+- `REBREW_XVFB_DISPLAY`: display (for example `:99`) of the virtual X server
   headless wine uses.  Set by rebrew itself on first use; override to pin
   a specific display, which must be a local `:N` (or `:N.S`) one that hosts
   a live Xvfb with a readable `-auth` file or a readable `XAUTHORITY`.
@@ -874,7 +874,7 @@ The config loader fail-fasts on missing/invalid structure:
   `output_dir`) or an empty `compiler.command` on a native (non-image)
   profile (these otherwise resolve to the project root or fail only when a compiler
   subprocess is launched). `includes`/`libs` may be empty: that means "no extra
-  dir" (e.g. `mingw-16.2.0` ships its own headers).
+  dir" (for example `mingw-16.2.0` ships its own headers).
 - Empty or unregistered `[cache].backend` (must name a `rebrew.cache_backends` member), or a
   negative `[cache].size_limit_mib`.
 - `format` not one of `pe`, `elf`, `macho`, `ne`, `mz`, or `arch` not a known
@@ -914,7 +914,7 @@ unset. TOML values are validated at load; environment values are validated when
 resolved, before any HTTP request. See [LLM seeding](#llm-seeding-llm) for
 model, key, and budget validation.
 
-`cflags` are user-facing defaults (e.g. `/O2 /Gd`). `base_cflags` are always-on
+`cflags` are user-facing defaults (for example `/O2 /Gd`). `base_cflags` are always-on
 flags prepended by the compile helpers (default `/nologo /c /MT`) and must not be
 passed as `--cflags` overrides.
 
@@ -927,7 +927,7 @@ edits (comments and ordering are retained). All mutating commands are idempotent
 running the same command twice produces the same result with no errors.
 
 Dotted key paths use greedy longest-match resolution so TOML keys that contain dots
-(like target names `server.dll`) are handled correctly: e.g. `targets.server.dll.arch`
+(like target names `server.dll`) are handled correctly: for example `targets.server.dll.arch`
 resolves through the `server.dll` key.
 
 See the [CLI reference](CLI.md#rebrew-cfg) for all config operations.

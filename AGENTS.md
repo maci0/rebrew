@@ -16,7 +16,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 
 **CMake**: `rebrew build cmake-toolchain --toolchain msvc-6.0 --output cmake/` then `cmake -B build --toolchain cmake/toolchain-msvc-6.0-docker.cmake -DCMAKE_BUILD_TYPE=Release`.
 
-**Library overrides** (`rebrew-libraries.toml`, `rebrew library set/show/list/remove`) resolve most-specific-first: per-function `TOOLCHAIN`/`CFLAGS`, nearest `rebrew-libraries.toml` (walk-up), per-module `cflags_presets` (CFLAGS only), then project defaults. Library presets fill missing fields (e.g. `msvcrt-static` = `/O2 /Gd /MT`).
+**Library overrides** (`rebrew-libraries.toml`, `rebrew library set/show/list/remove`) resolve most-specific-first: per-function `TOOLCHAIN`/`CFLAGS`, nearest `rebrew-libraries.toml` (walk-up), per-module `cflags_presets` (CFLAGS only), then project defaults. Library presets fill missing fields (for example `msvcrt-static` = `/O2 /Gd /MT`).
 
 ## Build & Test Commands
 
