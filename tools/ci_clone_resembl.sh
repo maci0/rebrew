@@ -50,6 +50,21 @@ if ! command -v git >/dev/null 2>&1; then
   exit 1
 fi
 
+# Already installed at the CI pin: skip the network clone. Version alone is
+# no pin (a moved tag can print the same ref); require HEAD == RESEMBL_SHA,
+# matching the post-clone check below and the REUSED-* posture of the
+# biome/bun/vnu helpers. An unreadable or non-git dest falls through to a
+# fresh clone rather than reading as a warm hit.
+if [[ -e "${dest}" || -L "${dest}" ]]; then
+  if git -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    have_sha="$(git -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
+    if [[ "${have_sha}" == "${want_sha}" ]]; then
+      echo "REUSED-resembl: ${ref} at ${want_sha} already at ${dest}; clone skipped"
+      exit 0
+    fi
+  fi
+fi
+
 # Linked worktrees default ../resembl beside the worktree, not the primary
 # clone. When dest is empty but the primary checkout's sibling already holds
 # the CI pin, link it (same REUSED-* shape as the install helpers) instead of
@@ -67,6 +82,7 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
   main=""
   case "${common}" in
     */.git) main="${common%/.git}" ;;
+    *) main="" ;;
   esac
   if [[ -n "${main}" ]]; then
     candidate="$(CDPATH= cd -- "${main}/.." && pwd)/resembl"
@@ -170,8 +186,8 @@ for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
     fi
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
-    # Name the reuse verdict: a silent success reads as a warm no-op
-    # while every job re-clones (the REUSED-* lines of the install helpers).
+    # Name the cold install like REUSED-resembl above: a silent success
+    # reads as a warm no-op while every job re-clones.
     echo "CLONED-resembl: ${ref} at ${got_sha} installed at ${dest}"
     exit 0
   fi

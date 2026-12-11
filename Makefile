@@ -281,7 +281,7 @@ help:
 		'  make doctor             # check setup, test and lint prerequisites' \
 		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
-		'  make clone-resembl      # clone sibling resembl pin into ../resembl (or link a matching primary-checkout sibling on linked worktrees)' \
+		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync; reuses a matching dest or links a matching primary-checkout sibling on linked worktrees)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
@@ -1094,7 +1094,9 @@ warn-tar:
 	  echo "Install it before that target: e.g. apt install tar / pacman -S tar / dnf install tar"; \
 	fi
 
-# Clone sibling resembl pin matching CI and uv.lock into ../resembl
+# Clone sibling resembl pin matching CI and uv.lock into ../resembl.
+# Reuses a dest already at RESEMBL_SHA, or links a matching primary-checkout
+# sibling on a linked worktree (REUSED-resembl), instead of a second clone.
 clone-resembl: ensure-bash ensure-git
 	@set -eu; \
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"

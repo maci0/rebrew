@@ -1008,7 +1008,9 @@ class TestCiPins:
         # before the loop, the way the apt helper names a missing apt-get.
         assert "git not on PATH" in text
         assert text.index("git not on PATH") < text.index("for ((attempt = 1;")
-        # Linked worktrees reuse a matching primary sibling before mktemp/clone.
+        # Matching dest and primary-checkout sibling reuse print REUSED-*
+        # before any network clone (biome/bun/vnu posture); a silent
+        # re-clone would hide that the pin was already present.
         assert "REUSED-resembl:" in text
         assert "primary-checkout sibling" in text
         assert text.index("REUSED-resembl:") < text.index("for ((attempt = 1;")
@@ -1952,6 +1954,66 @@ class TestCiPins:
         assert "make setup RESEMBL_DIR=" in result.stderr
         # mktemp's errno is redirected; the named ERROR is what contributors see.
         assert "Permission denied" not in result.stderr
+
+    def test_clone_reuses_matching_dest(self, tmp_path: Path) -> None:
+        """A dest already at RESEMBL_SHA must print REUSED and skip the network.
+
+        ``make clone-resembl`` is documented as safe to re-run; wiping and
+        re-cloning a matching pin every time hides the warm hit the
+        biome/bun/vnu helpers name as REUSED-*.
+        """
+        dest = tmp_path / "resembl"
+        dest.mkdir()
+        (dest / "pyproject.toml").write_text('version = "2.0.0"\n', encoding="utf-8")
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=dest,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "add", "pyproject.toml"],
+            cwd=dest,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "pin"],
+            cwd=dest,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        want_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=dest,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        marker = dest / "kept.txt"
+        marker.write_text("stay\n", encoding="utf-8")
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools" / "ci_clone_resembl.sh"), str(dest)],
+            env={
+                **os.environ,
+                "RESEMBL_REF": "v2.0.0",
+                "RESEMBL_SHA": want_sha,
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "REUSED-resembl:" in result.stdout
+        assert "clone skipped" in result.stdout
+        assert "CLONED-resembl:" not in result.stdout
+        assert marker.read_text(encoding="utf-8") == "stay\n"
 
     def test_clone_reuses_primary_checkout_sibling(self, tmp_path: Path) -> None:
         """``make clone-resembl`` on a linked worktree must link, not re-clone.
