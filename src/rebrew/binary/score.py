@@ -241,9 +241,7 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         compared += clipped
         info_total += informative_same
         info_compared += informative_compared
-    file_same, file_info_same, file_info_compared, file_compared = _sum_window(
-        0, len(reference)
-    )
+    file_same, file_info_same, file_info_compared, file_compared = _sum_window(0, len(reference))
     return {
         "same": total,
         "compared": compared,

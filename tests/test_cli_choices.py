@@ -39,7 +39,9 @@ class TestFiniteChoices:
     ) -> None:
         from rebrew.app.main import app
 
-        result = fresh_runner().invoke(fresh_command(app), [*route, *arguments, flag, "not-a-choice"])
+        result = fresh_runner().invoke(
+            fresh_command(app), [*route, *arguments, flag, "not-a-choice"]
+        )
         assert result.exit_code == 2, result.output
         assert "Invalid value" in result.output
         assert "not-a-choice" in result.output

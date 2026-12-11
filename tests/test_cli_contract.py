@@ -702,7 +702,8 @@ class TestRowCountOptions:
 
         monkeypatch.chdir(tmp_path)
         result = fresh_runner().invoke(
-            fresh_command(app), ["source", "import-related", "--from", "OTHER", "--limit", "-1", "--json"]
+            fresh_command(app),
+            ["source", "import-related", "--from", "OTHER", "--limit", "-1", "--json"],
         )
         assert result.exit_code == 2
         error = json.loads(result.stderr.strip().splitlines()[-1])["error"]

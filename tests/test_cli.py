@@ -174,7 +174,9 @@ class TestRootOutputTargetListing:
         from rebrew.app.main import app
 
         self._project(tmp_path, monkeypatch)
-        result = fresh_runner().invoke(fresh_command(app), ["-o", "text", "test", "--json", "--target"])
+        result = fresh_runner().invoke(
+            fresh_command(app), ["-o", "text", "test", "--json", "--target"]
+        )
         assert result.exit_code == 0, result.output
         # Text output is command output: it belongs on stdout, not beside
         # warnings on stderr (only the JSON document changed streams before).

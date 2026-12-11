@@ -176,9 +176,7 @@ def link_providers(
                     "scaffold": is_scaffold,
                 }
             )
-    missing = [
-        pattern for idx, pattern in enumerate(selectors) if idx not in matched_selectors
-    ]
+    missing = [pattern for idx, pattern in enumerate(selectors) if idx not in matched_selectors]
     report = {
         "items": items,
         "total": len(items),
@@ -267,11 +265,7 @@ def wine_load(
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         error_exit(str(exc), json_mode=json_output)
     lines = run.stdout.splitlines()
-    resolved = {
-        line.removeprefix("resolved ")
-        for line in lines
-        if line.startswith("resolved ")
-    }
+    resolved = {line.removeprefix("resolved ") for line in lines if line.startswith("resolved ")}
     missing = [name for name in exports if name not in resolved]
     if json_output:
         json_print(

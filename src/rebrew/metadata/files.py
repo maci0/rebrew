@@ -186,18 +186,6 @@ _DIGEST_SIDECAR_MIN_BYTES = 64 * 1024
 _DIGEST_RACY_MARGIN_NS = 2_000_000_000
 
 
-def clear_digest_memo() -> None:
-    """Drop the stat-keyed CRC digest memo.
-
-    A cold claimant must not answer its timed digest from this memo, so
-    ``clear_metadata_doc_cache(cold=True)`` calls it: leaving it warm turns
-    the digest half of a cold read into a stat lookup, passing a
-    digest-regression unseen.
-    """
-    with _DIGEST_CACHE_LOCK:
-        _DIGEST_STAT_MEMO.clear()
-
-
 def _crc64_collection_paths(path: Path, paths: tuple[Path, ...]) -> str:
     """Fast 64-bit dual-stream CRC32 + length token for pre-resolved *paths*."""
     crc32 = zlib.crc32
