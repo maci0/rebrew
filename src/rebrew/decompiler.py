@@ -316,7 +316,9 @@ def _re_cached_digest_ok(
 
     ``tool_digest`` and ``bin_fp`` are computed by the caller, outside
     :data:`_RE_PROJECT_DIRS_LOCK`: hashing the tool binary is a multi-MB read,
-    and the lock is process-wide.
+    and the lock is process-wide.  Callers must also invoke this helper
+    outside that lock: the marker read itself would otherwise serialize every
+    other binary's decompile on one filesystem wait.
     """
     try:
         lines = Path(proj_dir, "rebrew_tool.sha256").read_text(encoding="utf-8").splitlines()
@@ -383,26 +385,41 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
     bin_fp = binary_fingerprint(binary)
     while True:
         stale: str | None = None
+        # Snapshot under the lock; re-read the marker *outside* it.  Holding
+        # ``_RE_PROJECT_DIRS_LOCK`` across ``_re_cached_digest_ok`` (a marker
+        # file read) starved every other binary's decompile that shares this
+        # map (same shape as walk-up / TOML cache validation).
         with _RE_PROJECT_DIRS_LOCK:
             cached = _RE_PROJECT_DIRS.get(key)
-            if cached is not None:
-                if _re_cached_digest_ok(cached, tool, tool_digest, binary, bin_fp):
-                    _re_borrow_locked(cached)
-                    return cached
-                # A tool upgrade invalidates the analysis; remove the old project dir
-                # (a full rizin database) instead of orphaning it; only the entries
-                # still in the map get cleaned at exit.
-                del _RE_PROJECT_DIRS[key]
-                stale = _re_discard_locked(cached)
+        if cached is not None:
+            if _re_cached_digest_ok(cached, tool, tool_digest, binary, bin_fp):
+                with _RE_PROJECT_DIRS_LOCK:
+                    # Peer may have replaced or dropped this dir while we
+                    # re-read the marker outside the lock.
+                    if _RE_PROJECT_DIRS.get(key) == cached:
+                        _re_borrow_locked(cached)
+                        return cached
+                continue
+            with _RE_PROJECT_DIRS_LOCK:
+                # Drop only the stale entry we rejected; leave a peer's
+                # fresher publish for the next lookup.
+                if _RE_PROJECT_DIRS.get(key) == cached:
+                    del _RE_PROJECT_DIRS[key]
+                    stale = _re_discard_locked(cached)
+            # Unlinked from the map, so no new caller can reach it, and removed
+            # without the lock: a rizin database is thousands of files, and every
+            # other binary's decompile serializes on that lock.  A dir a peer is
+            # still querying is left for its own release.
+            if stale is not None:
+                _re_remove_project_dir(stale)
+
+        with _RE_PROJECT_DIRS_LOCK:
+            # A peer may have published while we validated or discarded;
+            # prefer that entry over starting ``aaa``.
+            if key in _RE_PROJECT_DIRS:
+                continue
             leader = key not in _RE_PROJECT_INFLIGHT
             event = _RE_PROJECT_INFLIGHT.setdefault(key, threading.Event())
-
-        # Unlinked from the map, so no new caller can reach it, and removed
-        # without the lock: a rizin database is thousands of files, and every
-        # other binary's decompile serializes on that lock.  A dir a peer is
-        # still querying is left for its own release.
-        if stale is not None:
-            _re_remove_project_dir(stale)
 
         if not leader:
             # A leader is already running ``aaa`` for this key.  Wait for it
@@ -420,16 +437,29 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
             if proj_dir is None:
                 return None
             superseded: list[str | None] = []
-            with _RE_PROJECT_DIRS_LOCK:
-                existing = _RE_PROJECT_DIRS.get(key)
+            published: str | None = None
+            while published is None:
+                with _RE_PROJECT_DIRS_LOCK:
+                    existing = _RE_PROJECT_DIRS.get(key)
                 if existing is not None and _re_cached_digest_ok(
                     existing, tool, tool_digest, binary, bin_fp
                 ):
-                    superseded.append(_re_discard_locked(proj_dir))
-                    published = existing
-                else:
-                    if existing is not None:
-                        superseded.append(_re_discard_locked(existing))
+                    with _RE_PROJECT_DIRS_LOCK:
+                        if _RE_PROJECT_DIRS.get(key) == existing:
+                            superseded.append(_re_discard_locked(proj_dir))
+                            published = existing
+                            _re_borrow_locked(published)
+                            break
+                    continue
+                with _RE_PROJECT_DIRS_LOCK:
+                    current = _RE_PROJECT_DIRS.get(key)
+                    if current is not None and current != existing:
+                        # Peer published a different dir during the marker
+                        # check; re-validate that entry instead of overwriting.
+                        continue
+                    if current is not None:
+                        del _RE_PROJECT_DIRS[key]
+                        superseded.append(_re_discard_locked(current))
                     # Evict oldest insertion when at capacity so batch decomp of many
                     # binaries does not retain every analysis DB until process exit.
                     # A dir a peer is querying is skipped; if every cached dir is in
@@ -448,7 +478,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                         atexit.register(_clear_re_projects)
                         _RE_PROJECT_ATEXIT_REGISTERED = True
                     published = proj_dir
-                _re_borrow_locked(published)
+                    _re_borrow_locked(published)
             # Same reason as the stale drop above: the removals are already
             # unlinked from the map, and rmtree-ing a database under the lock
             # stalls every other binary's decompile for its duration.

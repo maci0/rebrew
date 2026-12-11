@@ -384,6 +384,35 @@ class TestSourceHash:
             vc._VERIFY_CACHE_MEMO_HASH.clear()
         assert load_verify_cache_raw(cfg, isolate=False)["version"] == 9
 
+    def test_raw_cache_clones_outside_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hit-path ``clone_plain`` must not run under ``_VERIFY_CACHE_MEMO_LOCK``.
+
+        The memo used to clone under that lock. Workers sharing it must still
+        isolate copies with cloning outside it.
+        """
+        import rebrew.utils as utils
+        import rebrew.verify.cache as vc
+
+        cfg = _make_cfg(tmp_path)
+        path = vc.cache_path_for(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("version = 1\nentries = {}\n", encoding="utf-8")
+        assert load_verify_cache_raw(cfg, isolate=True)["version"] == 1
+        held_during_clone: list[bool] = []
+        real_clone = utils.clone_plain
+
+        def _clone(value: object) -> object:
+            held_during_clone.append(vc._VERIFY_CACHE_MEMO_LOCK.locked())
+            return real_clone(value)
+
+        monkeypatch.setattr(utils, "clone_plain", _clone)
+        monkeypatch.setattr(vc, "clone_plain", _clone)
+        assert load_verify_cache_raw(cfg, isolate=True)["version"] == 1
+        assert held_during_clone
+        assert not any(held_during_clone)
+
     def test_source_body_busts_on_same_stat_same_tick_rewrite(self, tmp_path: Path) -> None:
         """``_source_body`` must not serve the old bytes inside the racy window.
 

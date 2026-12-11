@@ -432,6 +432,42 @@ class TestParseMetadataDocValidation:
         assert "metadata digest failed" in caplog.text
         assert "digest boom" in caplog.text
 
+    def test_doc_cache_clones_outside_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hit-path ``clone_plain`` must not run under ``_METADATA_DOC_CACHE_LOCK``.
+
+        The cache used to clone under that lock. Workers sharing it must still
+        isolate copies with cloning outside it.
+        """
+        import rebrew.metadata.document as doc_mod
+        import rebrew.utils as utils
+        from rebrew.metadata.document import load_metadata_doc
+
+        store_path = tmp_path / "rebrew-functions.toml"
+        store_path.write_text(
+            'format = 3\n["GAME.0x00001000"]\nname = "f"\nkind = "FUNCTION"\n',
+            encoding="utf-8",
+        )
+        import os
+
+        aged = store_path.stat()
+        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - int(10 * 1e9)))
+        cache: dict[Any, Any] = {}
+        assert load_metadata_doc(store_path, cache, "function metadata", deepcopy=True)
+        held_during_clone: list[bool] = []
+        real_clone = utils.clone_plain
+
+        def _clone(value: object) -> object:
+            held_during_clone.append(doc_mod._METADATA_DOC_CACHE_LOCK.locked())
+            return real_clone(value)
+
+        monkeypatch.setattr(utils, "clone_plain", _clone)
+        monkeypatch.setattr(doc_mod, "clone_plain", _clone)
+        assert load_metadata_doc(store_path, cache, "function metadata", deepcopy=True)
+        assert held_during_clone
+        assert not any(held_during_clone)
+
     def test_known_fields_read_without_warnings(self, caplog: pytest.LogCaptureFixture) -> None:
         from rebrew.metadata.document import parse_metadata_doc
 

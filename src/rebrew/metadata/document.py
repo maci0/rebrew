@@ -650,14 +650,22 @@ def load_metadata_doc(
         with _METADATA_DOC_CACHE_LOCK:
             publish_seq = _METADATA_DOC_PUBLISH_SEQ
             cached = cache.get(path)
-            if cached is not None and cached[0] == cache_key and digest is not None:
-                # Deep copy: callers mutate entries (merge overlays, status
-                # promotion); aliasing would corrupt the cache.
-                return clone_plain(cached[1]) if deepcopy else cached[1]
-            if use_slim:
+            hit = (
+                cached[1]
+                if cached is not None and cached[0] == cache_key and digest is not None
+                else None
+            )
+            if hit is None and use_slim:
                 slim_cached = _SLIM_DOC_CACHE.get(path)
                 if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
-                    return clone_plain(slim_cached[1]) if deepcopy else slim_cached[1]
+                    hit = slim_cached[1]
+        if hit is not None:
+            # Deep copy outside the lock: callers mutate entries (merge
+            # overlays, status promotion); aliasing would corrupt the cache,
+            # and ``clone_plain`` walks the whole document so holding
+            # ``_METADATA_DOC_CACHE_LOCK`` across it starved verify/status
+            # workers that share this memo (same shape as the TOML cache).
+            return clone_plain(hit) if deepcopy else hit
         if use_slim:
             slim_result = _read_doc_cache(
                 path,

@@ -233,6 +233,9 @@ _VERIFY_CACHE_MEMO: LRUCache[tuple[str, int, int, int, int], dict[str, Any] | No
 _VERIFY_CACHE_MEMO_LOCK = threading.Lock()
 #: Content hash per memo key, only trusted inside the racy window below.
 _VERIFY_CACHE_MEMO_HASH: dict[tuple[str, int, int, int, int], str | None] = {}
+#: Sentinel for ``load_verify_cache_raw``'s hit path: the memo stores
+#: ``None`` for an absent/corrupt cache, so a miss cannot be ``None``.
+_VERIFY_CACHE_MEMO_MISS = object()
 
 
 @atexit.register
@@ -453,15 +456,25 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # a cached parse was made from.  Validate by content hash on every read;
     # the hash is what tells the two apart.
     content_hash = _content_hash(cache_path)
+    hit: object = _VERIFY_CACHE_MEMO_MISS
     with _VERIFY_CACHE_MEMO_LOCK:
         if key in _VERIFY_CACHE_MEMO:
             if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
-                cached = _VERIFY_CACHE_MEMO[key]
-                return clone_plain(cached) if isolate and cached is not None else cached
-            # Same stat, different (or unreadable) bytes: drop the stale
-            # memo entry; the read below re-parses and re-memoizes.
-            _VERIFY_CACHE_MEMO.pop(key, None)
-            _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+                hit = _VERIFY_CACHE_MEMO[key]
+            else:
+                # Same stat, different (or unreadable) bytes: drop the stale
+                # memo entry; the read below re-parses and re-memoizes.
+                _VERIFY_CACHE_MEMO.pop(key, None)
+                _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+    # Hit-path clone outside the lock: ``clone_plain`` walks every nested
+    # entry of a large cache, and holding ``_VERIFY_CACHE_MEMO_LOCK`` across
+    # it starved ``verify -j`` workers that share this memo (same shape as
+    # the TOML / metadata-doc caches).  A memoized ``None`` (absent/corrupt
+    # cache) is still a hit and must not fall through to another parse.
+    if hit is not _VERIFY_CACHE_MEMO_MISS:
+        cached = hit
+        assert cached is None or isinstance(cached, dict)
+        return clone_plain(cached) if isolate and cached is not None else cached
     raw = _read_verify_json(cache_path, st, content_hash)
     if raw is None:
         try:
@@ -492,19 +505,20 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         # Another thread may have filled the same key while we decoded.
         if key in _VERIFY_CACHE_MEMO:
             cached = _VERIFY_CACHE_MEMO[key]
-            return clone_plain(cached) if isolate and cached is not None else cached
-        # Drop prior fingerprints for this path before storing — otherwise each
-        # verify rewrite orphans a full decoded dict under the old mtime key.
-        _drop_memo_for(path_key)
-        _VERIFY_CACHE_MEMO[key] = raw
-        _VERIFY_CACHE_MEMO_HASH[key] = content_hash
-        # The memo is an LRU of 8 paths; its eviction does not reach the hash
-        # dict, so prune hashes whose memo entry fell out — otherwise a
-        # long-lived process touching many roots retains one orphan per
-        # evicted fingerprint forever.
-        for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
-            _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
-    return clone_plain(raw) if isolate and raw is not None else raw
+        else:
+            # Drop prior fingerprints for this path before storing — otherwise each
+            # verify rewrite orphans a full decoded dict under the old mtime key.
+            _drop_memo_for(path_key)
+            _VERIFY_CACHE_MEMO[key] = raw
+            _VERIFY_CACHE_MEMO_HASH[key] = content_hash
+            # The memo is an LRU of 8 paths; its eviction does not reach the hash
+            # dict, so prune hashes whose memo entry fell out — otherwise a
+            # long-lived process touching many roots retains one orphan per
+            # evicted fingerprint forever.
+            for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
+                _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
+            cached = raw
+    return clone_plain(cached) if isolate and cached is not None else cached
 
 
 #: A row's byte counts, as ``rebrew test --json`` names them; null when the

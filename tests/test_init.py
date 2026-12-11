@@ -966,6 +966,36 @@ class TestInitAgentSkills:
         template = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
         assert "## Agent Skills" in template
 
+    def test_packaged_skill_files_build_outside_lock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Cold-fill reads must not run under ``_PACKAGED_SKILL_CACHE_LOCK``.
+
+        The memo used to read every packaged skill file while holding that
+        lock. Concurrent lint scaffold checks that share the memo must still
+        get a coherent copy with the build outside it.
+        """
+        import rebrew.init as init_mod
+
+        monkeypatch.setattr(init_mod, "_PACKAGED_SKILL_CACHE", None)
+        held_during_read: list[bool] = []
+        real_read = Path.read_bytes
+
+        def _read(self: Path) -> bytes:
+            if init_mod._PACKAGED_SKILL_CACHE is None:
+                held_during_read.append(init_mod._PACKAGED_SKILL_CACHE_LOCK.locked())
+            return real_read(self)
+
+        monkeypatch.setattr(Path, "read_bytes", _read)
+        files = init_mod._packaged_skill_files()
+        assert files
+        assert held_during_read
+        assert not any(held_during_read)
+        # Warm hit still isolates a copy.
+        again = init_mod._packaged_skill_files()
+        assert again == files
+        assert again is not files
+
     def test_agents_md_lists_every_packaged_skill(self) -> None:
         from rebrew.init import _AGENT_SKILLS_SRC, _AGENTS_MD_TEMPLATE
 

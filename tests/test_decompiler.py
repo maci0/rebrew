@@ -1776,6 +1776,35 @@ class TestReSessionReuse:
         assert len([c for c in calls if "Ps" in c[3]]) == 1
         assert len([c for c in calls if "-p" in c]) == 4
 
+    def test_digest_check_runs_outside_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hit-path marker reads must not run under ``_RE_PROJECT_DIRS_LOCK``.
+
+        The cache used to call ``_re_cached_digest_ok`` (a marker file read)
+        while holding that lock. Workers sharing the project map must still
+        converge with validation outside it.
+        """
+        import rebrew.decompiler as dc
+
+        calls, binary = self._setup(tmp_path, monkeypatch)
+        try:
+            assert dc._run_re(binary, 0x1000, "pdg", tmp_path) == "int f(void) {}"
+            held_during_digest: list[bool] = []
+            real_ok = dc._re_cached_digest_ok
+
+            def _ok(*args: object, **kwargs: object) -> bool:
+                held_during_digest.append(dc._RE_PROJECT_DIRS_LOCK.locked())
+                return real_ok(*args, **kwargs)
+
+            monkeypatch.setattr(dc, "_re_cached_digest_ok", _ok)
+            assert dc._run_re(binary, 0x2000, "pdg", tmp_path) == "int f(void) {}"
+            assert held_during_digest
+            assert not any(held_during_digest)
+        finally:
+            dc._clear_re_projects()
+        assert len([c for c in calls if "Ps" in c[3]]) == 1
+
 
 class TestReToolDigestInvalidation:
     def test_tool_change_reanalyses(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
