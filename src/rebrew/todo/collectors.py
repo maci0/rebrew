@@ -1120,10 +1120,12 @@ def text_layout_differs(raw_info: Any, built_info: Any) -> bool:
         section = sections.get(".text")
         if section is None:
             return None
-        # try_parse_int: bare int() truncates 0x1000.9 and reads True as 1,
-        # so a mock/corrupt section would claim a layout that never matched.
-        va = try_parse_int(section.va)
-        size = try_parse_int(section.size)
+        # try_parse_int + getattr: bare int() truncates non-integral floats
+        # (layouts that differ read as equal) and reads True as 1, and a
+        # direct attribute read raises on a mock/corrupt section instead
+        # of reading as "differs" below.
+        va = try_parse_int(getattr(section, "va", None))
+        size = try_parse_int(getattr(section, "size", None))
         if va is None or size is None or size < 0:
             return None
         return va, size
@@ -1189,9 +1191,11 @@ def postlink_rewritten_checker(
         from rebrew.formats.binary_loader import va_to_file_offset
 
         raw_bytes, built_bytes, raw_info, built_info = images
-        raw_off = int(va_to_file_offset(raw_info, va))
-        built_off = int(va_to_file_offset(built_info, va))
-        if raw_off < 0 or built_off < 0:
+        # try_parse_int: bare int() truncates a float offset and raises on
+        # inf/nan from a corrupt loader span instead of degrading below.
+        raw_off = try_parse_int(va_to_file_offset(raw_info, va))
+        built_off = try_parse_int(va_to_file_offset(built_info, va))
+        if raw_off is None or built_off is None or raw_off < 0 or built_off < 0:
             return False
         # Absolute VAs only compare meaningfully when both images place the same
         # function at the same address. Two independent links order functions

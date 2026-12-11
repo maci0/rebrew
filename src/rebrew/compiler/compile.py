@@ -1271,6 +1271,20 @@ def _evict_idle_service_gates_locked() -> None:
         del _service_gates[victim]
 
 
+def _bounded_recompile_count(value: Any, default: int, maximum: int, *, minimum: int) -> int:
+    """Config count clamped to ``[minimum, maximum]``, default when unparsable.
+
+    A hand-set or overlay ``recompile_concurrency``/``recompile_retries``
+    bypasses config parsing: bare ``int()`` truncated ``2.9`` to 2, read
+    ``True`` as 1, raised on inf/nan, and let ``10**400`` size a semaphore.
+    ``try_parse_int`` rejects non-integral/non-finite floats and bools.
+    """
+    parsed = try_parse_int(value)
+    if parsed is None:
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
 def _service_gate_locked(url: str, concurrency: int) -> ServiceGate:
     """Look up or create a gate and evict idle entries; caller holds the registry lock."""
     key = (url, concurrency)

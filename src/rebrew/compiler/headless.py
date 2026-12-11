@@ -192,6 +192,14 @@ def _xauth_record(hostname: bytes, display_number: bytes, cookie: bytes) -> byte
         _XVFB_AUTH_PROTOCOL,
         cookie,
     )
+    # u16 length overflow raises struct.error; the caller degrades to no
+    # Xvfb instead of crashing before its try. Guard here so the refusal
+    # is a plain ValueError naming the field. Hostnames/displays from
+    # _pick_free_display are short in practice; this only fires on a
+    # corrupt/oversized input a fake or plugin could supply.
+    for part in parts[1:]:
+        if len(part) > 0xFFFF:
+            raise ValueError("xauth field exceeds u16 length")
     return b"".join(
         struct.pack(">H", len(part)) + part if i else part for i, part in enumerate(parts)
     )
@@ -207,11 +215,17 @@ def _new_cookie(display: str) -> Path | None:
     """
     number = _server_display(display).removeprefix(":") or "0"
     hostname = socket.gethostname().encode("utf-8", "replace")
-    record = _xauth_record(
-        hostname,
-        number.encode("ascii"),
-        secrets.token_bytes(_XVFB_COOKIE_BYTES),
-    )
+    try:
+        record = _xauth_record(
+            hostname,
+            number.encode("ascii"),
+            secrets.token_bytes(_XVFB_COOKIE_BYTES),
+        )
+    except ValueError, UnicodeEncodeError:
+        # Oversized hostname/display or a non-ASCII display spelling: no
+        # cookie rather than a crash before any Xvfb setup (the caller
+        # already degrades to wine without a virtual display).
+        return None
     try:
         fd, name = tempfile.mkstemp(prefix="rebrew-xvfb-", suffix=".cookie")
     except OSError:
