@@ -524,10 +524,11 @@ def _argv_format_choice(
             value = arg.split("=", 1)[1]
             if not saw_command and value in {"auto", "text", "json"}:
                 choice = value
-        elif arg in ("-otext", "-ojson", "-oauto"):
-            # Click accepts attached short-option values: -otext / -ojson.
+        elif arg in ("-otext", "-ojson", "-oauto", "-o=text", "-o=json", "-o=auto"):
+            # Click accepts attached short-option values: -otext / -ojson
+            # and the glued ``-o=json`` form (value ``=json``).
             if not saw_command:
-                choice = arg[2:]
+                choice = arg[2:].removeprefix("=")
         elif not arg.startswith("-"):
             saw_command = True
         index += 1
@@ -1829,6 +1830,26 @@ def honor_no_color_env() -> None:
         disable_color()
 
 
+def sanitize_columns_env() -> None:
+    """Drop a ``COLUMNS`` Rich cannot render, once per process.
+
+    Typer/Rich read ``COLUMNS`` unbounded: a forged huge width makes
+    ``status --help`` allocate a giant line and overflow (exit 1,
+    traceback), while root help and rebrew's own consoles already cap
+    it. Keep only a plain ASCII width in 1..10000; delete the rest so
+    terminal-size detection falls back to the tty/80 default.
+    """
+    raw = os.environ.get("COLUMNS")
+    if raw is None:
+        return
+    significant = raw.lstrip("0") if raw.isascii() else raw
+    if raw.isascii() and raw.isdigit() and len(significant) <= 5:
+        width = int(significant or "0")
+        if 0 < width <= 10000:
+            return
+    del os.environ["COLUMNS"]
+
+
 def _argv_no_color(argv: list[str]) -> bool:
     """True when *argv* carries a bare ``--no-color`` before ``--``.
 
@@ -1883,6 +1904,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         completion_init()
     honor_force_color_off()
     honor_no_color_env()
+    sanitize_columns_env()
     if _argv_no_color(sys.argv[1:]):
         disable_color()
     if not skip_metadata:
@@ -2537,6 +2559,7 @@ __all__ = [
     "run_cli",
     "run_for_each_target",
     "run_standalone",
+    "sanitize_columns_env",
     "select_annotation",
     "select_output_fields",
     "source_targets_run",

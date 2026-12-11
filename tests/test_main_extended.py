@@ -160,6 +160,28 @@ class TestMainEntryExitPaths:
         assert exc.value.code == EXIT_MISMATCH
 
 
+class TestSanitizeColumnsEnv:
+    """A forged COLUMNS must not crash Rich help rendering."""
+
+    @pytest.mark.parametrize(
+        ("raw", "kept"),
+        [
+            ("80", True),
+            ("10000", True),
+            ("10001", False),
+            ("99999999999999999999", False),
+            ("0", False),
+            ("abc", False),
+        ],
+    )
+    def test_sanitize(self, monkeypatch: pytest.MonkeyPatch, raw: str, kept: bool) -> None:
+        import os
+
+        monkeypatch.setenv("COLUMNS", raw)
+        cli_mod.sanitize_columns_env()
+        assert ("COLUMNS" in os.environ) is kept
+
+
 class TestArgvFormatChoice:
     """Eager callbacks see the same last-root-option rule as normal parsing."""
 
@@ -170,6 +192,9 @@ class TestArgvFormatChoice:
             (["-o", "json", "--output=text", "--version"], "text"),
             (["-ojson", "-otext", "--version"], "text"),
             (["-otext", "-ojson", "--version"], "json"),
+            (["-o=json", "--version"], "json"),
+            (["-o", "text", "-o=json", "--version"], "json"),
+            (["-o=json", "-o", "text", "--version"], "text"),
             (["-o", "text", "--json", "--version"], "text"),
             (["-o", "json", "-o", "auto", "--json", "--version"], "auto"),
             (["--output", "json", "status", "-o", "text"], "json"),

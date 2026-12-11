@@ -864,10 +864,12 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     if prog != "rebrew":
         return False
 
-    no_color = "--no-color" in argv or bool(os.environ.get("NO_COLOR"))
+    no_color = "--no-color" in argv or "NO_COLOR" in os.environ
     force_color_env = os.environ.get("FORCE_COLOR")
+    # Mirror honor_force_color_off: 0/false/no/off (any case) un-forces.
+    force_off = (force_color_env or "").casefold() in {"0", "false", "no", "off"}
     use_color = False
-    if no_color or force_color_env == "0":
+    if no_color or force_off:
         use_color = False
     elif force_color_env:
         use_color = True
@@ -1178,6 +1180,14 @@ def _fast_prepare_run() -> None:
     force_off = os.environ.get("FORCE_COLOR", "").casefold() in {"0", "false", "no", "off"}
     if force_off:
         del os.environ["FORCE_COLOR"]
+    # Mirror cli.sanitize_columns_env without importing cli on this path.
+    _cols = os.environ.get("COLUMNS")
+    if _cols is not None:
+        _sig = _cols.lstrip("0") if _cols.isascii() else _cols
+        if not (
+            _cols.isascii() and _cols.isdigit() and len(_sig) <= 5 and 0 < int(_sig or "0") <= 10000
+        ):
+            del os.environ["COLUMNS"]
     if force_off or "NO_COLOR" in os.environ:
         utils = sys.modules.get("rebrew.utils")
         if utils is None:
