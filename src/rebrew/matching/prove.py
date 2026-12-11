@@ -2108,6 +2108,7 @@ def _prepare_prove_inputs(
     check_edx: bool = False,
     name_to_va: dict[str, int] | None = None,
     observed_globals: dict[int, tuple[str, int]] | None = None,
+    known_globals: dict[int, tuple[str, int]] | None = None,
 ) -> _ProveInputs:
     """Extract target bytes, compile the source, and detect early matches.
 
@@ -2198,7 +2199,9 @@ def _prepare_prove_inputs(
             from bisect import bisect_left
 
             watches = sorted(watched_vas)
-            for base, (_, size) in global_ranges(cfg).items():
+            for base, (_, size) in (
+                known_globals if known_globals is not None else global_ranges(cfg)
+            ).items():
                 i = bisect_left(watches, base)
                 if i < len(watches) and watches[i] < base + size:
                     bases.add(base)
@@ -2302,6 +2305,7 @@ def _watch_report(
             end_offset=end_offset,
             name_to_va=name_to_va,
             observed_globals=ranges,
+            known_globals=ranges,
         )
         _, message = _prove_with_inputs(
             cfg,
@@ -2354,17 +2358,25 @@ def _prove_single(
     watched_vas: list[int] | None = None,
     name_to_va: dict[str, int] | None = None,
     stub_thunks: bool = False,
+    known_globals: dict[int, tuple[str, int]] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
     """Prove a single function and return (proven, message)."""
     try:
         inputs = _prepare_prove_inputs(
-            cfg, source_path, ann, watched_vas, check_edx=check_edx, name_to_va=name_to_va
+            cfg,
+            source_path,
+            ann,
+            watched_vas,
+            check_edx=check_edx,
+            name_to_va=name_to_va,
+            known_globals=known_globals,
         )
     except _AlreadyMatched as m:
         # Bytes already match → promote to RELOC/EXACT instead of PROVEN.
         if not dry_run:
             _promote_already_matched(cfg, ann, m.new_status, m.measured_inputs)
-            _clear_prove_counterexample(cfg, ann)
+            _clear_prove_counterexample(cfg, ann, function_entries=function_entries)
         # Sentinel prefix so batch mode can count this separately from failures.
         return False, f"ALREADY_MATCHED:{m.new_status}"
     except _ProveError as e:
@@ -2386,7 +2398,7 @@ def _prove_single(
         if update_source_status(
             cfg.metadata_dir, "PROVEN", ann.module, ann.va, clear_blockers=False, updated_by="prove"
         ):
-            _clear_prove_counterexample(cfg, ann)
+            _clear_prove_counterexample(cfg, ann, function_entries=function_entries)
         else:
             log.warning(
                 "promotion policy refused PROVEN for %s 0x%x: the function is parked "
@@ -2395,12 +2407,14 @@ def _prove_single(
                 ann.va,
             )
     elif not proven and not dry_run:
-        _record_prove_counterexample(cfg, ann, message)
+        _record_prove_counterexample(cfg, ann, message, function_entries=function_entries)
 
     return proven, message
 
 
-def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
+def _clear_prove_counterexample(
+    cfg: Any, ann: Any, function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+) -> None:
     """Drop a prove-generated counterexample NOTE once the function is PROVEN.
 
     ``_record_prove_counterexample`` persists failed proves as a NOTE; when a
@@ -2411,11 +2425,15 @@ def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, remove_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
-            (ann.module, ann.va), {}
-        )
+        existing = (
+            function_entries
+            if function_entries is not None
+            else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+        ).get((ann.module, ann.va), {})
         if str(existing.get("note", "")).startswith("prove: "):
             remove_field(cfg.metadata_dir, ann.va, "note", module=ann.module)
+            # Keep a caller-supplied batch snapshot coherent for later calls.
+            existing.pop("note", None)
     except Exception:  # best-effort; never fail the prove flow
         log.warning(
             "Could not clear prove counterexample NOTE for 0x%x",
@@ -2425,7 +2443,12 @@ def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
         return
 
 
-def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
+def _record_prove_counterexample(
+    cfg: Any,
+    ann: Any,
+    message: str,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> None:
     """Persist a failed prove's counterexample as a metadata NOTE.
 
     A Z3 counterexample ("EAX=0 vs 4") gives a concrete difference to investigate.
@@ -2440,9 +2463,11 @@ def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, update_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
-            (ann.module, ann.va), {}
-        )
+        existing = (
+            function_entries
+            if function_entries is not None
+            else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+        ).get((ann.module, ann.va), {})
         if existing.get("note"):
             return
         update_field(
@@ -2453,6 +2478,8 @@ def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
             module=ann.module,
             updated_by="prove",
         )
+        # Keep a caller-supplied batch snapshot coherent for later calls.
+        existing["note"] = f"prove: {message}"
     except Exception:  # best-effort; never fail the prove flow
         # Log failed NOTE writes so the missing record can be diagnosed.
         log.warning(
@@ -2524,8 +2551,12 @@ def _run_all_batch(
                     continue  # too far from EXACT — don't burn Z3 time yet
             candidates.append((src, a))
 
+    # Built once per batch: _prepare_prove_inputs would otherwise reload the
+    # data store per candidate with watched VAs (and the suggest-watch lane
+    # shares the same ranges).
+    known_globals = global_ranges(cfg)
     if suggest_watch:
-        ranges = global_ranges(cfg)
+        ranges = known_globals
         name_to_va = build_name_to_va(cfg, annotations=all_annos) if candidates else {}
         reports = [
             _watch_report(
@@ -2614,6 +2645,8 @@ def _run_all_batch(
                 watched_vas=watch_va,
                 name_to_va=name_to_va,
                 stub_thunks=stub_thunks,
+                known_globals=known_globals,
+                function_entries=function_entries,
             )
         except Exception as e:
             log.debug("Prove failed for %s", src, exc_info=True)
