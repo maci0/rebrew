@@ -425,6 +425,7 @@ class TestHelperCacheProvenance:
         builds = self._fake_toolchain(monkeypatch, tmp_path, ["-I/opt/json-c -ljson-c"])
         unshare._helper(tmp_path)
         assert "-Wpadded" in builds[0]
+        assert "-std=c11" in builds[0]
         assert not [flag for flag in builds[0] if flag.startswith("-Werror")]
 
     @pytest.mark.parametrize(

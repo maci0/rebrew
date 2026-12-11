@@ -6743,6 +6743,10 @@ unshare() {
         assert "-fmacro-prefix-map=" in tool
         assert "-fno-ident" in tool
         assert "-Wdate-time" in tool
+        # Same dialect pin as the shipped helper / Makefile C gates: without
+        # it the timed compile would follow the host cc default and drift
+        # from the bytes those gates produce.
+        assert "-std=c11" in tool
         assert "SOURCE_DATE_EPOCH" in tool
         assert "BUILD_PATH_PREFIX_MAP" in tool
         assert "ZERO_AR_DATE" in tool
@@ -6858,6 +6862,7 @@ unshare() {
             "-Wdate-time",
             "-Wl,--build-id=none",
             "-s",
+            "-std=c11",
         ):
             assert f'"{flag}"' in shipped_src or f'"{flag}...' in shipped_src, flag
             assert flag in recipe, f"shipped flag {flag} missing from c-optimized-check"

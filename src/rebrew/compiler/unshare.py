@@ -459,6 +459,12 @@ def _helper(root: Path) -> Path:
                 # reproducible cache binary; c-sanitizer-check builds
                 # with -g instead when diagnosis matters.
                 "-s",
+                # Pin the language dialect: without -std=c11 the host
+                # cc default (gnu11, gnu17, …) changes the helper bytes
+                # across toolchains that otherwise share the same
+                # provenance. Makefile C gates and c_compile_cost.py
+                # already pass this; keep the shipped build in step.
+                "-std=c11",
                 str(_SOURCE),
                 "-o",
                 str(partial),
