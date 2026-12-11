@@ -172,7 +172,12 @@ class TestMeasurement:
                     "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
-                    "workloads": {"unit": {"child_cpu_samples": [0.0, 0.0, 0.0]}},
+                    "workloads": {
+                        "unit": {
+                            "child_cpu_samples": [0.0, 0.0, 0.0],
+                            "output_sha256": "unit-output",
+                        }
+                    },
                 },
                 fingerprint="fp",
                 workload_names=("unit",),
@@ -193,6 +198,7 @@ class TestMeasurement:
             "wall_seconds_median": 4.0,
             "wall_samples": [3.9, 4.0, 4.1],
             "child_cpu_samples": [0.0, 0.0, 0.0],
+            "output_sha256": "unit-output",
         }
         rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         for bad_clock in (
@@ -467,7 +473,7 @@ class TestMeasurement:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         # A pre-proof report carries no output_sha256: accepting it compared
-        # timings whose outputs were never shown equal.
+        # timings whose outputs were never shown equal. Refuse before timing.
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
@@ -490,7 +496,7 @@ class TestMeasurement:
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
-        assert "output_sha256 differs" in capsys.readouterr().err
+        assert "baseline carries no output_sha256 proof" in capsys.readouterr().err
 
     def test_refuses_current_row_without_output_proof(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1154,6 +1160,7 @@ class TestSharedCompareValidator:
             "wall_seconds_median": 4.0,
             "wall_samples": [3.9, 4.0, 4.1],
             "child_cpu_samples": [0.0, 0.0, 0.0],
+            "output_sha256": "unit-output",
         }
         before = {
             "benchmark_sha256": "fp",
@@ -1249,8 +1256,12 @@ class TestSharedCompareValidator:
             )
 
     def test_refuses_baseline_without_output_when_expected(self) -> None:
+        # A saved row with no proof is refused even before the pinned
+        # ``outputs=`` equality check: hotpaths used to accept it and
+        # only fail after every workload timed.
         before, rows = self._baseline()
-        with pytest.raises(ValueError, match="output_sha256 differs"):
+        del before["workloads"]["unit"]["output_sha256"]
+        with pytest.raises(ValueError, match="baseline carries no output_sha256 proof"):
             bench.validate_compare_baseline(
                 before,
                 fingerprint="fp",
@@ -1258,12 +1269,16 @@ class TestSharedCompareValidator:
                 rows=rows,
                 outputs={"unit": "unit-output"},
             )
+        with pytest.raises(ValueError, match="baseline carries no output_sha256 proof"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
 
     def test_refuses_output_proof_missing_for_a_workload(self) -> None:
         # A caller declaring ``outputs`` but omitting (or None-ing) a
         # workload silently skipped the output-equality check and
-        # compared timings of different work. ``outputs=None`` stays
-        # the no-proof path (runners checking after timing).
+        # compared timings of different work. ``outputs=None`` still
+        # requires the baseline field itself (see above).
         before, rows = self._baseline()
         before["workloads"]["unit"]["output_sha256"] = "other"
         for outputs in ({}, {"other": "x"}, {"unit": None}):
@@ -1356,8 +1371,8 @@ class TestValidateCurrentRows:
         with pytest.raises(ValueError, match="sample counts differ"):
             bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.05, wall)})
         # Clean paired rows pass; a timing-free row timed nothing and
-        # read as a pass through ``compare_exit_code([None])``. With
-        # ``require_timing`` it is named as carrying no timing samples.
+        # would have left a ``--compare`` with no stamped verdicts.
+        # With ``require_timing`` it is named as carrying no timing samples.
         bench.validate_current_rows(
             {"w": {**row, "child_cpu_samples": [0.0, 0.0, 0.0]}},
             rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])},
@@ -1884,6 +1899,7 @@ class TestCompareVerdict:
                     "wall_seconds_median": 4.0,
                     "wall_samples": [4.0],
                     "child_cpu_samples": [0.0],
+                    "output_sha256": "unit-output",
                 }
             },
         }
@@ -1913,6 +1929,7 @@ class TestCompareVerdict:
                     "wall_seconds_median": 4.0,
                     "wall_samples": [4.0],
                     "child_cpu_samples": [0.0, 0.0, 0.0],
+                    "output_sha256": "unit-output",
                 }
             },
         }
@@ -2218,7 +2235,11 @@ class TestCompareExitCode:
         assert bench.compare_exit_code([]) == 1
         assert bench.compare_exit_code(["speedup"]) == 0
         assert bench.compare_exit_code(["inconclusive"]) == 0
-        assert bench.compare_exit_code([None]) == 0
+        # A missing stamp (``None``) used to exit 0 so a ``--compare``
+        # that forgot to verdict — or stamped only some workloads —
+        # passed every unstamped regression. Refuse like unknowns.
+        assert bench.compare_exit_code([None]) == 1
+        assert bench.compare_exit_code(["speedup", None]) == 1
         # An unknown verdict (rename typo, hand-built row) decides
         # nothing and must not read as a pass through ``$?``.
         assert bench.compare_exit_code(["pass"]) == 1

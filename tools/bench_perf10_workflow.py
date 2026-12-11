@@ -603,7 +603,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"{name:16} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms   "
                 f"wall {r['wall_median_seconds'] * 1000:9.2f} ms   [{BUILD_MODE}]{suffix} [{r['cache_state']}]"
             )
-    return compare_exit_code(r.get("verdict") for r in results.values())
+    if saved is None:
+        return 0
+    return compare_exit_code(r["verdict"] for r in results.values())
 
 
 if __name__ == "__main__":

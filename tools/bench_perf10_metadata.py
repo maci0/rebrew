@@ -507,7 +507,9 @@ def main() -> int:
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
                 f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix}"
             )
-    return compare_exit_code(row.get("verdict") for row in report["workloads"].values())
+    if saved is None:
+        return 0
+    return compare_exit_code(row["verdict"] for row in report["workloads"].values())
 
 
 if __name__ == "__main__":

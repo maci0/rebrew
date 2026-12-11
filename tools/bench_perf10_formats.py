@@ -487,7 +487,9 @@ def main() -> int:
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
                 f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]{suffix}"
             )
-    return compare_exit_code(w.get("verdict") for w in results.values())
+    if saved is None:
+        return 0
+    return compare_exit_code(w["verdict"] for w in results.values())
 
 
 if __name__ == "__main__":

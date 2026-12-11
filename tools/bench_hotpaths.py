@@ -365,10 +365,13 @@ def compare_exit_code(verdicts: Any) -> int:
     gain, and failing unchanged builds on noise would just train
     callers to retry until green.
 
-    An unknown verdict string (a rename typo, a hand-built row)
-    decides nothing and must not read as a pass: refuse it with the
-    regression exit code. ``None`` (no comparison ran) is the only
-    non-verdict allowed through.
+    An unknown verdict string (a rename typo, a hand-built row) or a
+    missing stamp (``None``) decides nothing and must not read as a
+    pass: refuse it with the regression exit code. Measurement-only
+    runs never call this helper (they return 0 themselves); feeding it
+    ``None`` used to exit 0, so a ``--compare`` that forgot to stamp
+    verdicts — or stamped only some workloads — passed every unstamped
+    regression unseen.
 
     An empty verdict list likewise decides nothing: a run whose
     workload table emptied measured nothing, and reading it as a
@@ -379,7 +382,7 @@ def compare_exit_code(verdicts: Any) -> int:
     verdict_list = list(verdicts)
     if not verdict_list:
         return 1
-    if any(v not in ("speedup", "regression", "inconclusive", None) for v in verdict_list):
+    if any(v not in ("speedup", "regression", "inconclusive") for v in verdict_list):
         return 1
     return 1 if any(v == "regression" for v in verdict_list) else 0
 
@@ -2010,8 +2013,8 @@ def validate_current_rows(
     median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
     regression hid behind exit 0 and the saved report poisoned later
     baselines. Timing fields absent entirely are refused (a timing-free
-    row decides nothing and read as a pass through
-    ``compare_exit_code([None])``); a present field must be clean, carry
+    row decides nothing and read as a pass through a compare that
+    never stamped verdicts); a present field must be clean, carry
     at least ``MIN_COMPARE_SAMPLES`` samples, and pair CPU/wall counts
     equal — the same refusals ``validate_compare_baseline`` makes of a
     saved baseline, mirrored here so a short or unpaired current row
@@ -2038,9 +2041,9 @@ def validate_current_rows(
     timing figures are refused before this child check applies.
 
     An empty *results* is refused: a run that measured no workload
-    carries no verdict, and ``compare_exit_code([])`` reads 0, so an
-    emptied workload table passed every gate reading ``$?`` while
-    timing nothing.
+    carries no verdict, and an emptied workload table used to pass
+    every gate reading ``$?`` while timing nothing
+    (``compare_exit_code([])`` now refuses too; this refuses earlier).
     """
     if not results:
         raise ValueError(
@@ -2318,10 +2321,22 @@ def validate_compare_baseline(
     # Output equality beside sample equality: a baseline whose timed
     # output differs from this run's did different work, so its timing
     # cannot verdict this run. ``outputs`` carries each workload's pinned
-    # output hash as stored by the calling runner (``None`` where a runner
-    # stores none); a runner that stores one must refuse a baseline
-    # carrying a different one (including none).
+    # output hash as stored by the calling runner; a runner that stores
+    # one must refuse a baseline carrying a different one (including
+    # none). Even when ``outputs`` is omitted (hotpaths: digests are
+    # fixture-derived at measure time), every saved row still owes a
+    # non-empty ``output_sha256``: without it ``apply_compare_verdicts``
+    # only refused after every workload timed, and a proofless baseline
+    # row compared ``None`` against a current hash (or against another
+    # ``None``) after the expensive work was already paid.
     for name in sorted(current_names):
+        saved_row = saved.get(name) if isinstance(saved, dict) else None
+        saved_output = saved_row.get("output_sha256") if isinstance(saved_row, dict) else None
+        if not saved_output:
+            raise ValueError(
+                f"{name}: baseline carries no output_sha256 proof; "
+                "refusing to compare timings of unverified work"
+            )
         if outputs is None:
             continue
         if outputs.get(name) is None:
@@ -2329,13 +2344,11 @@ def validate_compare_baseline(
             # every workload: a partial dict (or an empty one) silently
             # skipped the check above and compared timings of different
             # work. Runners storing no proof pass ``outputs=None`` and
-            # check their stored hash after timing instead.
+            # still require the baseline field above.
             raise ValueError(
                 f"{name}: caller supplied no baseline output_sha256 proof; "
                 "refusing to compare timings of unverified work"
             )
-        saved_row = saved.get(name) if isinstance(saved, dict) else None
-        saved_output = saved_row.get("output_sha256") if isinstance(saved_row, dict) else None
         if saved_output != outputs[name]:
             raise ValueError(
                 f"{name}: baseline output_sha256 differs from this run"
@@ -2568,9 +2581,13 @@ def main() -> int:
         args.output.write_text(rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
-    # A regression verdict must fail the gate that reads ``$?``; printing
-    # ``[regression]`` with exit 0 passed it unseen.
-    return compare_exit_code(row.get("verdict") for row in results.values())
+    # Measurement-only runs decide nothing about a baseline: exit 0
+    # without consulting ``compare_exit_code`` (which refuses ``None``
+    # stamps so a ``--compare`` that forgot to verdict cannot pass).
+    # A regression verdict must fail the gate that reads ``$?``.
+    if saved is None:
+        return 0
+    return compare_exit_code(row["verdict"] for row in results.values())
 
 
 if __name__ == "__main__":

@@ -396,26 +396,24 @@ def main() -> int:
     }
     if args.json:
         print(json.dumps(doc, indent=2, allow_nan=False))
-        from tools.bench_hotpaths import compare_exit_code
-
-        return compare_exit_code(r.get("verdict") for r in results.values())
-    for name, r in results.items():
-        suffix = (
-            f"  {r['speedup']:.2f}x"
-            if "speedup" in r and r.get("verdict") == "speedup"
-            else f"  [{r['verdict']}]"
-            if r.get("verdict") == "regression"
-            else "  inconclusive"
-            if r.get("verdict") == "inconclusive"
-            else ""
-        )
-        print(
-            f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
-            f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix} {r['dimensions']}"
-        )
-    from tools.bench_hotpaths import compare_exit_code
-
-    return compare_exit_code(r.get("verdict") for r in results.values())
+    else:
+        for name, r in results.items():
+            suffix = (
+                f"  {r['speedup']:.2f}x"
+                if "speedup" in r and r.get("verdict") == "speedup"
+                else f"  [{r['verdict']}]"
+                if r.get("verdict") == "regression"
+                else "  inconclusive"
+                if r.get("verdict") == "inconclusive"
+                else ""
+            )
+            print(
+                f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
+                f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix} {r['dimensions']}"
+            )
+    if saved is None:
+        return 0
+    return compare_exit_code(r["verdict"] for r in results.values())
 
 
 if __name__ == "__main__":
