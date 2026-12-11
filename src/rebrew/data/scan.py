@@ -563,11 +563,23 @@ def _begin_json_cache(
             return True
         return rec.get("identity") == identity and rec.get("version") == version
 
+    def _retain(rec: dict[str, Any]) -> dict[str, Any]:
+        # Pin an in-use record so bounded insert cannot evict it under a scan
+        # that still mutates or flushes the map.  ``cache_key`` / store / lock
+        # ride along so a flush can refuse a write if this handle was somehow
+        # dropped from the store (belt-and-suspenders with the refcount).
+        with cache_lock:
+            rec["cache_key"] = key
+            rec["cache_store"] = cache_store
+            rec["cache_lock"] = cache_lock
+            rec["refs"] = int(rec.get("refs", 0)) + 1
+        return rec
+
     with cache_lock:
         cached = cache_store.get(key)
     if _matches(cached):
         assert cached is not None
-        return cached
+        return _retain(cached)
     files: dict[str, Any] = {}
     cache_path = metadata_dir / ".rebrew" / filename
     raw_bytes: bytes | None = None
@@ -609,13 +621,19 @@ def _begin_json_cache(
     # re-check: a caller that missed the first lookup left the lock to read the
     # same cache file, and publishing its own record would replace the map a
     # peer is already filling, so both scans would flush a different partial
-    # map.
+    # map.  In-use records keep ``refs > 0`` so eviction cannot orphan a scan
+    # mid-fill; a flush still refuses to write when the store entry is no
+    # longer this record.
     record: dict[str, Any] = {
         "dir": metadata_dir,
         "stamp": stamp,
         "files": files,
         "dirty": False,
         "lock": threading.Lock(),
+        "cache_key": key,
+        "cache_store": cache_store,
+        "cache_lock": cache_lock,
+        "refs": 0,
     }
     if identity is not None:
         record["identity"] = identity
@@ -624,10 +642,23 @@ def _begin_json_cache(
         existing = cache_store.get(key)
         if _matches(existing):
             assert existing is not None
+            existing["cache_key"] = key
+            existing["cache_store"] = cache_store
+            existing["cache_lock"] = cache_lock
+            existing["refs"] = int(existing.get("refs", 0)) + 1
             return existing
         if len(cache_store) >= cache_max:
-            cache_store.pop(next(iter(cache_store)), None)
+            # Prefer an unreferenced entry so an in-use scan keeps filling the
+            # live map. If every slot is pinned (overlapping scans of many
+            # roots), fall back to the oldest entry: the orphaned scan's flush
+            # refuses to write once it is no longer the store entry.
+            victim_key = next(
+                (k for k, v in cache_store.items() if int(v.get("refs", 0)) <= 0),
+                next(iter(cache_store)),
+            )
+            cache_store.pop(victim_key, None)
         cache_store[key] = record
+        record["refs"] = 1
     return record
 
 
@@ -679,6 +710,20 @@ def _flush_json_cache(
     with record["lock"]:
         if not record.get("dirty"):
             return
+        # Refcounting keeps in-use records in the store; if this handle is
+        # still somehow absent (manual clear, pre-refcount record), refuse the
+        # write so an orphaned flush cannot clobber a peer's on-disk cache.
+        cache_store = record.get("cache_store")
+        cache_key = record.get("cache_key")
+        cache_lock = record.get("cache_lock")
+        if (
+            isinstance(cache_store, dict)
+            and isinstance(cache_key, str)
+            and isinstance(cache_lock, threading.Lock)
+        ):
+            with cache_lock:
+                if cache_store.get(cache_key) is not record:
+                    return
         payload: dict[str, Any] = {
             "version": record["version"] if version is None else version,
             **{key: record[key] for key in keys},
@@ -697,6 +742,15 @@ def _flush_json_cache(
             log.debug("%s write skipped for %s: %s", label, cache_path, exc)
             return
         record["dirty"] = False
+
+
+def _release_json_cache(record: dict[str, Any]) -> None:
+    """Drop one :func:`_begin_json_cache` retain so eviction may reclaim *record*."""
+    cache_lock = record.get("cache_lock")
+    if not isinstance(cache_lock, threading.Lock):
+        return
+    with cache_lock:
+        record["refs"] = max(0, int(record.get("refs", 0)) - 1)
 
 
 def _flush_name_cover(cover: dict[str, Any]) -> None:
@@ -1274,72 +1328,76 @@ def scan_globals(
     # parse the file again. The reloc map keeps its own name cover.
     role_cache = _begin_role_cache(metadata_dir, cfg) if record_roles else None
     dir_cache: dict[str, str] = {}
-    for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
-        # A cover hit has no names to add. Callers that keep per-file facts
-        # still take the collect path; verify preparation does not.
-        if (
-            name_cover is not None
-            and cached_facts is None
-            and recorded_facts is None
-            and _name_cover_hit(name_cover, cfile)
-        ):
-            continue
-        fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
-        from_role_cache = False
-        facts = (
-            _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
-            if role_cache is not None
-            else None
-        )
-        if facts is not None:
-            if _restore_roles(facts, file_roles):
-                from_role_cache = True
-            else:
-                facts = None
-        if facts is None:
-            facts = cached_facts.get(fact_key) if cached_facts is not None else None
-        if not from_role_cache and not _usable_scan_fact(facts):
-            role_stamp = file_stamp if role_cache is not None else None
-            facts = _collect_scan_file_facts(
-                cfile,
-                src_dir,
-                cfg,
-                metadata_dir=metadata_dir,
-                function_entries=function_entries,
-                data_entries=data_entries,
-                data_index=data_index,
-                inactive_sources=_get_inactive_sources(),
-                record_roles=record_roles,
-                file_roles=file_roles,
-                declarations=declarations,
-                name_cover=name_cover,
+    try:
+        for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
+            # A cover hit has no names to add. Callers that keep per-file facts
+            # still take the collect path; verify preparation does not.
+            if (
+                name_cover is not None
+                and cached_facts is None
+                and recorded_facts is None
+                and _name_cover_hit(name_cover, cfile)
+            ):
+                continue
+            fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
+            from_role_cache = False
+            facts = (
+                _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
+                if role_cache is not None
+                else None
             )
-            if role_cache is not None and facts is not None:
-                _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
-        if facts is None:
-            continue
-        if recorded_facts is not None:
-            recorded_facts[fact_key] = facts
-        if facts.get("header") and isinstance(facts.get("fname"), str):
-            header_files.add(facts["fname"])
-        if not facts["apply"]:
-            continue
-        _apply_scan_file_facts(
-            facts,
-            cfg=cfg,
-            data_entries=data_entries,
-            by_key=by_key,
-            by_name=by_name,
-            entries_by_name=entries_by_name,
-            remember=_remember,
-            type_by_name=type_by_name,
-            mark=_mark,
-            header_files=header_files,
-        )
-    if name_cover is not None:
-        _flush_name_cover(name_cover)
-    if role_cache is not None:
-        _flush_role_cache(role_cache)
+            if facts is not None:
+                if _restore_roles(facts, file_roles):
+                    from_role_cache = True
+                else:
+                    facts = None
+            if facts is None:
+                facts = cached_facts.get(fact_key) if cached_facts is not None else None
+            if not from_role_cache and not _usable_scan_fact(facts):
+                role_stamp = file_stamp if role_cache is not None else None
+                facts = _collect_scan_file_facts(
+                    cfile,
+                    src_dir,
+                    cfg,
+                    metadata_dir=metadata_dir,
+                    function_entries=function_entries,
+                    data_entries=data_entries,
+                    data_index=data_index,
+                    inactive_sources=_get_inactive_sources(),
+                    record_roles=record_roles,
+                    file_roles=file_roles,
+                    declarations=declarations,
+                    name_cover=name_cover,
+                )
+                if role_cache is not None and facts is not None:
+                    _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
+            if facts is None:
+                continue
+            if recorded_facts is not None:
+                recorded_facts[fact_key] = facts
+            if facts.get("header") and isinstance(facts.get("fname"), str):
+                header_files.add(facts["fname"])
+            if not facts["apply"]:
+                continue
+            _apply_scan_file_facts(
+                facts,
+                cfg=cfg,
+                data_entries=data_entries,
+                by_key=by_key,
+                by_name=by_name,
+                entries_by_name=entries_by_name,
+                remember=_remember,
+                type_by_name=type_by_name,
+                mark=_mark,
+                header_files=header_files,
+            )
+    finally:
+        if name_cover is not None:
+            _flush_name_cover(name_cover)
+            _release_json_cache(name_cover)
+        if role_cache is not None:
+            _flush_role_cache(role_cache)
+            _release_json_cache(role_cache)
 
     for (name, va), entry in by_key.items():
         if va is not None and name in result.globals and result.globals[name] is not entry:
