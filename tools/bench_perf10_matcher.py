@@ -50,6 +50,7 @@ from tools.bench_hotpaths import (
     _GcFrozen,
     _refuse_unawaited_work,
     _self_cpu_ns,
+    _settle_floor_rate,
     _unwaited_child_count,
     check_timed_medians,
     clock_label,
@@ -371,7 +372,8 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         # (see ``bench_hotpaths._refuse_unawaited_work``).
         thread_baseline = threading.active_count()
         child_baseline = _unwaited_child_count()
-        for _ in range(SAMPLES):
+        settle_floor_rate = _settle_floor_rate()
+        for sample_index in range(SAMPLES):
             c0, k0, w0 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
             # Sink raw only: canonicalizing inside the window charged harness
             # json/sha256 over up to 1.5M pairs to the timed sample, so a
@@ -381,7 +383,9 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
             cpu.append(c1 - c0)
             child_cpu.append(k1 - k0)
             wall.append(w1 - w0)
-            _refuse_unawaited_work(thread_baseline, child_baseline)
+            _refuse_unawaited_work(
+                thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
+            )
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
         # Work proof per timed run, not digest equality alone: a run that

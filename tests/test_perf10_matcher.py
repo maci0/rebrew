@@ -534,7 +534,7 @@ class TestMatcherBenchmarkWindow:
         monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
-        with pytest.raises(RuntimeError, match="running unawaited"):
+        with pytest.raises(RuntimeError, match="unawaited|still burning"):
             matcher_bench._measure(
                 {
                     "name": "wl",

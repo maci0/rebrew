@@ -491,7 +491,27 @@ class TestMain:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert self._run(monkeypatch, tmp_path, [self._row(1.2)]) == 0
-        assert "within 25% CPU budget vs the baseline copy" in capsys.readouterr().out
+        assert "no source over the 25% CPU budget vs the baseline copy" in capsys.readouterr().out
+
+    def test_inconclusive_row_not_named_within_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A wide-spread row carries no verdict this round; exit stays 0
+        # (host noise must not fail an unchanged build), but the final
+        # line must not claim a measured within-budget pass over it.
+        wide: dict[str, object] = {
+            "source": "src/x.c",
+            "mode": "-O0",
+            "baseline_cpu_seconds": 0.10,
+            "cpu_seconds": 0.13,
+            "baseline_cpu_samples_seconds": [0.10, 0.20, 0.30, 0.40, 0.50],
+            "cpu_samples_seconds": [0.13, 0.26, 0.39, 0.52, 0.65],
+        }
+        assert self._run(monkeypatch, tmp_path, [wide]) == 0
+        captured = capsys.readouterr()
+        assert "not a within-budget pass" in captured.err
+        assert "no source over the 25% CPU budget" in captured.out
+        assert "within 25% CPU budget" not in captured.out
 
     def test_nothing_to_verdict_exits_2(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

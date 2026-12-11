@@ -61,7 +61,7 @@ def test_measure_refuses_unawaited_thread_work() -> None:
         detached.append(worker)
         return 42
 
-    with pytest.raises(RuntimeError, match="running unawaited"):
+    with pytest.raises(RuntimeError, match="unawaited|still burning"):
         bench._measure(handoff, 1)
     for worker in detached:
         worker.join(timeout=5)

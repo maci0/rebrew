@@ -48,6 +48,7 @@ from tools.bench_hotpaths import (
     _GcFrozen,
     _refuse_unawaited_work,
     _self_cpu_ns,
+    _settle_floor_rate,
     _unwaited_child_count,
     check_timed_medians,
     clock_label,
@@ -278,6 +279,7 @@ def _measure(
         # growth across an inner run is work handed past the clock.
         thread_baseline = threading.active_count()
         child_baseline = _unwaited_child_count()
+        settle_floor_rate = _settle_floor_rate()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -295,7 +297,9 @@ def _measure(
                 sample_cpu += (_self_cpu_ns() - c0) / 1e9
                 sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
-                _refuse_unawaited_work(thread_baseline, child_baseline)
+                _refuse_unawaited_work(
+                    thread_baseline, child_baseline, settle_floor_rate, sample_index=_
+                )
             cpu.append(sample_cpu)
             child_cpu.append(sample_child)
             wall.append(sample_wall)

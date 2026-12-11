@@ -219,6 +219,10 @@ def test_measure_refuses_negative_cpu_median(monkeypatch: pytest.MonkeyPatch) ->
     wall = iter([0, 10, 10, 10, 10, 10])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
+    import tools.bench_hotpaths as _hotpaths
+
+    monkeypatch.setattr(_hotpaths, "_settle_floor_rate", lambda: 0.0)
+    monkeypatch.setattr(_hotpaths, "_settle_cpu_rate", lambda: 0.0)
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
         bench.measure(lambda: None, cache_state="x", repeat=3)
 
@@ -228,6 +232,10 @@ def test_measure_refuses_nonpositive_wall_median(monkeypatch: pytest.MonkeyPatch
     wall = iter([10, 10, 10, 10, 10, 0])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
+    import tools.bench_hotpaths as _hotpaths
+
+    monkeypatch.setattr(_hotpaths, "_settle_floor_rate", lambda: 0.0)
+    monkeypatch.setattr(_hotpaths, "_settle_cpu_rate", lambda: 0.0)
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
         bench.measure(lambda: None, cache_state="x", repeat=3)
 

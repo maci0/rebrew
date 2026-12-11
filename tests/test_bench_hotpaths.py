@@ -48,6 +48,10 @@ class TestMeasurement:
         wall = iter([0, 1000, 1000, 5000, 5000, 7000])
         monkeypatch.setattr("tools.bench_hotpaths.time.process_time_ns", lambda: next(cpu))
         monkeypatch.setattr("tools.bench_hotpaths.time.perf_counter_ns", lambda: next(wall))
+        # The settle probe reads the same stubbed clocks; pin it idle so the
+        # iterators above size exactly the timed reads they name.
+        monkeypatch.setattr(bench, "_settle_floor_rate", lambda: 0.0)
+        monkeypatch.setattr(bench, "_settle_cpu_rate", lambda: 0.0)
         calls = []
         result = bench.measure(lambda: calls.append(1), repeat=3)
         assert len(calls) == 4  # Untimed warmup plus three samples.
@@ -446,7 +450,7 @@ class TestMeasurement:
             detached.append(worker)
             return 42
 
-        with pytest.raises(RuntimeError, match="running unawaited"):
+        with pytest.raises(RuntimeError, match="unawaited|still burning"):
             bench.measure(handoff, repeat=3)
         for worker in detached:
             worker.join(timeout=5)
@@ -515,6 +519,33 @@ class TestMeasurement:
         assert result["cpu_seconds"] > 0.01
         assert len(result["cpu_samples"]) == 3
 
+    def test_measure_refuses_primed_pool_fire_and_forget(self) -> None:
+        # A warm-up-primed pool keeps the thread count flat across a
+        # timed sample, so the growth check alone timed a
+        # fire-and-forget submit at ~0 CPU and credited the handoff as
+        # a speedup. The post-read settle must refuse it: the worker is
+        # still burning after the clocks stop.
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        pool = ThreadPoolExecutor(max_workers=1)
+        pool.submit(lambda: None).result()
+
+        def burn() -> None:
+            end = time.perf_counter() + 0.2
+            while time.perf_counter() < end:
+                pass
+
+        def handoff() -> int:
+            pool.submit(burn)
+            return 42
+
+        try:
+            with pytest.raises(RuntimeError, match="still burning"):
+                bench.measure(handoff, repeat=3)
+        finally:
+            pool.shutdown(wait=True)
+
     def test_native_thread_env_pinned_at_import(self) -> None:
         # Reports claim ``native_threads: 1``; the env vars must hold that
         # value from import, before any workload imports numpy. Set only in
@@ -530,6 +561,8 @@ class TestMeasurement:
         wall = iter([0, 10, 10, 10, 10, 10])
         monkeypatch.setattr("tools.bench_hotpaths.time.process_time_ns", lambda: next(cpu))
         monkeypatch.setattr("tools.bench_hotpaths.time.perf_counter_ns", lambda: next(wall))
+        monkeypatch.setattr(bench, "_settle_floor_rate", lambda: 0.0)
+        monkeypatch.setattr(bench, "_settle_cpu_rate", lambda: 0.0)
         with pytest.raises(RuntimeError, match="refusing to report a rate"):
             bench.measure(lambda: None, repeat=3)
 

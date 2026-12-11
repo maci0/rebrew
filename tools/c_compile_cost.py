@@ -699,7 +699,14 @@ def main() -> int:
         for line in blocked:
             print(line, file=sys.stderr)
         return 1
-    print(f"c-compile-cost: within {args.max_growth * 100:g}% CPU budget vs the baseline copy")
+    # ``growth_report`` already reported every inconclusive row on
+    # stderr; naming the run within budget unconditionally contradicted
+    # those lines and read a swallowed shift as a measured pass.
+    print(
+        "c-compile-cost: no source over the "
+        f"{args.max_growth * 100:g}% CPU budget vs the baseline copy"
+        " (inconclusive rows above carry no verdict)"
+    )
     return 0
 
 

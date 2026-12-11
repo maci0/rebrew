@@ -52,6 +52,7 @@ from tools.bench_hotpaths import (
     _GcFrozen,
     _refuse_unawaited_work,
     _self_cpu_ns,
+    _settle_floor_rate,
     _unwaited_child_count,
     check_timed_medians,
     clock_label,
@@ -122,10 +123,11 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
         # growth across a timed sample is work handed past the clock.
         thread_baseline = threading.active_count()
         child_baseline = _unwaited_child_count()
+        settle_floor_rate = _settle_floor_rate()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
-        for _ in range(SAMPLES):
+        for sample_index in range(SAMPLES):
             before()
             w0 = time.perf_counter_ns()
             c0 = _self_cpu_ns()
@@ -134,7 +136,9 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-            _refuse_unawaited_work(thread_baseline, child_baseline)
+            _refuse_unawaited_work(
+                thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
+            )
     del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``: cumulative deltas attribute

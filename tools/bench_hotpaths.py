@@ -958,10 +958,17 @@ def _unwaited_child_count() -> int:
     return count
 
 
-def _refuse_unawaited_work(baseline_threads: int, baseline_children: int = 0) -> None:
+def _refuse_unawaited_work(
+    baseline_threads: int,
+    baseline_children: int = 0,
+    settle_floor_rate: float = 0.0,
+    *,
+    sample_index: int = 0,
+) -> None:
     """Refuse a timed sample that returned with work still running past the clocks.
 
-    Threads: see :func:`_refuse_unawaited_threads`. Children: a child
+    Threads: see :func:`_refuse_unawaited_threads` (the post-read settle
+    rate is judged against ``settle_floor_rate``). Children: a child
     spawned inside the sample and not waited for by the clock read is
     likewise unawaited — its CPU lands outside every sample (or, once
     reaped, in a later sample's child delta, never in this sample's
@@ -971,7 +978,7 @@ def _refuse_unawaited_work(baseline_threads: int, baseline_children: int = 0) ->
     at warm-up and still legitimately held is not growth; growth means
     this sample spawned without waiting.
     """
-    _refuse_unawaited_threads(baseline_threads)
+    _refuse_unawaited_threads(baseline_threads, settle_floor_rate, sample_index=sample_index)
     children = _unwaited_child_count()
     if children > baseline_children:
         raise RuntimeError(
@@ -982,19 +989,79 @@ def _refuse_unawaited_work(baseline_threads: int, baseline_children: int = 0) ->
         )
 
 
-def _refuse_unawaited_threads(baseline: int) -> None:
-    """Refuse a timed sample that returned with extra threads running.
+#: Settle window for the unawaited-work check in ``measure``: after the
+#: clocks for a sample stop, the process CPU rate that persists while
+#: the calling thread sleeps is work handed past the read. The floor is
+#: the *minimum* rate polled after the warm-up call: a handoff made by
+#: the warm-up itself (a primed pool still burning) polls high until it
+#: drains, then settles at the ambient rate a legitimately primed idle
+#: spinner keeps whether or not a sample hands it work. Polling stops
+#: early once a rate falls to near zero (the burn drained; the floor is
+#: found) — two steady high rates only mean a burn is still running.
+#: The poll count bounds the wait when a handed-off burn outlasts it,
+#: and the minimum over the polls taken is the floor either way.
+_SETTLE_SECONDS = 0.01
+_SETTLE_MAX_POLLS = 20
+
+#: A post-read settle rate over the ambient floor by more than this share
+#: of one busy core is handed-off burn, not scheduling jitter: a burning
+#: Python worker shares the GIL with the sleeping caller and advances
+#: process CPU at roughly half a core or more, while jitter and timer
+#: wakeups advance it by ~0. Rates use the window's measured wall time
+#: as the denominator, because the sleep itself overshoots under load.
+_SETTLE_BURN_SHARE = 0.25
+
+
+def _settle_cpu_rate() -> float:
+    """Process CPU seconds advancing per wall second of main-thread sleep.
+
+    The calling thread sleeps, so it burns ~0 CPU itself: any advance is
+    a *different* thread still running after the timed clocks stopped.
+    Sleeping (not polling) keeps the probe itself out of the figure.
+    """
+    cpu_start = time.process_time_ns()
+    wall_start = time.perf_counter_ns()
+    time.sleep(_SETTLE_SECONDS)
+    advance = (time.process_time_ns() - cpu_start) / 1e9
+    wall = (time.perf_counter_ns() - wall_start) / 1e9
+    return advance / wall if wall > 0 else 0.0
+
+
+def _settle_floor_rate() -> float:
+    """Ambient post-read CPU rate after the warm-up call (see ``_SETTLE_SECONDS``).
+
+    The minimum polled rate is the floor: handed-off warm-up work only
+    raises early polls, an idle spinner raises every poll equally.
+    """
+    floor = _settle_cpu_rate()
+    for _ in range(_SETTLE_MAX_POLLS - 1):
+        if floor <= _SETTLE_BURN_SHARE / 5:
+            break
+        floor = min(floor, _settle_cpu_rate())
+    return floor
+
+
+def _refuse_unawaited_threads(
+    baseline: int, settle_floor_rate: float, *, sample_index: int = 0
+) -> None:
+    """Refuse a timed sample that returned with work still running.
 
     ``process_time_ns`` sums CPU across threads, so work on threads
     *joined inside* the window is counted and may verdict (a pool shut
-    down before return leaves the count at baseline). Work handed to a
-    thread still alive at the clock read is not awaited before the
-    clocks stop: its CPU lands outside every sample, so a detached
-    burn reads as a speedup over the same burn inline. Callers take
-    *baseline* after their warm-up call, so pools the warm-up
-    legitimately primed (BLAS workers, a shared executor) are not
-    growth. A thread finishing microseconds after the read escapes
-    the check and costed almost nothing unawaited.
+    down before return leaves the count at baseline). Two handoffs must
+    refuse: a *new* thread still alive at the read (thread growth over
+    the post-warm-up baseline), and a *primed* pool thread still burning
+    after the read — the count is flat there, so the growth check alone
+    timed a fire-and-forget ``pool.submit`` on a warm-up-primed pool at
+    ~0 CPU and credited the handoff as a speedup. The settle advance
+    catches the second: CPU that keeps advancing while the caller sleeps
+    after the read is work no sample saw finish. It is judged against
+    the minimum rate polled right after the warm-up call, so threads the
+    warm-up legitimately primed and that spin idle (constant advance
+    with or without a sample) do not refuse; only advance *above* that
+    ambient rate, by more than half the window, refuses. A primed
+    worker that finished its handed-off burn inside the window settles
+    at the ambient rate and measures normally.
     """
     live = threading.active_count()
     if live > baseline:
@@ -1002,6 +1069,15 @@ def _refuse_unawaited_threads(baseline: int) -> None:
             f"timed work left {live - baseline} thread(s) running unawaited"
             f" ({baseline} -> {live}); refusing a rate over work handed off"
             " past the clock read — join worker threads inside the timed call"
+        )
+    rate = _settle_cpu_rate()
+    if rate - settle_floor_rate > _SETTLE_BURN_SHARE:
+        raise RuntimeError(
+            f"timed sample {sample_index} returned with a thread still burning"
+            f" ({rate:.2f} cores of CPU over a post-read settle vs"
+            f" {settle_floor_rate:.2f} ambient after warm-up);"
+            " refusing a rate over work handed off past the clock read —"
+            " join worker threads inside the timed call"
         )
 
 
@@ -1049,10 +1125,11 @@ def measure(
         # it runs, so the sample would read as a spawn-priced speedup.
         thread_baseline = threading.active_count()
         child_baseline = _unwaited_child_count()
+        settle_floor_rate = _settle_floor_rate()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
-        for _ in range(repeat):
+        for sample_index in range(repeat):
             if reset is not None:
                 reset()
             w0 = time.perf_counter_ns()
@@ -1062,7 +1139,9 @@ def measure(
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-            _refuse_unawaited_work(thread_baseline, child_baseline)
+            _refuse_unawaited_work(
+                thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
+            )
     del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative
