@@ -6,6 +6,7 @@ manipulation helpers used by :mod:`rebrew.matcher.mutator`.
 
 import threading
 from collections import OrderedDict
+from functools import lru_cache
 
 import tree_sitter as ts
 import tree_sitter_c as tsc
@@ -73,6 +74,7 @@ def _parse_c_ast_cached(source: bytes) -> ts.Tree:
     return tree
 
 
+@lru_cache(maxsize=512)
 def encode_source(source: str) -> bytes:
     """Encode GA source text to the on-disk bytes tree-sitter parses.
 
@@ -82,6 +84,10 @@ def encode_source(source: str) -> bytes:
     ``"utf-8"`` encode raises ``UnicodeEncodeError`` on the lone surrogate
     a non-UTF-8 byte became (cp1252 ``Caf\xe9`` -> U+DCE9), so every
     mutation of such a source would die before its first generation.
+
+    Memoized: the GA loop re-encodes the unchanged body on every mutation
+    attempt (each operator, then quick_validate again), and the result is
+    a pure function of the text, so the cached bytes are verbatim.
     """
     return source.encode("utf-8", errors="surrogateescape")
 
