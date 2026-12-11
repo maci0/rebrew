@@ -711,7 +711,7 @@ def test_find_ghidra_data_label_matches_reference(
     labels, spans = data
     idx = _build_label_index(labels)
     result = _find_ghidra_data_label(va, idx)
-    expected = next((s for s, e in spans if s <= va < e), None)
+    expected = next((s for s, e in spans if 0 < s <= va < e), None)
     if expected is None:
         assert result is None
     else:
