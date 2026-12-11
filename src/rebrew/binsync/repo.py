@@ -18,6 +18,7 @@ Every git call goes through :func:`rebrew.binsync.git.run_git`.
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import contextmanager
 lazy import hashlib
 lazy import subprocess
@@ -27,9 +28,49 @@ lazy from typing import Any
 
 lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, one_line, run_git, validate_remote
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import remove_tree
+lazy from rebrew.utils import file_lock, remove_tree
 
 log = logging.getLogger(__name__)
+
+#: Per-state-dir thread locks paired with the sidecar ``flock`` for checkout
+#: and worktree mutations. On Windows ``msvcrt.locking`` raises after a short
+#: retry instead of waiting for another thread of this process, so
+#: :func:`file_lock`'s contract requires a companion thread lock (same pairing
+#: as BinSync sync baselines and wineprefix init). Keyed by resolved state dir
+#: so unrelated projects still pull in parallel.
+_REPO_GIT_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_REPO_GIT_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _repo_git_thread_lock(state_dir: Path) -> threading.Lock:
+    """Return the in-process lock that pairs with *state_dir*'s git flock."""
+    key = str(state_dir.resolve())
+    with _REPO_GIT_THREAD_LOCKS_GUARD:
+        lock = _REPO_GIT_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _REPO_GIT_THREAD_LOCKS[key] = lock
+        return lock
+
+
+def _repo_git_lock_path(state_dir: Path) -> Path:
+    """Sidecar flock path for *state_dir* git mutations (inside ``.git`` when present).
+
+    Lives under ``.git`` so the lock never appears in the BinSync working tree
+    as an untracked file on export. Falls back beside the state dir only when
+    ``.git`` is missing or is a linked-worktree file.
+    """
+    git_meta = state_dir / ".git"
+    if git_meta.is_dir():
+        return git_meta / "rebrew-git.lock"
+    return state_dir / ".rebrew-git.lock"
+
+
+@contextmanager
+def _repo_git_locked(state_dir: Path) -> Generator[None]:
+    """Hold thread + cross-process locks for checkout/worktree mutations on *state_dir*."""
+    with _repo_git_thread_lock(state_dir), file_lock(_repo_git_lock_path(state_dir)):
+        yield
 
 #: The BinSync root branch (upstream resolves the state root from it).
 ROOT_BRANCH = "binsync/__root__"
@@ -131,30 +172,33 @@ def checkout_user_branch(state_dir: Path, user: str) -> None:
     """Check out ``binsync/<user>``, creating it from the root branch if absent.
 
     A working tree on another branch with uncommitted changes is refused: the
-    checkout would carry that user's edits onto rebrew's branch.
+    checkout would carry that user's edits onto rebrew's branch. Serialized
+    with :func:`peer_snapshot` so a concurrent pull cannot remove a worktree
+    or switch the main tree while an export is mid-checkout.
 
     Raises:
         ValueError: the tree is dirty on another branch, or git failed.
     """
     own = user_branch(user)
-    current = current_branch(state_dir)
-    if current == own:
-        return
-    status = run_git(state_dir, "status", "--porcelain", "--untracked-files=no")
-    if status.returncode != 0:
-        raise ValueError(f"git status failed in {state_dir}: {one_line(status.stderr)}")
-    if status.stdout.strip():
-        raise ValueError(
-            f"{state_dir} has uncommitted changes on {current or 'a detached HEAD'}; commit "
-            f"or discard them before rebrew switches to {own}"
-        )
-    exists = run_git(state_dir, "rev-parse", "--verify", "--quiet", f"refs/heads/{own}")
-    args = (own,) if exists.returncode == 0 else ("-b", own, ROOT_BRANCH)
-    switched = run_git(state_dir, "checkout", "-q", *args)
-    if switched.returncode != 0:
-        raise ValueError(
-            f"git checkout {own} failed: {one_line(switched.stderr or switched.stdout)}"
-        )
+    with _repo_git_locked(state_dir):
+        current = current_branch(state_dir)
+        if current == own:
+            return
+        status = run_git(state_dir, "status", "--porcelain", "--untracked-files=no")
+        if status.returncode != 0:
+            raise ValueError(f"git status failed in {state_dir}: {one_line(status.stderr)}")
+        if status.stdout.strip():
+            raise ValueError(
+                f"{state_dir} has uncommitted changes on {current or 'a detached HEAD'}; commit "
+                f"or discard them before rebrew switches to {own}"
+            )
+        exists = run_git(state_dir, "rev-parse", "--verify", "--quiet", f"refs/heads/{own}")
+        args = (own,) if exists.returncode == 0 else ("-b", own, ROOT_BRANCH)
+        switched = run_git(state_dir, "checkout", "-q", *args)
+        if switched.returncode != 0:
+            raise ValueError(
+                f"git checkout {own} failed: {one_line(switched.stderr or switched.stdout)}"
+            )
 
 
 def peer_refs(state_dir: Path, user: str, remote: str = "origin") -> dict[str, str]:
@@ -242,17 +286,23 @@ def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> G
     """Check out *ref* detached into the peer's directory for the duration.
 
     The state dir's own branch, index and working tree are untouched.
+    Holds the per-repo git lock for the whole snapshot so a concurrent pull
+    or export cannot ``worktree remove`` the same path (or switch the main
+    tree) while the caller is reading it.
 
     Raises:
         ValueError: git cannot create the worktree.
     """
     path = _peer_dir(cfg, state_dir, peer)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _remove_worktree(state_dir, path)
-    added = run_git(state_dir, "worktree", "add", "--detach", "--force", str(path), ref)
-    if added.returncode != 0:
-        raise ValueError(f"git worktree add {ref} failed: {one_line(added.stderr or added.stdout)}")
-    try:
-        yield path
-    finally:
+    with _repo_git_locked(state_dir):
         _remove_worktree(state_dir, path)
+        added = run_git(state_dir, "worktree", "add", "--detach", "--force", str(path), ref)
+        if added.returncode != 0:
+            raise ValueError(
+                f"git worktree add {ref} failed: {one_line(added.stderr or added.stdout)}"
+            )
+        try:
+            yield path
+        finally:
+            _remove_worktree(state_dir, path)

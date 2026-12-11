@@ -29,7 +29,7 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import read_json_text, run_process_group
+lazy from rebrew.utils import is_racy_stat, read_json_text, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -266,6 +266,11 @@ def _reply_identity(reply_dir: Path) -> tuple[tuple[str, int, int, int], ...] | 
     return tuple(identity)
 
 
+def _reply_identity_is_racy(identity: tuple[tuple[str, int, int, int], ...]) -> bool:
+    """True when any reply stamp sits in the same-tick rewrite window."""
+    return any(is_racy_stat(mtime_ns) for _name, mtime_ns, _size, _ino in identity)
+
+
 def _cmake_source_groups(
     build_dir: Path, artifact: Path | None = None
 ) -> tuple[
@@ -276,20 +281,25 @@ def _cmake_source_groups(
 
     Returns ``(identity, model)``. *identity* is the reply-dir stamp that
     pairs with *model* when the parse is safe to memoize; ``None`` when the
-    reply tree moved mid-parse (caller still gets *model*, but must not
-    cache an index under a mismatched stamp).
+    reply tree moved mid-parse or the stamp is racily clean (caller still
+    gets *model*, but must not cache an index under a mismatched or racy
+    stamp).
 
     Memoized against the reply files' stat identity: a ``test``/``verify`` run
     resolves pins per function, and one configure's reply tree is parsed once.
+    A publish under a racily-clean stamp would later replay those groups after
+    a same-stat rewrite (same hazard as :func:`rebrew.buildsys.linked_exact.image_sha256`).
     """
     key = (str(build_dir), "" if artifact is None else str(artifact))
     identity = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
     if identity is None:
         return None, None
-    with _GROUPS_CACHE_LOCK:
-        hit = _GROUPS_CACHE.get(key)
-    if hit is not None and hit[0] == identity:
-        return identity, _copy_groups_model(hit[1])
+    racy = _reply_identity_is_racy(identity)
+    if not racy:
+        with _GROUPS_CACHE_LOCK:
+            hit = _GROUPS_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            return identity, _copy_groups_model(hit[1])
     model = _build_cmake_source_groups(build_dir, artifact)
     # A reconfigure while the File API was read must not publish the new
     # bytes under the pre-parse stamp (or the reverse): restoring the old
@@ -297,11 +307,13 @@ def _cmake_source_groups(
     after = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
     if after is None or after != identity:
         return None, model
+    if racy or _reply_identity_is_racy(after):
+        return None, model
     with _GROUPS_CACHE_LOCK:
         if key not in _GROUPS_CACHE and len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
             _GROUPS_CACHE.pop(next(iter(_GROUPS_CACHE)))
         _GROUPS_CACHE[key] = (identity, _copy_groups_model(model))
-    return identity, model
+    return identity, _copy_groups_model(model)
 
 
 def _build_cmake_source_groups(
@@ -435,7 +447,9 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     Each call returns a copy: the cached entries are shared process-wide, so
     handing them out let one caller append a token that every later caller
     (and a concurrent ``check``) read as recorded. A rewrite during the parse
-    is not published under the pre-parse stamp.
+    is not published under the pre-parse stamp. A racily-clean stamp is neither
+    looked up nor published: a same-stat rewrite in that window would otherwise
+    replay the wrong tokens (same hazard as the File API groups memo).
     """
     cc_path = build_dir / "compile_commands.json"
     try:
@@ -443,26 +457,30 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     except OSError:
         return None
     identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
     key = str(cc_path)
-    with _CC_CACHE_LOCK:
-        hit = _CC_CACHE.get(key)
-    if hit is not None and hit[0] == identity:
-        return _copy_cc_entries(hit[1])
+    if not racy:
+        with _CC_CACHE_LOCK:
+            hit = _CC_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            return _copy_cc_entries(hit[1])
     entries = _parse_compile_commands_uncached(cc_path)
     try:
         st_after = cc_path.stat()
     except OSError:
-        return entries
+        return _copy_cc_entries(entries)
     after = (st_after.st_mtime_ns, st_after.st_size, st_after.st_ino, st_after.st_dev)
     if after != identity:
         # Bytes moved while reading: returning the parse is fine, caching it
         # under the old stamp would replay it after a restore of those bytes.
-        return entries
+        return _copy_cc_entries(entries)
+    if racy or is_racy_stat(st_after.st_mtime_ns) or is_racy_stat(st_after.st_ctime_ns):
+        return _copy_cc_entries(entries)
     with _CC_CACHE_LOCK:
         if key not in _CC_CACHE and len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
             _CC_CACHE.pop(next(iter(_CC_CACHE)))
         _CC_CACHE[key] = (identity, _copy_cc_entries(entries))
-    return entries
+    return _copy_cc_entries(entries)
 
 
 def _copy_cc_entries(
