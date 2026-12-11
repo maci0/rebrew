@@ -1858,3 +1858,40 @@ class TestRenderRichBarClamping:
         assert "100/50" in out
         assert out.count("█") == 40
         assert "░" not in out
+
+
+class TestRenderRichPercentFloor:
+    def test_byte_coverage_percent_not_rounded_to_full(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One unspliced byte in 10000 displays 99.9%, not a false 100.0%."""
+        from io import StringIO
+
+        from rich.console import Console
+
+        import rebrew.matching.round_trip as round_trip
+
+        buf = StringIO()
+        monkeypatch.setattr(
+            round_trip,
+            "console",
+            Console(file=buf, force_terminal=True, width=200, no_color=True, highlight=False),
+        )
+        report = {
+            "spliced": 9999,
+            "skipped_proven": 0,
+            "skipped_other": 1,
+            "mismatches": [],
+            "byte_coverage": {
+                "text_size": 10000,
+                "spliced_bytes": 9999,
+                "proven_bytes": 0,
+                "passthrough_bytes": 1,
+                "spliced_pct": 99.99,
+                "passthrough_pct": 0.01,
+            },
+        }
+        round_trip._render_rich(report)
+        out = buf.getvalue()
+        assert "99.9%" in out
+        assert "100.0%" not in out

@@ -1144,8 +1144,11 @@ def _render_rich(report: dict[str, Any]) -> None:
         spliced_b = byte_coverage.get("spliced_bytes", 0)
         proven_b = byte_coverage.get("proven_bytes", 0)
         passthru_b = byte_coverage.get("passthrough_bytes", 0)
-        spliced_pct = byte_coverage.get("spliced_pct", 0.0)
-        passthru_pct = byte_coverage.get("passthrough_pct", 0.0)
+        # Recompute at 1dp in integers: formatting a 2dp floor with :.1f
+        # rounds to nearest, so 99.99% (one byte short of full) displays
+        # as 100.0% beside the byte counts naming the missing byte.
+        spliced_pct = floor_pct(spliced_b, text_size, 1)
+        passthru_pct = floor_pct(passthru_b, text_size, 1)
         sp_filled = filled_cells(spliced_b, text_size, BAR_WIDTH)
         pr_filled = filled_cells(proven_b, text_size, BAR_WIDTH)
         # One bar of the section. Compiled and proven are different shares of it.

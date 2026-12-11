@@ -587,3 +587,22 @@ await new Promise((resolve) => setImmediate(resolve));
 renderSummary({ function_stats: { total: 1, by_status: { NOPE: 1 } } });
 assert.equal(element("status-reference").hidden, true);
 assert.equal(element("status-reference-list").innerHTML, "");
+
+// Coverage cards floor to 0.1 and clamp to [0, 100] like the server:
+// 99.99% must not round to a false 100.0%, and a corrupt negative or
+// over-100 payload must not print outside the percent domain.
+renderSummary({
+	function_stats: { total: 1, by_status: {} },
+	coverage_pct: 99.99,
+	identified_pct: -5,
+});
+assert.match(element("cards").innerHTML, /99\.9%/);
+assert.doesNotMatch(element("cards").innerHTML, /100\.0%/);
+assert.doesNotMatch(element("cards").innerHTML, /-5/);
+renderSummary({
+	function_stats: { total: 1, by_status: {} },
+	coverage_pct: 250,
+	identified_pct: 100,
+});
+assert.match(element("cards").innerHTML, /100\.0%/);
+assert.doesNotMatch(element("cards").innerHTML, /250/);

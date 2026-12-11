@@ -551,8 +551,14 @@ function renderSummary(s) {
   // Coverage arrives as a JSON number, but a nullish-only fallback lets a
   // corrupt NaN/Infinity (or a string) through: NaN prints "NaN%", a string
   // throws on .toFixed and blanks the cards. Read only a finite number,
-  // else the same 0.0 the server reports for a missing .text.
-  const coverageText = (v) => (Number.isFinite(v) ? v : 0).toFixed(1) + "%";
+  // else the same 0.0 the server reports for a missing .text. Floor to
+  // 0.1 and clamp like the server (floor_pct): toFixed rounds to nearest,
+  // so 99.99% would display as a false 100.0% and a negative or >100
+  // payload would print outside the percent domain.
+  const coverageText = (v) => {
+    const n = Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0;
+    return (Math.floor(n * 10) / 10).toFixed(1) + "%";
+  };
   const cards = [
     ["Functions", s.function_stats.total, null,
       "Functions — total for this target (cards below filter the Functions view)"],
