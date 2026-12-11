@@ -123,7 +123,8 @@ HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZ
 
 #: Minimum timed samples for a baseline that may verdict. A one-sample
 #: median recomputes trivially and carries no spread, so it cannot
-#: distinguish a code change from noise; every runner here takes nine.
+#: distinguish a code change from noise. Perf10 / source-scan runners
+#: take nine; hotpaths workloads take five or more (default seven).
 MIN_COMPARE_SAMPLES = 3
 
 #: Verdicts require a measurable shift, not merely a shift outside the
@@ -505,7 +506,37 @@ def apply_compare_verdicts(
     cpu_median: Callable[[dict[str, Any]], Any],
     verdict_keys: tuple[str, str, str, str],
 ) -> None:
-    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift."""
+    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift.
+
+    Callers normally validate the baseline first; this helper still refuses
+    a short or misnamed pair of maps and an uncounted child-CPU host so a
+    future caller that skips ``validate_compare_baseline`` cannot stamp a
+    gate verdict over fewer cases than the baseline (or over a self-only
+    clock that would read off-process work as a speedup).
+    """
+    if not results:
+        parser.error(
+            "compare measured no workloads; refusing an empty report a gate would read as a pass"
+        )
+    if set(saved) != set(results):
+        missing = sorted(set(saved) - set(results))
+        extra = sorted(set(results) - set(saved))
+        parser.error(
+            "compare workload sets differ"
+            f" (baseline-only {missing or '-'}; current-only {extra or '-'});"
+            " refusing a short or misnamed report (fewer results than cases)"
+        )
+    if not _child_cpu_counted():
+        # Same refusal ``validate_compare_baseline`` makes: two self-only
+        # reports compare cleanly while neither saw child work, so a
+        # subprocess move still reads as a speedup. Do not stamp a
+        # verdict the deciding clock cannot see.
+        parser.error(
+            "comparison refused: child CPU is not counted on this host"
+            " (child_cpu_counted=False); timings decide nothing about work"
+            " handed to subprocesses — off-process work would read as a"
+            " speedup. Re-measure on a host with RUSAGE_CHILDREN."
+        )
     for name, row in results.items():
         if saved[name].get("output_sha256") != row.get("output_sha256"):
             parser.error(
@@ -2561,7 +2592,17 @@ def main() -> int:
     ).stdout.splitlines()
     for relpath in sorted(untracked):
         diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
-    results = {name: _BENCHES[name]() for name in args.bench or list(_BENCHES)}
+    selected = args.bench or list(_BENCHES)
+    results = {name: _BENCHES[name]() for name in selected}
+    # Full-suite runs (no ``--bench``) must cover every registered case:
+    # a short table from a mid-suite mutation of ``_BENCHES`` would
+    # otherwise pass ``validate_current`` (no pinned case list) and, when
+    # saved, become a baseline that never gates the dropped workloads.
+    if not args.bench and set(results) != set(_BENCHES):
+        parser.error(
+            f"measured {sorted(results)} of registered cases {sorted(_BENCHES)};"
+            " refusing a short or misnamed report (fewer results than cases)"
+        )
     validate_current(parser, results, extract=extract)
     for name, row in results.items():
         ops = row.get("ops")
