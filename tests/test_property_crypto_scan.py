@@ -10,6 +10,8 @@ list must be sorted, and no name may be reported twice.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -89,7 +91,14 @@ _symbols = st.text(
 
 
 @given(
-    st.lists(st.dictionaries(st.text(max_size=8), st.text(max_size=8), max_size=2), max_size=4),
+    st.lists(
+        st.dictionaries(
+            st.text(max_size=8),
+            st.one_of(st.text(max_size=8), st.none(), st.integers(-2**31, 2**31 - 1)),
+            max_size=2,
+        ),
+        max_size=4,
+    ),
     st.lists(_symbols, max_size=6),
 )
 @settings(max_examples=200, deadline=None)
@@ -98,8 +107,10 @@ _symbols = st.text(
 # every finding (or swapped the confidences) would pass unseen.
 @example([], ["CryptEncrypt"])
 @example([{"name": "EVP_aes_256_cbc"}], [])
+@example([{"name": None}, {"name": 123}, {}], ["EVP_x"])
+@example([{"name": "printf"}], ["malloc"])
 def test_name_findings_report_each_name_once(  # type: ignore[misc]
-    junk_imports: list[dict[str, str]], names: list[str]
+    junk_imports: list[dict[str, Any]], names: list[str]
 ) -> None:
     """Names are matched at most once, imports rank high, functions medium, and
     an unparseable import record is skipped rather than crashing."""
@@ -111,6 +122,21 @@ def test_name_findings_report_each_name_once(  # type: ignore[misc]
         assert findings, f"Crypt* function names not reported: {names!r}"
     if any(isinstance(r.get("name"), str) and r["name"].startswith("EVP_") for r in imports):
         assert findings, f"EVP_* import names not reported: {imports!r}"
+    # Negative lane: one exact-detail oracle for each pinned group, so a
+    # matcher that reports every name (or swaps group/pattern in `detail`)
+    # cannot pass on truthiness alone. Names drawn here may coincide with
+    # a pattern, so the oracle is the curated table below, keyed on the
+    # reported name itself; the unrelated-name example pins absence.
+    _expected_detail = {
+        "CryptEncrypt": "Windows CryptoAPI/CNG (Crypt*)",
+        "EVP_aes_256_cbc": "OpenSSL (EVP_*)",
+        "EVP_x": "OpenSSL (EVP_*)",
+    }
+    for finding in findings:
+        if finding["name"] in _expected_detail:
+            assert finding["detail"] == _expected_detail[finding["name"]], finding
+    if imports == [{"name": "printf"}] and names == ["malloc"]:
+        assert findings == []
     for finding in findings:
         expected = _HIGH_CONFIDENCE if finding["kind"] == "import" else _MEDIUM_CONFIDENCE
         assert finding["confidence"] == expected

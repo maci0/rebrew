@@ -1314,8 +1314,16 @@ class TestSqliteDomainParity:
         # (PostgreSQL ``statement_timeout`` parity). ``documents(recursive=
         # True)`` runs a range scan needing many progress ticks, unlike a
         # fingerprint-cached point read that never ticks.
+        #
+        # The clock is faked, not slept: ``time.sleep(0.25)`` against a
+        # 0.2s budget left the scan itself to finish inside 0.2s, so a
+        # loaded runner could interrupt a healthy scan (false failure);
+        # and a fake that never advances would let a per-connection
+        # deadline pass unseen. The fake clock jumps past the budget
+        # while idle, then creeps by a tick per read during the scan —
+        # fast enough that a deadline fixed at pool open is long spent,
+        # slow enough that the per-statement re-arm keeps it ahead.
         import sqlite3
-        import time
 
         from rebrew.metadata import sqlite as sqlite_module
         from rebrew.metadata.sqlite import DATABASE_FILENAME
@@ -1332,9 +1340,26 @@ class TestSqliteDomainParity:
             )
         database.chmod(0o444)
         monkeypatch.setattr(sqlite_module, "_STATEMENT_BUDGET_S", 0.2)
+        clock = {"now": 1_000.0, "step": 0.0}
+
+        def _tick() -> float:
+            clock["now"] += clock["step"]
+            return clock["now"]
+
+        fake_time = SimpleNamespace(
+            monotonic=_tick,
+            monotonic_ns=lambda: int(_tick() * 1_000_000_000),
+            time_ns=lambda: int(_tick() * 1_000_000_000),
+            sleep=sqlite_module.time.sleep,
+        )
+        monkeypatch.setattr(sqlite_module, "time", fake_time)
         with reading():
             assert store.read("test") == {"format": 3}
-            time.sleep(0.25)
+            # Idle past the budget: a fixed-at-open deadline is now spent.
+            clock["now"] += 5.0
+            clock["step"] = 0.001
+            # The trace callback re-arms at this statement's start, so the
+            # scan's own ticks creep inside the fresh 0.2s window.
             assert len(store.documents(recursive=True)) == 5001
 
     def test_all_five_owners_read_and_write_selected_backend(

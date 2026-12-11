@@ -111,6 +111,36 @@ class TestWatchFiles:
         watch_files([a], retest)
         assert calls == ["fail", "retest"]
 
+    def test_retests_on_aged_rewrite_with_restored_mtime(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An aged file rewritten ``cp -p``-style (mtime restored, same size)
+        still retests — via the ctime in the stat key.
+
+        The fresh-file test above retests through the content hash, which
+        only joins the key inside the racy window. Past the 10s cutoff the
+        key is stat-only, so dropping ``st_ctime_ns`` from it would miss
+        this edit silently; no other watch test ages its file.
+        """
+        from rebrew.utils import watch_files
+
+        a = tmp_path / "a.c"
+        a.write_text("1", encoding="utf-8")
+        aged_ns = a.stat().st_mtime_ns - 20_000_000_000
+        os.utime(a, ns=(a.stat().st_atime_ns, aged_ns))
+        calls: list[str] = []
+
+        def fake_sleep(_seconds: float) -> None:
+            if not calls:
+                a.write_text("2", encoding="utf-8")  # same size, new content
+                os.utime(a, ns=(a.stat().st_atime_ns, aged_ns))  # cp -p restores mtime
+            else:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr("rebrew.utils.time.sleep", fake_sleep)
+        watch_files([a], lambda: calls.append("retest"))
+        assert calls == ["retest"]
+
     def test_path_provider_picks_up_new_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

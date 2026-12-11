@@ -2870,12 +2870,16 @@ class TestCiPins:
         yet a regex sweep over raw text never named it. Pin the raw
         shape here so the next one-liner is refused at review time.
         """
+        swept = 0
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = _repo_text(path).splitlines()
             for line in lines:
                 stripped = line.strip()
+                if stripped.startswith("run:"):
+                    swept += 1
                 if stripped.startswith("run:") and stripped not in ("run: |", "run: |-"):
                     raise AssertionError(f"{path.name}: single-line run step: {stripped!r}")
+        assert swept > 0, "no run: steps swept; the raw-text scan no longer matches the workflows"
 
     def test_test_targets_pin_locale_timezone_and_hash_seed(self) -> None:
         """`make test` compiles C embedding __DATE__/__TIME__ and timestamps.
