@@ -2162,14 +2162,18 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # ``_foo``).  The EXACT stem must win over an underscore variant: comparing
     # both sides stripped made `__foo.c`/`_foo.c` (path order 0x5F) beat
     # `foo.c`, so the wrong file was compiled and its VA got the STATUS write.
-    arg_norm = unicodedata.normalize("NFC", source_arg)
+    # ASCII paths are already NFC: skip normalize on the common per-source walk.
+    def _nfc(value: str) -> str:
+        return value if value.isascii() else unicodedata.normalize("NFC", value)
+
+    arg_norm = _nfc(source_arg)
     arg_p = Path(arg_norm)
     target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
     arg_stem = target_stem.lstrip("_")
     # One pass, priority preserved: a full or source-root-relative path
     # beats a bare file name beats an exact stem beats an underscore stem.
     # First match per tier wins (sources is pre-sorted).
-    arg_name = unicodedata.normalize("NFC", arg_p.name)
+    arg_name = _nfc(arg_p.name)
     _path: Path | None = None
     _name: Path | None = None
     _stem: Path | None = None
@@ -2181,13 +2185,14 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
             with contextlib.suppress(ValueError, TypeError):
                 _rel = src.relative_to(src_dir)
                 spellings += [str(_rel), _rel.as_posix()]
-            if any(unicodedata.normalize("NFC", s) == arg_norm for s in spellings):
+            if any(_nfc(s) == arg_norm for s in spellings):
                 _path = src
-        if _name is None and unicodedata.normalize("NFC", src.name) in (arg_norm, arg_name):
+        if _name is None and _nfc(src.name) in (arg_norm, arg_name):
             _name = src
-        if _stem is None and unicodedata.normalize("NFC", src.stem) == target_stem:
+        src_stem_nfc = _nfc(src.stem)
+        if _stem is None and src_stem_nfc == target_stem:
             _stem = src
-        if _under is None and unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
+        if _under is None and src_stem_nfc.lstrip("_") == arg_stem:
             _under = src
         if _path is not None:
             break

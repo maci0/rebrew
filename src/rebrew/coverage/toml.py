@@ -1306,8 +1306,15 @@ def snapshot_from_document(path: Path, doc: dict[str, Any], target: str) -> Cove
     if type(version) is not int or version != _TOML_VERSION:
         raise CoverageTomlError(f"{path}: version is {version!r}, expected {_TOML_VERSION}")
     doc_target = _text(doc.get("target"))
-    # NFC both sides so NFD and NFC spellings of one name agree.
-    if doc_target and unicodedata.normalize("NFC", doc_target) != target:
+    # NFC both sides so NFD and NFC spellings of one name agree; ASCII is
+    # already NFC so skip the normalize on the common path.
+    left = (
+        doc_target
+        if not doc_target or doc_target.isascii()
+        else unicodedata.normalize("NFC", doc_target)
+    )
+    right = target if target.isascii() else unicodedata.normalize("NFC", target)
+    if doc_target and left != right:
         raise CoverageTomlError(f"{path}: target is {doc_target!r}, expected {target!r}")
 
     sections_doc = _table(doc.get("sections", {}), "sections", path)
@@ -1469,9 +1476,8 @@ def load_all_coverage_from(db_directory: Path) -> Mapping[str, CoverageSnapshot]
     try:
         for name, _mtime_ns, _size, _ino, _ctime_ns, _digest in key[1]:
             # NFC: HFS+/APFS list the NFC-written filename as NFD.
-            target = unicodedata.normalize(
-                "NFC", name[len(_FILENAME_PREFIX) : -len(_FILENAME_SUFFIX)]
-            )
+            stem = name[len(_FILENAME_PREFIX) : -len(_FILENAME_SUFFIX)]
+            target = stem if stem.isascii() else unicodedata.normalize("NFC", stem)
             path = db_directory / name
             try:
                 snapshots[target] = _read_document(path, target)
@@ -1496,6 +1502,6 @@ def load_coverage_from(db_directory: Path, target: str) -> CoverageSnapshot:
     if not target or Path(target).name != target:
         raise CoverageTomlError(f"{target!r} is not a target name")
     # NFC like the writer's filename and snapshot_from_document, so an NFD caller finds it.
-    target = unicodedata.normalize("NFC", target)
+    target = target if target.isascii() else unicodedata.normalize("NFC", target)
     path = Path(db_directory) / f"{_FILENAME_PREFIX}{target}{_FILENAME_SUFFIX}"
     return _read_document(path, target)

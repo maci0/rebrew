@@ -233,11 +233,17 @@ def blocker_clear(
             console.print(f"[dim]Would clear BLOCKER for {module} 0x{va_int:08x}[/dim]")
         return
 
-    from rebrew.metadata.functions import remove_field
+    from rebrew.metadata.functions import remove_fields_batch
 
-    cleared_b = remove_field(cfg.metadata_dir, va_int, "blocker", module=module)
-    cleared_d = remove_field(cfg.metadata_dir, va_int, "blocker_delta", module=module)
-    cleared = bool(cleared_b or cleared_d)
+    # One locked rewrite for both fields: two remove_field calls each re-read
+    # and rewrote the metadata document.
+    cleared = (
+        remove_fields_batch(
+            cfg.metadata_dir,
+            [{"module": module, "va": va_int, "keys": ["blocker", "blocker_delta"]}],
+        )
+        > 0
+    )
 
     if json_output:
         json_print(

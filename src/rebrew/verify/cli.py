@@ -2210,28 +2210,34 @@ def _save_report(
         # fresh PE header decode on this path.
         try:
             from rebrew.formats.binary_loader import load_binary
+            from rebrew.formats.binary_model import section_at_va
 
             _info = load_binary(Path(cfg.target_binary))
-            _secs = [(sec.va, sec.file_offset, sec.raw_size) for sec in _info.sections.values()]
             _bin = _info.data
         except OSError, ValueError, KeyError, AttributeError:
             _bin = b""
-            _secs = []
-        if _bin and _secs:
+            _info = None
+        if _bin and _info is not None:
             for d in under:
                 _va = try_parse_int(d.get("va"), base=16)
                 if _va is None:
                     continue
-                for _sva, _soff, _sraw in _secs:
-                    if _sva <= _va < _sva + _sraw:
-                        if _looks_like_inventory_merge(
-                            _bin,
-                            _soff + (_va - _sva),
-                            d["annotation_size"],
-                            d["binary_size"],
-                        ):
-                            merge_count += 1
-                        break
+                _sec = section_at_va(_info, _va)
+                # Containment uses raw_size (file-backed), not virtual size:
+                # the merge probe reads file bytes at the section's file offset.
+                if (
+                    _sec is None
+                    or _sec.raw_size <= 0
+                    or not (_sec.va <= _va < _sec.va + _sec.raw_size)
+                ):
+                    continue
+                if _looks_like_inventory_merge(
+                    _bin,
+                    _sec.file_offset + (_va - _sec.va),
+                    d["annotation_size"],
+                    d["binary_size"],
+                ):
+                    merge_count += 1
 
     _print_results(
         results,

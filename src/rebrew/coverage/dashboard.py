@@ -453,7 +453,9 @@ def _opt_query(params: dict[str, list[str]], name: str) -> str | None:
         return None
     # NFC: a target name from a macOS volume (or a browser on one) arrives
     # NFD, and every stored key — config, file stem, snapshot — is NFC.
-    stripped = unicodedata.normalize("NFC", raw.strip())
+    # ASCII names are already NFC.
+    text = raw.strip()
+    stripped = text if text.isascii() else unicodedata.normalize("NFC", text)
     return stripped or None
 
 
@@ -722,8 +724,9 @@ def _coverage_etag(source: Path) -> str:
             f"{path.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
     # surrogateescape: undecodable filename bytes must hash, not crash the
-    # ETag; NFC puts NFC/NFD spellings on one tag.
-    joined = unicodedata.normalize("NFC", "|".join(parts))
+    # ETag; NFC puts NFC/NFD spellings on one tag. ASCII joins are already NFC.
+    joined_raw = "|".join(parts)
+    joined = joined_raw if joined_raw.isascii() else unicodedata.normalize("NFC", joined_raw)
     return hashlib.sha256(joined.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
