@@ -662,16 +662,19 @@ class TestAllTargetsParallel:
     ) -> None:
         """Banded ``--all-targets`` must equal the serial aggregate, job for job.
 
-        With more targets than jobs, completion order reverses on purpose
-        (later targets finish first).  The thread pool used here is the
-        real ``interruptible_pool`` (not the capturing pool above), so a
-        band starting late, a target run twice, or a fallen-back-to-serial
-        path fails: counts must match the ``--jobs 1`` run exactly, every
-        target must run exactly once per run, and the banded run must
-        really use worker threads.
+        With more targets than jobs, completion order reverses on
+        purpose: in the banded run t0 blocks on an event t1 sets after
+        recording itself, so t1 provably completes first (the old sleep
+        stagger recorded submission under lock before sleeping, so
+        witnessed order was scheduling noise, never asserted). The
+        thread pool used here is the real ``interruptible_pool`` (not
+        the capturing pool above), so a band starting late, a target
+        run twice, or a fallen-back-to-serial path fails: counts must
+        match the ``--jobs 1`` run exactly, every target must run
+        exactly once per run, and the banded run must really use
+        worker threads.
         """
         import threading
-        import time
 
         from rebrew.matching.cli import app
 
@@ -698,25 +701,43 @@ class TestAllTargetsParallel:
         lock = threading.Lock()
         worker_threads: set[int] = set()
         main_thread = threading.get_ident()
+        releaser_done = threading.Event()
+        banded_mode = True
 
         def _fake_run_all(cfg=None, **kwargs: object) -> tuple[int, int]:
             name = getattr(cfg, "target_name", "?")
-            with lock:
-                calls.append(name)
-                worker_threads.add(threading.get_ident())
-            # Later targets finish first: completion order != submission order.
             idx = names.index(name) if name in names else 0
-            time.sleep(max(0, len(names) - 1 - idx) * 0.005)
+            if banded_mode and idx == 1:
+                with lock:
+                    calls.append(name)
+                    worker_threads.add(threading.get_ident())
+                releaser_done.set()
+            elif banded_mode and idx == 0:
+                # Timeout: a serial fallback runs t0 first and would wait
+                # forever for t1; proceed and fail below instead.
+                releaser_done.wait(timeout=5)
+                with lock:
+                    calls.append(name)
+                    worker_threads.add(threading.get_ident())
+            else:
+                with lock:
+                    calls.append(name)
+                    worker_threads.add(threading.get_ident())
             return (idx % 2, 1 - idx % 2)
 
         monkeypatch.setattr("rebrew.matching.cli.run_all", _fake_run_all)
 
         worker_threads.clear()
         calls.clear()
+        releaser_done.clear()
         banded = CliRunner().invoke(app, ["batch", "--all-targets", "--json"])
         banded_calls = list(calls)
         banded_threads = set(worker_threads)
 
+        # Witness: t1 completed before t0 recorded completion.
+        assert banded_calls.index("t1") < banded_calls.index("t0"), banded_calls
+        assert banded_threads - {main_thread}, "banded run used no worker threads"
+        banded_mode = False
         worker_threads.clear()
         calls.clear()
         serial = CliRunner().invoke(app, ["batch", "--all-targets", "--json", "--jobs", "1"])

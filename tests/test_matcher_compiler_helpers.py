@@ -359,23 +359,27 @@ class TestFlagSweepBandedMatchesSerial:
         result) and the GA sweeps run at ``n_jobs=1``.  A banded path that
         silently fell back to serial, dropped the tail past the first
         window, or ran one twice would stay green there.  The fake compile
-        returns identical bytes for every combo (all scores tie) and sleeps
-        longer for earlier combos, so completion order is reversed; the
-        banded result must still equal the serial one exactly, every combo
-        must run exactly once, and the banded run must really use workers.
+        returns identical bytes for every combo (all scores tie); in the
+        banded run combos 0-2 block on an event combo 3 sets after
+        recording itself, so combo 3 provably completes first (sleep
+        staggering only usually reversed them, and nothing asserted the
+        reversal happened). The banded result must still equal the
+        serial one exactly, every combo must run exactly once, and the
+        banded run must really use workers.
         """
         import threading
-        import time
 
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
         from rebrew.matcher.core import BuildResult
 
         combos = generate_flag_combinations("quick", "msvc-6.0")
+        assert len(combos) >= 4, "gate needs combos 0-3 present"
         index = {flags: i for i, flags in enumerate(combos)}
         lock = threading.Lock()
         seen: list[str] = []
         worker_threads: set[int] = set()
         main_thread = threading.get_ident()
+        releaser_done = threading.Event()
 
         delay_enabled = False
 
@@ -383,8 +387,17 @@ class TestFlagSweepBandedMatchesSerial:
             full_flags = str(args[3]) if len(args) > 3 else str(kwargs.get("full_flags", ""))
             flags = full_flags.removeprefix(" ").strip()
             pos = index.get(flags, 0)
-            if delay_enabled and pos < 4:
-                time.sleep((4 - pos) * 0.002)
+            if delay_enabled and pos == 3:
+                with lock:
+                    seen.append(flags)
+                    worker_threads.add(threading.get_ident())
+                releaser_done.set()
+                return BuildResult(ok=True, obj_bytes=b"\x31\xc0\xc3", reloc_offsets={})
+            if delay_enabled and pos < 3:
+                # Timeout: a serial fallback runs combo 0 first and would
+                # wait forever for combo 3; proceed (and fail below on
+                # worker threads / witnessed reversal) instead of hanging.
+                releaser_done.wait(timeout=5)
             with lock:
                 seen.append(flags)
                 worker_threads.add(threading.get_ident())
@@ -411,6 +424,10 @@ class TestFlagSweepBandedMatchesSerial:
         banded = _run(4)
         assert worker_threads - {main_thread}, "banded sweep used no worker threads"
         banded_seen = list(seen)
+        # Witness: combo 3 completed before combos 0-2 recorded completion.
+        # Without this, submission-order collection passes vacuously even
+        # if completion never left submission order (the sleep version).
+        assert banded_seen[0] == combos[3], f"reversal not witnessed: {banded_seen[:4]}"
         serial = _run(1)
         assert sorted(seen) == sorted(combos)
         assert sorted(banded_seen) == sorted(combos)

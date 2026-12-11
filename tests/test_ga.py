@@ -873,13 +873,15 @@ class TestRunAllParallel:
         never proves worker threads ran, and uses an even split-ish count:
         a banded path that silently fell back to the serial loop, dropped
         the odd tail stub, or ran one twice would stay green there.  Five
-        stubs (odd tail past ``jobs``) on two workers; completion order is
-        forced to reverse submission order; the full JSON payload, the
-        per-stub run list, and the return counts must match the serial run
-        exactly, and the banded run must really use worker threads.
+        stubs (odd tail past ``jobs``) on two workers. In the banded run
+        stub _t0 blocks on an event _t1 sets after recording itself, so
+        _t1 provably completes first (the previous sleep stagger
+        recorded submission, not completion, and asserted neither). The
+        full JSON payload, the per-stub run list, and the return counts
+        must match the serial run exactly, and the banded run must
+        really use worker threads.
         """
         import threading
-        import time
 
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.cli import run_all
@@ -901,20 +903,36 @@ class TestRunAllParallel:
         worker_threads: set[int] = set()
         lock = threading.Lock()
         main_thread = threading.get_ident()
+        releaser_done = threading.Event()
+        banded_mode = False
 
         def _fake_run(stub, cfg, generations, pop, jobs, timeout, *args, **kwargs):
-            with lock:
-                seen.append(stub.symbol)
-                worker_threads.add(threading.get_ident())
-            # Later stubs finish first: completion order != submission order.
             idx = int(stub.symbol.removeprefix("_t"))
-            time.sleep(max(0, len(stubs) - 1 - idx) * 0.005)
+            if banded_mode and idx == 1:
+                with lock:
+                    seen.append(stub.symbol)
+                    worker_threads.add(threading.get_ident())
+                releaser_done.set()
+            elif banded_mode and idx == 0:
+                # Timeout: a serial fallback runs _t0 first and would wait
+                # forever for _t1; proceed and fail below instead.
+                releaser_done.wait(timeout=5)
+                with lock:
+                    seen.append(stub.symbol)
+                    worker_threads.add(threading.get_ident())
+            else:
+                with lock:
+                    seen.append(stub.symbol)
+                    worker_threads.add(threading.get_ident())
             matched = idx % 2 == 0
             return matched, f"best_score={float(idx)}", float(idx), 2, None
 
         monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_run)
 
         def _run(jobs: int) -> tuple[dict[str, Any], list[str]]:
+            nonlocal banded_mode
+            banded_mode = jobs > 1
+            releaser_done.clear()
             seen.clear()
             worker_threads.clear()
             counts = run_all(
@@ -943,6 +961,8 @@ class TestRunAllParallel:
 
         banded_payload, banded_seen = _run(jobs=2)
         assert worker_threads - {main_thread}, "banded batch used no worker threads"
+        # Witness: _t1 completed before _t0 recorded completion.
+        assert banded_seen.index("_t1") < banded_seen.index("_t0"), banded_seen
         serial_payload, serial_seen = _run(jobs=1)
 
         expected = [f"_t{i}" for i in range(5)]
@@ -1299,15 +1319,41 @@ class TestRunAllParallel:
                 collect_pairs_path=out_dir / "pairs.jsonl",
             )
             worker_threads: set[int] = set()
+            completed: list[str] = []
             lock = threading.Lock()
+            # Threaded run only: block the first population member until
+            # the second has completed, so completion provably leaves
+            # submission order (a sleep stagger only usually does).
+            gate = threading.Event()
+            gated_pair: tuple[str, str] = (
+                (ga.population[0], ga.population[1]) if len(ga.population) > 1 else ("", "")
+            )
 
             def _compile(src: str) -> BuildResult:
                 with lock:
                     worker_threads.add(threading.get_ident())
+                if num_jobs > 1 and src == gated_pair[1]:
+                    with lock:
+                        completed.append(src)
+                    gate.set()
+                    return BuildResult(
+                        ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                    )
+                if num_jobs > 1 and src == gated_pair[0]:
+                    # Timeout: serial fallback compiles first member first
+                    # and would wait forever; proceed, witness fails below.
+                    gate.wait(timeout=5)
+                    with lock:
+                        completed.append(src)
+                    return BuildResult(
+                        ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                    )
                 # Delay inversely by index so threaded completion leaves
                 # submission order; the sleep only perturbs scheduling, the
                 # assertion is on equality.
                 time.sleep(max(0, 4 - ga.population.index(src)) * 0.003)
+                with lock:
+                    completed.append(src)
                 return BuildResult(
                     ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
                 )
@@ -1343,12 +1389,15 @@ class TestRunAllParallel:
                 pairs_digest,
                 pop_digest,
             )
-            return state, (worker_threads, pairs)
+            return state, (worker_threads, pairs, list(completed), gated_pair)
 
         serial_state, serial_extra = _run(1)
         threaded_state, threaded_extra = _run(3)
         # Worker threads ran, so the equality compares two paths.
         assert len(threaded_extra[0]) > 1, threaded_extra[0]
+        # Witness: second member completed before the first (threaded run).
+        _tc, (_g0, _g1) = threaded_extra[2], threaded_extra[3]
+        assert _tc.index(_g1) < _tc.index(_g0), _tc[:6]
         assert threaded_state == serial_state
         assert threaded_extra[1] == serial_extra[1]
         # Golden trajectory for seed 7 (serial): catches faults both runs

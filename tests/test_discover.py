@@ -1340,12 +1340,29 @@ class TestRunProvidersStartedFutures:
         binary.write_bytes(b"\x90" * 16)
         lock = threading.Lock()
         calls: list[str] = []
+        completed_providers: list[str] = []
+        gate = threading.Event()
 
         def _provider(name: str, rows: list[tuple[int, int, str]], delay: float):
             def _fn(_binary: Path) -> list[tuple[int, int, str]]:
                 with lock:
                     calls.append(name)
+                # "rizin aaa" blocks until "rizin aa;aap" has completed,
+                # so completion provably leaves submission order; the old
+                # 0.05s sleep recorded entry order under lock instead.
+                if name == "rizin aa;aap":
+                    with lock:
+                        completed_providers.append(name)
+                    gate.set()
+                    return rows
+                if name == "rizin aaa":
+                    gate.wait(timeout=5)
+                    with lock:
+                        completed_providers.append(name)
+                    return rows
                 time.sleep(delay)
+                with lock:
+                    completed_providers.append(name)
                 return rows
 
             return _fn
@@ -1377,3 +1394,5 @@ class TestRunProvidersStartedFutures:
         # Planted fault: dropping the first provider must fail the every-job compare.
         assert sorted(calls) != sorted(names[1:])
         assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}
+        # Witness: the second provider completed before the first.
+        assert completed_providers.index("rizin aa;aap") < completed_providers.index("rizin aaa")

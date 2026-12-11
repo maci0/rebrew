@@ -344,14 +344,41 @@ class TestGAReplay:
         from rebrew.matcher import BuildResult
 
         snapshots = []
+        witnessed: list[bool] = []
         for reverse, warm_cache in ((False, False), (True, False), (False, True), (True, True)):
             ga = _make_ga(tmp_path / f"{reverse}-{warm_cache}", num_jobs=4, num_generations=5)
             ga.population = [f"int f(void) {{ return {i}; }}" for i in range(8)]
+            completed: list[str] = []
+            clock = threading.Lock()
+            gate = threading.Event()
+            first, second = ga.population[0], ga.population[1]
 
-            def _compile(src: str, reverse: bool = reverse) -> BuildResult:
-                # Stagger worker finish times so completion order differs.
+            def _compile(
+                src: str,
+                reverse: bool = reverse,
+                _completed: list[str] = completed,
+                _clock: threading.Lock = clock,
+                _gate: threading.Event = gate,
+                _first: str = first,
+                _second: str = second,
+            ) -> BuildResult:
+                # Reversed runs gate seed 0 on seed 1 so completion
+                # provably leaves submission order; hash-staggered sleeps
+                # only usually did and nothing witnessed the reversal.
+                if reverse and src == _second:
+                    with _clock:
+                        _completed.append(src)
+                    _gate.set()
+                    return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0)
+                if reverse and src == _first:
+                    _gate.wait(timeout=5)
+                    with _clock:
+                        _completed.append(src)
+                    return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0)
                 if reverse:
                     time.sleep(0.002 * (sum(src.encode()) % 5))
+                with _clock:
+                    _completed.append(src)
                 return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0)
 
             monkeypatch.setattr(ga, "compile_source", _compile)
@@ -360,6 +387,8 @@ class TestGAReplay:
 
             with ga:
                 result = ga.run()
+                if reverse:
+                    witnessed.append(completed.index(second) < completed.index(first))
                 snapshots.append(
                     (
                         result,
@@ -370,6 +399,7 @@ class TestGAReplay:
                     )
                 )
 
+        assert witnessed == [True, True], "no reversed run witnessed reversed completion"
         assert snapshots[0] == snapshots[1] == snapshots[2] == snapshots[3]
 
     def test_threaded_pool_matches_serial_run_byte_for_byte(
@@ -381,8 +411,11 @@ class TestGAReplay:
         among themselves: a pool that collects in completion order, drops
         the odd tail member, or scores a member twice would still agree
         with itself while diverging from the serial run. Five members
-        (odd tail past four workers) with per-source fitness and a
-        reversed finish order; result, population, RNG state, best.c and
+        (odd tail past four workers) with per-source fitness; in the
+        threaded run seed 1 blocks seed 0 on an event so seed 1 provably
+        completes first (sleep-staggered appends at entry recorded
+        submission order, never completion); result, population, RNG
+        state, best.c and
         checkpoint bytes must match the serial run, the threaded run must
         compile exactly the serial run's sources, and it must really use
         worker threads (else it compares the serial path with itself).
@@ -396,24 +429,47 @@ class TestGAReplay:
             ga = _make_ga(tmp_path / f"jobs{jobs}", num_jobs=jobs, num_generations=5, pop_size=5)
             ga.population = list(population)
             compiled: list[str] = []
+            completed: list[str] = []
             worker_threads: set[int] = set()
             lock = threading.Lock()
             main_thread = threading.get_ident()
+            gate = threading.Event()
 
             def _compile(
                 src: str,
                 _compiled: list[str] = compiled,
+                _completed: list[str] = completed,
                 _lock: threading.Lock = lock,
                 _threads: set[int] = worker_threads,
+                _gate: threading.Event = gate,
+                _threaded: bool = jobs > 1,
             ) -> BuildResult:
+                tail = src.removeprefix("int f(void) { return ").removesuffix("; }")
+                idx = int(tail) if tail.isdigit() else sum(src.encode()) % len(population)
+                if _threaded and src == population[1]:
+                    with _lock:
+                        _compiled.append(src)
+                        _threads.add(threading.get_ident())
+                        _completed.append(src)
+                    _gate.set()
+                    return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0 + float(idx))
+                if _threaded and src == population[0]:
+                    # Timeout: a serial fallback compiles seed 0 first and
+                    # would wait forever for seed 1; proceed, fail below.
+                    _gate.wait(timeout=5)
+                    with _lock:
+                        _compiled.append(src)
+                        _threads.add(threading.get_ident())
+                        _completed.append(src)
+                    return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0 + float(idx))
                 with _lock:
                     _compiled.append(src)
                     _threads.add(threading.get_ident())
                 # Later seed members finish first: completion != submission.
                 # Mutated sources carry no seed index; hash them to a lane.
-                tail = src.removeprefix("int f(void) { return ").removesuffix("; }")
-                idx = int(tail) if tail.isdigit() else sum(src.encode()) % len(population)
                 time.sleep(max(0, len(population) - 1 - idx) * 0.002)
+                with _lock:
+                    _completed.append(src)
                 # Fitness stays above the exact threshold on every lane, so
                 # all five generations run; idx orders the best member.
                 return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0 + float(idx))
@@ -440,7 +496,9 @@ class TestGAReplay:
             if jobs == 1:
                 serial_compiled = list(compiled)
             if jobs > 1:
-                assert worker_threads - {main_thread}, "threaded run used no worker threads"
+                assert worker_threads - {main_thread}, "threaded GA used no worker threads"
+                # Witness: seed 1 completed before seed 0.
+                assert completed.index(population[1]) < completed.index(population[0]), completed
                 # The fitness memo dedupes repeat elites, so the threaded
                 # run compiles exactly the serial run's sources, in count:
                 # a dropped or doubled submission breaks the count.
