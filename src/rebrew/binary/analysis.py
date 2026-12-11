@@ -44,7 +44,12 @@ lazy from rebrew.formats.binary_loader import (
 lazy from rebrew.formats.binary_loader import (
     capstone_handle as capstone_handle,
 )
-lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
+lazy from rebrew.formats.binary_model import (
+    BinaryInfo,
+    SectionInfo,
+    published_section_index,
+    section_at_va,
+)
 lazy from rebrew.utils import numpy_module
 
 
@@ -751,12 +756,12 @@ def _section_index_rows(
     shares it instead of scanning every section per call.
     """
     section_at_va(info, info.text_va or 0)
-    published: (
-        tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]], tuple[int, int]]
-        | None
-    ) = getattr(info, "_section_index", None)
+    # Read under _section_index_lock like _section_index_for itself: an
+    # unlocked load can observe the tuple reference before its body is
+    # visible under free-threading (the barrier rule BinaryInfo.data states).
+    published = published_section_index(info)
     if published is not None:
-        return published[0]
+        return published
     ordered = tuple(sorted(info.sections.values(), key=lambda s: s.va))
     return (
         tuple(s.va for s in ordered),

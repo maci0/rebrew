@@ -244,6 +244,21 @@ def _section_index_for(
         return built
 
 
+def published_section_index(
+    info: BinaryInfo,
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None:
+    """The index ``_section_index`` currently publishes, read under its lock.
+
+    A published index no longer matches the info's sections when the map
+    was replaced (or its entries swapped in place); callers snapshotting
+    the index for a walk must re-check that rather than trust a stale
+    snapshot. ``None`` before ``section_at_va`` first builds it.
+    """
+    with _section_index_lock:
+        published = getattr(info, "_section_index", None)
+    return published[0] if published is not None else None
+
+
 def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     """Section whose mapped extent contains *va*, or None.
 
@@ -296,5 +311,6 @@ __all__ = [
     "BinaryInfo",
     "DataDirectory",
     "SectionInfo",
+    "published_section_index",
     "section_at_va",
 ]

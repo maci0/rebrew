@@ -12,7 +12,7 @@ lazy import bisect
 lazy import copy
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Callable, Generator, Iterable
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 lazy from typing import Any, ClassVar, Final
 
@@ -76,12 +76,54 @@ _BINDING_CONFLICTS: contextvars.ContextVar[tuple[set[tuple[str, int]], ...]] = (
 #: GA pools under the top-level collector in ``rebrew.cli``) inherit the same
 #: set objects, so the seen-check plus add in :func:`_record_conflict` must be
 #: one locked section, not a check-then-act two peers can both pass (duplicate
-#: warnings) or tear on a free-threaded build.
-_BINDING_CONFLICTS_LOCK = threading.Lock()
+#: warnings) or tear on a free-threaded build. Reentrant: owner-internal
+#: locked sections read through :class:`ConflictCollector` snapshot methods,
+#: which re-acquire it on the same thread.
+_BINDING_CONFLICTS_LOCK = threading.RLock()
 #: Set by :func:`strict_bindings`: a disagreeing record raises instead of being skipped.
 _STRICT_BINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "rebrew_strict_bindings", default=False
 )
+
+
+class ConflictCollector(set[tuple[str, int]]):
+    """One :func:`binding_conflicts` collector, locked against its own workers.
+
+    ``copy_context().run`` workers inherit the same set object and add to
+    it under :data:`_BINDING_CONFLICTS_LOCK`; a plain ``set`` yielded from
+    here would leave every owner-side read (``sorted(...)``, ``len(...)``,
+    equality) iterating a set a late worker may still be adding to --
+    ``RuntimeError: Set changed size during iteration``. Copying on read
+    keeps the public ``set`` shape (tests compare it to set literals)
+    while reads snapshot under the lock.
+    """
+
+    def _snapshot(self) -> set[tuple[str, int]]:
+        with _BINDING_CONFLICTS_LOCK:
+            return set(super().__iter__())
+
+    def __iter__(self) -> Iterator[tuple[str, int]]:
+        return iter(self._snapshot())
+
+    def __len__(self) -> int:
+        with _BINDING_CONFLICTS_LOCK:
+            return super().__len__()
+
+    def __contains__(self, key: object) -> bool:
+        with _BINDING_CONFLICTS_LOCK:
+            return super().__contains__(key)
+
+    def __bool__(self) -> bool:
+        with _BINDING_CONFLICTS_LOCK:
+            return set.__len__(self) > 0
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (set, frozenset)):
+            return self._snapshot() == other
+        return NotImplemented
+
+    def copy(self) -> set[tuple[str, int]]:  # type: ignore[override]
+        return self._snapshot()
 
 
 @contextlib.contextmanager
@@ -91,7 +133,7 @@ def binding_conflicts() -> Generator[set[tuple[str, int]]]:
     A record is logged once, by its key, while any collector that already saw it is open:
     one call wrapped in a collector logs it once however many readers walk the tree.
     """
-    collected: set[tuple[str, int]] = set()
+    collected = ConflictCollector()
     token = _BINDING_CONFLICTS.set((*_BINDING_CONFLICTS.get(), collected))
     try:
         yield collected
@@ -167,8 +209,7 @@ def recorded_binding_conflicts() -> frozenset[tuple[str, int]]:
     collectors = _BINDING_CONFLICTS.get()
     if not collectors:
         return frozenset()
-    with _BINDING_CONFLICTS_LOCK:
-        return frozenset(collectors[0])
+    return frozenset(collectors[0])
 
 
 #: Set by ``rebrew.ops.run_rebrew`` for a child command: the file the child writes the
@@ -193,8 +234,8 @@ def report_skipped_records() -> Generator[None]:
         finally:
             # Temp+rename: a child killed mid-write must not leave a truncated
             # JSON file the parent then parses (or fails to) as skipped keys.
-            with _BINDING_CONFLICTS_LOCK:
-                skipped_keys = sorted([m, va] for m, va in skipped)
+            # The collector snapshots reads itself; no lock needed here.
+            skipped_keys = sorted([m, va] for m, va in skipped)
             atomic_write_text(
                 Path(target),
                 json.dumps(skipped_keys),
