@@ -491,6 +491,102 @@ class TestDispatchTableNumpyLanes:
         # Planted fault: dropping the first hit must fail the lane compare.
         assert vector[1:] != scalar
 
+    def test_forced_ne_multi_range_lanes_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy NE multi-range lanes equal the scalar rebase rule.
+
+        The NE random-span test runs whichever lane the process already
+        selected, and the forced-lane test covers only the single-range
+        non-NE shape, so the ``searchsorted`` multi-range branch (mask
+        built from ``ends_arr[safe_idx]``, segment-0 rejection) can drift
+        silently. Seeding the probe forces each form on a >=16 KiB NE
+        section with two code ranges, segment-0 words, range edges, and
+        a short tail; dropping the first hit is a planted fault the
+        compare must reject.
+        """
+        import random
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+        from rebrew.formats.ne_loader import NeSegment
+
+        np = pytest.importorskip("numpy")
+        rng = random.Random(41)
+        segments = [
+            NeSegment(
+                index=i, file_offset=0, length=0x100, flags=0, min_allocation=0x100,
+                is_code=True,
+            )
+            for i in (1, 2)
+        ]
+        segments.append(
+            NeSegment(index=3, file_offset=0, length=0, flags=1, min_allocation=0)
+        )
+        code_ranges = [(s.base_va, s.base_va + 0x100) for s in segments[:-1]]
+        # (offset, segment) far pointers: range edges, just past the end,
+        # segment 0 (rejected), and a segment naming no code range.
+        raw = [
+            (0x00, 1),
+            (0xFF, 2),
+            (0x100, 1),
+            (0x10, 0),
+            (0x10, 3),
+            (0x0000, 0xFFFF),
+        ]
+        raw += [(rng.randrange(0x200), rng.randrange(4)) for _ in range(4096)]
+        data = b"".join(struct.pack("<HH", off, seg) for off, seg in raw) + b"\xaa\xbb"
+        data_va = segments[-1].base_va
+        sections = {
+            **{
+                f"SEG{s.index}": {
+                    "va": s.base_va,
+                    "size": 0x100,
+                    "file_offset": 0,
+                    "raw_size": 0,
+                }
+                for s in segments[:-1]
+            },
+            "SEG3": {
+                "va": data_va,
+                "size": len(data),
+                "file_offset": 0,
+                "raw_size": len(data),
+            },
+        }
+        info = SimpleNamespace(
+            format="ne",
+            arch="x86_16",
+            endian="little",
+            pointer_size=4,
+            ne_segments=segments,
+        )
+        want = []
+        for i, (off, seg) in enumerate(raw):
+            if seg == 0:
+                continue
+            rebased = ((seg - 1) << 16) | off
+            if any(lo <= rebased < hi for lo, hi in code_ranges):
+                want.append((i * 4, rebased))
+
+        def _scan() -> list[tuple[int, int]]:
+            tables = find_dispatch_tables(
+                data, sections, {}, min_entries=1, ptr_size=4, info=info
+            )
+            return self._flat(tables, data_va, 4)
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = _scan()
+        assert scalar == want
+
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        vector = _scan()
+        assert vector == want
+        assert vector == scalar
+        # Planted fault: dropping the first hit must fail the lane compare.
+        assert vector[1:] != scalar
+
     def test_overflow_code_ranges_stay_on_scalar_lane(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
