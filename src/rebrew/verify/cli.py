@@ -2861,10 +2861,11 @@ def prepare_entries(
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    roots = source_roots(cfg)
     for entry in selected:
         if entry.is_data or entry.symbol or entry.prototype:
             continue
-        cfile = contained_path(source_roots(cfg), entry.filepath)
+        cfile = contained_path(roots, entry.filepath)
         if cfile is None or not cfile.is_file():
             continue
         cfile_key = str(cfile)
@@ -3247,8 +3248,9 @@ def run_verification(
         from rebrew.verify.hash import comparison_inputs
 
         with batch_override_scope():
+            roots = source_roots(cfg)
             for entry in entries_to_verify:
-                source = contained_path(source_roots(cfg), entry.filepath)
+                source = contained_path(roots, entry.filepath)
                 if source is None:
                     continue
                 toolchain, flags = resolve_compile_overrides_cached(

@@ -2095,12 +2095,17 @@ def _test_multi(
     # (annotation → rebrew-libraries.toml → preset → project default), as
     # verify_entry and the single-function path do; explicit --toolchain /
     # --cflags win.
+    # Resolved once outside both per-annotation loops: ``Path.resolve()`` is a
+    # stat walk, and each loop iteration used to pay it again (plus the
+    # override memo key) for every annotation of the file.
+    _source_dir = Path(source).resolve().parent
+
     def _effective_overrides(ann: SourceBinding) -> tuple[str | None, str]:
         from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
         return resolve_compile_overrides_cached(
             cfg,
-            Path(source).resolve().parent,
+            _source_dir,
             toolchain or getattr(ann, "toolchain", ""),
             cflags_override or getattr(ann, "cflags", ""),
             getattr(ann, "module", ""),
@@ -2259,7 +2264,8 @@ def _test_multi(
                 )
                 continue
 
-            refusal = not_run.get(_effective_overrides(ann))
+            ann_overrides = _effective_overrides(ann)
+            refusal = not_run.get(ann_overrides)
             if refusal is not None:
                 message = f"not run (service unavailable): {refusal}"
                 _record_issue(
@@ -2279,8 +2285,12 @@ def _test_multi(
                     sym, ann, "Cannot extract target bytes", f"{sym} — cannot extract target bytes"
                 )
                 continue
+            # One IAT mask per annotation: build_iat_region stats the binary
+            # and rebuilds the thunk tuple per call (the frozenset itself is
+            # cached), and this iteration asks for it up to three times.
+            iat_region = build_iat_region(cfg)
             try:
-                obj_path = objs[_effective_overrides(ann)]
+                obj_path = objs[ann_overrides]
                 # Single LIEF parse for symbol bytes + typed relocs.
                 obj_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, sym)
 
@@ -2301,7 +2311,7 @@ def _test_multi(
                     from rebrew.compiler.xtensa import link_xtensa_function
 
                     obj_bytes = link_xtensa_function(
-                        cfg, obj_path, sym, ann.va, name_to_va, _effective_overrides(ann)[0]
+                        cfg, obj_path, sym, ann.va, name_to_va, ann_overrides[0]
                     )
                     full_relocs, reloc_dict = [], {}
 
@@ -2326,7 +2336,7 @@ def _test_multi(
                     coff_relocs,
                     name_to_va=name_to_va,
                     section_va=ann.va,
-                    iat_region=build_iat_region(cfg),
+                    iat_region=iat_region,
                     check_known_bindings=getattr(cfg, "check_known_bindings", False),
                 )
             except Exception as exc:
@@ -2362,7 +2372,7 @@ def _test_multi(
                             coff_relocs,
                             name_to_va,
                             section_va=ann.va,
-                            iat_region=build_iat_region(cfg),
+                            iat_region=iat_region,
                         )
                         if getattr(cfg, "check_known_bindings", False)
                         else None
@@ -2442,7 +2452,7 @@ def _test_multi(
                     coff_relocs,
                     name_to_va,
                     section_va=ann.va,
-                    iat_region=build_iat_region(cfg),
+                    iat_region=iat_region,
                 )
                 summary = binding_summary(cmp.relocation_bindings)
                 if summary:
@@ -2460,7 +2470,7 @@ def _test_multi(
             )
             if not matched:
                 any_failed = True
-            measured_inputs = group_inputs.get(_effective_overrides(ann))
+            measured_inputs = group_inputs.get(ann_overrides)
             if measured_inputs and not comparison_inputs_current(
                 cfg, Path(source), measured_inputs
             ):

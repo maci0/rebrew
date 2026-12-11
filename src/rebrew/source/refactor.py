@@ -91,10 +91,20 @@ def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     lines = split_source_lines(text)
     num_lines = len(lines)
     too_long = num_lines > 500
-    many_todos = sum(1 for line in lines if "TODO" in line.upper())
+    # One pass for the three line counts: a per-line ``upper()`` copy and
+    # three list walks collapse into one walk, exact same predicates.
+    many_todos = 0
+    for_loop_count = 0
+    while_loop_count = 0
+    for line in lines:
+        if "TODO" in line.upper():
+            many_todos += 1
+        stripped = line.strip()
+        if stripped.startswith("for "):
+            for_loop_count += 1
+        elif stripped.startswith("while "):
+            while_loop_count += 1
     missing_typing = _has_no_annotations(text)
-    for_loop_count = sum(1 for line in lines if line.strip().startswith("for "))
-    while_loop_count = sum(1 for line in lines if line.strip().startswith("while "))
 
     return {
         "file": relative,
