@@ -389,7 +389,13 @@ def _gap_classes(
         if gap_len <= 0:
             out[(prev_va, curr_va)] = "padding"
             continue
-        gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
+        try:
+            gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
+        except ValueError:
+            # A gap past the loader's per-read cap (two corrupt VAs
+            # 600 MiB apart) is unreadable, like a None read below,
+            # not an abort of the whole sweep.
+            gap_data = None
         if gap_data is None:
             out[(prev_va, curr_va)] = "unknown"
         else:
@@ -637,7 +643,18 @@ class _PartitionScorer:
         )
         requests = [(va, ann.size) for va, ann, _symbol in scored]
         if unpatched:
-            target_blobs = extract_bytes_many(self._cfg.target_binary, requests)
+            try:
+                target_blobs = extract_bytes_many(self._cfg.target_binary, requests)
+            except ValueError:
+                # One member past the loader's per-read cap (a corrupt
+                # stored size) reads as no bytes for that member only,
+                # scored 0 below, instead of aborting the cluster score.
+                target_blobs = []
+                for va, size in requests:
+                    try:
+                        target_blobs.append(extract_raw_bytes(self._cfg.target_binary, va, size))
+                    except ValueError:
+                        target_blobs.append(b"")
         else:
             target_blobs = [extract_fn(self._cfg.target_binary, va, size) for va, size in requests]
         total = 0

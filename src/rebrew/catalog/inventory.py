@@ -136,7 +136,13 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         if old_size == size and not interior and not containers:
             continue
         comparison = row.get("verification") or {}
-        data = extract_bytes_at_va(binary, va, size, trim_padding=False)
+        try:
+            data = extract_bytes_at_va(binary, va, size, trim_padding=False)
+        except ValueError:
+            # A stored size past the loader's per-read cap cannot be
+            # verified against the binary: this row reads unverified
+            # below instead of aborting the whole preview.
+            data = None
         if (
             not data
             or len(data) != size
@@ -147,11 +153,17 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             items.append({"va": f"0x{va:x}", "state": "unverified", "size": size})
             continue
         overhang = max([end, va + (old_size or 0), *(s + rows[s] for s in interior + containers)])
-        tail = (
-            extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
-            if overhang > end
-            else b""
-        )
+        try:
+            tail = (
+                extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
+                if overhang > end
+                else b""
+            )
+        except ValueError:
+            # An overhang past the loader's per-read cap (a corrupt
+            # inventory extent) reads as an unreadable tail below,
+            # not an abort of the whole preview.
+            tail = None
         padding = bytes(PADDING_BYTES) if binary.arch in {"x86_16", "x86_32", "x86_64"} else b""
         stripped = tail.lstrip(padding) if tail else b""
         first_code = len(tail) - len(stripped) if tail and stripped else None

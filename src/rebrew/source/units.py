@@ -112,7 +112,15 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
         if size <= 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})
             continue
-        raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+        try:
+            raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+        except ValueError:
+            # A stored size past the loader's per-read cap (a corrupt
+            # 600 MiB extent on the last VA, with no successor to bound
+            # it) refuses this row like every other unbounded extent
+            # instead of aborting the whole report.
+            refused.append({"function_va": va, "reason": "no bounded extent"})
+            continue
         if not raw:
             refused.append({"function_va": va, "reason": "no mapped bytes"})
             continue
