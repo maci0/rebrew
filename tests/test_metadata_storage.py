@@ -229,7 +229,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which stores only ``user_version`` and the table DDL; the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -272,7 +272,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 row the current CHECK forbids fails closed: the rebuild's copy
@@ -326,7 +326,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -386,7 +386,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -422,7 +422,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -465,7 +465,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             shas = dict(
                 connection.execute("SELECT path, content_sha256 FROM metadata_documents").fetchall()
             )
@@ -630,7 +630,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -676,7 +676,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -721,7 +721,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -769,7 +769,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             # The v13 CHECK admits no backslash separator.
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(
@@ -810,6 +810,87 @@ class TestBackendContract:
             assert connection.execute("SELECT path FROM metadata_documents").fetchall() == [
                 ("a\\b.toml",)
             ]
+
+    def test_v13_schema_upgrades_to_empty_content_guard(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _NULL_SHA_INDEX_DDL,
+            _PATH_SHA_INDEX_DDL,
+            _ROOT_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+            _V13_DDL,
+            _is_upgradable_v13,
+        )
+
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        path = tmp_path / DATABASE_FILENAME
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 13")
+            connection.execute(_V13_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_NULL_SHA_INDEX_DDL)
+            connection.execute(_PATH_SHA_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v13(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+            # The v14 CHECK admits no empty body (writers store "\n").
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                    ("a.toml", 1, ""),
+                )
+
+    def test_v13_schema_with_empty_content_is_rejected_not_dropped(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _NULL_SHA_INDEX_DDL,
+            _PATH_SHA_INDEX_DDL,
+            _ROOT_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+            _V13_DDL,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 13")
+            connection.execute(_V13_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_NULL_SHA_INDEX_DDL)
+            connection.execute(_PATH_SHA_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                ("a.toml", 1, ""),
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        with pytest.raises(MetadataStorageError):
+            store.read("test")
+        # The failed upgrade rolls back: the v13 database is untouched.
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            rows_left = connection.execute(
+                "SELECT path, content FROM metadata_documents"
+            ).fetchall()
+            assert rows_left == [("a.toml", "")]
 
     def test_named_digests_plan_has_no_multi_index_or(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import _NAMED_DIGESTS_SQL, SqliteStore
@@ -883,7 +964,7 @@ class TestBackendContract:
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         assert store.digest() == good
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
             kept = connection.execute(
                 "SELECT path, revision, content_sha256, content FROM metadata_documents "
                 "ORDER BY path"

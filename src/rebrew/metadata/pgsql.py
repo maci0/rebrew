@@ -108,9 +108,17 @@ _TAIL_INDEXES = tuple(
     for length in _TAIL_LENGTHS
 )
 _TAIL_INDEX_DDLS = tuple(
-    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}), path)"
+    f"CREATE UNIQUE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}), path) "
+    "NULLS NOT DISTINCT"
     for name, expr in _TAIL_INDEXES
 )
+#: ``NULLS NOT DISTINCT`` (PostgreSQL 15+): ``right(path, N)`` is never NULL
+#: (``path`` is NOT NULL), but the covering ``path`` key already decides
+#: uniqueness per project, so the distinct tail key only needs its
+#: NULL-collapsing form to stop a same-project/same-tail duplicate path
+#: pairing a second row into ``provisioned_documents_named``'s UNION ALL
+#: token. A pre-existing duplicate makes the CREATE fail and the writer
+#: refuses the schema (never silently drops rows), like a CHECK violation.
 # Literal SQL per tail length (no interpolation), each the exact expression
 # its tail index carries so the planner uses it. Mirrors ``sqlite.py``
 # ``_NAMED_DIGESTS_SQL`` except the server hashes ``content`` (as

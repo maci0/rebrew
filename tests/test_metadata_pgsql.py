@@ -187,7 +187,8 @@ class TestPgsqlConfig:
         store._present = lambda _connection: False  # type: ignore[method-assign]
         with store.transaction():
             pass
-        creates = [sql for sql in seen if sql.startswith("CREATE INDEX")]
+        creates = [sql for sql in seen if sql.startswith("CREATE ")]
+        creates = [sql for sql in creates if " INDEX " in sql]
         assert len(creates) == 2 + len(pgsql._TAIL_INDEX_DDLS)
         assert any(pgsql._INDEX_NAME in sql for sql in creates)
         assert any(pgsql._ROOT_INDEX_NAME in sql for sql in creates)
@@ -195,7 +196,11 @@ class TestPgsqlConfig:
             # Covering tail index: ``path`` rides along as a trailing key so
             # ``provisioned_documents_named`` reads its ``(path, digest)``
             # rows from the index (SQLite v11 parity), not a heap fetch each.
-            assert any(f"({expr}), path)" in sql and name in sql for sql in creates)
+            # Unique + NULLS NOT DISTINCT: no duplicate path may pair twice
+            # into the named-documents token.
+            assert any(
+                f"({expr}), path)" in sql and name in sql and "UNIQUE" in sql for sql in creates
+            )
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
@@ -603,9 +608,12 @@ class _FakeCatalog:
                 },
             )
             return _Rows([])
-        if sql.startswith("CREATE INDEX IF NOT EXISTS "):
-            table = self.tables[words[7]]
-            table["indexes"].setdefault(words[5], (True, sql.split(words[7], 1)[1]))
+        if sql.startswith(("CREATE INDEX IF NOT EXISTS ", "CREATE UNIQUE INDEX IF NOT EXISTS ")):
+            unique = words[1] == "UNIQUE"
+            offset = 8 if unique else 7
+            table = self.tables[words[offset]]
+            index_name = words[offset - 2]
+            table["indexes"].setdefault(index_name, (unique, sql.split(words[offset], 1)[1]))
             return _Rows([])
         if sql.startswith("DROP INDEX IF EXISTS public."):
             del self.public()["indexes"][words[4].removeprefix("public.")]
@@ -682,7 +690,7 @@ def _public_ddl(catalog: _FakeCatalog) -> list[tuple[str, Any]]:
         (sql, params)
         for sql, params in catalog.calls
         if sql.startswith(("ALTER TABLE public.", "DROP INDEX"))
-        or (sql.startswith("CREATE INDEX") and f"ON {_TABLE_NAME} " in sql)
+        or (sql.startswith("CREATE ") and " INDEX " in sql and f"ON {_TABLE_NAME} " in sql)
         or params == (pgsql._DDL_LOCK,)
     ]
 
@@ -858,7 +866,7 @@ class TestPgsqlSchemaCatalog:
         assert _public_ddl(catalog) == []
 
         # Same name, built but invalid: IF NOT EXISTS alone would keep it.
-        catalog.public()["indexes"][pgsql._INDEX_NAME] = (False, pgsql._INDEX.split(_TABLE_NAME)[1])
+        catalog.public()["indexes"][pgsql._INDEX_NAME] = (False, " (project, path)")
         with store.transaction():
             pass
         assert _public_ddl(catalog) == [

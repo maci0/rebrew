@@ -115,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 13
+_SCHEMA_VERSION = 14
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -149,13 +149,20 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 #: only), so a backslash separator is foreign and split listings apart on
 #: Windows-facing consumers. ``_V12_PATH_TYPE_CHECK`` is the v12 form, kept
 #: for the v12→v13 rebuild probe (a violating row aborts and rolls back).
+#: Schema v14 also rejects empty ``content``: every writer stores rendered
+#: TOML or ``"\n"`` for an empty document, and an empty body parses as a
+#: phantom empty store in recovery instead of a refused schema (the older
+#: reader already rejects value-less rows; this stops them being created).
+#: ``_V13_CONTENT_TYPE_CHECK`` is the v13 form, kept for the v13→v14 rebuild
+#: probe (a violating row aborts and rolls back, never silently dropped).
 _V12_PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _PATH_TYPE_CHECK = (
     f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND instr(path, char(92)) = 0 "
     f"AND ({_PATH_CHECK})"
 )
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
-_CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
+_V13_CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
+_CONTENT_TYPE_CHECK = "typeof(content) = 'text' AND content <> ''"
 #: Schema v8 admitted any 64-character TEXT digest; readers treated non-hex
 #: as missing and re-hashed. Schema v9 requires lowercase hex so the CHECK
 #: matches :func:`_is_stored_sha256` and a hand-inserted decoy cannot sit in
@@ -170,7 +177,7 @@ _SHA256_TYPE_CHECK = (
 _V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v13, current table DDL).
+#: The one DDL this store creates (schema v14, current table DDL).
 #: ``content_sha256`` precedes ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
@@ -181,13 +188,21 @@ _EXPECTED_DDL = (
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
+#: DDL of schema v13 (same columns as v14 without the empty-content guard).
+_V13_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
+)
 #: DDL of schema v12 (same columns as v13 without the backslash path guard).
 _V12_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
-    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+    f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
 #: DDL of schema v8 (inline ``content_sha256`` without lowercase-hex CHECK).
 _V8_DDL = (
@@ -195,14 +210,14 @@ _V8_DDL = (
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_V8_SHA256_TYPE_CHECK}), "
-    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+    f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
 #: DDL of schema v6/v7 (before inline ``content_sha256``).
 _V6_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
-    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+    f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
 #: Invalidate cached ``content_sha256`` when external SQL updates ``content``
 #: without updating ``content_sha256``.
@@ -357,6 +372,7 @@ _BACKUP_TABLES = frozenset(
         "metadata_documents_v7",
         "metadata_documents_v8",
         "metadata_documents_v12",
+        "metadata_documents_v13",
     }
 )
 
@@ -548,7 +564,7 @@ def _finalize_schema(
             connection.execute(ddl)
     connection.execute(_ROOT_INDEX_DDL)
     connection.execute(_NULL_SHA_INDEX_DDL)
-    if version is None:
+    if version != 10:
         connection.execute(_PATH_SHA_INDEX_DDL)
     connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION if version is None else version}")
@@ -834,12 +850,48 @@ def _upgrade_v12_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=12,
         from_ddl=_V12_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V13_DDL,
         backup_table="metadata_documents_v12",
     )
     # The rebuild recreates the pre-covering tail indexes; swap them for the
-    # covering set, then finalize (root/NULL-sha/path-sha indexes, trigger,
-    # current version stamp) exactly as a fresh v13 database is built.
+    # covering set, then chain into the v13→v14 step (root/NULL-sha/path-sha
+    # indexes and the trigger are created by the rebuild landing on v13).
+    for name in _INDEX_NAMES:
+        connection.execute(f"DROP INDEX {name}")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
+    _finalize_schema(connection, version=13)
+    _upgrade_v13_schema(connection, location)
+
+
+def _upgrade_v13_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v13 database under schema v14 (empty-content guard).
+
+    Same columns and indexes as v14; only the ``content`` CHECK gains
+    ``content <> ''``. The rebuild's copy ``INSERT`` enforces it, so a
+    pre-existing empty-content row aborts and rolls back rather than being
+    dropped or trusted (every writer stores rendered TOML or ``"\\n"``).
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.
+    """
+    if not _table_ddl_matches(connection, _V13_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 13")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 13")
+    if not _indexes_match(
+        connection,
+        _expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    ):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 13")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=13,
+        from_ddl=_V13_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v13",
+    )
     for name in _INDEX_NAMES:
         connection.execute(f"DROP INDEX {name}")
     for ddl in _INDEX_DDLS:
@@ -855,7 +907,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v12 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v13 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -891,6 +943,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v11_schema(connection, location)
     elif version == 12:
         _upgrade_v12_schema(connection, location)
+    elif version == 13:
+        _upgrade_v13_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -1047,6 +1101,29 @@ def _is_upgradable_v12(location: Path) -> bool:
             )
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v12): %s", location, exc)
+        return False
+
+
+def _is_upgradable_v13(location: Path) -> bool:
+    """Whether *location* is a schema-v13 database eligible for the v14 rebuild."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 13:
+                return False
+            if not _table_ddl_matches(connection, _V13_DDL):
+                return False
+            if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+                return False
+            return _indexes_match(
+                connection,
+                _expected_indexes(
+                    with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+                ),
+            )
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v13): %s", location, exc)
         return False
 
 
@@ -1251,6 +1328,7 @@ class SqliteStore:
                     or _is_upgradable_v10(self.location)
                     or _is_upgradable_v11(self.location)
                     or _is_upgradable_v12(self.location)
+                    or _is_upgradable_v13(self.location)
                 ):
                     raise
                 with self.transaction():
