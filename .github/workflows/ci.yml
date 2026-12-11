@@ -223,7 +223,8 @@ jobs:
           fi
           if ! command -v kuna >/dev/null 2>&1; then
             echo "SKIPPED-kuna: kuna not on PATH and not installed;"
-            echo "Kuna decompiler tests skip in this job"
+            echo "Kuna decompiler tests (tests/test_named_snapshot.py,"
+            echo "tests/test_decompiler.py, tests/test_ne_decompile.py) skip in this job"
           fi
           # One line per MinGW-dependent test (see warn-mingw): the
           # i686 gcc, the x86_64 gcc and the x86_64 gcc+nm+strip trio

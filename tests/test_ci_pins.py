@@ -4486,6 +4486,15 @@ class TestCiPins:
             "SKIPPED-diec:",
         ):
             assert skipped in install["run"], skipped
+        # Kuna skip must name the files warn-kuna names: a bare
+        # "Kuna decompiler tests" line hid which suite paths never ran.
+        for name in (
+            "tests/test_named_snapshot.py",
+            "tests/test_decompiler.py",
+            "tests/test_ne_decompile.py",
+        ):
+            assert name in install["run"], name
+            assert (ROOT / name).is_file(), name
         assert "openssl" in install["run"]
         assert "SKIPPED-openssl:" not in install["run"]
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
@@ -4662,6 +4671,19 @@ unshare() {
         warn_pdbutil = text.split("\nwarn-pdbutil:\n", 1)[1].split("\n\n", 1)[0]
         assert "tests/test_pdb_export.py" in warn_pdbutil
         assert "tests/test_pdb_info.py monkeypatches" in warn_pdbutil
+        # warn-kuna and the CI install step name the same three files:
+        # a bare "Kuna decompiler tests" line hid which suite paths
+        # never ran (mingw/toolchains already pin their paths in CI).
+        warn_kuna = text.split("\nwarn-kuna:\n", 1)[1].split("\n\n", 1)[0]
+        ci_text = CI_YML.read_text(encoding="utf-8")
+        for name in (
+            "tests/test_named_snapshot.py",
+            "tests/test_decompiler.py",
+            "tests/test_ne_decompile.py",
+        ):
+            assert name in warn_kuna, name
+            assert name in ci_text, name
+            assert (ROOT / name).is_file(), name
         # Each MinGW-dependent test gates on a different binary set, so
         # warn-mingw names its skip per test: a joint "no gcc" line
         # stayed silent when one gcc was present and the other test
@@ -4674,7 +4696,6 @@ unshare() {
         assert "x86_64-w64-mingw32-nm" in warn_mingw
         assert "x86_64-w64-mingw32-strip" in warn_mingw
         assert "tests/test_discover.py" in warn_mingw
-        ci_text = CI_YML.read_text(encoding="utf-8")
         assert "tests/test_data_layout.py) skips in this job" in ci_text
         assert "tests/test_native_strict_dispatch.py) skips in this job" in ci_text
         assert "tests/test_discover.py) skips in this job" in ci_text

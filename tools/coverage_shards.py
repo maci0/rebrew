@@ -26,10 +26,12 @@ coverage JSON, kept even when the shard fails; CI uploads them (see
 cleared, so one run's timings balance the next; an unreadable record is named
 on stderr and ignored (size fallback), never a zero load. ``--timings-dir``
 reads balancing records from a separate directory, untouched (CI restores the
-last run's artifact there, since a fresh runner has none); without it, the
-previous records in ``--out-dir`` are read, then cleared. ``make test``'s
-whole-suite ``junit-test.xml`` beside them also balances (never proves a file
-ran, never cleared here), so pre-push durations feed the next local run.
+last run's artifact there, since a fresh runner has none); a missing or empty
+explicit dir refuses rather than size-balancing under a broken restore.
+Without the flag, the previous records in ``--out-dir`` are read, then
+cleared. ``make test``'s whole-suite ``junit-test.xml`` beside them also
+balances (never proves a file ran, never cleared here), so pre-push durations
+feed the next local run.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
@@ -431,14 +433,22 @@ def main() -> int:
         if args.timings_dir is not None
         else out_dir
     )
-    if args.timings_dir is not None and not timings_dir.is_dir():
-        # An explicit (CI-restored) dir that is missing or unreadable means
-        # the restore/upload contract broke: refuse, never size-fallback.
-        # (No flag = local first run: size fallback.)
-        parser.error(
-            f"--timings-dir {timings_dir} does not exist; refusing to balance "
-            "by byte size alone (omit the flag for a first/local run)"
-        )
+    if args.timings_dir is not None:
+        # An explicit (CI-restored) dir that is missing, unreadable, or empty
+        # means the restore/upload contract broke: refuse, never size-fallback.
+        # (No flag = local first run: size fallback.) An empty restored tree
+        # would otherwise print SKIPPED-coverage-balancing and balance by
+        # size while the caller believed timings had been restored.
+        if not timings_dir.is_dir():
+            parser.error(
+                f"--timings-dir {timings_dir} does not exist; refusing to balance "
+                "by byte size alone (omit the flag for a first/local run)"
+            )
+        if not _timing_records(timings_dir):
+            parser.error(
+                f"--timings-dir {timings_dir} holds no junit records; refusing to "
+                "balance by byte size alone (omit the flag for a first/local run)"
+            )
     weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
