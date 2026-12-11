@@ -45,7 +45,7 @@ lazy import hashlib
 lazy import json
 lazy import logging
 lazy import math
-lazy from collections.abc import Callable, Iterable, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from fractions import Fraction
 lazy from pathlib import Path
 lazy from typing import Any
@@ -787,11 +787,59 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
     return src.stem
 
 
+def _trusted_status_by_va(
+    trusted: Any, root: Path, sources_by_va: dict[int, Path]
+) -> dict[int, str]:
+    """Trusted status per VA, resolving each unique binding path once.
+
+    :meth:`~rebrew.workspace.status.TrustedCoverage.verdict` resolves its
+    source (and root) on every call; a report asks once per function, so
+    many VAs sharing a file repeat the same ``Path.resolve``. Same
+    predicate as ``verdict`` (record found, source under root, names
+    equal), cached per distinct source path."""
+    resolved_root = root.resolve()
+    rel_by_source: dict[str, str | None] = {}
+
+    def rel_source(source: Path) -> str | None:
+        key = str(source)
+        if key in rel_by_source:
+            return rel_by_source[key]
+        try:
+            resolved = source.resolve()
+        except OSError:
+            rel_by_source[key] = None
+            return None
+        if not resolved.is_relative_to(resolved_root):
+            rel_by_source[key] = None
+            return None
+        name = resolved.relative_to(resolved_root).as_posix()
+        rel_by_source[key] = name
+        return name
+
+    records = {record.va: record for record in trusted.records}
+    out: dict[int, str] = {}
+    for va, source in sources_by_va.items():
+        record = records.get(va)
+        if record is None:
+            out[va] = "UNKNOWN"
+            continue
+        rel = rel_source(Path(source))
+        out[va] = record.status if rel is not None and record.source == rel else "UNKNOWN"
+    return out
+
+
 def _trusted_row(
-    trusted: Any, cfg: ProjectConfig, path: Path, ann: SourceBinding, sizes: dict[int, int]
+    trusted: Any,
+    cfg: ProjectConfig,
+    path: Path,
+    ann: SourceBinding,
+    sizes: dict[int, int],
+    status_by_va: Mapping[int, str] | None = None,
 ) -> tuple[str, int]:
     if trusted is None:
         return ann.status or "UNKNOWN", ann.size
+    if status_by_va is not None:
+        return status_by_va.get(ann.va, "UNKNOWN"), sizes[ann.va]
     verdict = trusted.verdict(cfg.root, path, ann.va)
     return (verdict.status if verdict else "UNKNOWN"), sizes[ann.va]
 
@@ -868,7 +916,46 @@ def _collect_functions(
         (rev_str if rev_str.endswith("/") else rev_str + "/") if rev_str.startswith("/") else ""
     )
     rev_prefix_len = len(rev_prefix)
-    for src, annos in bound_iter:
+    # Materialize bindings so the trusted status map is built once (one
+    # resolve per unique file) instead of resolving per function row.
+    bound_list = list(bound_iter)
+    lib_headers = list(iter_library_headers(reversed_path, cfg, scanned=tree))
+    lib_annos: list[tuple[Path, str, list[Any]]] = []
+    if lib_headers:
+        lib_by_name = library_rows_by_basename(entries) if entries else None
+        for header in lib_headers:
+            lib_annos.append(
+                (
+                    header,
+                    rel_display_path(header, reversed_path),
+                    list(
+                        library_bindings_for_file(
+                            header,
+                            metadata_dir=metadata_dir,
+                            function_entries=(
+                                lib_by_name.get(library_basename_key(header.name), {})
+                                if lib_by_name is not None
+                                else None
+                            ),
+                            inventory_only=True,
+                            project_root=getattr(cfg, "root", None),
+                        )
+                    ),
+                )
+            )
+    status_by_va: dict[int, str] | None = None
+    if trusted is not None:
+        sources_by_va: dict[int, Path] = {}
+        for src, annos in bound_list:
+            for ann in annos:
+                if not ann.is_data and ann.va >= min_va and ann.va in sizes:
+                    sources_by_va[ann.va] = Path(src)
+        for header, _header_rel, header_annos in lib_annos:
+            for ann in header_annos:
+                if ann.va >= min_va and ann.va in sizes and ann.va not in sources_by_va:
+                    sources_by_va[ann.va] = Path(header)
+        status_by_va = _trusted_status_by_va(trusted, Path(cfg.root), sources_by_va)
+    for src, annos in bound_list:
         if not annos:
             continue
         src_str = str(src)
@@ -885,7 +972,7 @@ def _collect_functions(
             if trusted is not None and ann.va not in sizes:
                 continue
             md = entries.get((ann.module, ann.va), {})
-            status, size = _trusted_row(trusted, cfg, src, ann, sizes)
+            status, size = _trusted_row(trusted, cfg, src, ann, sizes, status_by_va)
             functions.append(
                 {
                     "name": _display_name(ann, src),
@@ -901,27 +988,14 @@ def _collect_functions(
     # library_*.h entries (rebrew library identify / crt-match --fix-source)
     # count in the cards (collect_status via naming.load_data); iter_sources
     # does not glob them, so add their rows via library_bindings_for_file.
-    lib_headers = list(iter_library_headers(reversed_path, cfg, scanned=tree))
-    if lib_headers:
-        lib_by_name = library_rows_by_basename(entries) if entries else None
-        for header in lib_headers:
-            header_rel = rel_display_path(header, reversed_path)
-            for ann in library_bindings_for_file(
-                header,
-                metadata_dir=metadata_dir,
-                function_entries=(
-                    lib_by_name.get(library_basename_key(header.name), {})
-                    if lib_by_name is not None
-                    else None
-                ),
-                inventory_only=True,
-                project_root=getattr(cfg, "root", None),
-            ):
+    if lib_annos:
+        for header, header_rel, header_annos in lib_annos:
+            for ann in header_annos:
                 if ann.va < min_va:
                     continue
                 if trusted is not None and ann.va not in sizes:
                     continue
-                status, size = _trusted_row(trusted, cfg, header, ann, sizes)
+                status, size = _trusted_row(trusted, cfg, header, ann, sizes, status_by_va)
                 functions.append(
                     {
                         "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
@@ -1592,10 +1666,15 @@ def _render_graph(
                 for key, node in nodes.items()
                 if (node["va"], _resolved(node["file"])) in allowed
             }
+            sources_by_va = {
+                node["va"]: _resolved(node["file"])
+                for node in nodes.values()
+                if node["va"] is not None
+            }
+            status_by_va = _trusted_status_by_va(trusted, Path(cfg.root), sources_by_va)
             for node in nodes.values():
                 va = node["va"]
-                verdict = trusted.verdict(cfg.root, cfg.reversed_dir / node["file"], va)
-                node["status"] = verdict.status if verdict else "UNKNOWN"
+                node["status"] = status_by_va.get(va, "UNKNOWN")
                 node["size"] = sizes.get(va, 0) if va is not None else 0
         if not nodes:
             return _graph_note(_no_functions_note(Path(reversed_dir)))
@@ -2006,6 +2085,16 @@ def decomp_dev_report(
             inventory_only=True,
             include_evidence=False,
         )
+    if trusted is not None:
+        bound = list(bound)
+        sources_by_va: dict[int, Path] = {}
+        for path, annos in bound:
+            for ann in annos:
+                if ann.va in sizes:
+                    sources_by_va[ann.va] = Path(path)
+        status_by_va = _trusted_status_by_va(trusted, Path(cfg.root), sources_by_va)
+    else:
+        status_by_va = {}
     annos_by_file: list[tuple[str, list[Any]]] = []
     for path, annos in bound:
         # Relative to reversed_dir: bare basenames made two `pool.c` indistinguishable.
@@ -2013,10 +2102,9 @@ def decomp_dev_report(
             from dataclasses import replace
 
             annos = [
-                replace(a, status=(record.status if record else "UNKNOWN"), size=sizes[a.va])
+                replace(a, status=status_by_va.get(a.va, "UNKNOWN"), size=sizes[a.va])
                 for a in annos
                 if a.va in sizes
-                for record in (trusted.verdict(cfg.root, path, a.va),)
             ]
         annos_by_file.append((rel_display_path(path, cfg.reversed_dir), annos))
 

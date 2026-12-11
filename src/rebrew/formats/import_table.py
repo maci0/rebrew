@@ -103,8 +103,9 @@ def _cache_key(binary_path: Path) -> str | None:
         st = binary_path.stat()
     except OSError:
         return None
-    key = f"{binary_path.resolve()}:{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
-    from rebrew.utils import is_racy_stat, sha256_file
+    from rebrew.utils import is_racy_stat, resolved_path, sha256_file
+
+    key = f"{resolved_path(binary_path)}:{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
 
     if is_racy_stat(st.st_mtime_ns):
         import contextlib

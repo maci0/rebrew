@@ -51,6 +51,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     detect_source_encoding,
     is_racy_stat,
+    resolved_path,
     sha256_file,
     try_parse_int,
     xdg_cache_home,
@@ -1571,7 +1572,7 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         ctime_ns = 0
         fsize = 0
         ino = 0
-    cache_key = f"{path.resolve()}:{mtime_ns}:{ctime_ns}:{fsize}:{ino}"
+    cache_key = f"{resolved_path(path)}:{mtime_ns}:{ctime_ns}:{fsize}:{ino}"
     if is_racy_stat(mtime_ns):
         # A same-size in-place rewrite in this tick shares the stat key; only
         # the bytes differ. Without a digest the stat key decides.
