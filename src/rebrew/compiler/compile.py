@@ -797,28 +797,35 @@ def native_binary_id(name: str, resolved: Path | None) -> str | None:
         return None
 
     try:
-        resolved_path = str(Path(resolved).resolve())
-        st = Path(resolved_path).stat()
+        # Memoized resolve (lstat-keyed, so a retargeted link re-resolves):
+        # verify asks per TU about the same compilers, and a raw resolve
+        # re-walked the filesystem every call.  Stat the *unresolved*
+        # spelling: the memo's key already proves it names the same file,
+        # and stat on a dangling link raises OSError here as it did via
+        # the resolved path, so a dangling symlink still yields None.
+        resolved_p = resolved_path(Path(resolved))
+        st = Path(resolved).stat()
     except OSError:
         return None
+    resolved_str = str(resolved_p)
 
     racy = is_racy_stat(st.st_mtime_ns)
     # A fresh ctime with an aged mtime is a restored-mtime swap whose key
     # may tie: never serve the memo then, but still publish (the slot
     # semantics the keying tests pin).
     ctime_racy = is_racy_stat(st.st_ctime_ns)
-    key = (resolved_path, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    key = (resolved_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     hit: str | None = None
     if not racy and not ctime_racy:
         with _NATIVE_BINARY_CACHE_LOCK:
-            hit = _native_cache_hit(resolved_path, key)
+            hit = _native_cache_hit(resolved_str, key)
             if hit is not None and not _valid_native_id(hit, name):
-                _native_binary_cache.pop(resolved_path, None)
+                _native_binary_cache.pop(resolved_str, None)
                 hit = None
     if hit is not None:
         return hit
 
-    digest = _native_binary_digest(Path(resolved_path))
+    digest = _native_binary_digest(Path(resolved_str))
     if digest is None or _SHA256_HEX_RE.fullmatch(digest) is None:
         return None
     toolchain_id = f"native:{name}@{digest}"
@@ -828,16 +835,16 @@ def native_binary_id(name: str, resolved: Path | None) -> str | None:
         # Re-check: another worker may have filled it while we hashed.
         # Skipped when ctime is fresh: the tied key may still hold the
         # pre-swap digest this call just replaced by hashing.
-        hit = None if ctime_racy else _native_cache_hit(resolved_path, key)
+        hit = None if ctime_racy else _native_cache_hit(resolved_str, key)
         if hit is not None and _valid_native_id(hit, name):
             return hit
         if (
             len(_native_binary_cache) >= _NATIVE_BINARY_CACHE_MAX
-            and resolved_path not in _native_binary_cache
+            and resolved_str not in _native_binary_cache
         ):
             oldest = next(iter(_native_binary_cache))
             _native_binary_cache.pop(oldest, None)
-        _native_binary_cache[resolved_path] = (*key, toolchain_id)
+        _native_binary_cache[resolved_str] = (*key, toolchain_id)
     return toolchain_id
 
 

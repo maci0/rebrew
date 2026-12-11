@@ -752,10 +752,11 @@ def _profile(
 ) -> dict[str, Any]:
     destination = "/work"
     cwd = "/work"
+    resolved_workdir = workdir.resolve()
     if project_cwd is not None:
-        destination = str(workdir.resolve())
+        destination = str(resolved_workdir)
         resolved_cwd = project_cwd.resolve()
-        if not resolved_cwd.is_relative_to(workdir.resolve()):
+        if not resolved_cwd.is_relative_to(resolved_workdir):
             raise UnshareError("CMake cwd must be inside the mounted project root")
         cwd = str(resolved_cwd)
     config = info["Config"]
@@ -796,7 +797,7 @@ def _profile(
         ),
         # A same-path project under /tmp must not be hidden by this mount.
         _mount("/tmp", "tmpfs", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
-        _mount(destination, "bind", str(workdir.resolve()), rw_bind),
+        _mount(destination, "bind", str(resolved_workdir), rw_bind),
         *(
             _mount(d, "bind", str(bundle / "rootfs") + d, rw_bind)
             for d in ("/opt/wineprefix", "/home/rebrew")

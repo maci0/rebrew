@@ -168,7 +168,9 @@ def _open_tar(bounded: _BoundedReader) -> tarfile.TarFile:
         raise ProjectArchiveError("the archive is neither a tar nor a zip file") from None
 
 
-def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
+def _zip_central_directory(
+    raw: IO[bytes],
+) -> tuple[bytes, bool] | None:
     """The central directory bytes, found where ``zipfile.ZipFile`` finds them; None if not found.
 
     The end record is the file's last 22 bytes when they start with its signature and end
@@ -176,6 +178,10 @@ def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
     directory ends where that record starts (or the zip64 record, when a locator precedes
     it), so its start is that position minus its size: the offset field is not used,
     which is how data prepended to the archive is skipped.
+
+    The second element says whether that end record (plus its comment) ends
+    exactly at EOF — the empty-zip test :func:`_is_zip` needs, answered from
+    the tail this walk already read instead of a second open and tail read.
     """
     file_size = raw.seek(0, io.SEEK_END)
     tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
@@ -186,6 +192,13 @@ def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
         found = tail.rfind(_END_SIGNATURE)
     if found < 0 or found + _END_RECORD.size > len(tail):
         return None
+    # The comment length is the record's last field; the record ends at EOF
+    # only when found + size + comment lands on the file size.  A lookalike
+    # signature inside tar member data is followed by padding, so it fails.
+    ends_at_eof = (
+        tail_start + found + _END_RECORD.size + _END_RECORD.unpack_from(tail, found)[-1]
+        == file_size
+    )
     directory_end = tail_start + found
     directory_size = _END_RECORD.unpack_from(tail, found)[_END_DIRECTORY_SIZE]
     locator_at = directory_end - _ZIP64_LOCATOR.size
@@ -211,10 +224,10 @@ def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
     if start < 0:
         return None
     raw.seek(start)
-    return raw.read(directory_size)
+    return raw.read(directory_size), ends_at_eof
 
 
-def _zip_central_directory_bytes(archive: Path) -> bytes | None:
+def _zip_central_directory_bytes(archive: Path) -> tuple[bytes, bool] | None:
     """The archive's central directory bytes, read once; None when there is none.
 
     One open and one directory read serve both the zip test and the entry
@@ -225,8 +238,8 @@ def _zip_central_directory_bytes(archive: Path) -> bytes | None:
         return _zip_central_directory(raw)
 
 
-def _is_zip(archive: Path, central: bytes | None) -> bool:
-    """Whether *archive* is a zip, by its central directory rather than a signature scan.
+def _is_zip(central: tuple[bytes, bool] | None) -> bool:
+    """Whether *central* names a zip, by its central directory rather than a signature scan.
 
     ``zipfile.is_zipfile`` accepts any end-record signature in the last 64 KiB
     whose following fields read as an empty archive, so a tar whose member
@@ -234,25 +247,19 @@ def _is_zip(archive: Path, central: bytes | None) -> bool:
     misread as an empty zip and refused.  A genuine zip's central directory
     starts with a central-header signature; an empty zip has none, but its
     end record (and comment, when it has one) ends exactly at end of file,
-    where the lookalike inside a tar is followed by tar block padding.
+    where the lookalike inside a tar is followed by tar block padding.  That
+    EOF test arrives with *central* from the same tail read, so no second
+    open is needed.
     """
     if central is None:
         return False
-    if central.startswith(_CENTRAL_SIGNATURE):
+    directory, ends_at_eof = central
+    if directory.startswith(_CENTRAL_SIGNATURE):
         return True
-    if central:
+    if directory:
         return False
     # Empty directory: the end record that located it must end at EOF.
-    with archive.open("rb") as raw:
-        file_size = raw.seek(0, io.SEEK_END)
-        tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
-        raw.seek(tail_start)
-        tail = raw.read()
-    found = tail.rfind(_END_SIGNATURE)
-    if found < 0 or found + _END_RECORD.size > len(tail):
-        return False
-    comment_size = _END_RECORD.unpack_from(tail, found)[-1]
-    return tail_start + found + _END_RECORD.size + comment_size == file_size
+    return ends_at_eof
 
 
 def _refuse_too_many_zip_records(central: bytes | None) -> None:
@@ -277,8 +284,9 @@ def _members(
     archive: Path,
 ) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
-    central = _zip_central_directory_bytes(archive)
-    if _is_zip(archive, central):
+    located = _zip_central_directory_bytes(archive)
+    central = located[0] if located is not None else None
+    if _is_zip(located):
         _refuse_too_many_zip_records(central)
         with zipfile.ZipFile(archive) as zipped:
             for info in zipped.infolist():
