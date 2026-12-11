@@ -668,7 +668,8 @@ class TestIncludeFingerprint:
                 with lock:
                     digests.extend(local)
             except BaseException as exc:
-                errors.append(exc)
+                with lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
         for thread in threads:

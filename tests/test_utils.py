@@ -3262,13 +3262,18 @@ class TestSweepStaleTempDirs:
         base = tmp_path / "rebrew" / "tmp"
         base.mkdir(parents=True)
         real = temp_dirs.sweep_stale_temp_dirs
+        from thread_util import join_all
+
         first_walk = threading.Event()
         release_first = threading.Event()
         walks: list[Path] = []
+        walks_lock = threading.Lock()
 
         def _blocking(base_arg: Path) -> list[Path]:
-            walks.append(base_arg)
-            if len(walks) == 1:
+            with walks_lock:
+                walks.append(base_arg)
+                first = len(walks) == 1
+            if first:
                 first_walk.set()
                 release_first.wait(5.0)
             return real(base_arg)
@@ -3286,10 +3291,7 @@ class TestSweepStaleTempDirs:
         assert walks == [base]
 
         release_first.set()
-        walker.join(5.0)
-        peer.join(5.0)
-        assert not walker.is_alive()
-        assert not peer.is_alive()
+        join_all([walker, peer], timeout=5.0)
         # The peer found the base claimed and never walked it again.
         assert walks == [base]
 

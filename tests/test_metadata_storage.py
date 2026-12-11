@@ -1017,6 +1017,8 @@ class TestReadingSession:
         path = tmp_path / "rebrew-functions.toml"
 
         def recreate(name: str) -> None:
+            from thread_util import join_all
+
             def run() -> None:
                 writer = SqliteStore(path, tmp_path)
                 writer.remove()
@@ -1024,7 +1026,7 @@ class TestReadingSession:
 
             worker = threading.Thread(target=run)
             worker.start()
-            worker.join()
+            join_all([worker])
 
         store = SqliteStore(path, tmp_path)
         store.write({"format": 3, "who": "A"}, "test")

@@ -1128,6 +1128,7 @@ def test_library_header_cache_survives_concurrent_clear(tmp_path: Path) -> None:
     clear_library_header_cache()
     assert isinstance(_library_header_rows(cfg), Mapping)
     errors: list[BaseException] = []
+    errors_lock = threading.Lock()
     start = threading.Barrier(9, timeout=5)
 
     def lookup() -> None:
@@ -1137,7 +1138,8 @@ def test_library_header_cache_survives_concurrent_clear(tmp_path: Path) -> None:
                 rows = _library_header_rows(cfg)
                 list(rows.items())
         except BaseException as exc:
-            errors.append(exc)
+            with errors_lock:
+                errors.append(exc)
 
     def clear() -> None:
         start.wait()
@@ -1145,7 +1147,8 @@ def test_library_header_cache_survives_concurrent_clear(tmp_path: Path) -> None:
             for _ in range(64):
                 clear_library_header_cache()
         except BaseException as exc:
-            errors.append(exc)
+            with errors_lock:
+                errors.append(exc)
 
     with ThreadPoolExecutor(max_workers=9) as pool:
         futs = [pool.submit(lookup) for _ in range(8)]

@@ -482,11 +482,12 @@ int __fastcall keeps(int a) { return a; }
                 with lock:
                     errors.append(exc)
 
+        from thread_util import join_all
+
         threads = [threading.Thread(target=_worker) for _ in range(16)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=60)
+        join_all(threads, timeout=60)
         assert errors == []
         assert len(results) == 16
         assert len({id(r) for r in results}) == 1

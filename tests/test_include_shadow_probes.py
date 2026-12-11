@@ -347,7 +347,8 @@ with patch.object(
                     with digests_lock:
                         digests[index].add(digest)
             except BaseException as exc:
-                errors.append(exc)
+                with digests_lock:
+                    errors.append(exc)
 
         with cache.include_closure_cache(path):
             threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
@@ -390,7 +391,8 @@ with patch.object(
                     with digests_lock:
                         digests[index].add(digest)
             except BaseException as exc:
-                errors.append(exc)
+                with digests_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
         for thread in threads:
@@ -435,7 +437,8 @@ with patch.object(
                         with digests_lock:
                             digests[index].add(digest)
                 except BaseException as exc:
-                    errors.append(exc)
+                    with digests_lock:
+                        errors.append(exc)
 
             # One fresh copy_context per worker (same shape as coverage
             # report's ThreadPoolExecutor submit): a single Context cannot

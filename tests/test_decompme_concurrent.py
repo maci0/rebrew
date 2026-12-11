@@ -23,12 +23,14 @@ def test_concurrent_check_upload_record_uploads_once(tmp_path: Path) -> None:
 
     digest = decompme.scratch_digest(_payload(), "https://decomp.me")
     uploads: list[str] = []
+    uploads_lock = threading.Lock()
 
     def _worker() -> None:
         with decompme._uploads_transaction(tmp_path):
             if decompme.recorded_upload(tmp_path, digest, "https://decomp.me") is None:
-                slug = f"slug{len(uploads) + 1}"
-                uploads.append(slug)
+                with uploads_lock:
+                    slug = f"slug{len(uploads) + 1}"
+                    uploads.append(slug)
                 decompme.record_upload(tmp_path, digest, slug, "tok", "https://decomp.me")
 
     threads = [threading.Thread(target=_worker) for _ in range(5)]

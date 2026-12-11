@@ -9431,12 +9431,15 @@ class TestCallerOpTable:
         from rebrew.ops.core import CANCELLATION_VAR, OpsError, error_body
 
         calls = 0
+        calls_lock = threading.Lock()
         started = threading.Event()
 
         def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
             nonlocal calls
-            calls += 1
-            if calls > 1:
+            with calls_lock:
+                calls += 1
+                first = calls == 1
+            if not first:
                 return 200, b'{"ran": true}'
             started.set()
             cancellation = CANCELLATION_VAR.get()
@@ -9589,56 +9592,71 @@ class TestCallerOpTable:
 
     def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
         """Two same-key requests at once run the op once; the duplicate replays."""
+        from thread_util import join_all
+
         calls = 0
+        calls_lock = threading.Lock()
         entered = threading.Event()
         release = threading.Event()
 
         def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
             nonlocal calls
-            calls += 1
+            with calls_lock:
+                calls += 1
             entered.set()
             assert release.wait(WAIT_SECONDS)
             return 200, b'{"done": true}'
 
         with self._serving(2, ops={"engine.echo"}, answer=answer) as port:
             replies: list[tuple[int, bytes]] = []
-            first = threading.Thread(
-                target=lambda: replies.append(self._post_idempotent(port, "call-1"))
-            )
+            replies_lock = threading.Lock()
+
+            def _post() -> None:
+                reply = self._post_idempotent(port, "call-1")
+                with replies_lock:
+                    replies.append(reply)
+
+            first = threading.Thread(target=_post)
             first.start()
             try:
                 assert entered.wait(WAIT_SECONDS)
-                second = threading.Thread(
-                    target=lambda: replies.append(self._post_idempotent(port, "call-1"))
-                )
+                second = threading.Thread(target=_post)
                 second.start()
                 # Let the duplicate reach the gate and wait on the entry.
                 second.join(0.05)
                 assert second.is_alive()
             finally:
                 release.set()
-                first.join(WAIT_SECONDS)
-                second.join(WAIT_SECONDS)
+                join_all([first, second], timeout=WAIT_SECONDS)
         assert sorted(replies) == [(200, b'{"done": true}'), (200, b'{"done": true}')]
         assert calls == 1
 
     def _assert_concurrent_duplicate_409(self, extra_headers: dict[str, str] | None = None) -> None:
+        from thread_util import join_all
+
         calls = 0
+        calls_lock = threading.Lock()
         entered = threading.Event()
         release = threading.Event()
 
         def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
             nonlocal calls
-            calls += 1
+            with calls_lock:
+                calls += 1
             entered.set()
             assert release.wait(WAIT_SECONDS)
             return 200, b'{"done": true}'
 
         with self._serving(2, ops={"engine.echo"}, answer=answer) as port:
             replies: list[tuple[int, bytes]] = []
-            first = threading.Thread(
-                target=lambda: replies.append(self._post_idempotent(port, "call-1"))
-            )
+            replies_lock = threading.Lock()
+
+            def _first_post() -> None:
+                reply = self._post_idempotent(port, "call-1")
+                with replies_lock:
+                    replies.append(reply)
+
+            first = threading.Thread(target=_first_post)
             first.start()
             try:
                 assert entered.wait(WAIT_SECONDS)
@@ -9647,7 +9665,7 @@ class TestCallerOpTable:
                 assert json.loads(reply)["error"] == "idempotency-key-in-progress"
             finally:
                 release.set()
-                first.join(WAIT_SECONDS)
+                join_all([first], timeout=WAIT_SECONDS)
         assert replies == [(200, b'{"done": true}')]
         assert calls == 1
 

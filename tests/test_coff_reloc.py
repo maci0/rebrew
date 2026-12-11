@@ -968,6 +968,8 @@ def test_scan_anchor_error_names_project_relative_file(tmp_path: Path) -> None:
 def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
     import threading
 
+    from thread_util import join_all
+
     from rebrew.compare.coff_reloc import catalog_va_set
 
     name_to_va = {f"_f{i}": 0x1000 + i for i in range(2000)}
@@ -976,17 +978,18 @@ def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
     with pytest.raises(AttributeError):
         result.add(0x9999)  # ty: ignore[missing-attribute]
     errors: list[BaseException] = []
+    errors_lock = threading.Lock()
 
     def work() -> None:
         try:
             for _ in range(50):
                 assert len(catalog_va_set(name_to_va)) == 2000
         except BaseException as exc:
-            errors.append(exc)
+            with errors_lock:
+                errors.append(exc)
 
     threads = [threading.Thread(target=work) for _ in range(8)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
+    join_all(threads, timeout=10)
     assert errors == []

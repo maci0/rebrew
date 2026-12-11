@@ -1560,6 +1560,8 @@ class TestFactsQueryConcurrency:
                 with lock:
                     errors.append(exc)
 
+        from thread_util import join_all
+
         threads = [
             threading.Thread(target=_worker, kwargs={"collect_written": written})
             for written in (True, False)
@@ -1567,8 +1569,7 @@ class TestFactsQueryConcurrency:
         ]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(timeout=60)
+        join_all(threads, timeout=60)
         assert errors == []
         assert len(results) == 16
         writes = {id(q) for written, q in results if written}

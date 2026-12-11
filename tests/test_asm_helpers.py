@@ -443,14 +443,18 @@ class TestListingRendererProbes:
         import threading
         import time
 
+        from thread_util import join_all
+
         from rebrew.binary import asm
 
         probes = 0
+        probes_lock = threading.Lock()
         original = asm.run_process_group
 
         def counting(*args: Any, **kwargs: Any) -> Any:
             nonlocal probes
-            probes += 1
+            with probes_lock:
+                probes += 1
             time.sleep(0.02)
             return original(*args, **kwargs)
 
@@ -463,20 +467,22 @@ class TestListingRendererProbes:
             barrier = threading.Barrier(8)
             values: set[str] = set()
             errors: list[BaseException] = []
+            observed_lock = threading.Lock()
 
             def worker() -> None:
                 try:
                     barrier.wait(timeout=30)
-                    values.add(asm.listing_renderer())
+                    value = asm.listing_renderer()
+                    with observed_lock:
+                        values.add(value)
                 except BaseException as exc:  # surfaced below, not swallowed in threads
-                    errors.append(exc)
+                    with observed_lock:
+                        errors.append(exc)
 
             threads = [threading.Thread(target=worker) for _ in range(8)]
             for thread in threads:
                 thread.start()
-            for thread in threads:
-                thread.join(timeout=30)
-            assert not any(thread.is_alive() for thread in threads), "probe worker wedged"
+            join_all(threads, timeout=30)
             assert errors == []
             assert len(values) == 1
             assert probes == 1

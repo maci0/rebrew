@@ -2223,16 +2223,21 @@ class TestConfigWriteLock:
         def _second() -> None:
             cfg_mod.set_value("compiler.cflags", "/O2 /Gd /MT", dry_run=False, json_output=False)
 
-        def _run(fn, name: str) -> None:
+        errors_lock = threading.Lock()
+
+        def _run(fn, name: str) -> threading.Thread:
             def _wrapper() -> None:
                 try:
                     fn()
                 except BaseException as exc:
-                    errors.append(exc)
+                    with errors_lock:
+                        errors.append(exc)
 
             t = threading.Thread(target=_wrapper, name=name)
             t.start()
             return t
+
+        from thread_util import join_all
 
         t1 = _run(_first, "first")
         assert first_inside.wait(5), "first writer never reached the load"
@@ -2241,9 +2246,7 @@ class TestConfigWriteLock:
         # the document the first writer is about to replace, so one edit is lost.
         assert second_arrived.wait(5), "second writer never reached the lock or the load"
         release_first.set()
-        t1.join(5)
-        t2.join(5)
-        assert not t1.is_alive() and not t2.is_alive()
+        join_all([t1, t2], timeout=5)
 
         assert not errors, errors
         doc = tomlkit.parse((tmp_path / "rebrew-project.toml").read_text(encoding="utf-8"))

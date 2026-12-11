@@ -267,6 +267,7 @@ class TestCommentConfiguration:
         address_comments.clear_project_caches()
         assert address_comments_for_file(source).style == "cpp"
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
         start = threading.Barrier(9, timeout=5)
 
         def lookup() -> None:
@@ -275,7 +276,8 @@ class TestCommentConfiguration:
                 for _ in range(64):
                     assert address_comments_for_file(source).style == "cpp"
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         def clear() -> None:
             start.wait()
@@ -283,7 +285,8 @@ class TestCommentConfiguration:
                 for _ in range(64):
                     address_comments.clear_project_caches()
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
 
         with ThreadPoolExecutor(max_workers=9) as pool:
             futs = [pool.submit(lookup) for _ in range(8)]
