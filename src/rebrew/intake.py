@@ -356,10 +356,21 @@ def classify_all(
     syntax = address_comments_for_file(src_dir / "fcn.c", module=target_module_name)
     if syntax.style == "delphi":
         raise ValueError("C stub generation requires c89 or cpp address_comments.style")
+    # One top-level listing replaces per-VA ``Path.exists`` syscalls across the
+    # discovery list (thousands of functions on a full intake).
+    existing_stubs: set[str] = set()
+    try:
+        for child in src_dir.iterdir():
+            name = child.name
+            if name.startswith("fcn_") and name.endswith(".c"):
+                existing_stubs.add(name)
+    except OSError:
+        pass
     for va, size, _name in funcs:
-        reason = blocker_reason(family, size, hint)
-        out = src_dir / f"fcn_{va:08x}.c"
-        if (va in existing_vas or out.exists()) and (target_module_name, va) in existing:
+        stub_name = f"fcn_{va:08x}.c"
+        out = src_dir / stub_name
+        stub_present = stub_name in existing_stubs
+        if (va in existing_vas or stub_present) and (target_module_name, va) in existing:
             continue
         prev = existing.get((target_module_name, va), {})
         # The stub defines the record's name, so the binding check accepts the pair. A name
@@ -367,13 +378,6 @@ def classify_all(
         placeholder = f"fcn_{va:08x}"
         prev_name = str(prev.get("name") or "")
         c_name = prev_name if is_valid_new_name(prev_name) else placeholder
-        # Pure C. The ADDRESS anchor binds the identity; the blocker reason is
-        # an ordinary comment.
-        stub = (
-            address_comment(target_module_name, va, syntax=syntax)
-            + "\n\n"
-            + _auto_stub_body(c_name, reason)
-        )
         prev_status = str(prev.get("status") or "STUB")
         # A rerun (`rebrew intake` on an existing project) must never demote
         # worked functions: write STUB only for entries the store still calls
@@ -384,9 +388,18 @@ def classify_all(
         # a STUB whose ADDRESS anchor contradicts the store's EXACT row.
         if prev_status != "STUB":
             continue
-        if va not in existing_vas and not out.exists():
+        reason = blocker_reason(family, size, hint)
+        # Pure C. The ADDRESS anchor binds the identity; the blocker reason is
+        # an ordinary comment.
+        stub = (
+            address_comment(target_module_name, va, syntax=syntax)
+            + "\n\n"
+            + _auto_stub_body(c_name, reason)
+        )
+        if va not in existing_vas and not stub_present:
             atomic_write_text(out, stub, encoding="utf-8")
             existing_vas.add(va)
+            existing_stubs.add(stub_name)
             identity_rows.append(
                 {
                     "module": target_module_name,
@@ -550,6 +563,9 @@ def prune_stale_stubs(
     # each paid for a copy of fields this loop only compares.
     metadata = load_metadata(meta_base, deepcopy=False)
     module_key = unicodedata.normalize("NFC", target_module_name)
+    # Explicit module: comment format does not depend on the stub path, so
+    # resolve once instead of re-walking the project config per candidate.
+    syntax = address_comments_for_file(src_dir / "fcn.c", module=target_module_name)
     stale: list[tuple[Path, int]] = []
     for path in files_with_ext(src_dir, {".c"}):
         if not path.name.casefold().startswith("fcn_"):
@@ -570,7 +586,6 @@ def prune_stale_stubs(
         header, separator, body = text.partition("\n\n")
         if not separator:
             continue
-        syntax = address_comments_for_file(path, module=target_module_name)
         if header != address_comment(target_module_name, va, syntax=syntax):
             continue
         entry = metadata.get((module_key, va)) or {}

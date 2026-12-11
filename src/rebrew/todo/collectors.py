@@ -1254,6 +1254,8 @@ def collect_missing_bindings(
     items: list[TodoItem] = []
     # Derived symbols for one existing file stay fixed for this collect.
     symbols_by_path: dict[str, set[str]] = {}
+    # Many rows share one TU; one is_file probe per path avoids N stats.
+    file_present: dict[str, bool] = {}
     entries = (
         metadata
         if metadata is not None
@@ -1278,9 +1280,12 @@ def collect_missing_bindings(
             continue
         path = cfg.root / stored.replace("\\", "/")
         # A valid definition outside the normal source walk is not missing.
-        is_file = path.is_file()
+        path_key = str(path)
+        is_file = file_present.get(path_key)
+        if is_file is None:
+            is_file = path.is_file()
+            file_present[path_key] = is_file
         if is_file:
-            path_key = str(path)
             symbols = symbols_by_path.get(path_key)
             if symbols is None:
                 definitions = function_signatures(read_source_text(path)[0])
