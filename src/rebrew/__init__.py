@@ -22,6 +22,7 @@ Importing Rebrew defaults ``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS`` and
 """
 
 import os
+import threading
 from typing import TYPE_CHECKING
 
 # Type-check only; runtime access goes through ``__getattr__`` so importing
@@ -65,6 +66,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "load_config": ("rebrew.config", "load_config"),
 }
 
+#: Serializes ``globals()`` cache stores from :func:`__getattr__`.  Match batch
+#: workers and free-threaded importers resolve the same export at once; an
+#: unlocked store races the module dict.  Reentrant: importing an export can
+#: re-enter this package's ``__getattr__`` on the same thread.
+_LAZY_EXPORT_LOCK = threading.RLock()
+
 
 def __getattr__(name: str) -> object:
     if name in _LAZY_EXPORTS:
@@ -73,7 +80,8 @@ def __getattr__(name: str) -> object:
 
         mod = importlib.import_module(mod_name)
         val: object = getattr(mod, attr_name)
-        globals()[name] = val
+        with _LAZY_EXPORT_LOCK:
+            globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

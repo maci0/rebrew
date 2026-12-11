@@ -583,16 +583,19 @@ def main(
                     self._lock = threading.Lock()
 
                 def __contains__(self, item: object) -> bool:
-                    if not self._loaded:
-                        with self._lock:
-                            if not self._loaded:
-                                self.update(
-                                    historical_source_paths(
-                                        meta or {}, metadata_directory, cfg.root
-                                    )
+                    # Hold the lock for the membership read too: an unlocked
+                    # outer ``_loaded`` check is a data race under free
+                    # threading, and can observe a half-filled set after
+                    # another thread publishes the flag.
+                    with self._lock:
+                        if not self._loaded:
+                            self.update(
+                                historical_source_paths(
+                                    meta or {}, metadata_directory, cfg.root
                                 )
-                                self._loaded = True
-                    return super().__contains__(item)
+                            )
+                            self._loaded = True
+                        return super().__contains__(item)
 
             historical_sources = _LazyPathSet()
             source_files = frozenset(

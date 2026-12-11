@@ -13,6 +13,12 @@ if TYPE_CHECKING:
 
 from rebrew.errors import RebrewError
 
+#: Serializes :func:`import_angr`'s temporary logging filter.  Concurrent
+#: first imports (parallel prove / decompile) would otherwise race
+#: ``Logger.filters`` add/remove and can drop each other's filter mid-import
+#: or raise while a record iterates the list.
+_ANGR_IMPORT_LOCK = threading.Lock()
+
 
 class AngrAnalysisError(RebrewError):
     """The optional engine could not load or analyze an image."""
@@ -35,11 +41,12 @@ def import_angr() -> ModuleType:
     def keep(record: logging.LogRecord) -> bool:
         return record.msg != 'failed loading "%s", unicorn support disabled (%s)'
 
-    logger.addFilter(keep)
-    try:
-        return importlib.import_module("angr")
-    finally:
-        logger.removeFilter(keep)
+    with _ANGR_IMPORT_LOCK:
+        logger.addFilter(keep)
+        try:
+            return importlib.import_module("angr")
+        finally:
+            logger.removeFilter(keep)
 
 
 class AngrImage:
