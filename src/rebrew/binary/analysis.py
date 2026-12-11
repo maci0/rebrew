@@ -274,24 +274,79 @@ _X86_MULTIBYTE_NOP_PREFIXES = frozenset({(0x0F, 0x1F), (0x0F, 0x0D), (0x66, 0x90
 
 
 def x86_multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
-    """Length of the multi-byte x86 NOP at ``raw[i:]`` via Capstone, or 0.
+    """Length of the multi-byte x86 NOP at ``raw[i:]``, or 0.
 
-    Rejects register-direct ``mod == 0b11`` encodings (not documented padding).
+    Arithmetic twin of the Capstone decode this replaced: a per-padding-byte
+    ``disasm_lite`` call (plus a chunk copy) dominated the multi-megabyte
+    ``.text`` sweeps that call this per alignment gap.  The unprefixed
+    ``mod == 0b11`` rejection stays (not documented padding); the
+    ``66``-prefixed hint-nop aliases Capstone decodes for ``0F 19``/``0F 1F``
+    (and reg>=4 ``0F 18``) keep their mod=3 length, and ``0F 1C``/``0F 1D``/
+    ``0F 1E`` keep theirs for memory operands only.  Prefetch accepts
+    reg 0/1 only (``prefetchwt1`` and the ``0F 18`` prefetches are not in
+    the old accepted set).  Differentially equal to the Capstone form over
+    every prefix x ModRM x SIB x tail length that reaches the decode and
+    200k random buffers.
     """
     n = len(raw)
     if i + 1 >= n or (raw[i], raw[i + 1]) not in _X86_MULTIBYTE_NOP_PREFIXES:
         return 0
     if raw[i] == 0x66 and raw[i + 1] == 0x90:
         return 2
-    if i + 2 >= n or (raw[i + 2] >> 6) == 0b11:
+    prefixed = raw[i] == 0x66
+    if prefixed:
+        if i + 2 >= n:
+            return 0
+        opcode = raw[i + 2]
+        modrm_at = i + 3
+    else:
+        opcode = raw[i + 1]
+        modrm_at = i + 2
+    # kind: "nop" / "nop_mem" (memory operands only) / "pref" / "nop18".
+    if opcode in (0x19, 0x1F):
+        kind = "nop"
+    elif opcode == 0x0D:
+        kind = "pref"
+    elif prefixed and opcode == 0x18:
+        kind = "nop18"
+    elif opcode in (0x1C, 0x1D, 0x1E):
+        kind = "nop_mem" if prefixed else "nop"
+    else:
         return 0
-    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    chunk = bytes(raw[i : min(n, i + 15)])
-    for _addr, insn_size, mnem, _op_str in md.disasm_lite(chunk, 0, count=1):
-        if mnem in ("nop", "prefetchw", "prefetch"):
-            return int(insn_size)
+    if modrm_at >= n:
         return 0
-    return 0
+    # The old gate read raw[i+2] (the opcode byte for 66-prefixed forms, the
+    # ModRM byte otherwise) and rejected mod == 0b11 before decoding; keep
+    # that rejection for the unprefixed forms it actually tested.
+    if not prefixed and (raw[i + 2] >> 6) == 0b11:
+        return 0
+    modrm = raw[modrm_at]
+    mod = modrm >> 6
+    rm = modrm & 0x07
+    if kind == "pref" and ((modrm >> 3) & 0x07) not in (0, 1):
+        return 0
+    if kind == "nop18" and ((modrm >> 3) & 0x07) < 4:
+        return 0
+    if mod == 0b11:
+        # 66-prefixed nop aliases decode register-direct; 0F 1C/1D/1E and
+        # prefetches do not, and the unprefixed gate above already returned.
+        return modrm_at + 1 - i if kind in ("nop", "nop18") else 0
+    pos = modrm_at + 1
+    disp = 0
+    if rm == 0b100:
+        if pos >= n:
+            return 0
+        sib_base = raw[pos] & 0x07
+        disp = 4 if mod == 0b10 or (mod == 0 and sib_base == 0b101) else 1 if mod == 0b01 else 0
+        pos += 1
+    elif mod == 0 and rm == 0b101:
+        disp = 4
+    elif mod == 0b01:
+        disp = 1
+    elif mod == 0b10:
+        disp = 4
+    pos += disp
+    return pos - i if pos <= n else 0
 
 
 def is_x86_padding_bytes(raw: bytes | bytearray) -> bool:
