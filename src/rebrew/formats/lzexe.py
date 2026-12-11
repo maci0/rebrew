@@ -203,22 +203,20 @@ def lzexe_version(path: str | Path) -> int | None:
     # Read only the header and the stub the signature check needs: the entry
     # at (cparhdr + e_cs)*16 + e_ip is often deep in the file but within the
     # header-derived bound for a stub-bearing LZEXE. One open covers both
-    # ranges so a version probe does not reopen the packed image.
+    # ranges so a version probe does not reopen the packed image. The MZ/sig
+    # checks live in _lzexe_version_from_parts; here only the entry offset
+    # into the file is needed to seek to the stub.
     with open(path, "rb") as fh:
         head = fh.read(0x40)
         size = fh.seek(0, 2)
         if len(head) < 0x40:
             return None
         ihead = _read_words(head, 0, 0x10)
-        if ihead[0] not in (0x5A4D, 0x4D5A):
-            return None  # not MZ/ZM
-        if ihead[0x0D] != 0 or ihead[0x0C] != 0x1C:
-            return None  # not the LZEXE header shape
         entry = (ihead[4] + ihead[0x0B]) * 16 + ihead[0x0A]
-        if entry < 0 or entry + _SIGLEN > size:
-            return None
-        fh.seek(entry)
-        sig = fh.read(_SIGLEN)
+        sig = b""
+        if entry >= 0 and entry + _SIGLEN <= size:
+            fh.seek(entry)
+            sig = fh.read(_SIGLEN)
     return _lzexe_version_from_parts(head, size, sig)
 
 

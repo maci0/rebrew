@@ -88,10 +88,10 @@ class TestExtractCli:
         assert seen["json_output"] is True
 
 
-class TestCmdExtract:
-    def _info(self) -> SimpleNamespace:
-        return SimpleNamespace()
+_INFO = SimpleNamespace()
 
+
+class TestCmdExtract:
     def test_success_writes_bin(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.extract as extract_mod
 
@@ -100,7 +100,7 @@ class TestCmdExtract:
         monkeypatch.setattr(
             extract_mod, "disasm_bytes", lambda code, va, cfg=None: seen.append((va, code)) or "asm"
         )
-        extract_mod.cmd_extract(self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path)
+        extract_mod.cmd_extract(_INFO, [(0x1000, 4, "f")], 0x1000, tmp_path)
         # The file must hold the bytes at the VA, not just exist.
         assert (tmp_path / "func_0x00001000.bin").read_bytes() == b"\x55\xc3"
         assert seen == [(0x1000, b"\x55\xc3")]
@@ -112,7 +112,7 @@ class TestCmdExtract:
 
         monkeypatch.setattr(extract_mod, "extract_bytes_at_va", lambda *a, **k: b"")
         with pytest.raises(typer.Exit) as exc:
-            extract_mod.cmd_extract(self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path)
+            extract_mod.cmd_extract(_INFO, [(0x1000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
         assert exc.value.message == "Failed to extract bytes at VA 0x00001000"  # type: ignore[attr-defined]
         assert not (tmp_path / "func_0x00001000.bin").exists()
@@ -123,7 +123,7 @@ class TestCmdExtract:
         import rebrew.binary.extract as extract_mod
 
         with pytest.raises(typer.Exit) as exc:
-            extract_mod.cmd_extract(self._info(), [(0x2000, 4, "f")], 0x1000, tmp_path)
+            extract_mod.cmd_extract(_INFO, [(0x2000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
         assert exc.value.message == "VA 0x00001000 not found in candidate list"  # type: ignore[attr-defined]
 
@@ -139,7 +139,7 @@ class TestCmdExtract:
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no capstone")),
         )
         with pytest.raises(typer.Exit) as exc:
-            extract_mod.cmd_extract(self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path)
+            extract_mod.cmd_extract(_INFO, [(0x1000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
         assert exc.value.message == "no capstone"  # type: ignore[attr-defined]
         assert not (tmp_path / "func_0x00001000.bin").exists()
@@ -153,9 +153,7 @@ class TestCmdExtract:
 
         monkeypatch.setattr(extract_mod, "extract_bytes_at_va", lambda *a, **k: b"\x55")
         monkeypatch.setattr(extract_mod, "disasm_bytes", lambda *a, **k: "push ebp")
-        extract_mod.cmd_extract(
-            self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path, json_output=True
-        )
+        extract_mod.cmd_extract(_INFO, [(0x1000, 4, "f")], 0x1000, tmp_path, json_output=True)
         # json_print writes to stdout; capture via capsys.
         out, _err = capsys.readouterr()
         payload = json.loads(out)
@@ -164,9 +162,6 @@ class TestCmdExtract:
 
 
 class TestCmdBatch:
-    def _info(self) -> SimpleNamespace:
-        return SimpleNamespace()
-
     @pytest.mark.parametrize("count,start", [(-1, 0), (1, -1)])
     def test_negative_batch_bounds_do_not_create_artifacts(
         self, tmp_path: Path, count: int, start: int
@@ -176,7 +171,7 @@ class TestCmdBatch:
         output = tmp_path / "bins"
         with pytest.raises(typer.Exit) as caught:
             extract_mod.cmd_batch(
-                self._info(), [(0x1000, 4, "f")], count=count, start=start, bin_dir=output
+                _INFO, [(0x1000, 4, "f")], count=count, start=start, bin_dir=output
             )
         assert caught.value.exit_code == 2
         assert not output.exists()
@@ -197,7 +192,7 @@ class TestCmdBatch:
         candidates = [(0x1000, 4, "f1"), (0x2000, 4, "f2")]
         with pytest.raises(typer.Exit) as caught:
             extract_mod.cmd_batch(
-                self._info(), candidates, count=2, start=0, bin_dir=tmp_path, json_output=True
+                _INFO, candidates, count=2, start=0, bin_dir=tmp_path, json_output=True
             )
         assert caught.value.exit_code == 1
         out, _err = capsys.readouterr()
@@ -211,7 +206,7 @@ class TestCmdBatch:
 
         monkeypatch.setattr(extract_mod, "extract_bytes_at_va", lambda *a, **k: b"\x55")
         monkeypatch.setattr(extract_mod, "disasm_bytes", lambda *a, **k: "push ebp")
-        extract_mod.cmd_batch(self._info(), [(0x1000, 4, "f")], count=1, start=0, bin_dir=tmp_path)
+        extract_mod.cmd_batch(_INFO, [(0x1000, 4, "f")], count=1, start=0, bin_dir=tmp_path)
         # Each candidate's own bytes land under its own VA-named file.
         assert (tmp_path / "func_0x00001000.bin").read_bytes() == b"\x55"
 
@@ -226,7 +221,7 @@ class TestCmdBatch:
         )
         monkeypatch.setattr(extract_mod, "disasm_bytes", lambda *a, **k: "nop")
         candidates = [(0x1000, 4, "a"), (0x2000, 4, "b"), (0x3000, 4, "c")]
-        extract_mod.cmd_batch(self._info(), candidates, count=2, start=1, bin_dir=tmp_path)
+        extract_mod.cmd_batch(_INFO, candidates, count=2, start=1, bin_dir=tmp_path)
         assert seen == [0x2000, 0x3000]  # start offset skips the first
 
 
