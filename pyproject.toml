@@ -898,6 +898,13 @@ invalid-type-form = "error"
 # comes clean, mirroring the tests-wide ruff waivers.
 missing-type-argument = "error"
 
+# missing-direct-dependency promoted (verified tree-clean with
+# `--error <rule>` on the full ty-checked scope): importing a package
+# only present transitively is a latent ImportError when the parent
+# drops it; every import here is already declared directly. Pinning
+# error keeps it blocking if the --error-on-warning flag drops.
+missing-direct-dependency = "error"
+
 [[tool.ty.overrides]]
 include = ["tests/**"]
 

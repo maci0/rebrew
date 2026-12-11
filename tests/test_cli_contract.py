@@ -668,9 +668,7 @@ class TestGroupWithoutSubcommand:
             result = fresh_runner().invoke(cached_command(umbrella), [comp.name])
             if result.exit_code != 0 or "Usage:" not in result.stdout or result.stderr:
                 bad.append((comp.name, result.exit_code, result.stderr[:80]))
-            json_result = fresh_runner().invoke(
-                cached_command(umbrella), ["-o", "json", comp.name]
-            )
+            json_result = fresh_runner().invoke(cached_command(umbrella), ["-o", "json", comp.name])
             if json_result.exit_code != 2 or json_result.stdout:
                 bad.append(
                     (f"{comp.name} (-o json)", json_result.exit_code, json_result.stdout[:80])
