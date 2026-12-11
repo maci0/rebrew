@@ -482,8 +482,17 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
         existing = EXTERN_CACHE.get(key)
         if existing is not None:
             return existing
-        if len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
-            EXTERN_CACHE.pop(next(iter(EXTERN_CACHE)), None)
+        # Persist a dirty victim before dropping it: a peer begin for that
+        # root otherwise reloads a disk image that never saw its remembers,
+        # and the holder's later flush can lose to that empty republish.
+        # Record lock nests under EXTERN_CACHE_LOCK (flush/remember take only
+        # the record lock), so this cannot invert with those paths.
+        while len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
+            victim_key = next(iter(EXTERN_CACHE))
+            victim = EXTERN_CACHE[victim_key]
+            with victim["lock"]:
+                _flush_extern_cache_locked(victim)
+            del EXTERN_CACHE[victim_key]
         EXTERN_CACHE[key] = record
     return record
 
@@ -504,31 +513,36 @@ def extern_cache_remember(
         cache["dirty"] = True
 
 
+def _flush_extern_cache_locked(cache: dict[str, Any]) -> None:
+    """Write *cache* when dirty. Caller holds ``cache["lock"]``."""
+    from rebrew.utils import atomic_write_text
+
+    if not cache.get("dirty"):
+        return
+    cache_path = Path(cache["dir"]) / ".rebrew" / "extern-names.json"
+    try:
+        atomic_write_text(
+            cache_path,
+            json.dumps(
+                {"version": EXTERN_CACHE_VERSION, "files": cache["files"]},
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
+        return
+    cache["dirty"] = False
+
+
 def flush_extern_cache(cache: dict[str, Any]) -> None:
     """Write extern names for the next process. A failure leaves the counts.
 
     Snapshot and write share the record lock so a remember that lands during
     the write cannot be marked clean without reaching the file.
     """
-    from rebrew.utils import atomic_write_text
-
     with cache["lock"]:
-        if not cache.get("dirty"):
-            return
-        cache_path = Path(cache["dir"]) / ".rebrew" / "extern-names.json"
-        try:
-            atomic_write_text(
-                cache_path,
-                json.dumps(
-                    {"version": EXTERN_CACHE_VERSION, "files": cache["files"]},
-                    separators=(",", ":"),
-                ),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
-            return
-        cache["dirty"] = False
+        _flush_extern_cache_locked(cache)
 
 
 def caller_counts(
