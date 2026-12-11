@@ -454,9 +454,16 @@ def _assert_layout_shape(meta: object) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=512))
+@example(_make_pe([b".text\x00\x00\x00"]))
 def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: pe_header returns a 5-tuple or ValueError, never
-    IndexError/struct.error."""
+    IndexError/struct.error.
+
+    Random blobs essentially never carry both ``MZ`` and a PE signature,
+    so the draws all take the ``ValueError`` arm; the ``@example`` pins
+    the accepted arm (an always-raising ``pe_header`` would otherwise
+    pass vacuously).
+    """
     with suppress(ValueError):
         out = pe_header(blob)
         assert len(out) == 5
@@ -476,11 +483,18 @@ def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:  # type: ign
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=64))
+@example(b"")
 def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:  # type: ignore[misc]
     """Byte-flip / splice mutations of a minimal valid PE must degrade
-    cleanly (ValueError or shaped metadata)."""
+    cleanly (ValueError or shaped metadata).
+
+    The empty-noise ``@example`` splices nothing and flips only via the
+    seeded loop below; mutations that corrupt the MZ/PE stub take the
+    ``ValueError`` arm, the rest must still decode with intact shape —
+    an always-raising ``extract_layout`` would pass vacuously.
+    """
     base = bytearray(_make_pe(_SECTIONS))
-    rng = random.Random(len(noise) * 17 + noise[0])
+    rng = random.Random(len(noise) * 17 + (noise[0] if noise else 0))
     at = rng.randrange(0, max(1, len(base)))
     end = min(len(base), at + len(noise))
     base[at:end] = noise[: end - at]

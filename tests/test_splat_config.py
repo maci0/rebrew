@@ -277,9 +277,14 @@ def _assert_yaml_subset_tree(val: Any) -> None:
 class TestYamlSubsetFuzz:
     @settings(max_examples=200, deadline=None)
     @given(st.text())
+    @example("options:\n  x: 1\n")
     def test_parse_yaml_subset_adversarial_text_clean_exception(self, text: str) -> None:  # type: ignore[misc]
         """Arbitrary strings into parse_yaml_subset must return a valid parsed
-        structure or cleanly raise ValueError (never unhandled crash)."""
+        structure or cleanly raise ValueError (never unhandled crash).
+
+        The ``@example`` pins the accepted arm: arbitrary text almost
+        always raises, so an always-refusing parser would pass vacuously.
+        """
         try:
             val = parse_yaml_subset(text)
         except ValueError:
@@ -293,6 +298,7 @@ class TestYamlSubsetFuzz:
             max_size=300,
         )
     )
+    @example("options:\n  x: 1\n")
     def test_parse_yaml_subset_syntax_chars_fuzz(self, text: str) -> None:  # type: ignore[misc]
         """Adversarial sequences of YAML syntax and delimiter tokens must raise
         ValueError or parse cleanly into a structure."""

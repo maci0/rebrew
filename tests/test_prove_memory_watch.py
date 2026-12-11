@@ -292,8 +292,28 @@ class TestCompareStatePairsRealClaripy:
 
         orig.memory = _Mem()
         comp.memory = _Mem()
-        proven, _msg = prove_mod._compare_state_pairs([orig], [comp], False, [0x1000])
-        assert proven  # same symbolic value on both sides — Z3 can't distinguish
+        proven, msg = prove_mod._compare_state_pairs([orig], [comp], False, [0x1000])
+        assert proven, msg  # same symbolic value on both sides — Z3 can't distinguish
+        assert "Proven equivalent (EAX+mem(1 VA)" in msg
+
+        # Contrast: distinct unconstrained symbols at the same VA must not
+        # prove — otherwise the assertion above passes even if the solver
+        # check is stubbed to always say proven.
+        orig2 = self._make_state(42, 0, {})
+        comp2 = self._make_state(42, 0, {})
+
+        class _Mem2:
+            def __init__(self, value: Any) -> None:
+                self.value = value
+
+            def load(self, va: int, size: int) -> Any:
+                return self.value
+
+        orig2.memory = _Mem2(claripy.BVS("orig_mem", 32))
+        comp2.memory = _Mem2(claripy.BVS("comp_mem", 32))
+        proven2, msg2 = prove_mod._compare_state_pairs([orig2], [comp2], False, [0x1000])
+        assert not proven2, msg2
+        assert "mem[0x1000]=" in msg2
 
 
 @pytest.mark.skipif(not has_claripy, reason="requires the prove extra")

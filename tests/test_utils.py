@@ -3805,14 +3805,18 @@ def test_lazy_console_honours_columns_under_dumb_term(
 class TestProcessEnvSnapshot:
     """One-generation environ copies never straddle a locked publish."""
 
-    def test_snapshot_never_tears_paired_publish(self) -> None:
+    def test_snapshot_never_tears_paired_publish(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.utils import process_env_snapshot, publish_process_env
 
         # Pre-create the keys so the publish toggles values only; deleting
         # keys here would race the readers' copies by construction.
-        publish_process_env({"REBREW_ENV_RACE_A": "0", "REBREW_ENV_RACE_B": "0"})
+        # ``setitem`` restores the prior environment on teardown — the
+        # published keys otherwise leak into every later test in the worker.
+        monkeypatch.setitem(os.environ, "REBREW_ENV_RACE_A", "0")
+        monkeypatch.setitem(os.environ, "REBREW_ENV_RACE_B", "0")
         stop = threading.Event()
         errors: list[str] = []
+        reads = 0
 
         def publish() -> None:
             generation = 0
@@ -3826,12 +3830,14 @@ class TestProcessEnvSnapshot:
                 )
 
         def read() -> None:
+            nonlocal reads
             while not stop.is_set():
                 try:
                     env = process_env_snapshot()
                 except Exception as exc:
                     errors.append(f"{type(exc).__name__}: {exc}")
                     return
+                reads += 1
                 if env.get("REBREW_ENV_RACE_A") != env.get("REBREW_ENV_RACE_B"):
                     errors.append(
                         f"torn pair: {env.get('REBREW_ENV_RACE_A')} != "
@@ -3842,12 +3848,19 @@ class TestProcessEnvSnapshot:
         threads = [threading.Thread(target=publish, daemon=True) for _ in range(2)] + [
             threading.Thread(target=read, daemon=True) for _ in range(2)
         ]
+        from thread_util import join_all
+
         try:
             for thread in threads:
                 thread.start()
-            time.sleep(0.3)
+            # Bounded wait for readers to actually exercise the lock, not a
+            # fixed sleep: on a loaded worker 0.3s may pass with zero reads,
+            # letting a torn publish slip through unobserved.
+            deadline = time.monotonic() + 5.0
+            while reads == 0 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert reads > 0, "readers never ran; torn publish would go unobserved"
         finally:
             stop.set()
-            for thread in threads:
-                thread.join(timeout=5)
+            join_all(threads, timeout=5)
         assert not errors, errors

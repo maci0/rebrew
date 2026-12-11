@@ -260,15 +260,23 @@ class TestParseArchiveFuzz:
 
         from hypothesis import given, settings
 
+        accepted = 0
+
         @given(_ar_archive_bytes())
         @settings(max_examples=150, deadline=None)
         def _check(blob: bytes) -> None:
+            nonlocal accepted
             p = tmp_path / f"ar_{len(blob)}.lib"
             p.write_bytes(blob)
             with suppress(ValueError):
                 _consume_archive(p)
+                accepted += 1
 
         _check()
+        # The strategy draws well-formed streams (truthful sizes, no
+        # truncation) roughly a third of the time; an always-raising
+        # parser would pass ``_check`` vacuously via suppress.
+        assert accepted > 0, "structured ar fuzz never accepted a draw; parser may be dead"
 
 
 # ---------------------------------------------------------------------------
