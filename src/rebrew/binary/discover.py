@@ -55,6 +55,7 @@ from rebrew.cli import (
     select_output_fields,
     truncated_notice,
 )
+from rebrew.errors import RebrewError
 lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
@@ -132,7 +133,7 @@ Discoverer = Callable[[Path], list[tuple[int, int, str]]]
 logger = logging.getLogger(__name__)
 
 
-class PaddingReadError(ValueError):
+class PaddingReadError(RebrewError, ValueError):
     """A padding check could not read the bytes between a ``ret`` and the next start.
 
     Distinct from other refine failures so callers can refuse oversized gap
