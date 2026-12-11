@@ -947,6 +947,40 @@ class TestDisasmInsnsCapstoneConstants:
         ]
         assert a == b
 
+    def test_concurrent_default_resolution_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Pool threads racing the cold defaults resolve each constant once."""
+        import threading
+        import time
+
+        from thread_util import join_all
+
+        from rebrew.binary import analysis
+
+        original = analysis.resolve_capstone
+        calls: list[str] = []
+
+        def _slow(value: str | int) -> int:
+            assert isinstance(value, str)
+            calls.append(value)
+            time.sleep(0.02)
+            return original(value)
+
+        monkeypatch.setattr(analysis, "resolve_capstone", _slow)
+        monkeypatch.setattr(analysis, "_DEFAULT_CS_ARCH_INT", None)
+        monkeypatch.setattr(analysis, "_DEFAULT_CS_MODE_INT", None)
+        barrier = threading.Barrier(8, timeout=30)
+
+        def _worker() -> None:
+            barrier.wait()
+            for _ in range(3):
+                assert disasm_insns(self._CODE, 0x1000)
+
+        threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert sorted(calls) == ["CS_ARCH_X86", "CS_MODE_32"]
+
 
 class TestConcurrentOpConstants:
     def test_concurrent_op_constants_init(self) -> None:

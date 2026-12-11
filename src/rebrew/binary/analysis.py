@@ -59,6 +59,11 @@ DEFAULT_CS_MODE = "CS_MODE_32"
 #: default path skips two memo lookups per call.
 _DEFAULT_CS_ARCH_INT: int | None = None
 _DEFAULT_CS_MODE_INT: int | None = None
+#: Guards the lazy fill above: ``disasm_insns`` runs on GA/verify pool threads
+#: (via ``probe``/near-analysis) that can all reach the default constants
+#: before any publishes, so the unlocked check-then-store tripled resolve
+#: calls and races the publish under free-threaded builds.
+_DEFAULT_CS_LOCK = threading.Lock()
 
 #: ``unread`` reason: the section's scan raised, so the section is null.
 SCAN_FAILED = "scan-failed"
@@ -342,15 +347,21 @@ def disasm_insns(
     """
     global _DEFAULT_CS_ARCH_INT, _DEFAULT_CS_MODE_INT
     if cs_arch == DEFAULT_CS_ARCH:
-        if _DEFAULT_CS_ARCH_INT is None:
-            _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
         arch_int = _DEFAULT_CS_ARCH_INT
+        if arch_int is None:
+            with _DEFAULT_CS_LOCK:
+                if _DEFAULT_CS_ARCH_INT is None:
+                    _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
+                arch_int = _DEFAULT_CS_ARCH_INT
     else:
         arch_int = resolve_capstone(cs_arch)
     if cs_mode == DEFAULT_CS_MODE:
-        if _DEFAULT_CS_MODE_INT is None:
-            _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
         mode_int = _DEFAULT_CS_MODE_INT
+        if mode_int is None:
+            with _DEFAULT_CS_LOCK:
+                if _DEFAULT_CS_MODE_INT is None:
+                    _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
+                mode_int = _DEFAULT_CS_MODE_INT
     else:
         mode_int = resolve_capstone(cs_mode)
     md = capstone_handle(arch_int, mode_int)
