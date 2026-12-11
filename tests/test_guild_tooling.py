@@ -150,9 +150,10 @@ class TestSymbolRewrites:
         collapsed into one dict entry and read as complete evidence."""
         import json as _json
         import subprocess
-        from types import SimpleNamespace
 
-        cfg = SimpleNamespace(target_name="game", root=tmp_path)
+        from rebrew.config.project import ProjectConfig
+
+        cfg = ProjectConfig(target_name="game", root=tmp_path)
         unit = tmp_path / "unit.c"
 
         def run_with(stdout: str) -> Any:
