@@ -3723,6 +3723,11 @@ class TestCiPins:
             "tools/release_check.py",
             "tools/require_extras.py",
             "tools/validate_skill_commands.py",
+            # public_surface.py computes the committed breaking-change delta
+            # (tests/test_public_surface.py): an edit there changes what
+            # pr-check accepts without moving a shipped byte, so dist/ must
+            # rebuild rather than re-verify under the new comparator.
+            "tools/public_surface.py",
             # bin_util / html_validate build the test binaries and run the
             # W3C validator; the dispatch schema ships in the wheel, so an
             # edit to any of them changes what the gates accept or ship.
@@ -5210,6 +5215,10 @@ class TestCiPins:
         for target in ("biome-check:", "biome-format:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "SKIPPED-biome" in recipe, target
+            # warn-biome names a broken launcher; these recipes must too,
+            # not die as a bare 127 after the warn already said skipped.
+            assert "launcher present but broken" in recipe, target
+            assert "biome --version" in recipe, target
 
     def test_biome_format_check_target_runs_in_make_all(self) -> None:
         """Dashboard-JS gate must be runnable without pre-commit (``make all`` owns it).
@@ -5228,6 +5237,11 @@ class TestCiPins:
         recipe = text.split("\nbiome-format-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "biome check" in recipe
         assert "SKIPPED-biome:" in recipe
+        # Presence alone passes ``command -v``: a broken launcher then
+        # died as a bare 127 with no skip line naming the check, unlike
+        # warn-biome. Probe that it runs before invoking it.
+        assert "biome --version" in recipe
+        assert "SKIPPED-biome: biome launcher present but broken" in recipe
         # Same ambient scrub as the C gates: an inherited compiler/cache
         # env must not change the verdict under one pin.
         assert "env -u CPATH" in recipe

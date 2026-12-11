@@ -157,7 +157,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/public_surface.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -1676,18 +1676,22 @@ format-check: warn-resembl ensure-uv
 # the pinned CLI (see below).
 biome-check: warn-biome
 	@set -eu; \
-	if command -v biome >/dev/null 2>&1; then \
-	  biome check; \
-	else \
+	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	else \
+	  biome check; \
 	fi
 
 biome-format: warn-biome
 	@set -eu; \
-	if command -v biome >/dev/null 2>&1; then \
-	  biome check --write; \
-	else \
+	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome-format: biome not on PATH (run 'make biome' to install the pin)"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome-format: biome launcher present but broken (run 'make biome' to install the pin)"; \
+	else \
+	  biome check --write; \
 	fi
 
 # Verify every dashboard JS file is biome-clean (same check the
@@ -1696,14 +1700,16 @@ biome-format: warn-biome
 # gates; CI's pre-commit job installs it so the check is blocking there.
 biome-format-check:
 	@set -eu; \
-	if command -v biome >/dev/null 2>&1; then \
+	if ! command -v biome >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome launcher present but broken; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
+	else \
 	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
 	    -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
 	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
-	else \
-	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
 	fi
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
