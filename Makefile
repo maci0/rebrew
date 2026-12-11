@@ -297,7 +297,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU at -O0/-O2 to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
+		'  make c-compile-cost      # per-source C compile CPU at -O0 and shipped -O2 (fortify) to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
 		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1682,13 +1682,15 @@ c-fast:
 
 # Per-source compile cost (tools/c_compile_cost.py, installs nothing):
 # each shipped C source and its checked-in baseline copy under
-# tools/c-compile-baseline/ (same relative path) compile at -O0 and -O2
-# to a temp dir in the same run, one untimed compile each, then 5
-# interleaved rounds; the minimum child-rusage CPU of each side decides,
-# and growth past MAX_GROWTH (25%) over the copy blocks. Timing both
-# sides together on one compiler cancels host speed, which a stored
-# figure could not (D-engines16-1606). Sources without a copy, and
-# copies without a source, are listed only.
+# tools/c-compile-baseline/ (same relative path) compile at -O0 and
+# shipped -O2 (fortify + stack protector + PIE + CET, like
+# c-optimized-check's object compile) to a temp dir in the same run,
+# one untimed compile each, then 5 interleaved rounds; the minimum
+# child-rusage CPU of each side decides, and growth past MAX_GROWTH
+# (25%) over the copy blocks. Timing both sides together on one
+# compiler cancels host speed, which a stored figure could not
+# (D-engines16-1606). Sources without a copy, and copies without a
+# source, are listed only.
 # `C_COMPILE_REFRESH=1` copies the shipped sources into the baseline
 # directory (commit it as its own reviewed change); CI only checks.
 # C_COMPILE_BASELINE=<dir> checks against another copy directory.

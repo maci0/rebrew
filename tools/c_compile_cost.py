@@ -1,14 +1,17 @@
 """c_compile_cost.py: per-source C compile cost against a checked-in baseline copy.
 
 Compiles each shipped ``src/**/*.c`` and its baseline copy
-(``<baseline dir>/<same path>``) at ``-O0`` and ``-O2`` into a temp dir
-(installs nothing), interleaved in one run: one untimed compile of each, then
-``_ROUNDS`` rounds alternating which goes first. Child CPU time
+(``<baseline dir>/<same path>``) at ``-O0`` and shipped ``-O2`` into a temp
+dir (installs nothing), interleaved in one run: one untimed compile of each,
+then ``_ROUNDS`` rounds alternating which goes first. Child CPU time
 (``resource.getrusage(RUSAGE_CHILDREN)`` deltas) decides; each side's figure
 is its minimum, since host noise only adds time. Timing both sides in the
 same run on the same compiler cancels the host's speed: on one VM a stored
 figure from another run read +10% to +43% on an unchanged tree, a same-run
-copy -3% to +4% (D-engines16-1606).
+copy -3% to +4% (D-engines16-1606). ``-O2`` carries the shipped helper's
+object flags (fortify, stack protector, PIE, CET) from
+``compiler/unshare.py`` / ``c-optimized-check``; ``-O0`` keeps
+``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs ``-O``).
 ``--check DIR`` fails when any source's figure grows more than
 ``--max-growth`` (default 25%) over its baseline copy's; sources without a
 copy, and copies without a source, are listed, not blocked. ``--refresh DIR``
@@ -187,6 +190,18 @@ def shipped_sources() -> list[Path]:
     return sorted(_ROOT.glob("src/**/*.c"))
 
 
+# Object-compile hardening that ``compiler/unshare.py`` /
+# ``c-optimized-check`` apply at ``-O2`` (linker-only ``-pie`` / ``-Wl,``
+# flags stay out: this tool compiles ``-c``). Measuring ``-O2`` without
+# them priced a cheaper compile than the shipped helper pays.
+_SHIPPED_O2_OBJECT_FLAGS = (
+    "-fstack-protector-strong",
+    "-D_FORTIFY_SOURCE=2",
+    "-fPIE",
+    "-fcf-protection",
+)
+
+
 def measure(source: Path, mode: str, tmp: Path) -> float:
     """Child CPU seconds of one compile of *source* at *mode*, the object written into *tmp*."""
     cc = pinned_cc()
@@ -209,6 +224,13 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
         }
     )
     obj = tmp / f"{source.stem}{mode}.o"
+    # ``-O2`` matches the shipped helper's object flags; ``-O0`` keeps
+    # ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs
+    # ``-O``, and distro specs may still inject it).
+    if mode == "-O2":
+        mode_flags = list(_SHIPPED_O2_OBJECT_FLAGS)
+    else:
+        mode_flags = ["-U_FORTIFY_SOURCE"]
     cmd = [
         cc,
         mode,
@@ -220,7 +242,7 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
         "-std=c11",
         *_WARNING_FLAGS,
         "-Werror",
-        "-U_FORTIFY_SOURCE",
+        *mode_flags,
         "-c",
         str(source),
         "-o",

@@ -50,10 +50,13 @@ def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) 
 def test_measured_flags_match_shipped_warning_set() -> None:
     # Measure what the gates and shipped helper pay: every -W flag in
     # compiler/unshare.py (except linker -Wl, spellings; this tool compiles -c)
-    # plus -Werror/-U_FORTIFY_SOURCE, so warning-pass cost cannot hide behind
-    # a -Wall-only measurement. The Makefile -O0 gate and c-fast compile
-    # recipe must stay in the same set, or the edit loop / cost check
-    # prices a cheaper pass than CI and the helper build.
+    # plus -Werror, so warning-pass cost cannot hide behind a -Wall-only
+    # measurement. -O0 keeps -U_FORTIFY_SOURCE like c-unoptimized-check;
+    # -O2 carries the shipped object hardening (fortify, stack protector,
+    # PIE, CET) so the cost gate does not price a cheaper -O2 than the
+    # helper. The Makefile -O0 gate and c-fast compile recipe must stay
+    # in the same warning set, or the edit loop / cost check prices a
+    # cheaper pass than CI and the helper build.
     unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
     shipped = {
         token.strip('",')
@@ -64,7 +67,15 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
     measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
     assert shipped <= measured
-    assert "-U_FORTIFY_SOURCE" in tool
+    assert '"-U_FORTIFY_SOURCE"' in tool or "'-U_FORTIFY_SOURCE'" in tool
+    assert c_compile_cost._SHIPPED_O2_OBJECT_FLAGS == (
+        "-fstack-protector-strong",
+        "-D_FORTIFY_SOURCE=2",
+        "-fPIE",
+        "-fcf-protection",
+    )
+    for flag in c_compile_cost._SHIPPED_O2_OBJECT_FLAGS:
+        assert flag in unshare, flag
     makefile = MAKEFILE.read_text(encoding="utf-8")
     unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split("\nc-optimized-check:", 1)[
         0
@@ -84,6 +95,9 @@ def test_measured_flags_match_shipped_warning_set() -> None:
         if token.startswith("-W") and not token.startswith("-Wl,")
     }
     assert gate_warnings <= fast_warnings
+    opt_recipe = makefile.split("\nc-optimized-check:", 1)[1].split("\nc-sanitizer-check:", 1)[0]
+    for flag in c_compile_cost._SHIPPED_O2_OBJECT_FLAGS:
+        assert flag in opt_recipe, flag
 
 
 def _padding(count: int) -> str:
