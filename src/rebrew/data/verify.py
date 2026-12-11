@@ -74,7 +74,7 @@ def verify_data_bytes(
     placement_symbols: dict[str, int] | None = (built_symbols or {}) if need_placement else None
     resolved: dict[tuple[str, int], tuple[int, str]] = {}
     by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
-    for module, va, fields in iter_data_symbols(db, section=None):
+    for module, va, fields in iter_data_symbols(db, section=None, deepcopy=False):
         if not module_visible_in_scope(module, scope):
             continue
         if placement_symbols is not None:
@@ -281,7 +281,7 @@ def section_symbol_bytes(
     info = load_binary(binary_path)
     by_va: dict[int, bytes] = {}
     sizes: dict[int, int] = {}
-    for module, va, val in iter_data_symbols(db, section=None):
+    for module, va, val in iter_data_symbols(db, section=None, deepcopy=False):
         declared = str(val.get("section") or "")
         if not _section_selected(declared, sections):
             continue

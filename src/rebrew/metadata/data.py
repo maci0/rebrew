@@ -414,19 +414,21 @@ def validate_data_field(key: str, value: Any) -> Any:
 
 
 def iter_data_symbols(
-    doc: dict[str, Any], section: str | None = ".data"
+    doc: dict[str, Any], section: str | None = ".data", *, deepcopy: bool = True
 ) -> Iterator[tuple[str, int, dict[str, Any]]]:
     """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``.
 
-    Rows are detached from *doc*: mutating a yielded dict (or a nested list
-    inside it) must not change the caller's document, which several callers
-    retain and re-iterate. ``parse_metadata_doc``'s ``deepcopy=False`` fast
-    path is for validation-only callers that discard the rows.
+    By default rows are detached from *doc*: mutating a yielded dict (or a
+    nested list inside it) must not change the caller's document, which
+    several callers retain and re-iterate. Read-only callers that discard
+    rows pass ``deepcopy=False`` to skip a whole-table clone
+    (``parse_metadata_doc``'s fast path; schema and duplicate-identity
+    checks still run).
     """
     from rebrew.metadata.document import parse_metadata_doc
 
     for (module, va), entry in parse_metadata_doc(
-        doc, known_fields=DATA_METADATA_FIELDS, deepcopy=True
+        doc, known_fields=DATA_METADATA_FIELDS, deepcopy=deepcopy
     ).items():
         if section is None or entry.get("section") == section:
             yield module, va, entry
