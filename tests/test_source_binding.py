@@ -677,9 +677,7 @@ class TestRebindRejectingControls:
         fwd = va64 + 1 + 5 + 0x1234
         back = va64 + 11 - 0x100  # second call at +6: negative rel32, backward call
         code64 = (
-            b"\x90\xe8" + struct.pack("<i", 0x1234)
-            + b"\xe8" + struct.pack("<i", -0x100)
-            + b"\xc3"
+            b"\x90\xe8" + struct.pack("<i", 0x1234) + b"\xe8" + struct.pack("<i", -0x100) + b"\xc3"
         )
         info64 = _info("x86_64", va64, code64)
         targets64 = [fwd, back, va64, fwd + 1, fwd & 0xFFFFFFFF]
