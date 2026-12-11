@@ -95,7 +95,9 @@ def detect_cycles(root: str) -> list[list[str]]:
     """
     root = os.path.normpath(root)
     package_root = str(Path(root).parent)
-    edges: dict[str, list[str]] = defaultdict(list)
+    # Sets, not lists: repeated ``import rebrew.x`` / ``from rebrew.x import …``
+    # lines would otherwise make Tarjan revisit the same successor.
+    edges: dict[str, set[str]] = defaultdict(set)
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for file in sorted(files):
@@ -107,7 +109,7 @@ def detect_cycles(root: str) -> list[list[str]]:
             if file == "__init__.py":
                 mod_name = mod_name[: -len(".__init__")]
             for imp in _get_imports(path, "rebrew", module_name=mod_name):
-                edges[mod_name].append(imp)
+                edges[mod_name].add(imp)
 
     # Tarjan's strongly connected components algorithm
     index_counter = [0]

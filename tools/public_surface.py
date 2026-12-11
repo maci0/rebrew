@@ -626,7 +626,15 @@ def public_surface(
     if source is not None:
         paths = sorted(p for p in source if p.suffix == ".py")
     else:
-        paths = sorted(root.rglob("*.py"))
+        # Skip ``__pycache__`` while walking: rglob would still descend into
+        # every bytecode directory looking for ``*.py`` it will never find.
+        found: list[Path] = []
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for name in files:
+                if name.endswith(".py"):
+                    found.append(Path(dirpath) / name)
+        paths = sorted(found)
     # Parse all before scoring: a default may name another module's constant.
     entries: list[tuple[str, Path, str]] = []
     for path in paths:

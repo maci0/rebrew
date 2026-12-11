@@ -165,18 +165,22 @@ def partition(
     )
     fallback = statistics.median(usable.values()) if usable else None
 
-    def load(path: Path) -> float:
+    # Resolve each path's load once: the size fallback is a ``stat`` syscall,
+    # and the pick loop must not re-enter it after the sort key already did.
+    file_loads: dict[Path, float] = {}
+    for path in files:
         if usable is not None and path in usable:
-            return usable[path]
-        if fallback is not None:
-            return fallback
-        return float(path.stat().st_size)
+            file_loads[path] = usable[path]
+        elif fallback is not None:
+            file_loads[path] = fallback
+        else:
+            file_loads[path] = float(path.stat().st_size)
 
     loads = [0.0] * len(shards)
-    for path in sorted(files, key=lambda p: (-load(p), p.name)):
+    for path in sorted(files, key=lambda p: (-file_loads[p], p.name)):
         lightest = loads.index(min(loads))
         shards[lightest].append(path)
-        loads[lightest] += load(path)
+        loads[lightest] += file_loads[path]
     return [sorted(shard) for shard in shards]
 
 

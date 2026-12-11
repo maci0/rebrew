@@ -71,7 +71,10 @@ def is_skipped(project: Path) -> bool:
     if not agents.is_file():
         return False
     try:
-        head = agents.read_text(encoding="utf-8", errors="replace")[:800]
+        # Status markers live in the opening section; do not pull the whole
+        # AGENTS.md (which can carry long target notes) into memory.
+        with agents.open("rb") as handle:
+            head = handle.read(800).decode("utf-8", errors="replace")
     except OSError:
         return False
     if "SKIPPED" in head and ("not a decomp target" in head or "skipped" in head.lower()):

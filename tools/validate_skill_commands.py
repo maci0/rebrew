@@ -88,22 +88,54 @@ def _command_tree() -> TyperBaseCommand:
     return typer.main.get_command(app)
 
 
-def _registered_flags(subcommand: str) -> set[str] | None:
-    """Resolve a mounted command and return its declared long option names."""
-    command = _command_tree()
-    for name in subcommand.split():
+@cache
+def _resolve_route(path: tuple[str, ...]) -> TyperBaseCommand | None:
+    """Walk the composed tree for *path*; None when any segment is missing."""
+    command: TyperBaseCommand = _command_tree()
+    for name in path:
         if not isinstance(command, TyperGroup):
             return None
         child = command.get_command(TyperContext(command), name)
         if child is None:
             return None
         command = child
+    return command
+
+
+def _registered_flags(subcommand: str) -> set[str] | None:
+    """Resolve a mounted command and return its declared long option names."""
+    parts = tuple(subcommand.split())
+    command = _resolve_route(parts)
+    if command is None:
+        return None
     return {
         flag
         for param in command.params
         for flag in (*param.opts, *getattr(param, "secondary_opts", ()))
         if flag.startswith("--")
     }
+
+
+@cache
+def _mounted_prefix(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    """Longest mounted route prefix of *tokens*, retaining a trailing unknown.
+
+    Matches ``_parse_command``: an unknown segment is kept so callers can
+    report ``subcommand not found``, but scanning stops there.
+    """
+    if not tokens:
+        return ()
+    command: TyperBaseCommand = _command_tree()
+    path: list[str] = []
+    for token in tokens:
+        if not isinstance(command, TyperGroup):
+            break
+        child = command.get_command(TyperContext(command), token)
+        path.append(token)
+        if child is None:
+            break
+        command = child
+    return tuple(path)
 
 
 def _parse_command(line: str) -> tuple[str, list[str]] | None:
@@ -126,22 +158,13 @@ def _parse_command(line: str) -> tuple[str, list[str]] | None:
     if not _SUBCMD_RE.fullmatch(subcommand):
         return None
 
-    import typer
-
-    command = _command_tree()
-    path: list[str] = []
+    route_tokens: list[str] = []
     for token in tokens[1:]:
         token = token.strip("\"'")
         if token.startswith("-") or _is_placeholder(token):
             break
-        if not isinstance(command, TyperGroup):
-            break
-        context = typer._click.core.Context(command)
-        child = command.get_command(context, token)
-        path.append(token)
-        if child is None:
-            break  # retain an unknown route so its help probe reports the error
-        command = child
+        route_tokens.append(token)
+    path = _mounted_prefix(tuple(route_tokens))
     subcommand = " ".join(path) or subcommand
 
     return subcommand, [f for f in _FLAG_RE.findall(line) if f not in _SKIP_FLAGS]

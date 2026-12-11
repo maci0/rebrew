@@ -124,29 +124,37 @@ def reduce_make_expressions(shell: str) -> str:
     """
     out: list[str] = []
     i = 0
-    while i < len(shell):
-        pair = shell[i : i + 2]
-        if pair == "$(":
-            depth = 1
-            j = i + 2
-            while j < len(shell) and depth > 0:
-                if shell[j] == "(":
-                    depth += 1
-                elif shell[j] == ")":
-                    depth -= 1
-                j += 1
-            inner = shell[i + 2 : j - 1] if depth == 0 else shell[i + 2 :]
-            out.append("$" + inner if _PLAIN_VAR_RE.fullmatch(inner) else "x")
-            i = j
-        elif pair == "$$":
-            out.append("$")
-            i += 2
-        elif shell[i] == "$" and i + 1 < len(shell) and shell[i + 1] in "@<^*?":
-            out.append("x")
-            i += 2
-        else:
-            out.append(shell[i])
+    n = len(shell)
+    while i < n:
+        if shell[i] == "$" and i + 1 < n:
+            nxt = shell[i + 1]
+            if nxt == "(":
+                depth = 1
+                j = i + 2
+                while j < n and depth > 0:
+                    if shell[j] == "(":
+                        depth += 1
+                    elif shell[j] == ")":
+                        depth -= 1
+                    j += 1
+                inner = shell[i + 2 : j - 1] if depth == 0 else shell[i + 2 :]
+                out.append("$" + inner if _PLAIN_VAR_RE.fullmatch(inner) else "x")
+                i = j
+                continue
+            if nxt == "$":
+                out.append("$")
+                i += 2
+                continue
+            if nxt in "@<^*?":
+                out.append("x")
+                i += 2
+                continue
+        # Plain run: one slice instead of one list entry per character.
+        start = i
+        i += 1
+        while i < n and shell[i] != "$":
             i += 1
+        out.append(shell[start:i])
     return "".join(out)
 
 
