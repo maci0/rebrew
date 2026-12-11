@@ -966,9 +966,7 @@ class TestInitAgentSkills:
         template = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
         assert "## Agent Skills" in template
 
-    def test_packaged_skill_files_build_outside_lock(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_packaged_skill_files_build_outside_lock(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Cold-fill reads must not run under ``_PACKAGED_SKILL_CACHE_LOCK``.
 
         The memo used to read every packaged skill file while holding that

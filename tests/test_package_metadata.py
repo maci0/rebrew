@@ -143,9 +143,7 @@ def _local_module_names() -> set[str]:
 def _tests_py_files() -> tuple[Path, ...]:
     """``tests/**/*.py`` paths; collection audits re-walk the same tree."""
     return tuple(
-        path
-        for path in sorted((ROOT / "tests").rglob("*.py"))
-        if "__pycache__" not in path.parts
+        path for path in sorted((ROOT / "tests").rglob("*.py")) if "__pycache__" not in path.parts
     )
 
 

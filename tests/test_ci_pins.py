@@ -85,9 +85,7 @@ _PROFILING_TIMED_RE = re.compile(
     r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
     r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
 )
-_PROFILING_STANDARD_PIN_RE = re.compile(
-    r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b"
-)
+_PROFILING_STANDARD_PIN_RE = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
 _PROFILING_TIMED_HINT_RE = re.compile(
     r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
     r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
@@ -313,9 +311,7 @@ def _cmake_bool_last(line: str, name: str) -> bool | None:
 @cache
 def _cmake_define_values_re(name: str) -> re.Pattern[str]:
     """``-D<name>`` value finder; cached so surface scans do not recompile."""
-    return re.compile(
-        r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)"
-    )
+    return re.compile(r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)")
 
 
 @cache
@@ -1462,9 +1458,7 @@ class TestCiPins:
         write cannot fail on a clean tree.
         """
         assert "--junitxml=build/coverage/junit-test.xml" in _makefile_text()
-        test_recipe = (
-            _makefile_text().split("\ntest:", 1)[1].split("\n\n", 1)[0]
-        )
+        test_recipe = _makefile_text().split("\ntest:", 1)[1].split("\n\n", 1)[0]
         assert "mkdir -p build/coverage" in test_recipe
         # The record must feed the balancer: ``coverage_shards`` reads shard
         # records plus this gauge and consumes it (same-dir timings), so hook
@@ -1515,11 +1509,7 @@ class TestCiPins:
         ``--durations`` and a junit record. Same shape here, with the
         directory created first so the write cannot fail on a clean tree.
         """
-        recipe = (
-            _makefile_text()
-            .split("\ngen-skills-check:", 1)[1]
-            .split("\n\n", 1)[0]
-        )
+        recipe = _makefile_text().split("\ngen-skills-check:", 1)[1].split("\n\n", 1)[0]
         assert "--junitxml=build/coverage/junit-skills.xml" in recipe
         assert "--durations=20" in recipe
         assert "-rs" in recipe
@@ -3520,9 +3510,7 @@ class TestCiPins:
         # before, so an inline `uv venv` / `uv sync` is a regression.
         assert "uv venv .venv-pkg" not in package_job
         assert ".venv-pkg/bin/python" not in package_job
-        recipe = (
-            _makefile_text().split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
-        )
+        recipe = _makefile_text().split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
         assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
         assert "uv pip install --python .venv-pkg --no-deps --no-index" in recipe
         assert "dist/rebrew.buildinfo" in package_job
@@ -3539,11 +3527,7 @@ class TestCiPins:
         interpreter, so running them on both matrix entries doubles their cost
         for a result that cannot differ.  Same posture as the coverage floor.
         """
-        test_job = (
-            _ci_yml_text()
-            .split("\n  test:\n", 1)[1]
-            .split("\n  pre-commit:\n", 1)[0]
-        )
+        test_job = _ci_yml_text().split("\n  test:\n", 1)[1].split("\n  pre-commit:\n", 1)[0]
         steps = test_job.split("\n      - name: ")[1:]
         assert steps, "no steps in the test job"
         pinned = _python_version_text().strip()
@@ -3724,9 +3708,7 @@ class TestCiPins:
         with everything else.
         """
         package_job = (
-            _ci_yml_text()
-            .split("\n  package:\n", 1)[1]
-            .split("\n  cli-contract:\n", 1)[0]
+            _ci_yml_text().split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         )
         step = next(
             block for block in package_job.split("\n      - name: ") if "make build-repro" in block
@@ -3736,9 +3718,7 @@ class TestCiPins:
         # environment; the Makefile default cannot supply it.
         assert "SOURCE_DATE_EPOCH=" in step
         assert "export SOURCE_DATE_EPOCH" in step
-        pr_check = re.search(
-            r"(?m)^pr-check:(?P<deps>[^\n]*)$", _makefile_text()
-        )
+        pr_check = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", _makefile_text())
         assert pr_check is not None
         assert "build-repro" in pr_check.group("deps").split()
 
@@ -4211,9 +4191,7 @@ class TestCiPins:
         """Static contract: Makefile sed pattern matches the exact pyproject pin."""
         import tomllib
 
-        requires = tomllib.loads(_pyproject_text())[
-            "build-system"
-        ]["requires"]
+        requires = tomllib.loads(_pyproject_text())["build-system"]["requires"]
         assert len(requires) == 1
         assert requires[0].startswith("setuptools==")
         pin = requires[0].removeprefix("setuptools==")
@@ -5667,9 +5645,7 @@ unshare() {
         """
         import yaml
 
-        recipe = (
-            _makefile_text().split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
-        )
+        recipe = _makefile_text().split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
         assert "--managed-python --python $(PYTHON_PIN)" in recipe
         assert "--no-default-groups --group dev" in recipe
         pin = _python_version_text().strip()
@@ -6126,11 +6102,7 @@ unshare() {
         # doctor/setup run warn-yamllint, not the make check recipe: both
         # hooks skip without yamllint, so the warn must name yaml-config
         # too or a green doctor log never says the rule set went unchecked.
-        warn_yaml = (
-            _makefile_text()
-            .split("\nwarn-yamllint:\n", 1)[1]
-            .split("\n\n", 1)[0]
-        )
+        warn_yaml = _makefile_text().split("\nwarn-yamllint:\n", 1)[1].split("\n\n", 1)[0]
         assert "SKIPPED-yaml-config: yamllint not on PATH" in warn_yaml, (
             "warn-yamllint must name the yamllint-config skip, not only SKIPPED-yaml"
         )
@@ -6306,14 +6278,22 @@ unshare() {
         With no path argument pytest collects ``testpaths`` from
         pyproject.toml, so an empty ``T`` silently turned the single-file
         loop into a full-suite run. The recipe names the usage and the
-        ``make test`` spelling before pytest starts.
+        ``make test`` spelling before pytest starts. ``ensure-test-one-t``
+        runs first so host soft-warns cannot bury that usage error.
         """
         makefile = _makefile_text()
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        early = makefile.split("\nensure-test-one-t:\n", 1)[1].split("\n\n", 1)[0]
         assert '[ -z "$(T)" ]' in recipe
+        assert '[ -z "$(T)" ]' in early
         assert "make test-one needs a target" in recipe
+        assert "make test-one needs a target" in early
         assert "For the full suite use 'make test'." in recipe
         assert recipe.index('[ -z "$(T)" ]') < recipe.index('pytest "$$@"')
+        assert "ensure-test-one-t" in _makefile_prereqs("test-one")
+        dep_line = re.search(r"(?m)^test-one:(?P<deps>[^\n]*)$", makefile)
+        assert dep_line is not None
+        assert dep_line.group("deps").split()[0] == "ensure-test-one-t"
         # Bare `make test-one` must refuse the same way: a `T ?=` default
         # file made the documented no-argument refusal a silent run of a
         # file the caller never named (CONTRIBUTING.md promises it refuses).
@@ -6331,8 +6311,12 @@ unshare() {
         failed after push). A separate ``make format-check`` step
         re-ran that dependency verbatim — same verdict, second wall
         time on the critical chain — so the job must not spell it.
+        Drift must name ``make format`` so a clean-tree failure is not
+        a wall of ruff diffs with no fix.
         """
         assert "format-check" in _makefile_prereqs("lint")
+        recipe = _makefile_text().split("\nformat-check:", 1)[1].split("\n\n", 1)[0]
+        assert "Fix with: make format" in recipe
         ci = _ci_yml_text()
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make lint" in lint_job
@@ -6978,9 +6962,7 @@ unshare() {
         assert "ZERO_AR_DATE" in tool
         assert '"CCACHE_DISABLE": "1"' in tool
         assert '"SCCACHE_DISABLE": "1"' in tool
-        lint_job = (
-            _ci_yml_text().split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        )
+        lint_job = _ci_yml_text().split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-compile-cost" in lint_job
         # One check per lint run, required to verdict: re-timing and
         # diffing the baseline failed every run (timings never repeat
@@ -8186,9 +8168,7 @@ class TestToolchainSync:
 
     def test_drift_gate_names_the_failing_sources(self) -> None:
         """A red nightly must say which source failed, not just exit 1."""
-        drift = _sync_yml_text().rsplit(
-            "name: Check toolchain source drift\n", 1
-        )[1]
+        drift = _sync_yml_text().rsplit("name: Check toolchain source drift\n", 1)[1]
         assert "sources that are neither current nor static:" in drift
         assert "select(.value as $s | $ok | index($s) | not)" in drift
 

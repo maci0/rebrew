@@ -85,7 +85,7 @@ def _load_done(done: Path) -> Any | None:
     """Return the stored JSON value, or ``None`` when the marker is unusable."""
     try:
         return json.loads(done.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except OSError, UnicodeError, json.JSONDecodeError:
         with contextlib.suppress(OSError):
             done.unlink()
         return None

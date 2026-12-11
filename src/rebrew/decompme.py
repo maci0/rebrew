@@ -774,13 +774,14 @@ def record_upload(
             entries[digest] = {"slug": slug, "claim_token": claim_token, "api": api, "at": str(now)}
             fresh = {k: v for k, v in entries.items() if _is_recent(v, now)}
             if len(fresh) > _UPLOADS_MAX_ENTRIES:
+
                 def _at_key(kv: tuple[str, dict[str, str]]) -> float:
                     raw = kv[1].get("at", 0)
                     if isinstance(raw, bool):
                         return float("-inf")
                     try:
                         stamp = float(raw or 0)
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         return float("-inf")
                     return stamp if math.isfinite(stamp) else float("-inf")
 
@@ -810,7 +811,7 @@ def _is_recent(entry: dict[str, str], now: float) -> bool:
         return False
     try:
         at = float(raw_at or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     if not math.isfinite(at) or not math.isfinite(now):
         return False

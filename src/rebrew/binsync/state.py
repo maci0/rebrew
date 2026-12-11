@@ -1546,7 +1546,10 @@ def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
         cached = _STATE_TYPE_QUERIES.get(language)
         if cached is not None:
             return cached
-        if language not in _STATE_TYPE_QUERIES and len(_STATE_TYPE_QUERIES) >= _STATE_TYPE_QUERIES_MAX:
+        if (
+            language not in _STATE_TYPE_QUERIES
+            and len(_STATE_TYPE_QUERIES) >= _STATE_TYPE_QUERIES_MAX
+        ):
             _STATE_TYPE_QUERIES.pop(next(iter(_STATE_TYPE_QUERIES)))
         _STATE_TYPE_QUERIES[language] = compiled
         return compiled

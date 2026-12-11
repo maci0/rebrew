@@ -590,9 +590,7 @@ def main(
                     with self._lock:
                         if not self._loaded:
                             self.update(
-                                historical_source_paths(
-                                    meta or {}, metadata_directory, cfg.root
-                                )
+                                historical_source_paths(meta or {}, metadata_directory, cfg.root)
                             )
                             self._loaded = True
                         return super().__contains__(item)

@@ -90,9 +90,7 @@ def _warnings_for(
     known = known_toolchains if known_toolchains is not None else ", ".join(sorted(TOOLCHAINS))
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
-            warnings.append(
-                f"{label} declares unknown toolchain {name!r} (known: {known})"
-            )
+            warnings.append(f"{label} declares unknown toolchain {name!r} (known: {known})")
 
     if lib_step and lib_step.get("presets"):
         preset_table = presets if presets is not None else all_library_presets()

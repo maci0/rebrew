@@ -244,9 +244,7 @@ def audit_rounding(expected: dict[str, tuple[int, int]], actual: dict[str, int])
                 shift_vas.setdefault(va - ref[0], []).append(va)
         for row in deviations:
             later = shift_vas.get(row["deviation"], ())
-            row["following_shifted"] = len(later) - bisect_right(
-                later, int(row["actual"], 16)
-            )
+            row["following_shifted"] = len(later) - bisect_right(later, int(row["actual"], 16))
     earliest = deviations[0] if deviations else None
     return {
         "deviations": deviations,

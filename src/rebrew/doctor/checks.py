@@ -989,9 +989,7 @@ def _touch_fix(paths: list[Path]) -> str:
     return "Create with: touch " + " ".join(shlex.quote(str(path)) for path in paths)
 
 
-def check_source_files(
-    cfg: ProjectConfig, *, scanned: Sequence[Path] | None = None
-) -> CheckResult:
+def check_source_files(cfg: ProjectConfig, *, scanned: Sequence[Path] | None = None) -> CheckResult:
     """Check that at least one source file exists in reversed_dir.
 
     *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the

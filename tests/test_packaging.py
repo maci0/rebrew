@@ -91,9 +91,7 @@ CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Perform
 
 _GLUED_HEADING = re.compile(r"^### (" + "|".join(CHANGELOG_GROUPS) + r")- (.*)$")
 #: Direct-dep floor lines in pyproject; compiled once for the lock sweep.
-_DEP_FLOOR_RE = re.compile(
-    r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)"
-)
+_DEP_FLOOR_RE = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)")
 
 # Dev-only trees MANIFEST.in keeps out of the sdist: ``test_prunes_dev_trees``
 # checks the manifest text, ``test_built_sdist_omits_dev_trees_and_egg_info_residue``

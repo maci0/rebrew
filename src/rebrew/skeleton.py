@@ -1121,9 +1121,7 @@ def _run_batch_mode(
                 # Re-check under the lock: the pre-generate exists() is only a
                 # fast skip; a concurrent creator can land before we write.
                 if filepath.exists() and not force:
-                    console.print(
-                        f"[yellow]SKIP[/] {untrusted_ident(rel_path)} (already exists)"
-                    )
+                    console.print(f"[yellow]SKIP[/] {untrusted_ident(rel_path)} (already exists)")
                     continue
                 overwrite_backup = _preserve_overwrite(cfg, filepath)
                 atomic_write_text(filepath, content, encoding="utf-8")
@@ -1387,8 +1385,7 @@ def _run_append_mode(
                 error_exit(str(exc), json_mode=json_output)
             if current_text != existing_text:
                 error_exit(
-                    "append target changed; review a new skeleton preview "
-                    "(nothing was written)",
+                    "append target changed; review a new skeleton preview (nothing was written)",
                     json_mode=json_output,
                 )
             if existing is not None:

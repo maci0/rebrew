@@ -124,9 +124,7 @@ def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> 
     assert load_tomllib(path) == {"name": "v2"}
 
 
-def test_load_tomllib_clones_outside_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_load_tomllib_clones_outside_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Hit-path clone must not run under ``_TOML_CACHE_LOCK``.
 
     The cache used to call ``clone_plain`` (and a racy-window re-read) while

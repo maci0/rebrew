@@ -730,9 +730,7 @@ def per_file_pin(
     An absent pin is ``(None, "")``. An unreadable legacy build tree can
     raise ``OSError``.
     """
-    identity, model = _cmake_source_groups(
-        build_dir, artifact.resolve() if artifact else None
-    )
+    identity, model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
     if model is not None and model[1]:
         root, groups = model
         key = _exact_in_index(

@@ -61,9 +61,7 @@ def _texts(root: Path) -> dict[str, str]:
 def _skills() -> dict[str, str]:
     """Every packaged SKILL.md, keyed by its skill name (its directory)."""
     return {
-        rel.split("/")[0]: text
-        for rel, text in _texts(_SRC).items()
-        if rel.endswith("/SKILL.md")
+        rel.split("/")[0]: text for rel, text in _texts(_SRC).items() if rel.endswith("/SKILL.md")
     }
 
 
@@ -283,8 +281,7 @@ class TestSkillFacts:
 
         text = _texts(_SRC)["rebrew-matching/references/flag-sweep.md"]
         documented = {
-            tier: int(count.replace(",", ""))
-            for tier, count in _FLAG_SWEEP_TIER_RE.findall(text)
+            tier: int(count.replace(",", "")) for tier, count in _FLAG_SWEEP_TIER_RE.findall(text)
         }
 
         profile = "msvc-6.0"

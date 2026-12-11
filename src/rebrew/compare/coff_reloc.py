@@ -442,7 +442,9 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
         return frozenset()
     thunks = tuple(
         # type() rejects bool: isinstance(True, int) would mask VA 1 as an IAT thunk.
-        (va & 0xFFFFFFFF) for va in (getattr(cfg, "iat_thunks", None) or []) if type(va) is int
+        (va & 0xFFFFFFFF)
+        for va in (getattr(cfg, "iat_thunks", None) or [])
+        if type(va) is int
     )
     return _iat_region(str(binary), thunks, binary_fingerprint(binary))
 

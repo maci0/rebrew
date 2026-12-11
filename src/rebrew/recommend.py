@@ -1112,9 +1112,7 @@ def _collect_hygiene(
 
         funcs = cached_function_list(cfg)
         # type() rejects bool: isinstance(True, int) / int(True) would rank VA 1.
-        stub = recommend_stub_sort(
-            [va for f in funcs if type(va := f["va"]) is int], covered
-        )
+        stub = recommend_stub_sort([va for f in funcs if type(va := f["va"]) is int], covered)
         if stub:
             recs.append(stub)
         bare = sum(

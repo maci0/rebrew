@@ -497,7 +497,7 @@ def _enum_values(ast: dict[str, Any]) -> dict[str, str]:
                         previous = raw
                     else:
                         previous = None
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     previous = None
             else:
                 previous = None

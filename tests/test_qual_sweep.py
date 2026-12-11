@@ -329,11 +329,19 @@ class TestWinnerIsIndependentOfThreadOrder:
             lock = threading.Lock()
             src_holder: list[Path] = []
 
-            def score(cfg: object, path: Path, *args: object) -> tuple[float, int]:
-                with lock:
-                    worker_threads.add(threading.get_ident())
-                    if src_holder and path.resolve() != src_holder[0].resolve():
-                        scored.append(path.name)
+            def score(
+                cfg: object,
+                path: Path,
+                *args: object,
+                _lock: threading.Lock = lock,
+                _worker_threads: set[int] = worker_threads,
+                _src_holder: list[Path] = src_holder,
+                _scored: list[str] = scored,
+            ) -> tuple[float, int]:
+                with _lock:
+                    _worker_threads.add(threading.get_ident())
+                    if _src_holder and path.resolve() != _src_holder[0].resolve():
+                        _scored.append(path.name)
                 # Never improve on the baseline: one round, every candidate.
                 return (10.0, 12)
 
@@ -347,7 +355,9 @@ class TestWinnerIsIndependentOfThreadOrder:
                 cfg = SimpleNamespace(root=tmp_path)
                 sel = SimpleNamespace(symbol="_demo@4", size=12)
                 monkeypatch.setattr(
-                    rebrew.matching.qual_sweep, "require_config", lambda **k: cfg
+                    rebrew.matching.qual_sweep,
+                    "require_config",
+                    lambda _cfg=cfg, **k: _cfg,
                 )
                 monkeypatch.setattr(
                     rebrew.matching.qual_sweep,

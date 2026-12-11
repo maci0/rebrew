@@ -839,9 +839,7 @@ def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
 def _package_py_files() -> tuple[Path, ...]:
     """Packaged ``*.py`` paths under ``src/rebrew``; import gates re-walk once."""
     return tuple(
-        path
-        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
-        if "__pycache__" not in path.parts
+        path for path in sorted(PACKAGE_ROOT.rglob("*.py")) if "__pycache__" not in path.parts
     )
 
 

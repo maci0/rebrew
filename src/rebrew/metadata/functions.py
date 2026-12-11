@@ -2267,7 +2267,10 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         cached = _LIBRARY_META_CACHE.get(key)
         raced = cached[1] if cached is not None and cached[0] == fp else None
         if raced is None:
-            if key not in _LIBRARY_META_CACHE and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
+            if (
+                key not in _LIBRARY_META_CACHE
+                and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX
+            ):
                 _LIBRARY_META_CACHE.pop(next(iter(_LIBRARY_META_CACHE)))
             _LIBRARY_META_CACHE[key] = (fp, raw)
             raced = raw

@@ -1228,9 +1228,7 @@ def main(
         # only accept (cfg, json_output=) still bind; a non-default page passes
         # the paging kwargs.
         if offset_val or limit_val is not None:
-            report_cu_map(
-                cfg, json_output=json_output, offset=offset_val, limit=limit_val
-            )
+            report_cu_map(cfg, json_output=json_output, offset=offset_val, limit=limit_val)
         else:
             report_cu_map(cfg, json_output=json_output)
         return

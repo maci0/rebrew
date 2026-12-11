@@ -100,7 +100,7 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
         return False
     try:
         return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
-    except (OverflowError, ValueError, ArithmeticError):
+    except OverflowError, ValueError, ArithmeticError:
         return False
 
 

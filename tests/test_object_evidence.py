@@ -112,9 +112,7 @@ class TestLiteralEvidence:
             (4, ""),
         ],
     )
-    def test_literal_payload_reloc_overlap_is_recorded(
-        self, pool_reloc: int, error: str
-    ) -> None:
+    def test_literal_payload_reloc_overlap_is_recorded(self, pool_reloc: int, error: str) -> None:
         # Indexed reloc probes must keep the same overlap as a linear
         # scan: a planted DIR32 inside the literal extent fails the
         # payload, and one that only touches the boundary stays clean.

@@ -94,7 +94,7 @@ def _stop_shard(proc: subprocess.Popen[bytes], *, grace_s: float = 30) -> None:
         poll = getattr(proc, "poll", None)
         if poll is not None and poll() is not None:
             return
-    except (OSError, AttributeError):
+    except OSError, AttributeError:
         return
     with contextlib.suppress(OSError, AttributeError):
         proc.kill()

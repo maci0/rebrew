@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from memory_cap import CAP_HEADROOM_BYTES, address_space_cap
 
 pytestmark = pytest.mark.skipif(

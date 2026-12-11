@@ -456,11 +456,7 @@ def repair_inventory_extents(
         _running = -1
         for _sva in starts:
             _srow = rows[_sva]
-            _ssize = (
-                updates[_sva]
-                if _sva in updates
-                else _row_int(_srow["size"], field="size")
-            )
+            _ssize = updates[_sva] if _sva in updates else _row_int(_srow["size"], field="size")
             _running = max(_running, _sva + _ssize)
             _prefix_end.append(_running)
         changed = []
