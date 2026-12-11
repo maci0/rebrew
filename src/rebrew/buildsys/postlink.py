@@ -908,6 +908,12 @@ def run_fixers(
         alignment_unmeasured = not meta.operands and not meta.calls
 
     reports: list[FixerReport] = []
+    # Geometry from the last successful re-parse is still current while the
+    # buffer is unchanged, so a fixer that changed nothing costs no re-parse
+    # for its successor; the first fixer always re-parses (headers may have
+    # moved since the on-disk load). ``before`` doubles as the re-parse
+    # input: it is the same bytes, materialized once.
+    geometry_current = False
     for name in names:
         before = bytes(built)
         # Earlier fixers rewrite the headers (section RVAs/sizes, e_lfanew),
@@ -918,17 +924,21 @@ def run_fixers(
         # report reads as a measured pass. Name it in this fixer's report
         # (mirrors the unmeasured-alignment note) so the verdict says so.
         stale_geometry = False
-        try:
-            info_b = binary_info_from_bytes(bytes(built), built_path)
-        except ValueError:
-            stale_geometry = True
+        if not geometry_current:
+            try:
+                info_b = binary_info_from_bytes(before, built_path)
+                geometry_current = True
+            except ValueError:
+                stale_geometry = True
         report = FIXERS[name](built, meta, info_b)
         if stale_geometry:
             report.messages.append(
                 "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
                 "geometry -- result decides nothing about the current layout"
             )
-        report.changed = before != bytes(built)  # byte-diff is authoritative
+        after = bytes(built)
+        report.changed = before != after  # byte-diff is authoritative
+        geometry_current = geometry_current and not report.changed
         if alignment_unmeasured and name in ("data", "pe-metadata"):
             report.messages.append(
                 "layout package has no .text layout-map entries; "

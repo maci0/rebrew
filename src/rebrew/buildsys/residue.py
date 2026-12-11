@@ -436,6 +436,10 @@ def main(
     patched = bytearray(original)
     fixers = []
     if meta is not None:
+        # Same geometry-reuse rule as postlink.run_fixers: re-parse only
+        # when the previous fixer changed the buffer; ``before`` is the
+        # re-parse input, materialized once.
+        geometry_current = False
         for name in FIXER_ORDER:
             before = bytes(patched)
             # A failed re-parse must not silently reuse stale geometry: the
@@ -443,10 +447,12 @@ def main(
             # offsets. Name it on this fixer's row (and the console line)
             # so the verdict says it decides nothing about the current layout.
             stale_geometry = False
-            try:
-                info_b = binary_info_from_bytes(bytes(patched), built_path)
-            except ValueError:
-                stale_geometry = True
+            if not geometry_current:
+                try:
+                    info_b = binary_info_from_bytes(before, built_path)
+                    geometry_current = True
+                except ValueError:
+                    stale_geometry = True
             try:
                 report = FIXERS[name](patched, meta, info_b)
             except ValueError as exc:
@@ -458,6 +464,7 @@ def main(
                     "geometry -- result decides nothing about the current layout"
                 )
             report.changed = before != patched
+            geometry_current = geometry_current and not report.changed
             result = report.as_dict()
             changed_sections = {}
             if report.changed:

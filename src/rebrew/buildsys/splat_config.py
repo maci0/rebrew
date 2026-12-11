@@ -432,6 +432,16 @@ class Segment:
     vram: int | None
     bss_size: int | None
     subsegments: tuple[Subsegment, ...]
+    # Sorted subsegment rom starts for ``subsegment_at`` bisecting;
+    # ``()`` marks an unsorted segment (linear scan). Excluded from
+    # equality so the index never changes model comparison.
+    _sub_starts: tuple[int, ...] = field(default=(), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        raw = tuple(sub.rom_start for sub in self.subsegments)
+        object.__setattr__(
+            self, "_sub_starts", raw if raw == tuple(sorted(raw)) else ()
+        )
 
     @property
     def rom_size(self) -> int | None:
@@ -448,12 +458,37 @@ class Segment:
         """
         if self.vram is None or self.rom_start is None:
             return None
-        for index, sub in enumerate(self.subsegments):
-            sub_end = (
-                self.subsegments[index + 1].rom_start
-                if index + 1 < len(self.subsegments)
-                else self.rom_end
-            )
+        subs = self.subsegments
+        if not subs:
+            return None
+        # Bisect on cached sorted starts: the importer resolves every
+        # symbol through here, so a linear scan is O(symbols x
+        # subsegments). Unsorted input keeps the exact linear scan below,
+        # first match wins, as before.
+        starts = self._sub_starts
+        if starts:
+            import bisect
+
+            # Last subsegment whose start is at or below *va*, in rom space.
+            rom_va = self.rom_start + (va - self.vram)
+            index = bisect.bisect_right(starts, rom_va) - 1
+            if index < 0:
+                return None
+            lo = self.vram + (subs[index].rom_start - self.rom_start)
+            if va < lo:
+                return None
+            # A missing segment end leaves the last span unbounded in the
+            # linear scan (skipped, no match); a known end still excludes
+            # *va* past it. Non-last spans end at the next start, which
+            # bisect already placed *va* below.
+            if index + 1 == len(subs):
+                if self.rom_end is None:
+                    return None
+                if self.vram + (self.rom_end - self.rom_start) <= va:
+                    return None
+            return subs[index]
+        for index, sub in enumerate(subs):
+            sub_end = subs[index + 1].rom_start if index + 1 < len(subs) else self.rom_end
             if sub_end is None:
                 continue
             lo = self.vram + (sub.rom_start - self.rom_start)
