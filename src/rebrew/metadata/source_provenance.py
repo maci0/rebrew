@@ -206,11 +206,29 @@ _READ_CACHE: dict[
 _READ_CACHE_LOCK = threading.Lock()
 
 
-def clear_source_read_cache() -> None:
-    """Drop memoized source reads, so the next read re-parses the store."""
+def clear_source_read_cache(*, cold: bool = False) -> None:
+    """Drop memoized source reads, so the next read re-parses the store.
+
+    ``cold=True`` also deletes the on-disk source sidecars beside the
+    stores this process has read, so the next read re-parses the TOML
+    instead of decoding the sidecar a prior read wrote. Without it the
+    in-memory clear still hits the disk JSON, passing a parse regression
+    unseen under a cold claim (mirrors ``clear_metadata_cache``).
+    """
+    sidecars: list[Path] = []
     with _READ_CACHE_LOCK:
+        if cold:
+            # Track read stores via _READ_CACHE keys (repopulated on hit).
+            seen: set[Path] = set()
+            for key in (*_READ_CACHE, *_PATHS_CACHE):
+                store_path = key[0]
+                if isinstance(store_path, Path) and store_path not in seen:
+                    seen.add(store_path)
+                    sidecars.append(_source_cache_file(store_path))
         _READ_CACHE.clear()
         _PATHS_CACHE.clear()
+    for sidecar in sidecars:
+        sidecar.unlink(missing_ok=True)
 
 
 _SOURCE_CACHE_VERSION = 1
