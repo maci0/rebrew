@@ -1894,7 +1894,7 @@ class VersionedGroup(TyperGroup):
             self._reject_bad_root_output(args, ctx)
             if not args or (
                 _only_global_tokens(args)
-                and not self._json_requested_here(ctx, args)
+                and not _json_requested(list(args), ctx=ctx)
                 and self._root_format(ctx) != "json"
             ):
                 args = [*args, "--help"]
@@ -1961,10 +1961,6 @@ class VersionedGroup(TyperGroup):
             return choice
         param = (root_ctx.params or {}).get("output_format")
         return param if isinstance(param, str) else None
-
-    @staticmethod
-    def _json_requested_here(ctx: TyperContext, args: list[str]) -> bool:
-        return _json_requested(list(args), ctx=ctx)
 
     @override
     def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:  # ty: ignore[lost-keyword-for-regular-parameter] -- click override; positional name matches BaseCommand

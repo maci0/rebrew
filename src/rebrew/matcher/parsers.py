@@ -563,14 +563,6 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _parse_coff_symbol_bytes(
-    obj_path: str, symbol: str
-) -> tuple[bytes | None, dict[int, str] | None]:
-    """Extract code bytes + relocation offsets for a symbol from COFF .obj using LIEF."""
-    code, reloc_offsets, _ = _parse_coff_symbol_and_relocs(obj_path, symbol)
-    return code, reloc_offsets
-
-
 def _list_coff_symbols(obj_path: str) -> list[str]:
     """List all public symbols in a COFF .obj file using LIEF."""
 
@@ -918,7 +910,8 @@ def parse_obj_symbol_bytes(
     fmt = detect_obj_format(path_str)
 
     if fmt == "coff":
-        return _parse_coff_symbol_bytes(path_str, symbol)
+        code, relocs, _ = _parse_coff_symbol_and_relocs(path_str, symbol)
+        return code, relocs
     if fmt == "elf":
         return _parse_elf_symbol_bytes(path_str, symbol)
     if fmt == "macho":

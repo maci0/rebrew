@@ -368,12 +368,9 @@ def _ratio(a: Any, b: Any, *, _via_clean_count: bool = False) -> float:
         # 1.0 means equal, so cap just below it.
         return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
-    def _clean(v: float) -> float:
-        # Mirror ``clean_count`` (vectorised lane): non-numeric counts (string/None)
-        # read as zero instead of raising TypeError from ``max``; numeric strings count.
-        return clean_count(v)
-
-    a_f, b_f = _clean(a), _clean(b)
+    # ``clean_count``: non-numeric counts (string/None) read as zero instead
+    # of raising TypeError from ``max``; numeric strings count.
+    a_f, b_f = clean_count(a), clean_count(b)
     if a_f == b_f:
         return 1.0
     if a_f == 0 or b_f == 0:

@@ -823,11 +823,6 @@ class MemberSite:
     context: str
 
 
-def _member_context(node: Any) -> str:
-    parent = node.parent
-    return parent.type if parent is not None else ""
-
-
 def member_sites(
     src: ParsedSource,
     path: str,
@@ -865,7 +860,7 @@ def member_sites(
         if occ.role != ROLE_MEMBER:
             continue
         node = src.tree.root_node.descendant_for_byte_range(occ.start, occ.end)
-        context = _member_context(node)
+        context = node.parent.type if node.parent is not None else ""
         owner = node.parent
         while owner is not None and owner.type in _DECLARATOR_WRAPPERS:
             owner = owner.parent
