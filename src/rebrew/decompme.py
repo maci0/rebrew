@@ -473,6 +473,28 @@ def _post_scratch(
     return data
 
 
+def _http_timeout(timeout: Any, *, default: float = 60.0) -> float:
+    """Finite positive seconds for an httpx request timeout.
+
+    A hand-passed NaN/inf is truthy and would disable the deadline (httpx
+    treats non-finite timeouts as no timeout) or raise on the client; a
+    non-numeric or non-positive value falls back to *default*. Compare
+    before ``float()`` so a huge int does not OverflowError first.
+    """
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or (isinstance(timeout, float) and not math.isfinite(timeout))
+    ):
+        return default
+    try:
+        if timeout <= 0:
+            return default
+        return float(timeout)
+    except (TypeError, OverflowError, ValueError):
+        return default
+
+
 def upload_scratch(
     payload: dict[str, Any],
     api: str = _DEFAULT_API,
@@ -531,7 +553,7 @@ def upload_scratch(
     # multipart upload (source + object bytes) to an unchosen host.
     kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
-        kw["timeout"] = timeout
+        kw["timeout"] = _http_timeout(timeout)
         kw["trust_env"] = False
     url = f"{api}/api/scratch"
     attempts = retries + 1
@@ -845,7 +867,7 @@ def verify_compiler(
     get_fn = client.get if client is not None else httpx.get
     kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
-        kw["timeout"] = timeout
+        kw["timeout"] = _http_timeout(timeout, default=15.0)
         kw["trust_env"] = False
     stream_fn = getattr(client, "stream", None) if client is not None else None
     body: bytes | None = None
@@ -951,8 +973,10 @@ def _resolve_annotation(
 ) -> tuple[Any, int, int, str]:
     """Pick the annotation for *source* (by *va* or the first FUNCTION entry).
 
-    *size_override* (the CLI ``--size``) supplies the size when the annotation
-    has none; the check must not reject the very case ``--size`` exists for.
+    *size_override* (the CLI ``--size``) replaces the annotation size when
+    given (including ``0``, which fails the positive-size check below); omit
+    it to use the annotation. The check must not reject the case ``--size``
+    exists for: a missing annotation SIZE plus a positive override.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -975,7 +999,12 @@ def _resolve_annotation(
         else:
             raise ValueError(f"no annotation for VA 0x{va:08x} in {source.name}")
     # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
-    size = size_override or try_parse_int(ann.size or 0) or 0
+    # ``is not None``, not truthiness: ``--size 0`` must not fall through to the
+    # annotation (``0 or ann_size`` would silently keep a positive SIZE).
+    if size_override is not None:
+        size = size_override
+    else:
+        size = try_parse_int(ann.size or 0) or 0
     if size <= 0:
         raise ValueError(
             f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"
@@ -1058,7 +1087,9 @@ def main(
         ann, ann_va, ann_size, symbol = _resolve_annotation(cfg, source_path, va_int, size)
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
-    size_val = size or ann_size
+    # ``_resolve_annotation`` already applied ``--size``; do not re-merge with
+    # ``size or ann_size`` (``--size 0`` would revive the annotation SIZE).
+    size_val = ann_size
 
     from rebrew.compiler.overrides import resolve_compile_overrides
 

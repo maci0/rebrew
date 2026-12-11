@@ -337,8 +337,8 @@ def _convention_stub(
         if callee and forwarded is None:
             return (
                 None,
-                f"ends in a tail call to {callee}, whose decoration exceeds "
-                f"{MAX_DECORATED_ARG_BYTES} argument bytes: no arguments inferred",
+                f"ends in a tail call to {callee}, whose @N decoration is not "
+                f"a usable stdcall argument-byte count: no arguments inferred",
             )
         if callee and forwarded is not None:
             args = ", ".join(f"int a{i}" for i in range(1, forwarded + 1))
@@ -380,7 +380,8 @@ def _tail_call_arg_count(
     The empty ``callee`` string is the unresolved sentinel: a resolved
     zero-arg callee returns ``(0, "_name@0")``, which is a real answer (the
     caller must test ``callee``, not the count).  A count of ``None`` with a
-    callee means its ``@N`` exceeds ``MAX_DECORATED_ARG_BYTES``.
+    callee means its ``@N`` is not a usable stdcall argument-byte count
+    (exceeds ``MAX_DECORATED_ARG_BYTES``, or not a multiple of 4).
 
     *func_lookup* may carry a prebuilt VA→(name, status) map (see
     ``rebrew.binary.asm.build_function_lookup``); building it scans the whole
@@ -408,11 +409,17 @@ def _tail_call_arg_count(
         if dm is not None:
             digits = dm.group(1)
             # The digit count is checked first, so int() never sees an unbounded string.
-            if len(digits) > len(str(MAX_DECORATED_ARG_BYTES)) or (
-                int(digits) > MAX_DECORATED_ARG_BYTES
-            ):
+            if len(digits) > len(str(MAX_DECORATED_ARG_BYTES)):
                 return None, name
-            return int(digits) // 4, name
+            nbytes = int(digits)
+            if nbytes > MAX_DECORATED_ARG_BYTES:
+                return None, name
+            # MSVC stdcall/fastcall @N is argument bytes in dword units: a
+            # non-multiple (``foo@6``) is not a decoration — ``// 4`` would
+            # invent one stack arg from six bytes.
+            if nbytes % 4 != 0:
+                return None, name
+            return nbytes // 4, name
     return 0, ""
 
 
