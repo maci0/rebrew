@@ -205,8 +205,10 @@ class TestLcsMatcher:
         )
         cand = b"\x55\x8b\xec" + spaced + b"\x5d\xc3"
         score = scoring.score_candidate(target, cand)
-        assert score.mnemonic_score > 0
-        # Exact copy scores 0 mnemonic diff.
+        # Spaced nops insert one mnemonic edit per 18-byte stride; exact
+        # copy stays at 0. ``mnemonic_score > 0`` also passes a scorer that
+        # only charged the length/byte lanes and left mnemonics at 0.
+        assert score.mnemonic_score == pytest.approx(1.6923076923076925)
         assert scoring.score_candidate(target, target).mnemonic_score == 0.0
 
 

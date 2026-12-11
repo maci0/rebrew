@@ -331,9 +331,12 @@ class TestVerifyPlacement:
         result = CliRunner().invoke(app, ["--json"])
         assert result.exit_code == 1, result.output
         payload = cli_payload(result)
-        assert payload["per_object"][0]["mean_delta"] < 0
         import math as _math
+        import sys as _sys
 
+        # Overflow of float(huge_int) saturates at -float max; ``< 0`` also
+        # passes a wrong-sign saturation or a truncated near-zero mean.
+        assert payload["per_object"][0]["mean_delta"] == -_sys.float_info.max
         assert _math.isfinite(payload["per_object"][0]["mean_delta"])
 
     def test_json_fields_selects_row_keys(

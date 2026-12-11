@@ -25,31 +25,32 @@ def _make_insn(match: str, target_asm: str, cand_asm: str) -> dict[str, Any]:
 class TestClassifyBlockers:
     def test_register_allocation(self) -> None:
         summary = {"instructions": [_make_insn("RR", "mov eax, ecx", "mov edx, ecx")]}
-        assert "register allocation" in classify_blockers(summary)
+        # Exact list: membership alone also passes an extra spurious category.
+        assert classify_blockers(summary) == ["register allocation"]
 
     def test_jump_condition_swap(self) -> None:
         summary = {"instructions": [_make_insn("**", "jne 0x1234", "je 0x1234")]}
-        assert "jump condition swap" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["jump condition swap"]
 
     def test_loop_rotation(self) -> None:
         summary = {"instructions": [_make_insn("**", "jmp 0x1234", "je 0x1234")]}
-        assert "loop rotation / branch layout" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["loop rotation / branch layout"]
 
     def test_zero_extend_pattern(self) -> None:
         summary = {"instructions": [_make_insn("**", "xor eax, eax", "mov eax, 0")]}
-        assert "zero-extend pattern (xor vs mov)" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["zero-extend pattern (xor vs mov)"]
 
     def test_comparison_direction_swap(self) -> None:
         summary = {"instructions": [_make_insn("**", "cmp eax, ecx", "cmp ecx, eax")]}
-        assert "comparison direction swap" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["comparison direction swap"]
 
     def test_stack_frame_choice(self) -> None:
         summary = {"instructions": [_make_insn("**", "push ebp", "sub esp, 4")]}
-        assert "stack frame choice (push vs sub esp)" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["stack frame choice (push vs sub esp)"]
 
     def test_instruction_folding(self) -> None:
         summary = {"instructions": [_make_insn("**", "lea eax, [ecx+4]", "mov eax, ecx")]}
-        assert "instruction folding (lea vs mov)" in classify_blockers(summary)
+        assert classify_blockers(summary) == ["instruction folding (lea vs mov)"]
 
     def test_exact_match_no_blockers(self) -> None:
         summary = {"instructions": [_make_insn("==", "mov eax, 1", "mov eax, 1")]}
@@ -109,6 +110,4 @@ class TestClassifyBlockersEdgeCases:
                 _make_insn("RR", "add eax, 1", "add edx, 1"),
             ]
         }
-        result = classify_blockers(summary)
-        assert "register allocation" in result
-        assert len(result) == 1
+        assert classify_blockers(summary) == ["register allocation"]

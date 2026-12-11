@@ -92,7 +92,8 @@ class TestMatchedByteCount:
         from rebrew.compiler.result import floored_match_percent
 
         n = 2**54
-        assert floored_match_percent(n - 1, n) < 100.0
+        # One unit short of whole: ``< 100.0`` also passes a 99.0 under-floor.
+        assert floored_match_percent(n - 1, n) == 99.999999
         assert floored_match_percent(n, n) == 100.0
         assert floored_match_percent(1, 3) == 33.333333
         assert floored_match_percent(0, 3) == 0.0
@@ -188,9 +189,12 @@ class TestClassifyCompareResult:
             b"\x00" * count + b"\x02" * (total - count),
             None,
         )
-        assert r.match_percent < NEAR_MATCH_THRESHOLD * 100
+        # Five of ten match → 50%, one step under the 60% NEAR cut.
+        # ``match_percent < threshold`` also passes a 0% mis-count.
+        assert r.match_percent == 50.0
         assert r.status == "STUB"
         assert r.delta == total - count
+        assert r.match_count == count
 
     def test_message_names_the_decided_status(self) -> None:
         """The compare step does not know NEAR_MATCHING from STUB yet; the
@@ -288,8 +292,11 @@ class TestClassifyCompareResult:
 
     def test_short_obj_penalized(self) -> None:
         r = classify_compare_result(False, "diff", b"\x55\x89\xe5", b"\x55", None)
-        assert r.match_percent < 60.0
+        # One shared byte of a 3-byte target → 33.333333%. ``< 60`` also
+        # passes a scorer that dropped the length penalty and reported 50%.
+        assert r.match_percent == 33.333333
         assert r.status == "STUB"
+        assert r.match_count == 1
         # delta = abs(size diff) + mismatches; abs(3-1) already counts the 2
         # missing target bytes; adding `missing` again double-counted short objects.
         assert r.delta == 2

@@ -63,11 +63,11 @@ def test_real_scan_uses_snapshot_and_relative_paths(
     assert status == 200, reply
     result = reply["result"]
     assert result["root"] == "src/mini"
-    assert result["count"] == len(result["findings"]) > 0
-    assert any(
-        f["rule"] == "unbounded-copy" and f["file"] == "src/mini/vulnerable.c"
-        for f in result["findings"]
-    )
+    # One gets() finding; ``count == len > 0`` also passes a duplicate or
+    # spurious rule that still left the membership check true.
+    assert result["count"] == len(result["findings"]) == 1, result
+    assert result["findings"][0]["rule"] == "unbounded-copy"
+    assert result["findings"][0]["file"] == "src/mini/vulnerable.c"
     assert all(
         not f["file"].startswith("/") and "live-poison" not in f["file"] for f in result["findings"]
     )
@@ -88,9 +88,12 @@ def test_severity_filter_and_refusal(scan_request: tuple[WorkerConfig, dict]) ->
     req["min_severity"] = "high"
     status, reply = _call(config, req)
     assert status == 200, reply
-    assert reply["result"]["findings"] and all(
-        finding["severity"] == "high" for finding in reply["result"]["findings"]
-    )
+    result = reply["result"]
+    # strcpy → one high unbounded-copy; a truthy findings list also passes
+    # an extra medium finding that slipped the severity filter.
+    assert result["count"] == len(result["findings"]) == 1, result
+    assert result["findings"][0]["severity"] == "high"
+    assert result["findings"][0]["rule"] == "unbounded-copy"
     req["min_severity"] = "unknown"
     status, _ = _call(config, req)
     assert status == 400

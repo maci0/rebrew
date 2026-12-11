@@ -928,5 +928,7 @@ class TestFixBlockerTargetsDiffedVa:
         )
         _patch_matcher(monkeypatch, summary=summary, obj=b"\x90\x8b\xec\x5d\xc3")
         run_diff(False, False, False, True, False, p)
-        assert "register allocation" in get_entry(meta_dir, 0x2000, "SERVER").get("blocker", "")
+        # Membership also passes a prefixed/suffixed label; the auto-classifier
+        # writes the bare category for an RR-only summary.
+        assert get_entry(meta_dir, 0x2000, "SERVER").get("blocker") == "register allocation"
         assert get_entry(meta_dir, 0x1000, "SERVER").get("blocker", "") == ""

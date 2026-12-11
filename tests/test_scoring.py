@@ -327,7 +327,15 @@ class TestScoreCandidate:
         cand = b"\x55\x8b\xec\x83\xec\x10\xc3"  # 7 bytes
         score = score_candidate(target, cand)
         assert score.length_diff == 3
-        assert score.total > 0.0  # length penalty must push total positive
+        # Shared push/mov, then sub+ret vs lone ret: three extra bytes, six
+        # weighted prologue diffs, one reloc residual, and a mnemonic miss.
+        # ``total > 0`` also passes a scorer that only charged the length term.
+        assert (score.byte_score, score.reloc_score, score.mnemonic_score) == (
+            6.0,
+            1.0,
+            25.0,
+        )
+        assert score.total == 11509.0
 
     def test_with_reloc_offsets(self) -> None:
         # call near with different displacement: scores better with relocs
@@ -335,14 +343,18 @@ class TestScoreCandidate:
         cand = b"\x55\x8b\xec\xe8\xff\xfe\xfd\xfc\xc3"
         score_no_reloc = score_candidate(target, cand)
         score_with_reloc = score_candidate(target, cand, reloc_offsets=[4])
-        # Explicit reloc_offsets must improve the score (not merely leave it equal).
-        assert score_no_reloc.total > 0.0
+        # Four unmasked displacement bytes at prologue weight 3 each.
+        # ``total > 0`` / a bare ``with < without`` also pass a scorer that
+        # only charged one of those bytes without masking.
+        assert (score_no_reloc.byte_score, score_no_reloc.reloc_score) == (12.0, 0.0)
+        assert score_no_reloc.total == 12000.0
         assert score_with_reloc.total < score_no_reloc.total, (
             f"reloc masking should improve total score: "
             f"with={score_with_reloc.total}, without={score_no_reloc.total}"
         )
         assert score_with_reloc.byte_score == 0.0
         assert score_with_reloc.reloc_score == 0.0
+        assert score_with_reloc.total == 0.0
 
     def test_reloc_only_match_scores_zero(self) -> None:
         """A candidate whose ONLY diffs are at known reloc sites must score
@@ -394,7 +406,10 @@ class TestScoreCandidate:
         # Same first 20 bytes, different ending
         cand = b"\x55\x8b\xec\x83\xec\x40\x53\x56\x57\x89\x65\xe8\x89\x45\xfc\x8b\x45\x08\x89\x45\xf8\x90"
         score = score_candidate(code, cand)
-        assert score.prologue_bonus < 0  # bonus is negative (reward)
+        # First 20 bytes match; trailing ret→nop is the only charged miss.
+        # ``prologue_bonus < 0`` also passes a half-strength (-50) reward.
+        assert score.prologue_bonus == -100.0
+        assert (score.byte_score, score.reloc_score) == (1.0, 1.0)
 
     def test_prologue_penalty_for_different_start(self) -> None:
         # Different first bytes → no prologue bonus
@@ -427,7 +442,15 @@ class TestScoreCandidate:
         score = score_candidate(target, cand, reloc_offsets=[-1])
         empty = score_candidate(target, cand, reloc_offsets=[])
         assert score == empty
-        assert score.byte_score > 0.0
+        # ``mov ebp,esp`` → ``mov ebp,ebp``: one prologue byte, one reloc
+        # residual, two mnemonic edits. ``byte_score > 0`` also passes a
+        # scorer that only charged the residual and ignored the opcode lane.
+        assert (score.byte_score, score.reloc_score, score.mnemonic_score) == (
+            3.0,
+            1.0,
+            50.0,
+        )
+        assert score.total == 13500.0
 
     def test_negative_reloc_offset_does_not_mask_low_bytes(self) -> None:
         """A negative offset must not excuse real byte diffs: ro=-2 with
@@ -438,7 +461,15 @@ class TestScoreCandidate:
         with_neg = score_candidate(target, cand, reloc_offsets=[-2])
         without = score_candidate(target, cand, reloc_offsets=None)
         assert with_neg.byte_score == without.byte_score
-        assert with_neg.byte_score > 0.0
+        # Two leading nops vs push/mov: six weighted bytes, two reloc
+        # residuals, three mnemonic edits. ``byte_score > 0`` also passes a
+        # scorer that masked the first byte via the clipped negative span.
+        assert (with_neg.byte_score, with_neg.reloc_score, with_neg.mnemonic_score) == (
+            6.0,
+            2.0,
+            60.0,
+        )
+        assert with_neg.total == 19000.0
 
     def test_reloc_widths_mask_matches_scalar_normalization(self) -> None:
         """The vectorized per-width span mask equals scalar span zeroing.
@@ -828,7 +859,23 @@ class TestScoringFuzzing:
                         0.0,
                     ), tgt[:1]
                 else:
-                    assert score.total > 0.0, (tgt[:1], cand[:1])
+                    # Differing inputs must charge a concrete component and
+                    # keep total as their weighted sum; ``total > 0`` alone
+                    # also passes a synthetic total with zeroed lanes.
+                    assert (
+                        score.length_diff
+                        or score.byte_score
+                        or score.reloc_score
+                        or score.mnemonic_score
+                    ), (tgt[:1], cand[:1], score)
+                    expected = (
+                        score.length_diff * 3.0
+                        + score.byte_score * 1000.0
+                        + score.reloc_score * 500.0
+                        + score.mnemonic_score * 200.0
+                        + score.prologue_bonus
+                    )
+                    assert score.total == pytest.approx(expected, abs=0.01)
 
                 sim = structural_similarity(tgt, cand)
                 assert isinstance(sim, StructuralSimilarity)
