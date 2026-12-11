@@ -17,8 +17,8 @@ def parse_va_candidates(raw: str) -> list[int]:
     One parser for every surface that resolves a VA spelling.  Hex spellings
     are ``0x``-prefixed or contain ``a-f`` (bare hex valid).  All-digit strings
     are read DECIMAL first, with a bare-hex fallback for legacy callers.
-    Candidates outside the signed-64-bit range are dropped, matching what
-    :data:`rebrew.coverage.db._SQLITE_INT_MAX` accepts as a storable va.
+    Candidates outside the signed-64-bit range are dropped, matching the
+    coverage normalizer's storable VA bounds.
     Negatives stay candidates so section-bounds classification can report
     "before section start".  Underscores are rejected, matching
     :func:`rebrew.utils.parse_int_literal`: ``int()`` would read ``"1_0"`` as

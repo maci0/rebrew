@@ -7787,8 +7787,8 @@ Op details the contract leaves open:
   `no-decompilation`.
 - `rebrew.crypto_scan`: each finding has `kind`, `name`, `confidence`; a
   `constant` finding also `va` and `section`.
-- `rebrew.import-project`: live coverage is always read refreshed; `build_db`
-  asks for exactly that and only excludes `snapshots`.
+- `rebrew.import-project`: live coverage is always read with `refresh=True`;
+  `build_db` selects that live view and excludes `snapshots`.
 - Discovery rule: `rebrew.analyse` answers `discovery_rule`, the version of the
   rule its functions were discovered under (`rebrew.binary.discover.DISCOVERY_RULE`):
   function starts, extents, and import stubs. `rebrew.vocabulary` answers the

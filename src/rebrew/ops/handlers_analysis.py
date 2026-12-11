@@ -2177,10 +2177,8 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
 def import_project(config: WorkerConfig, req: ImportRequest) -> dict[str, Any]:
     """Coverage of an existing workspace: live, or the portable export in ``snapshots``.
 
-    ``build_db`` asks for a refreshed live coverage view, the step the
-    backend's ``--build-db`` ran before importing.  Live coverage is always
-    read with ``refresh=True``, so the flag selects nothing beyond excluding
-    ``snapshots``.
+    ``build_db`` selects live coverage and excludes ``snapshots``. Live coverage
+    always uses ``refresh=True``, so the flag only excludes ``snapshots``.
     """
     root = project_root(config, req.project_dir)
     scoped_projects = config.workspace / "projects" / "scopes" if config.workspace else None

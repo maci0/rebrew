@@ -97,8 +97,8 @@ The project-only BSS generator truncates overlapping metadata rows into a
 server-specific storage recipe; the audit left its emitted storage intact.
 
 At that October 2026 validation, Rebrew passed its full suite plus lint, types,
-cycles/layering, CLI contracts and fixture drift, with a coverage floor of 88%
-(`COV_FLOOR` is now 85 in the Makefile). Wheel/sdist equivalence, isolated wheel
-smoke, and distribution provenance passed, with a 122-component SBOM. Current
-release checks:
+cycles/layering, CLI contracts and fixture drift against the 85% `COV_FLOOR`
+(measured coverage was above that floor). Wheel/sdist equivalence, isolated
+wheel smoke, and distribution provenance passed, with a 122-component SBOM.
+Current release checks:
 [`make build-repro` and package CI](CI.md#package-ci-this-repo).
