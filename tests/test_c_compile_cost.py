@@ -33,6 +33,14 @@ def _makefile_text() -> str:
 
 
 @cache
+def _ci_yml() -> Any:
+    """Parsed ``ci.yml``; the lint-job gate re-parses the same workflow."""
+    import yaml
+
+    return yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+
+
+@cache
 def _tool_text() -> str:
     """``tools/c_compile_cost.py``; pin tests re-read the same source."""
     return (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
@@ -499,9 +507,7 @@ class TestCiWiring:
         Refreshing from the PR's own code and checking in the same run
         compares the code to itself, so no growth could ever block.
         """
-        import yaml
-
-        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        job = _ci_yml()["jobs"]["lint"]
         step = next(s for s in job["steps"] if s["name"] == "C compile cost check")
         run = step["run"]
         assert run.count("make c-compile-cost") == 1

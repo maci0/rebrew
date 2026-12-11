@@ -1153,14 +1153,12 @@ def make_ne(
         resnames += struct.pack("<H", ordinal)
 
     impnames_payload = bytearray()
-    for m in modules or []:
-        impnames_payload += bytes([len(m)]) + m.encode("ascii")
+    # Record each Pascal name's offset as built; a later .index() scan per
+    # module is O(n^2) in payload size and aliases duplicate names.
     modtab = bytearray()
-    if modules:
-        for m in modules:
-            # The module ref table offset points AT the length byte of the
-            # module's Pascal name in the imported names table.
-            modtab += struct.pack("<H", impnames_payload.index(bytes([len(m)]) + m.encode()))
+    for m in modules or []:
+        modtab += struct.pack("<H", len(impnames_payload))
+        impnames_payload += bytes([len(m)]) + m.encode("ascii")
 
     # Layout: header | segment table | resource (0) | entry (0) | resident
     # names | module ref table | imported names table | segment data.

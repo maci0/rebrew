@@ -205,6 +205,14 @@ def _pyproject_text() -> str:
 
 
 @cache
+def _pyproject() -> Any:
+    """Parsed ``pyproject.toml``; pin checks re-parse the same manifest."""
+    import tomllib
+
+    return tomllib.loads(_pyproject_text())
+
+
+@cache
 def _python_version_text() -> str:
     return (ROOT / ".python-version").read_text(encoding="utf-8")
 
@@ -509,9 +517,8 @@ class TestCiPins:
         # pyproject `[tool.uv] required-version` is the enforcement for bare
         # `uv sync`/`uv run` outside `make` (which only warns via warn-uv-version
         # on setup/build/sbom/add-dep); it must name the same exact version.
-        import tomllib
 
-        uv_cfg = tomllib.loads(_pyproject_text())["tool"]["uv"]
+        uv_cfg = _pyproject()["tool"]["uv"]
         assert uv_cfg["required-version"] == f"=={_makefile_uv_version()}"
         for path in (CI_YML, SYNC_YML):
             assert "UV_VERSION" not in _workflow_env(path), (
@@ -520,10 +527,15 @@ class TestCiPins:
 
     def test_ruff_per_file_ignores_name_existing_files(self) -> None:
         """A waiver for a deleted file is dead text that reads as a live exception."""
-        import tomllib
 
-        ruff = tomllib.loads(_pyproject_text())["tool"]["ruff"]
-        stale = [key for key in ruff["lint"]["per-file-ignores"] if not any(ROOT.glob(key))]
+        ruff = _pyproject()["tool"]["ruff"]
+        # Literal keys need one stat, not a tree glob each; only glob
+        # patterns (e.g. ``tests/**``) fall through to ROOT.glob.
+
+        def _exists(key: str) -> bool:
+            return any(ROOT.glob(key)) if any(c in key for c in "*?[") else (ROOT / key).is_file()
+
+        stale = [key for key in ruff["lint"]["per-file-ignores"] if not _exists(key)]
         assert stale == []
 
     def test_readme_names_the_exact_uv_release(self) -> None:
@@ -4423,9 +4435,8 @@ class TestCiPins:
 
     def test_buildinfo_setuptools_matches_pyproject_pin(self) -> None:
         """Static contract: Makefile sed pattern matches the exact pyproject pin."""
-        import tomllib
 
-        requires = tomllib.loads(_pyproject_text())["build-system"]["requires"]
+        requires = _pyproject()["build-system"]["requires"]
         assert len(requires) == 1
         assert requires[0].startswith("setuptools==")
         pin = requires[0].removeprefix("setuptools==")
@@ -4454,7 +4465,6 @@ class TestCiPins:
         count reads as a full run, the failure mode every named gate already
         spells out explicitly.
         """
-        import tomllib
 
         plugin = ROOT / "tests" / "pytest_ansi_env.py"
         assert plugin.is_file()
@@ -4464,7 +4474,7 @@ class TestCiPins:
         assert 'os.environ["_TYPER_FORCE_DISABLE_TERMINAL"]' in text
         assert 'os.environ["COLUMNS"]' in text
         assert '"200"' in text.split('os.environ["COLUMNS"]', 1)[1][:40]
-        ini = tomllib.loads(_pyproject_text())
+        ini = _pyproject()
         pytest_ini = ini["tool"]["pytest"]["ini_options"]
         assert "tests" in pytest_ini["pythonpath"]
         assert pytest_ini["addopts"] == [
@@ -4483,13 +4493,12 @@ class TestCiPins:
 
     def test_coverage_floor_matches_pyproject(self) -> None:
         """slipcover ignores [tool.slipcover]; ``make coverage`` passes the floor."""
-        import tomllib
 
         text = _makefile_text()
         m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)
         assert m is not None, "COV_FLOOR missing from Makefile"
         assert "--fail-under $(COV_FLOOR)" in text
-        ini = tomllib.loads(_pyproject_text())
+        ini = _pyproject()
         assert int(m.group(1)) == ini["tool"]["slipcover"]["fail_under"]
 
     def test_bare_pytest_survives_force_color(self) -> None:

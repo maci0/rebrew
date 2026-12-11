@@ -20,6 +20,7 @@ import tomllib
 from collections import Counter
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
@@ -372,10 +373,15 @@ CHECKED_TESTS: frozenset[str] = frozenset(
 
 
 @cache
+def _pyproject() -> Any:
+    """Parsed ``pyproject.toml``; ty-scope tests re-read the same manifest."""
+    return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+
+
+@cache
 def _ty_files() -> tuple[str, ...]:
     """``[tool.ty.src] include`` paths; several ty-scope tests re-read pyproject."""
-    config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    files: list[str] = config["tool"]["ty"]["src"]["include"]
+    files: list[str] = _pyproject()["tool"]["ty"]["src"]["include"]
     return tuple(files)
 
 
@@ -410,7 +416,7 @@ class TestTyScope:
 
     def test_ty_rules_keep_default_severities(self) -> None:
         """Only the two promoted defect rules override ty's default severities."""
-        config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        config = _pyproject()
         assert config["tool"]["ty"]["rules"] == {
             "division-by-zero": "error",
             "disjoint-cast": "error",

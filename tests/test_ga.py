@@ -1252,8 +1252,10 @@ class TestRunAllParallel:
         finished = [threading.Event() for _ in ga.population]
         scored: list[str] = []
 
+        _index_of = {src: i for i, src in enumerate(ga.population)}
+
         def _compile(src: str) -> BuildResult:
-            i = ga.population.index(src)
+            i = _index_of[src]
             if i + 1 < len(ga.population):
                 assert finished[i + 1].wait(timeout=10), (
                     f"{src!r} ran without {ga.population[i + 1]!r} finishing first: "
@@ -1337,7 +1339,9 @@ class TestRunAllParallel:
                         completed.append(src)
                     gate.set()
                     return BuildResult(
-                        ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                        ok=True,
+                        obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(),
+                        reloc_offsets=None,
                     )
                 if num_jobs > 1 and src == gated_pair[0]:
                     # Timeout: serial fallback compiles first member first
@@ -1346,7 +1350,9 @@ class TestRunAllParallel:
                     with lock:
                         completed.append(src)
                     return BuildResult(
-                        ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                        ok=True,
+                        obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(),
+                        reloc_offsets=None,
                     )
                 # Delay inversely by index so threaded completion leaves
                 # submission order; the sleep only perturbs scheduling, the
