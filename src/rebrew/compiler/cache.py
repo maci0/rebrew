@@ -593,8 +593,10 @@ def _dir_mtimes_match(dir_ids: tuple[tuple[str, int, int, int], ...]) -> bool:
     surface on the next call.
     """
     try:
+        # os.stat: same hot-path convention as the include walk; Path.stat
+        # allocated a Path per directory on every include_fingerprint reuse check.
         for path, mtime_ns, ctime_ns, ino in dir_ids:
-            st = Path(path).stat()
+            st = os.stat(path)  # ruff: ignore[os-stat] -- include-fp hot path
             if (st.st_mtime_ns, st.st_ctime_ns, st.st_ino) != (mtime_ns, ctime_ns, ino):
                 return False
             if is_racy_stat(mtime_ns):

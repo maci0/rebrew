@@ -1169,11 +1169,20 @@ def postlink_rewritten_checker(
                     from rebrew.formats.binary_loader import load_binary
 
                     try:
+                        # Prefer BinaryInfo.data (lazy file bytes) so a
+                        # separate read_bytes does not re-open each image.
+                        # Fall back to read_bytes when the parse has no
+                        # retained bytes (test doubles, oversized files).
+                        raw_path = Path(raw)
+                        raw_info = load_binary(raw_path)
+                        built_info = load_binary(built)
+                        raw_data = getattr(raw_info, "data", None)
+                        built_data = getattr(built_info, "data", None)
                         images = (
-                            Path(raw).read_bytes(),
-                            built.read_bytes(),
-                            load_binary(Path(raw)),
-                            load_binary(built),
+                            raw_path.read_bytes() if raw_data is None else raw_data,
+                            built.read_bytes() if built_data is None else built_data,
+                            raw_info,
+                            built_info,
                         )
                     except OSError, ValueError, KeyError, RuntimeError:
                         images = None

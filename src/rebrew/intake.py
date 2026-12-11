@@ -678,17 +678,46 @@ def _read_prior_inventory(path: Path) -> list[Any] | _UnreadableInventory | None
     return data
 
 
+# One format probe per intake binary: warn, suggest, and arch recording
+# each used to call detect_format_and_arch (is_ne + is_mz + LIEF) separately.
+_FORMAT_PROBE: tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None = (
+    None
+)
+
+
+def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
+    """``(format, arch)`` from the header, memoized for this process by path+stat."""
+    global _FORMAT_PROBE
+    from rebrew.formats.binary_loader import detect_format_and_arch
+
+    key = str(bin_path)
+    try:
+        st = bin_path.stat()
+        stamp: tuple[int, int, int, int] | None = (
+            st.st_mtime_ns,
+            st.st_size,
+            st.st_ino,
+            st.st_ctime_ns,
+        )
+    except OSError:
+        stamp = None
+    cached = _FORMAT_PROBE
+    if cached is not None and cached[0] == key and cached[1] == stamp:
+        return cached[2]
+    try:
+        result: tuple[str | None, str | None] = detect_format_and_arch(bin_path)
+    except OSError, ValueError, FileNotFoundError:
+        result = (None, None)
+    _FORMAT_PROBE = (key, stamp, result)
+    return result
+
+
 def _native_format_and_arch(bin_path: Path) -> tuple[str, str] | None:
     """``(format, arch)`` from the header when it is not the ``pe``/``x86_32``
     that ``rebrew init`` assumes, else None (also for an unknown format or
     machine, which keeps init's default)."""
-    from rebrew.formats.binary_loader import detect_format_and_arch
-
-    try:
-        fmt, arch = detect_format_and_arch(bin_path)
-    except OSError, ValueError:
-        return None
-    if arch is None or (fmt, arch) == ("pe", "x86_32"):
+    fmt, arch = _probe_format_and_arch(bin_path)
+    if fmt is None or arch is None or (fmt, arch) == ("pe", "x86_32"):
         return None
     return fmt, arch
 
@@ -761,15 +790,12 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
             exc_info=True,
         )
         return
-    from rebrew.formats.binary_loader import detect_format_and_arch
     from rebrew.init import warn_profile_family_mismatch, warn_profile_mismatch
 
-    # Reuse one format probe instead of is_ne + is_mz after detect_toolchain
-    # already opened the binary for family/arch evidence.
-    try:
-        fmt, arch = detect_format_and_arch(binary)
-    except OSError, ValueError, FileNotFoundError:
-        fmt, arch = None, tc.arch
+    # Shared with arch recording below: one detect_format_and_arch per binary.
+    fmt, arch = _probe_format_and_arch(binary)
+    if fmt is None and arch is None:
+        arch = tc.arch
     if fmt == "ne":
         warn_profile_mismatch(profile, "ne", "x86_16")
     elif fmt == "mz":
@@ -908,14 +934,8 @@ def main(
 
     project = Path(".")
     # Record the detected format and architecture before discovery.
-    # One detect_format_and_arch covers NE/MZ/PE/ELF: the previous is_ne →
-    # is_mz → detect chain opened the same file up to four times on a PE.
-    from rebrew.formats.binary_loader import detect_format_and_arch
-
-    try:
-        fmt, arch = detect_format_and_arch(bin_path)
-    except OSError, ValueError, FileNotFoundError:
-        fmt, arch = None, None
+    # Hits the process memo when warn/suggest already probed this binary.
+    fmt, arch = _probe_format_and_arch(bin_path)
     if fmt == "ne":
         _set_target_arch(project, target_name, "x86_16", fmt="ne")
         notes.append("16-bit NE target — target arch set to x86_16 (CS_MODE_16)")
