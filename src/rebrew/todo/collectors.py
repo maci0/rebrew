@@ -1184,6 +1184,12 @@ def postlink_rewritten_checker(
                     except OSError, ValueError, KeyError, RuntimeError:
                         images = None
             cache["images"] = images
+            # .text spans are fixed for the loaded pair; hoist the check out
+            # of the per-function path instead of re-reading both sections
+            # on every rewritten() call.
+            cache["layout_differs"] = (
+                text_layout_differs(images[2], images[3]) if images is not None else False
+            )
         if images is None:
             return False
         from rebrew.formats.binary_loader import va_to_file_offset
@@ -1200,7 +1206,7 @@ def postlink_rewritten_checker(
         # differently, so a shifted layout would sample unrelated bytes and report
         # a rewrite that never happened. Compare only when the containing .text
         # spans agree; otherwise the conservative answer is "not rewritten".
-        if text_layout_differs(raw_info, built_info):
+        if cache.get("layout_differs"):
             return False
         return bool(
             raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]

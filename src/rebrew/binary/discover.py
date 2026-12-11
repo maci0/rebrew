@@ -748,6 +748,58 @@ DISCOVERY_RULE = 1
 _UNBOUNDED_WINDOW = 0x400
 
 
+def _code_limit_index(
+    info: Any,
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[Any, ...], list[int], tuple[Any, ...]]:
+    """Section index and sorted data-directory starts for repeated limits.
+
+    Mirrors ``section_at_va`` selection (sorted starts, prefix-max extent
+    ends, first containing section walking back) so precomputing the index
+    once per discovery matches ``_code_limit`` exactly, overlaps included.
+    """
+    sections = getattr(info, "sections", None) or {}
+    values = sections.values() if hasattr(sections, "values") else sections
+    ordered = tuple(sorted(values, key=lambda s: s.va))
+    prefix_max: list[int] = []
+    running = -1
+    for s in ordered:
+        running = max(running, s.va + (s.size or s.raw_size))
+        prefix_max.append(running)
+    dir_starts = sorted(d.va for d in getattr(info, "data_directories", ()))
+    return (tuple(s.va for s in ordered), tuple(prefix_max), ordered, dir_starts, tuple(values))
+
+
+def _code_limit_for(
+    index: tuple[tuple[int, ...], tuple[int, ...], tuple[Any, ...], list[int], tuple[Any, ...]],
+    va: int,
+) -> int | None:
+    """``_code_limit`` via a precomputed index; see :func:`_code_limit_index`."""
+    starts, prefix_max, ordered, dir_starts, mapping_order = index
+    section: Any = None
+    at = bisect.bisect_right(starts, va) - 1
+    while at >= 0:
+        if va >= prefix_max[at]:
+            break
+        s = ordered[at]
+        if va < s.va + (s.size or s.raw_size):
+            section = s
+            break
+        at -= 1
+    candidates = [section] if section is not None else []
+    # Fallback scan in mapping order, as in _code_limit, when the selected
+    # section does not hold *va* by its min(size, raw_size) end (or none did).
+    candidates.extend(s for s in mapping_order if s is not section)
+    for s in candidates:
+        sizes = [size for size in (s.size, s.raw_size) if size > 0]
+        end: int = s.va + min(sizes) if sizes else s.va
+        if s.va <= va < end:
+            at_dir = bisect.bisect_right(dir_starts, va)
+            if at_dir < len(dir_starts) and dir_starts[at_dir] < end:
+                return min(end, dir_starts[at_dir])
+            return end
+    return None
+
+
 def _code_limit(info: Any, va: int) -> int | None:
     """Where the code that holds a function starting at *va* ends, or None when unknown.
 
@@ -813,9 +865,29 @@ def _validate_and_refine(
     is a function; a function with no successor before that limit ends at its
     first ``ret``, and has size 0 (unknown) without one.
     """
+    # Precompute section ends and data-directory indexes once: this loop
+    # runs per candidate, and rescanning sections/dirs per candidate was
+    # pure overhead on whole-image discovery.
+    code_index = _code_limit_index(info)
+    dir_intervals = sorted((d.va, d.va + d.size) for d in getattr(info, "data_directories", ()))
+    dir_starts_idx = [lo for lo, _hi in dir_intervals]
+    dir_prefix_max: list[int] = []
+    _best = 0
+    for _lo, _hi in dir_intervals:
+        _best = max(_best, _hi)
+        dir_prefix_max.append(_best)
+
+    def _in_dir(va: int) -> bool:
+        at = bisect.bisect_right(dir_starts_idx, va) - 1
+        while at >= 0 and dir_prefix_max[at] > va:
+            if dir_intervals[at][1] > va:
+                return True
+            at -= 1
+        return False
+
     funcs = sorted(
         [
-            *(f for f in funcs if not _inside_data_directory(info, f[0])),
+            *(f for f in funcs if not _in_dir(f[0])),
             *((va, IMPORT_THUNK_SIZE, "") for va in thunks),
         ],
         key=lambda f: f[0],
@@ -836,7 +908,7 @@ def _validate_and_refine(
         if va in thunks:
             continue
         nxt = pending[-1][0] if pending else None
-        limit = _code_limit(info, va)
+        limit = _code_limit_for(code_index, va)
         if nxt is not None and limit is not None and nxt > limit:
             nxt = None
         gap = (nxt - va) if nxt else None
