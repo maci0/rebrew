@@ -627,6 +627,67 @@ class TestRunDiff:
         # that counted the whole five-byte body.
         assert entry.get("blocker_delta") == 1
 
+    def test_fix_blocker_delta_counts_length_mismatch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``blocker_delta`` prices the pre-clipping length gap, not just bytes.
+
+        ``run_diff`` clips the candidate to the target length before calling
+        ``_write_blocker`` and passes the full object size separately, so the
+        word-XOR mismatch count over the overlap must be added to
+        ``abs(len(target) - obj_size)``.  The end-to-end cases above use
+        equal-length buffers, where swapping ``obj_size`` for the clipped
+        length is invisible; a longer candidate would then undercount the
+        stored delta.  Pin the delta against a scalar walk in both length
+        directions (exact integer contract: the value is persisted).
+        """
+        import random
+
+        from rebrew.compare.diff import _write_blocker
+
+        meta_dir = tmp_path
+        seed = tmp_path / "f.c"
+        write_source(
+            seed,
+            "/* ADDRESS: SERVER 0x1000 */\nint f(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+            metadata_dir=meta_dir,
+        )
+        rng = random.Random(11)
+        cases: list[tuple[bytes, bytes]] = [
+            (b"\x55\x8b\xec\x5d\xc3", b"\x90\x8b\xec\x5d\xc3\xc3\xc3"),  # longer obj
+            (b"\x55\x8b\xec\x5d\xc3", b"\x90\x8b\xec\x5d"),  # shorter obj
+            (b"\x55\x8b\xec\x5d\xc3", b"\x55\x8b\xec\x5d\xc3"),  # identical, delta 0
+            (b"", b"\x90\x90\x90"),  # empty target, clipped to nothing
+            (b"\x55\x8b", b""),  # empty candidate
+            (rng.randbytes(300), rng.randbytes(200)),
+            (rng.randbytes(300), rng.randbytes(400)),
+        ]
+        for target, obj in cases:
+            clipped = obj[: len(target)] if len(obj) > len(target) else obj
+            want = sum(a != b for a, b in zip(target, clipped, strict=False)) + abs(
+                len(target) - len(obj)
+            )
+            p = _params(
+                seed_c=seed,
+                target_bytes=target,
+                cfg=SimpleNamespace(metadata_dir=meta_dir, root=meta_dir),
+            )
+            out = _write_blocker(
+                p,
+                ["register allocation"],
+                clipped,
+                True,
+                True,
+                obj_size=len(obj),
+                structural=False,
+            )
+            assert out["delta"] == want, (len(target), len(obj))
+            # Planted fault: dropping the length term must fail the compare.
+            if len(target) != len(obj):
+                assert out["delta"] != sum(a != b for a, b in zip(target, clipped, strict=False))
+
     def test_fix_blocker_clears_when_no_blockers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
