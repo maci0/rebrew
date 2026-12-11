@@ -56,7 +56,7 @@ SHA_REPLY_EXCERPT_CHARS = 80
 #: or the commit (40 hex, recompile-toolchains 1.18.0's form) it names.
 CODELOAD_RE = (
     r"https://codeload\.github\.com/([^/]+)/([^/]+)/tar\.gz/"
-    r"(?:refs/heads/([A-Za-z0-9._-]+)|([0-9a-f]{40}))"
+    r"(?:refs/heads/([A-Za-z0-9._-]+)|refs/tags/([A-Za-z0-9._-]+)|([0-9a-f]{40}))"
 )
 _CODELOAD_PATTERN: re.Pattern[str] | None = None
 _CODELOAD_PATTERN_LOCK = threading.Lock()
@@ -127,9 +127,9 @@ def _commit_sha_re() -> re.Pattern[str]:
 
 
 def codeload_ref(m: re.Match[str]) -> str:
-    """The ref whose head a codeload pin is compared with: its branch, or ``HEAD``
-    (the default branch) for a pin that names a commit."""
-    return m.group(3) or "HEAD"
+    """The ref whose head a codeload pin is compared with: its branch or tag,
+    or ``HEAD`` (the default branch) for a pin that names a commit."""
+    return m.group(3) or m.group(4) or "HEAD"
 
 
 def github_auth_headers() -> dict[str, str]:

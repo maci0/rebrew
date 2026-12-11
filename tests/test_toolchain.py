@@ -471,6 +471,33 @@ class TestRunToolchain:
         assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
         assert calls[0].index("SOURCE_DATE_EPOCH=1071482016") < calls[0].index(DOCKER_FAKE_IMAGE_ID)
 
+    def test_gcc_compile_maps_workdir_out_of_objects(self, tmp_path: Path, monkeypatch) -> None:
+        """A gcc/clang compile carries the workdir prefix maps; BUILD_PATH_PREFIX_MAP
+        alone is unread by upstream gcc/clang, so without them the random temp
+        workdir leaks into -g/__FILE__ bytes under one cache key."""
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        calls = _monkey_docker(monkeypatch)
+        spec = TOOLCHAINS["gcc-14.2.0"]
+        assert run_toolchain(spec, ["-c", "f.c"], workdir=tmp_path).ok
+        call = calls[0]
+        for flag in ("-ffile-prefix-map=", "-fdebug-prefix-map=", "-fmacro-prefix-map="):
+            assert any(arg.startswith(flag) and str(tmp_path) in arg for arg in call), call
+        # A link through the same spec gets no remap a linker would reject.
+        calls.clear()
+        assert run_toolchain(spec, ["f.o", "-o", "a.out"], workdir=tmp_path).ok
+        assert not any(arg.startswith("-ffile-prefix-map=") for arg in calls[0]), calls[0]
+
+    def test_msvc6_compile_gets_no_brepro_it_would_reject(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """MSVC 6.0 predates /Brepro (19.26+); passing it would fail the compile
+        with D8003. The remap is a no-op for every shipped profile today."""
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        calls = _monkey_docker(monkeypatch)
+        spec = TOOLCHAINS["msvc-6.0"]
+        assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
+        assert "/Brepro" not in calls[0], calls[0]
+
     def test_source_date_epoch_pins_tz_to_utc(self, tmp_path: Path, monkeypatch) -> None:
         """__DATE__/__TIME__ expand in local time but the cache key hashes only
         the epoch, so the container clock is UTC with or without an epoch."""
@@ -1862,6 +1889,9 @@ class TestToolchainSources:
         assert not is_moving_release_url(
             "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-2.0.0.tar.gz"
         )
+        # A codeload tag ref (cc65-2.19-c64) is mutable like a branch:
+        # check-updates must resolve the tag head, not report it static.
+        assert is_moving_release_url("https://codeload.github.com/cc65/cc65/tar.gz/refs/tags/V2.19")
 
     def test_manifest_sources_cover_every_profile(self) -> None:
         """``manifest_sources()`` spans the whole vendored manifest: drift

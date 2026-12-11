@@ -1855,6 +1855,105 @@ def image_pe_runner(spec: ToolchainSpec) -> str:
     return image_runner_override(spec) or spec.runtime
 
 
+#: Binary names that accept the gcc/clang path-remap flags. Everything else
+#: (ancient gcc variants behind pipeline wrappers, MSVC, Watcom, SDCC's
+#: ``cc`` shim, ...) would reject or misparse them, so the remap stays off
+#: those profiles. A ``*-gcc`` multi-target driver (mingw) is gcc too.
+_PATH_REMAP_BINARIES = frozenset({"gcc", "clang"})
+
+
+def _path_remap_args(spec: ToolchainSpec, workdir: Path) -> list[str]:
+    """Prefix-map flags pinning the absolute *workdir* out of object bytes.
+
+    ``BUILD_PATH_PREFIX_MAP`` (see :func:`native_compiler_env`) is unread
+    by upstream gcc/clang, so the random temp workdir and the host checkout
+    path leak into ``-g``/``__FILE__`` output and two builds of the same
+    source differ. The unshare-helper build already maps its paths this
+    way; a compile through :func:`run_toolchain` must do the same. Only
+    gcc-family posix compiles get the flags: a pipeline wrapper, a linker
+    or assembler invocation, or an MSVC-style driver would reject them.
+    The map is added after dispatch builds its argv, so it never reaches
+    the compile-cache key — the staged source name is already relative.
+    """
+    if spec.flags_style != "posix" or spec.effective_arg_style != "posix":
+        return []
+    binary_name = Path(spec.binary).name
+    if binary_name not in _PATH_REMAP_BINARIES and not binary_name.endswith("-gcc"):
+        return []
+    mapped = str(workdir)
+    return [
+        f"-ffile-prefix-map={mapped}=.",
+        f"-fdebug-prefix-map={mapped}=.",
+        f"-fmacro-prefix-map={mapped}=.",
+    ]
+
+
+def _with_path_remap(spec: ToolchainSpec, args: list[str], workdir: Path) -> list[str]:
+    """*args* with the workdir prefix maps prepended, unless already remapped.
+
+    A caller that already maps the workdir (or ``.``) keeps its spelling:
+    prepending a second map for the same prefix would shadow it.
+    """
+    remap = _path_remap_args(spec, workdir)
+    if not remap:
+        return args
+    if any(arg.startswith(("-ffile-prefix-map=", "-fdebug-prefix-map=")) for arg in args):
+        return args
+    return [*remap, *args]
+
+
+#: Compile verbs an MSVC-style driver accepts ``/Brepro`` on. Linker and
+#: librarian invocations take their own switch spelling, so they stay out.
+_BREPRO_VERBS = frozenset({"cl", "cl.exe"})
+
+
+def _path_remap_args_msvc(spec: ToolchainSpec, args: list[str]) -> list[str]:
+    """``/Brepro`` for an MSVC compile, else nothing.
+
+    ``/Brepro`` (MSVC 19.26+) strips absolute paths and timestamps from
+    objects/PDBs; the CMake rules file already pins it, but a direct
+    ``rebrew test`` compile of the *same* source through
+    :func:`run_toolchain` did not, so the two paths produced different
+    bytes. Only a compile verb gets it: link/lib drivers take different
+    switches, and an old MSVC (1.52–8.0) does not know ``/Brepro`` at all
+    — it would fail with D8003. The newest MSVC the manifest carries is
+    9.0 (VS2008), also too old, so today this returns ``[]`` for every
+    shipped profile and fires only when a modern ``cl`` registers.
+    """
+    if spec.flags_style != "msvc" or spec.effective_arg_style != "msvc":
+        return []
+    binary_name = Path(spec.binary).name.lower()
+    if binary_name not in _BREPRO_VERBS:
+        return []
+    version = spec.name
+    # Only MSVC 19.26+ (VS2019 16.6+) understands /Brepro.
+    major = version.split("-", 1)[-1].split(".", 1)[0]
+    try:
+        major_num = int(major)
+    except ValueError:
+        return []
+    if major_num < 19:
+        return []
+    if any(arg.lower() == "/brepro" for arg in args):
+        return []
+    return ["/Brepro"]
+
+
+def _with_repro_args(spec: ToolchainSpec, args: list[str], workdir: Path) -> list[str]:
+    """*args* with the reproducible-build flags for *spec* prepended.
+
+    Only a compile gets the flags: a link or archive invocation (no
+    ``-c``/``/c``, or an ``ld``/``ar``-style binary) would reject them.
+    A probe with no source at all (``["--version"]``) likewise stays
+    untouched.
+    """
+    is_compile = any(arg in ("-c", "/c") for arg in args)
+    if not is_compile:
+        return args
+    with_msvc = [*_path_remap_args_msvc(spec, args), *args]
+    return _with_path_remap(spec, with_msvc, workdir)
+
+
 def image_uses_wine(spec: ToolchainSpec) -> bool:
     """Whether the selected image loader uses Wine."""
     return image_pe_runner(spec) == "wine"
@@ -2202,10 +2301,11 @@ def run_toolchain(
     if session is not None and project_cwd is None:
         raise ToolchainError("session requires project_cwd", kind="validation", name=spec.name)
     timeout = finite_compile_timeout(timeout)
+    resolved_workdir = Path(workdir) if workdir is not None else Path.cwd()
     run = _ToolchainRun(
         spec=spec,
-        args=args,
-        workdir=Path(workdir) if workdir is not None else Path.cwd(),
+        args=_with_repro_args(spec, args, resolved_workdir),
+        workdir=resolved_workdir,
         timeout=timeout,
         mounts=mounts or [],
         image_id=image_id,

@@ -1048,7 +1048,7 @@ def update_cmd(
     m = updates.codeload_pattern().match(src.url)
     url = src.url
     live_commit = ""
-    if m is not None and m.group(4):
+    if m is not None and m.group(5):
         # A pin naming a commit downloads that commit for ever: the current
         # upstream is the default branch's head, so the new pin is that commit's.
         try:

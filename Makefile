@@ -91,6 +91,13 @@ RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # Command-line overrides (make FOO=bar) still win over these plain `=`.
 RESEMBL_REF = v7.0.1
 RESEMBL_SHA = 2fc84c4823ddf945e99b04673078d9f216ef16df
+# Vendored objconv (OMF-to-COFF converter): a bare upstream clone URL with
+# no recorded commit compiled whatever a fresh clone carries, under flags
+# copied into warn-objconv/CONTRIBUTING prose. Pin the checkout dir (an
+# existing clone, default sibling) and the commit it may build from; the
+# `build-objconv` recipe verifies HEAD and compiles from that one source.
+OBJCONV_DIR ?= $(abspath $(CURDIR)/../objconv)
+OBJCONV_SHA = 17d5b78a41f3c0ef77a44b5a1cb8b3646b72ac3a
 UV_VERSION = 0.13.10
 BUN_VERSION = 1.4.5
 RUST_VERSION = 1.99.1
@@ -914,7 +921,7 @@ warn-objconv:
 	@set -eu; \
 	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
 	  echo "SKIPPED-objconv: objconv not on PATH and no vendored tools/objconv/objconv (OMF-to-COFF tests skip; tests/test_parsers_relocs_full.py)"; \
-	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fmacro-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
+	  echo "Build it: git clone https://github.com/gitGNU/objconv $(OBJCONV_DIR) (then 'make build-objconv OBJCONV_DIR=$(OBJCONV_DIR)' verifies HEAD=$(OBJCONV_SHA)), or set OBJCONV_DIR=<existing checkout>."; \
 	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
 	fi
 
@@ -1154,6 +1161,33 @@ warn-tar:
 clone-resembl: ensure-bash ensure-git
 	@set -eu; \
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
+
+# Build vendored objconv from an existing upstream checkout at OBJCONV_SHA
+# (clone https://github.com/gitGNU/objconv "$(OBJCONV_DIR)" and check out
+# the pin first, or pass OBJCONV_DIR=<checkout>). Verifies HEAD so the
+# compiled binary is the pinned source, not whatever a fresh clone carries;
+# flags mirror the shipped unshare_runner hardening in
+# src/rebrew/compiler/unshare.py (PIE, stack protector, RELRO, path maps).
+build-objconv: ensure-bash ensure-git
+	@set -eu; \
+	if [ ! -d "$(OBJCONV_DIR)/.git" ] && ! git -C "$(OBJCONV_DIR)" rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+	  echo "ERROR: OBJCONV_DIR=$(OBJCONV_DIR) is not a git checkout; clone https://github.com/gitGNU/objconv there and check out OBJCONV_SHA=$(OBJCONV_SHA)"; \
+	  exit 1; \
+	fi; \
+	head_sha=$$(git -C "$(OBJCONV_DIR)" rev-parse HEAD); \
+	if [ "$$head_sha" != "$(OBJCONV_SHA)" ]; then \
+	  echo "ERROR: $(OBJCONV_DIR) HEAD '$$head_sha' does not match OBJCONV_SHA=$(OBJCONV_SHA)"; \
+	  echo "Check out the pin: git -C $(OBJCONV_DIR) fetch --depth 1 origin $(OBJCONV_SHA) && git -C $(OBJCONV_DIR) checkout $(OBJCONV_SHA)"; \
+	  exit 1; \
+	fi; \
+	if [ ! -f "$(OBJCONV_DIR)/src/objconv.cpp" ]; then \
+	  echo "ERROR: $(OBJCONV_DIR)/src/objconv.cpp missing (unexpected objconv layout at OBJCONV_SHA)"; \
+	  exit 1; \
+	fi; \
+	mkdir -p tools/objconv; \
+	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -fno-ident -Wdate-time -Wl,--build-id=none "$(OBJCONV_DIR)/src/objconv.cpp" -o tools/objconv/objconv; \
+	chmod 0755 tools/objconv/objconv; \
+	echo "built tools/objconv/objconv from $(OBJCONV_DIR)@$$head_sha"
 
 # Setup the development environment. Same ambient-env neutralization as
 # `build`/`test`: a shadow setuptools on PYTHONPATH or a hook-exported
