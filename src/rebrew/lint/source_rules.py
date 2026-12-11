@@ -64,6 +64,7 @@ lazy from rebrew.metadata.source_provenance import (
 lazy from rebrew.utils import (
     last_change_ns,
     preset_module_key,
+    read_source_bytes_text,
     read_source_text,
     rel_display_path,
     resolved_path,
@@ -1331,14 +1332,21 @@ def lint_file(
         seen_va_defines = {}
 
     try:
-        _raw_bytes = filepath.read_bytes()
-        if not _raw_bytes.startswith(b"\xef\xbb\xbf"):
+        # One read serves both the strict-UTF-8 fast path and legacy
+        # detection: read_source_bytes_text publishes the same memo entry
+        # read_source_text would, so a later read_source_text reuses it.
+        # For plain UTF-8 its text and encoding match read_source_text.
+        _raw_bytes, detected_text, _encoding = read_source_bytes_text(filepath)
+        if _encoding == "utf-8" and not _raw_bytes.startswith(b"\xef\xbb\xbf"):
+            text = detected_text
+        else:
+            # Legacy/BOM: detected text equals the old read_source_text fallback.
             try:
                 text = _raw_bytes.decode("utf-8")
+                if _raw_bytes.startswith(b"\xef\xbb\xbf"):
+                    text = detected_text
             except UnicodeDecodeError:
-                text, _ = read_source_text(filepath)
-        else:
-            text, _ = read_source_text(filepath)
+                text = detected_text
     except OSError as e:
         result.error(0, "E000", f"Cannot read file: {e}")
         return result
