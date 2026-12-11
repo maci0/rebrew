@@ -397,6 +397,19 @@ def expected_pairs(baseline_dir: Path) -> set[tuple[str, str]]:
     return pairs
 
 
+def _not_finite_positive(value: float) -> bool:
+    """True when *value* is non-finite or non-positive, incl. huge ints.
+
+    ``math.isfinite`` coerces to float and raises ``OverflowError`` past
+    float range; a hand-edited huge int then reads as unusable instead
+    of crashing the check. Callers combine with an isinstance guard.
+    """
+    try:
+        return not math.isfinite(value) or value <= 0
+    except OverflowError:
+        return True
+
+
 def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str) -> float:
     """Return the deciding min after refusing truncated or unrecomputable samples.
 
@@ -411,13 +424,14 @@ def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str
     mode = row.get("mode")
     label = f"{source} @ {mode}"
     samples = row.get(samples_key)
+
+    def _bad_sample(s: object) -> bool:
+        return not isinstance(s, int | float) or isinstance(s, bool) or _not_finite_positive(s)
+
     if (
         not isinstance(samples, list)
         or len(samples) != _ROUNDS
-        or any(
-            not isinstance(s, int | float) or isinstance(s, bool) or not math.isfinite(s) or s <= 0
-            for s in samples
-        )
+        or any(_bad_sample(s) for s in samples)
     ):
         count = len(samples) if isinstance(samples, list) else 0
         raise ValueError(
@@ -428,8 +442,7 @@ def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str
     if (
         not isinstance(stored_raw, int | float)
         or isinstance(stored_raw, bool)
-        or not math.isfinite(stored_raw)
-        or stored_raw <= 0
+        or _not_finite_positive(stored_raw)
     ):
         raise ValueError(
             f"{label}: carries no usable {median_key} ({stored_raw!r});"

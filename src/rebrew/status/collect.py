@@ -1678,7 +1678,10 @@ def collect_status(
         # unknown instead of moving matched_bytes the wrong way.
         raw_size = info.get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            annotated = int(raw_size)
+            try:
+                annotated = int(raw_size)
+            except ValueError:
+                annotated = 0
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory = size_by_va.get(va, 0)
@@ -1803,7 +1806,10 @@ def collect_status(
 
         raw_size = info_get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            annotated = int(raw_size)
+            try:
+                annotated = int(raw_size)
+            except ValueError:
+                annotated = 0
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory_size = size_by_va_get(va, 0)

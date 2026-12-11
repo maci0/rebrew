@@ -168,19 +168,27 @@ def _samples_recompute_median(median: Any, samples: Any) -> bool:
     supports (hand-edited, truncated, or non-finite/bool) would verdict
     on a ratio invented rather than measured.
     """
-    return (
-        isinstance(median, int | float)
-        and not isinstance(median, bool)
-        and math.isfinite(median)
-        and median > 0
-        and isinstance(samples, list)
-        and bool(samples)
-        and all(
-            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
-            for s in samples
+    try:
+        return (
+            isinstance(median, int | float)
+            and not isinstance(median, bool)
+            and math.isfinite(median)
+            and median > 0
+            and isinstance(samples, list)
+            and bool(samples)
+            and all(
+                isinstance(s, int | float)
+                and not isinstance(s, bool)
+                and math.isfinite(s)
+                and s > 0
+                for s in samples
+            )
+            and median == statistics.median(samples)
         )
-        and median == statistics.median(samples)
-    )
+    except OverflowError:
+        # Huge hand-edited ints past float range: isfinite raises instead
+        # of reading False; refuse unverifiable figures, never crash.
+        return False
 
 
 def _output_sha256(value: Any) -> str:
@@ -679,16 +687,19 @@ def _cpu_within_wall_jitter(cpu: Any, wall: Any) -> bool:
     ordinary read-order jitter. Integer walls at us+ magnitude take
     the nanosecond floor; float second-scale samples never do.
     """
-    if not (
-        isinstance(cpu, int | float)
-        and not isinstance(cpu, bool)
-        and isinstance(wall, int | float)
-        and not isinstance(wall, bool)
-        and math.isfinite(cpu)
-        and math.isfinite(wall)
-        and cpu > 0
-        and wall > 0
-    ):
+    try:
+        if not (
+            isinstance(cpu, int | float)
+            and not isinstance(cpu, bool)
+            and isinstance(wall, int | float)
+            and not isinstance(wall, bool)
+            and math.isfinite(cpu)
+            and math.isfinite(wall)
+            and cpu > 0
+            and wall > 0
+        ):
+            return False
+    except OverflowError:
         return False
     if cpu <= wall * 1.01:
         return True

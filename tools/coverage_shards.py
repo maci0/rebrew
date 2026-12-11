@@ -53,7 +53,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 from xml.etree import ElementTree as ET
 
 #: Default ``--shards``: CPUs of CI's ``ubuntu-24.04`` runner, which runs ``make coverage`` with it.
@@ -197,20 +197,23 @@ def partition(
     # Direct callers may pass non-finite, negative, or bool weights
     # (recorded_weights drops the first two; bool True is an int subclass
     # that would invent a 1.0s load). Sanitize each load once so the median
-    # and picks stay sound. Huge ints past float range raise in isfinite.
-    usable: dict[Path, float] | None = None
-    if weights:
-        usable = {}
-        for path, value in weights.items():
-            if isinstance(value, bool):
-                continue
-            try:
-                if math.isfinite(value) and value >= 0:
-                    usable[path] = float(value)
-            except TypeError, OverflowError:
-                continue
-        if not usable:
-            usable = None
+    # and picks stay sound.
+
+    def _usable(value: Any) -> bool:
+        if isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value) and value >= 0
+        except OverflowError, TypeError:
+            # Huge hand-edited ints past float range, or non-numeric
+            # weights: isfinite raises instead of reading False.
+            return False
+
+    usable = (
+        {path: float(value) for path, value in weights.items() if _usable(value)} or None
+        if weights
+        else None
+    )
     fallback = statistics.median(usable.values()) if usable else None
 
     # Resolve each path's load once: the size fallback is a ``stat`` syscall,
