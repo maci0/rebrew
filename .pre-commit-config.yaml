@@ -469,7 +469,7 @@ repos:
         # its subtree in CI while the root-only pattern triggered no
         # hook. The hook still runs the root `biome check` (biome.json
         # includes selects the set); the nested edit is the trigger.
-        files: ^(Makefile|tests/dashboard_.*\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_[^/]+\.mjs)$
+        files: ^(Makefile|tests/([^/]+/)*dashboard_[^/]+\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/([^/]+/)*dashboard_[^/]+\.mjs)$
 
       - id: ty
         name: ty type check
@@ -569,7 +569,7 @@ repos:
         # pin-only bump changes their verdicts tree-wide while touching
         # no C source, style file or recipe -- without it the bump
         # passed locally and only CI's apt install + lint caught it.
-        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
+        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines

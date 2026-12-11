@@ -5348,6 +5348,12 @@ class TestCiPins:
             "src/rebrew/coverage/dashboard_dom.mjs",
         ):
             assert re.match(biome_files, shipped), shipped
+        # Nested carriers match too: biome.json's includes are
+        # recursive globs, so a dashboard test or shipped script in a
+        # subdirectory is linted in CI while a flat files pattern
+        # triggered no hook for it.
+        assert re.match(biome_files, "tests/sub/dashboard_dom.mjs"), biome_files
+        assert re.match(biome_files, "src/rebrew/coverage/nested/dashboard_x.mjs"), biome_files
         # dashboard.py renders both shipped scripts into the wire copy
         # (placeholder/hash replacement in dashboard_assets.py, injected
         # into the shell here), so an edit weakening that rendering must
@@ -7503,7 +7509,7 @@ unshare() {
             r"|tools/ci_apt_install\.sh|src/.*\.(c|h)"
             r"|src/.*\.(clang-format|clang-tidy)"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
-            r"|tools/c-compile-baseline/.*\.(c|h))$"
+            r"|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$"
         ), hook["files"]
         # The compile-cost tool and its baseline copy are inputs the
         # format/tidy gates never read: c-compile-cost times each
@@ -7538,6 +7544,12 @@ unshare() {
         # no hook.
         assert re.match(tool_pat, "src/rebrew/compiler/.clang-format")
         assert re.match(tool_pat, "src/sub/.clang-tidy")
+        # Baseline style files match too: clang-format resolves the
+        # nearest .clang-format upward per baseline copy, so a nested
+        # style beside a baseline copy judges it in CI while a
+        # .c/.h-only baseline pattern triggered no hook.
+        assert re.match(tool_pat, "tools/c-compile-baseline/src/sub/.clang-format")
+        assert re.match(tool_pat, "tools/c-compile-baseline/.clang-tidy")
         # tools/ci_apt_install.sh pins the exact clang-format /
         # clang-tidy / gcc payload versions the gates run: a pin-only
         # bump there changes their verdicts tree-wide while touching
