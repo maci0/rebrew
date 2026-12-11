@@ -81,6 +81,9 @@
 # (kernel-name-restriction, single-work-item-barrier) verified
 # zero-finding with clang-tidy --checks=<check> on this file (2026-12)
 # and stay enabled.
+# readability-uppercase-literal-suffix, hicpp-uppercase-literal-suffix and
+# cppcoreguidelines-init-variables enabled (2026-12): literals now carry
+# uppercase `U` suffixes and every variable is initialized at declaration.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -285,7 +288,10 @@ Checks: >
   llvmlibc-inline-function-decl,
   readability-qualified-auto,
   altera-kernel-name-restriction,
-  altera-single-work-item-barrier
+  altera-single-work-item-barrier,
+  readability-uppercase-literal-suffix,
+  hicpp-uppercase-literal-suffix,
+  cppcoreguidelines-init-variables
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on

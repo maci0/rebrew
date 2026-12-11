@@ -130,7 +130,7 @@ static void write_file(const char *path, const char *s) {
   }
 }
 static int wait_child(pid_t pid) {
-  int status;
+  int status = 0;
   while (waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) {
       fail("waitpid");
@@ -259,7 +259,7 @@ static json_object *load(const char *path) {
       reject("id mapping");
     }
   }
-  unsigned flags = 0u;
+  unsigned flags = 0U;
   json_object *ns = field(linux_cfg, "namespaces");
   if (!json_object_is_type(ns, json_type_array)) {
     reject("namespaces");
@@ -268,7 +268,7 @@ static json_object *load(const char *path) {
     json_object *n = json_object_array_get_idx(ns, i);
     keys(n, "|type|");
     unsigned f = (unsigned)namespace_flag(strfield(n, "type"));
-    if ((flags & f) != 0u) {
+    if ((flags & f) != 0U) {
       reject("duplicate namespace");
     }
     flags |= f;
@@ -361,12 +361,12 @@ static json_object *load(const char *path) {
         reject("writable external include mount");
       }
     } else {
-      if ((seen & (1u << (unsigned)index)) || strcmp(type, types[index])) {
+      if ((seen & (1U << (unsigned)index)) || strcmp(type, types[index])) {
         reject("runtime mount destination/type");
       }
-      seen |= 1u << (unsigned)index;
+      seen |= 1U << (unsigned)index;
     }
-    if ((index == 2 || index == 3) && !(seen & 2u)) {
+    if ((index == 2 || index == 3) && !(seen & 2U)) {
       reject("/dev mount must precede its children");
     }
     if (strcmp(type, "proc") && strcmp(type, "tmpfs") &&
@@ -398,7 +398,7 @@ static json_object *load(const char *path) {
       free(s);
     }
   }
-  if (seen != 255u) {
+  if (seen != 255U) {
     reject("missing runtime mount");
   }
   return cfg;
@@ -644,7 +644,7 @@ static void exec_process(json_object *cfg) {
   if (!argv[0]) {
     reject("process args");
   }
-  if (syscall(SYS_close_range, 3u, ~0u, 0)) {
+  if (syscall(SYS_close_range, 3U, ~0U, 0)) {
     fail("close_range");
   }
   execve(argv[0], argv, env);
@@ -671,7 +671,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   if (chdir(cwd)) {
     child_fail("process cwd");
   }
-  if (syscall(SYS_close_range, 3u, ~0u, 0)) {
+  if (syscall(SYS_close_range, 3U, ~0U, 0)) {
     child_fail("close_range");
   }
   if (!argv || !argv[0]) {
@@ -682,7 +682,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   return -1;
 }
 static int finish(pid_t pid) {
-  int status;
+  int status = 0;
   while (waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) {
       fail("waitpid");
@@ -732,7 +732,7 @@ static void serve(json_object *cfg, int channel) {
       exit(0);
     }
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0u ||
+    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0U ||
         !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
         c->cmsg_len != CMSG_LEN(2 * sizeof(int))) {
       reject("session request");
@@ -784,7 +784,7 @@ static int init_child(void *opaque) {
   }
   close(c->go_write);
   close(c->ready_read);
-  char go;
+  char go = 0;
   if (read(c->go_read, &go, 1) != 1) {
     _exit(125);
   }
@@ -862,7 +862,7 @@ static int wait_serving(pid_t pid, int channel) {
     if (fds[0].revents) {
       break;
     }
-    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0u) {
+    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0U) {
       kill(pid, SIGKILL);
       break;
     }
@@ -955,7 +955,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   }
   write_all(go[1], "G", 1);
   close(go[1]);
-  char byte;
+  char byte = 0;
   ssize_t n = read(ready[0], &byte, 1);
   close(ready[0]);
   (void)n;
@@ -968,7 +968,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
 int main(int argc, char **argv) {
   int channel = -1;
   if (argc == 4 && !strcmp(argv[1], "--serve")) {
-    char *end;
+    char *end = NULL;
     errno = 0;
     long fd = strtol(argv[2], &end, 10);
     struct stat st;
