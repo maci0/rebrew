@@ -230,6 +230,35 @@ class TestRawOrganizationCheck:
         planted[1] ^= 0xFF
         assert _region_same_bytes(left, bytes(planted)) != want
 
+    def test_region_same_bytes_scalar_lane_short_batches_match_exact_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Below the lane threshold the scalar zip walk counts the common prefix.
+
+        The forced test above uses 2000B, so every assertion there takes a
+        chip lane; the <512B zip lane (and its mismatched-length truncation
+        at short sizes) never runs under a forced probe. Pin it byte-exact
+        against a hand count at the threshold seam: a zip ``strict=True``
+        drift raises on the mismatched cases, an off-by-one count flips
+        the raw-link ``different_or_missing`` verdict.
+        """
+        import random
+
+        import rebrew.utils as utils
+        from rebrew.source.organization import _region_same_bytes
+
+        rng = random.Random(7)
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for n in (1, 2, 3, 511):
+            left = rng.randbytes(n)
+            right = bytearray(left)
+            right[-1] ^= 0xFF
+            assert _region_same_bytes(left, bytes(right)) == n - 1
+            longer = bytes(right) + b"zz"
+            assert _region_same_bytes(left, longer) == n - 1
+            assert _region_same_bytes(b"", bytes(right)) == 0
+
     def test_invalid_images_cannot_pass_by_matching_errors(self, tmp_path: Path) -> None:
         before, after = tmp_path / "before.exe", tmp_path / "after.exe"
         before.write_bytes(b"garbage")

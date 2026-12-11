@@ -639,6 +639,74 @@ class TestRebindRejectingControls:
         # Planted fault: dropping the real call must fail the lane compare.
         assert {**vector, 0x403000: False} != scalar
 
+    def test_call_prefilter_64bit_and_shortest_section_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """64-bit VAs and a 5-byte section agree across the forced lanes.
+
+        Every prefilter test above is x86_32: the 64-bit mask/cast branch,
+        a backward (negative rel32) call, and high VAs above uint32 take a
+        different lane than any of them. A targets-only 32-bit mask drift,
+        a ``+5`` off-by-one, or a ``sec_len`` short-batch skip (<5 must
+        still admit the minimal 5-byte call) makes the NumPy prefilter
+        reject a real call the scalar disassembly finds. Both forced
+        lanes must agree exactly, call target by call target.
+        """
+        import struct
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+        from rebrew.source.binding import _is_call_target
+
+        def _info(arch: str, va: int, code: bytes) -> SimpleNamespace:
+            text = SimpleNamespace(
+                name=".text",
+                va=va,
+                size=len(code),
+                file_offset=0,
+                raw_size=len(code),
+                is_code_section=True,
+            )
+            return SimpleNamespace(arch=arch, sections={".text": text}, data=code)
+
+        def _scan(info: SimpleNamespace, targets: list[int]) -> dict[int, bool]:
+            monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+            return {t: _is_call_target(Path("x.exe"), t) for t in targets}
+
+        va64 = 0x7F0000100000
+        fwd = va64 + 1 + 5 + 0x1234
+        back = va64 + 11 - 0x100  # second call at +6: negative rel32, backward call
+        code64 = (
+            b"\x90\xe8" + struct.pack("<i", 0x1234)
+            + b"\xe8" + struct.pack("<i", -0x100)
+            + b"\xc3"
+        )
+        info64 = _info("x86_64", va64, code64)
+        targets64 = [fwd, back, va64, fwd + 1, fwd & 0xFFFFFFFF]
+
+        va32 = 0x401000
+        code32 = b"\xe8" + struct.pack("<i", 0x403000 - (va32 + 5))
+        assert len(code32) == 5
+        info32 = _info("x86_32", va32, code32)
+        targets32 = [0x403000, 0x403004]
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar64, scalar32 = (
+            _scan(info64, targets64),
+            _scan(info32, targets32),
+        )
+        assert scalar64[fwd] and scalar64[back]
+        assert not scalar64[va64] and not scalar64[fwd + 1] and not scalar64[fwd & 0xFFFFFFFF]
+        assert scalar32[0x403000] and not scalar32[0x403004]
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert _scan(info64, targets64) == scalar64
+        assert _scan(info32, targets32) == scalar32
+        # Planted fault: a lane dropping the high-VA call must fail the compare.
+        assert {**scalar64, fwd: False} != scalar64
+
     def test_call_scan_stops_at_an_undecodable_byte(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Past an undecodable byte no instruction boundary is known.
 
