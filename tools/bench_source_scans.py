@@ -36,6 +36,7 @@ lazy from tools.bench_hotpaths import (
     provenance_guard,
     refuse_optimized_mode,
     refuse_random_hash_seed,
+    refuse_uncounted_saving_run,
 )
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
@@ -324,17 +325,10 @@ def main() -> int:
     # timed under hash_seed='random' can never verdict, so refuse every
     # run under a random seed — not only ``--compare`` — before timing.
     refuse_random_hash_seed(parser, saving=True)
-    if args.compare and not _child_cpu_counted():
-        # A compare verdict over a self-only clock credits off-process work
-        # moved to a subprocess as a speedup (see
-        # ``tools.bench_hotpaths.apply_compare_verdicts``). Refuse before
-        # timing, as the sibling runners do; a bare measurement still runs.
-        parser.error(
-            "comparison refused: child CPU is not counted on this host"
-            " (child_cpu_counted=False); timings decide nothing about work"
-            " handed to subprocesses — off-process work would read as a"
-            " speedup. Re-measure on a host with RUSAGE_CHILDREN."
-        )
+    # This runner's only output is the durable JSON report, so every run
+    # saves a baseline: refuse on a self-only host before timing, not only
+    # under ``--compare`` (see ``refuse_uncounted_saving_run``).
+    refuse_uncounted_saving_run(parser, saving=True)
     # ``measure``/``compare_verdict`` come from bench_hotpaths: hashing only
     # this file would accept a baseline timed under a different timed
     # region or verdict rule as the same workload.

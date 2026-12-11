@@ -72,3 +72,44 @@ def test_main_refuses_optimized_mode(
         module.main([]) if takes_argv else module.main()
     assert exc.value.code == 2
     assert "refusing to benchmark under -O" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("module", "takes_argv", "argv"),
+    [
+        pytest.param(module, takes_argv, argv, id=module.__name__)
+        for module, takes_argv, argv in _RUNNERS
+    ],
+)
+def test_main_refuses_saving_on_uncounted_host(
+    module: ModuleType,
+    takes_argv: bool,
+    argv: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A saved baseline on a self-only host never saw off-process work: the
+    # file becomes a future compare's base and credits a subprocess move
+    # as a speedup wherever it is read. Every saving form refuses at the
+    # door, before timing. ``bench_hotpaths --json`` alone is a stdout
+    # measurement subset (its durable form is ``--output``), so its saving
+    # argv here is ``--output``; ``bench_source_scans`` always saves.
+    # Runners bind ``_child_cpu_counted`` by value at import, so patch the
+    # name on the runner (the shared door reads ``bench_hotpaths``' cache).
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    if hasattr(module, "HASH_SEED"):
+        monkeypatch.setattr(module, "HASH_SEED", "0")
+    if hasattr(module, "HASH_RANDOMIZATION"):
+        monkeypatch.setattr(module, "HASH_RANDOMIZATION", False)
+    monkeypatch.setattr("tools.bench_hotpaths._child_cpu_counted_cache", False)
+    if hasattr(module, "_child_cpu_counted"):
+        monkeypatch.setattr(module, "_child_cpu_counted", lambda: False)
+    saving_argv = ["--output", "out.json"] if module is bench_hotpaths else argv
+    if module is bench_perf10_matcher or module is bench_perf10_workflow:
+        saving_argv = ["--json"]
+    monkeypatch.setattr(sys, "argv", ["bench", *saving_argv])
+    with pytest.raises(SystemExit) as exc:
+        module.main(saving_argv) if takes_argv else module.main()
+    assert exc.value.code == 2
+    assert "refusing to save or compare on this host" in capsys.readouterr().err

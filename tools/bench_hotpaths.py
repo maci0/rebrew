@@ -86,6 +86,29 @@ def refuse_optimized_mode(parser: argparse.ArgumentParser, build_mode: str = BUI
         parser.error(OPTIMIZED_REFUSAL)
 
 
+def refuse_uncounted_saving_run(parser: argparse.ArgumentParser, *, saving: bool) -> None:
+    """Refuse a baseline-saving or comparing run on a self-only host.
+
+    A saved report is a future compare's base: under ``child_cpu_counted=False``
+    its CPU figure never saw off-process work, so a later compare on this host
+    refuses whole (``validate_compare_baseline``) — but the same file persisted
+    to a counted host, or read by a script as a rate, credits work moved to a
+    subprocess as a speedup. Compare already refuses at this door in every
+    runner; saving (``--json``/``--output`` where that output is the durable
+    baseline form, and ``bench_source_scans``' only output) must refuse too.
+    Plain text tables keep running: they print the self-only clock label
+    (``clock_label``) and decide nothing.
+    """
+    if not saving or _child_cpu_counted():
+        return
+    parser.error(
+        "refusing to save or compare on this host: child CPU is not counted"
+        " (child_cpu_counted=False); a self-only clock cannot verdict work"
+        " handed to subprocesses — off-process work would read as a speedup."
+        " Re-measure on a host with RUSAGE_CHILDREN."
+    )
+
+
 def refuse_random_hash_seed(parser: argparse.ArgumentParser, *, saving: bool) -> None:
     """Refuse a saved or compared report under a per-process random hash seed.
 
@@ -2962,6 +2985,11 @@ def main() -> int:
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
     refuse_random_hash_seed(parser, saving=bool(args.compare or args.output))
+    # ``--output`` writes the durable baseline; ``--compare`` verdicts it.
+    # Both refuse on a self-only host before timing (``--json`` to stdout
+    # with ``--bench``, and plain tables, stay measurement subsets that
+    # decide nothing — see ``refuse_uncounted_saving_run``).
+    refuse_uncounted_saving_run(parser, saving=bool(args.compare or args.output))
     if args.bench and len(args.bench) != len(set(args.bench)):
         # A repeated name collapses in the results dict: the report carries
         # fewer results than cases requested, so a reader counting cases

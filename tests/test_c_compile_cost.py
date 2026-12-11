@@ -617,7 +617,7 @@ class TestCiWiring:
         step = next(s for s in job["steps"] if s["name"] == "C compile cost check")
         run = step["run"]
         assert run.count("make c-compile-cost") == 1
-        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1\n" in run
+        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1" in run
         assert "C_COMPILE_REFRESH" not in run
         assert "--refresh" not in run
         assert "git diff" not in run

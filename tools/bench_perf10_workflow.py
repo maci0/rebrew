@@ -44,6 +44,7 @@ from tools.bench_hotpaths import (
     git_provenance,
     refuse_optimized_mode,
     refuse_random_hash_seed,
+    refuse_uncounted_saving_run,
 )
 from tools.bench_hotpaths import measure as _measure
 
@@ -539,16 +540,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     refuse_optimized_mode(parser, BUILD_MODE)
     refuse_random_hash_seed(parser, saving=bool(args.compare or args.json))
-    if args.compare and not _child_cpu_counted():
-        # Same refusal ``apply_compare_verdicts`` makes after timing, moved
-        # to the door: two self-only reports compare cleanly on clock while
-        # neither saw child work, so the timed run could only end refused.
-        parser.error(
-            "comparison refused: child CPU is not counted on this host"
-            " (child_cpu_counted=False); timings decide nothing about work"
-            " handed to subprocesses — off-process work would read as a"
-            " speedup. Re-measure on a host with RUSAGE_CHILDREN."
-        )
+    # Saving a baseline (``--json``) on a self-only host refused too, not
+    # only ``--compare``: the saved file is a future compare's base, and a
+    # self-only CPU figure credits subprocess work as a speedup wherever
+    # that file is read. Plain tables still run, labelled self-only.
+    refuse_uncounted_saving_run(parser, saving=bool(args.compare or args.json))
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,
