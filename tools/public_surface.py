@@ -656,9 +656,6 @@ Removed = dict[str, dict[str, tuple[str, ...]]]
 Changed = dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]]
 Added = dict[str, dict[str, tuple[str, ...]]]
 
-#: Suffix a parameter annotation gains when it is widened to admit ``None``.
-_OPTIONAL = " | None"
-
 
 def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
     """True when ``after`` only adds parameters, each carrying a default.
@@ -681,22 +678,36 @@ def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> b
     return all(not p.startswith("!") and "=" in p for p in rest)
 
 
-def _unwiden(param: str) -> str:
-    """Drop a ``| None`` the parameter annotation gained."""
-    head, sep, default = param.partition("=")
-    return head[: -len(_OPTIONAL)] + sep + default if head.endswith(_OPTIONAL) else param
+def _union_members(expr: ast.expr) -> set[str]:
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+        return _union_members(expr.left) | _union_members(expr.right)
+    return {ast.dump(expr)}
 
 
-def _widened_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
-    """True when the only difference is a parameter annotation admitting ``None``.
-
-    ``va: str = typer.Option(None, ...)`` already passes ``None`` when the
-    flag is absent, so ``str | None`` only corrects the annotation. Return
-    types compare as spelled: a widened return is a break.
-    """
-    if before[0] != after[0] or before[-1] != after[-1]:
+def _parameter_can_widen(before: str, after: str) -> bool:
+    if before == after:
+        return True
+    old_head, old_equals, old_default = before.partition("=")
+    new_head, new_equals, new_default = after.partition("=")
+    old_name, old_colon, old_annotation = old_head.partition(":")
+    new_name, new_colon, new_annotation = new_head.partition(":")
+    if (old_name, old_equals, old_default) != (new_name, new_equals, new_default):
         return False
-    return [_unwiden(p) for p in before[1:-1]] == [_unwiden(p) for p in after[1:-1]]
+    if not old_colon or not new_colon:
+        return False
+    try:
+        old = ast.parse(old_annotation.strip(), mode="eval").body
+        new = ast.parse(new_annotation.strip(), mode="eval").body
+    except SyntaxError:
+        return False
+    return _union_members(old) <= _union_members(new)
+
+
+def _widened_only_parameters(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
+    """Only parameter types can broaden; defaults and return types must match."""
+    if len(before) != len(after) or before[0] != after[0] or before[-1] != after[-1]:
+        return False
+    return all(_parameter_can_widen(a, b) for a, b in zip(before[1:-1], after[1:-1], strict=True))
 
 
 def _appended_only(before: ast.expr, after: ast.expr) -> bool:
@@ -743,7 +754,9 @@ def _is_breaking(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
     if before == after:
         return False
     if before[0].startswith("def ") and after[0].startswith("def "):
-        return not (_appends_only_optional(before, after) or _widened_only_optional(before, after))
+        return not (
+            _appends_only_optional(before, after) or _widened_only_parameters(before, after)
+        )
     return not _constant_appended_only(before, after)
 
 
