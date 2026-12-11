@@ -1604,8 +1604,7 @@ def _compress(body: bytes, encoding: WireEncoding) -> bytes:
     if encoding == "br":
         import brotli
 
-        compressed: bytes = brotli.compress(body, quality=_BROTLI_LEVEL)
-        return compressed
+        return brotli.compress(body, quality=_BROTLI_LEVEL)
     if encoding == "gzip":
         return gzip.compress(body, compresslevel=_GZIP_LEVEL, mtime=0)
     raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")

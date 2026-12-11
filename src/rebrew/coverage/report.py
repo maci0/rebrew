@@ -89,6 +89,9 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
+
+# Aliased: tests patch this seam to cap the write pool.
+# NOTE: keep the private-name import local to this module; do not surface it.
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -101,8 +104,6 @@ lazy from rebrew.utils import (
     try_parse_int,
 )
 
-# Aliased above as ``available_cpus``; the private ``_available_cpus`` wrapper
-# below is what tests patch to cap the write/binding pools.
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
 # ---------------------------------------------------------------------------
@@ -120,9 +121,9 @@ _PAGES: list[tuple[str, str]] = [
 _TABLE_PAGE_SIZE = 250
 
 
-def available_cpus() -> int:
+def _available_cpus() -> int:
     """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
-    return _available_cpus()
+    return available_cpus()
 
 
 def _total_pages(total: int) -> int:
@@ -1855,7 +1856,7 @@ def _collect_bound_sources(
             )
         )
 
-    workers = min(available_cpus(), 8)
+    workers = min(_available_cpus(), 8)
     if len(sources) < 256 or workers <= 1:
         return _bind(sources)
 
@@ -2022,7 +2023,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         _write_sidecar(Path(str(item_path) + suffix), blob)
         return (item_name + suffix, item_kinds) if blob is not None else None
 
-    with ThreadPoolExecutor(max_workers=min(len(jobs), available_cpus(), 8)) as pool:
+    with ThreadPoolExecutor(max_workers=min(len(jobs), _available_cpus(), 8)) as pool:
         for sidecar in pool.map(_compress_one, jobs):
             if sidecar is not None:
                 declared[sidecar[0]] = sidecar[1]

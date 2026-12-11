@@ -133,16 +133,10 @@ def status_legend_rows(statuses: set[str]) -> list[tuple[str, str]]:
     ]
 
 
-def _build_status_mark_groups() -> tuple[tuple[tuple[str, ...], str], ...]:
-    groups: dict[str, list[str]] = {}
-    for status, color in STATUS_HEX.items():
-        if status == "DISPATCH":
-            continue
-        groups.setdefault(color, []).append(status)
-    return tuple((tuple(v), k) for k, v in groups.items())
-
-
-_STATUS_MARK_GROUPS = _build_status_mark_groups()
+_STATUS_MARK_GROUPS: tuple[tuple[tuple[str, ...], str], ...] = tuple(
+    (tuple(s for s, c in STATUS_HEX.items() if c == color and s != "DISPATCH"), color)
+    for color in dict.fromkeys(c for s, c in STATUS_HEX.items() if s != "DISPATCH")
+)
 
 
 def status_mark_groups() -> list[tuple[tuple[str, ...], str]]:

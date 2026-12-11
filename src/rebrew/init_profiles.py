@@ -110,7 +110,7 @@ GAME = "{cflags}"
 """
 
 
-def _docker_profile(command: str, *, arch: str, fmt: str = "elf") -> dict[str, str]:
+def _docker_profile(command: str, *, arch: str) -> dict[str, str]:
     """Docker-only profile: no runner/includes/libs (image supplies them)."""
     return {
         "runner": "",
@@ -119,7 +119,7 @@ def _docker_profile(command: str, *, arch: str, fmt: str = "elf") -> dict[str, s
         "libs": "",
         "cflags": "-O2",
         "base_cflags": "",
-        "format": fmt,
+        "format": "elf",
         "arch": arch,
         "lang": "C99",
     }
@@ -462,8 +462,8 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
     "clang-16.0.4": _docker_profile("clang", arch="x86_64"),
     "gcc-14.2.0": _docker_profile("gcc", arch="x86_64"),
     "gcc-12.3.0": _docker_profile("gcc", arch="x86_64"),
-    "mingw-16.2.0": _docker_profile("i686-w64-mingw32-gcc", arch="x86_32", fmt="pe"),
-    "mingw-14.2.0": _docker_profile("i686-w64-mingw32-gcc", arch="x86_32", fmt="pe"),
+    "mingw-16.2.0": {**_docker_profile("i686-w64-mingw32-gcc", arch="x86_32"), "format": "pe"},
+    "mingw-14.2.0": {**_docker_profile("i686-w64-mingw32-gcc", arch="x86_32"), "format": "pe"},
     "watcom-2.0-win32": {
         "runner": "",
         "command": "toolchain/watcom/2.0-win32/source/binl/wcc386",
