@@ -49,8 +49,6 @@ _ENV_CFLAGS_RE = re.compile(r"\benv\b[^|;&]*?\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
 _MAKE_NINJA_CFLAGS_RE = re.compile(
     r"\b(?:ninja|samu|nmake|jom)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
 )
-_CARGO_PROFILE_ANY_RE = re.compile(r"\bCARGO_PROFILE_[A-Z_]+\s*=")
-_CARGO_PROFILE_CMD_RE = re.compile(r"\b(?:env|export)\b[^|;&]*?\bCARGO_PROFILE_[A-Z_]+\s*=")
 _CARGO_PROFILE_ASSIGN_RE = re.compile(
     r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:CARGO_PROFILE_|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)"
 )
@@ -9522,22 +9520,38 @@ class TestBenchBuildModeGate:
     # (or a dev ``CARGO_PROFILE_DEV_*`` env value priced through
     # ``cargo bench``) is a wrong-mode figure. ``swift test`` builds
     # debug by default (``-c release`` is its shipped spelling).
-    # Cargo: ``cargo bench`` builds the release profile by default
-    # (shipped), ``cargo test`` builds the dev profile by default, so a
-    # bare timed ``cargo test`` prices the unoptimized dev build as
-    # shipped cost. ``--release``/``--profile release`` is the shipped
-    # spelling for test. Env-carried profile pins are handled in
-    # ``_offenders`` (tracked like ``CFLAGS``): a DEV pin, a release
-    # pin that re-prices shipped (opt-level below 3, debug on,
-    # overflow/debug-assertions on, LTO on), or RUSTFLAGS carrying a
-    # sub-shipped opt-level/debug-assertions/overflow-checks/LTO
-    # fails a timed cargo figure closed. ``swift test`` builds debug
-    # by default; ``-c release``/``--configuration release`` shipped.
+    # Cargo: ``cargo bench`` builds the bench profile by default
+    # (inherits release: shipped), ``cargo test`` builds the dev
+    # profile by default, so a bare timed ``cargo test`` prices the
+    # unoptimized dev build as shipped cost. ``--release``/
+    # ``--profile release`` is the shipped spelling for test.
+    # ``--profile bench``/``test`` inherit release too, so they are
+    # shipped spellings (``_CARGO_FIGURE`` fails only a non-release,
+    # non-bench/test profile name). Env-carried profile pins are
+    # handled in ``_offenders`` (tracked like ``CFLAGS``): a DEV pin,
+    # a release/bench/test pin that re-prices shipped (opt-level
+    # below 3, debug on, overflow/debug-assertions on, LTO on), or
+    # RUSTFLAGS carrying a sub-shipped
+    # opt-level/debug-assertions/overflow-checks/LTO fails a timed
+    # cargo figure closed. A bench/test pin only reprices the figure
+    # whose selected profile it names (``CARGO_PROFILE_BENCH_*`` for
+    # ``cargo bench``, ``CARGO_PROFILE_TEST_*`` for ``cargo test
+    # --profile test``; a ``RELEASE`` pin reprices all three by
+    # inheritance); a pin for another profile stays inert. ``swift
+    # test`` builds debug by default;
+    # ``-c release``/``--configuration release`` shipped.
     _CARGO_FIGURE = re.compile(
-        r"(?:\bcargo\s+(?:bench|test)\b[^|;&'\"]*--profile(?:=|\s+)[\"']?(?![Rr]elease\b)[A-Za-z0-9_-]+"
+        r"(?:\bcargo\s+(?:bench|test)\b[^|;&'\"]*--profile(?:=|\s+)[\"']?(?![Rr]elease\b|[Bb]ench\b|[Tt]est\b)[A-Za-z0-9_-]+"
         r"|\bcargo\s+bench\b[^|;&]*\bCARGO_PROFILE_DEV_\w+\s*="
         r"|\bCARGO_PROFILE_DEV_\w+\s*=[^|;&]*\bcargo\s+(?:bench|test)\b"
         r"|\bswift\s+test\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"']?release\b))"
+    )
+    # ``--profile <name>`` selection on a cargo figure command, for
+    # deciding which ``CARGO_PROFILE_<PROFILE>_*`` env pins reprice it:
+    # ``cargo bench`` defaults to the bench profile, ``cargo test``
+    # to dev; ``--release`` selects release for either.
+    _CARGO_PROFILE_SELECT = re.compile(
+        r"\bcargo\s+(bench|test)\b[^|;&]*?(?:--profile(?:=|\s+)[\"']?([A-Za-z0-9_-]+)|--release\b)"
     )
     _CARGO_PROFILE_ENV = re.compile(
         r"\bCARGO_PROFILE_(DEV|RELEASE|TEST|BENCH)_([A-Z_]+)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)",
@@ -9900,26 +9914,19 @@ class TestBenchBuildModeGate:
                 _mbt = _MESON_BUILDTYPE_RE.findall(line)
                 if _mbt:
                     meson_buildtype = _mbt[-1].lower()
-            if (
-                _C_ASSIGN_CMD_RE.match(_stripped)
-                or _CARGO_PROFILE_CMD_RE.search(line)
-                or (
-                    _CARGO_PROFILE_ANY_RE.search(line)
-                    and _CARGO_PROFILE_ASSIGN_RE.search(_stripped)
-                )
-            ):
+            # Split posture only: a command-position pin on this very
+            # line (``env VAR=bad cargo bench``) prices this line (the
+            # inline scan below) but does not persist to later lines,
+            # where only an ``export``/bare assignment reaches the
+            # environment. Recording it poisoned every later shipped
+            # figure in the file.
+            _bare_assign = re.match(
+                r"^(?:export\s+)?(?:CARGO_PROFILE_[A-Z_]+|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=",
+                _stripped,
+            )
+            if _bare_assign:
                 for _prof, _key, _val in self._CARGO_PROFILE_ENV.findall(line):
                     cargo_profile_values[f"{_prof.upper()}_{_key.upper()}"] = _val.strip("'\"")
-            if re.search(r"\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=", line) and (
-                _C_ASSIGN_CMD_RE.match(_stripped)
-                or re.search(
-                    r"\b(?:env|export)\b[^|;&]*?\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=", line
-                )
-                or re.search(
-                    r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=",
-                    _stripped,
-                )
-            ):
                 for _rname, _rval in self._RUSTFLAGS_ASSIGN.findall(line):
                     rustflags_values[_rname] = _rval.strip("'\"")
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
@@ -10159,7 +10166,34 @@ class TestBenchBuildModeGate:
                             if _cprof == "DEV":
                                 _cargo_bad = True
                                 break
-                            if _cprof == "RELEASE":
+                            if _cprof in ("RELEASE", "BENCH", "TEST"):
+                                # A pin reprices only the figure whose
+                                # selected profile it names or inherits
+                                # from: bench/test inherit release, so
+                                # a RELEASE pin reprices a bench/test
+                                # figure (verified: RELEASE debug=true
+                                # adds debuginfo=2 under ``cargo
+                                # bench``), while a BENCH/TEST pin under
+                                # another profile stays inert
+                                # (verified: ``CARGO_PROFILE_TEST_*``
+                                # under ``cargo test --release`` keeps
+                                # -C opt-level=3).
+                                _sel = self._CARGO_PROFILE_SELECT.search(_code)
+                                if _sel is not None:
+                                    _cmd = _sel.group(1).lower()
+                                    _named = (_sel.group(2) or "").upper()
+                                    if _named:
+                                        _selected = _named
+                                    elif "--release" in _sel.group(0):
+                                        _selected = "RELEASE"
+                                    else:
+                                        _selected = "BENCH" if _cmd == "bench" else "DEV"
+                                    if _cprof != _selected and not (
+                                        _cprof == "RELEASE" and _selected in ("BENCH", "TEST")
+                                    ):
+                                        continue
+                                elif _cprof == "TEST":
+                                    continue
                                 _key = _ck.split("_", 1)[1]
                                 _lv = _cv.strip().lower()
                                 if _key == "OPT_LEVEL" and _lv not in ("3", "s", "z"):
@@ -10207,7 +10241,27 @@ class TestBenchBuildModeGate:
                             if _prof2.upper() == "DEV":
                                 _cargo_bad = True
                                 break
-                            if _prof2.upper() == "RELEASE":
+                            if _prof2.upper() in ("RELEASE", "BENCH", "TEST"):
+                                # Inline pin: same selected-profile /
+                                # release-inheritance rule as the split
+                                # tracker above.
+                                _sel2 = self._CARGO_PROFILE_SELECT.search(_code)
+                                if _sel2 is not None:
+                                    _cmd2 = _sel2.group(1).lower()
+                                    _named2 = (_sel2.group(2) or "").upper()
+                                    if _named2:
+                                        _selected2 = _named2
+                                    elif "--release" in _sel2.group(0):
+                                        _selected2 = "RELEASE"
+                                    else:
+                                        _selected2 = "BENCH" if _cmd2 == "bench" else "DEV"
+                                    if _prof2.upper() != _selected2 and not (
+                                        _prof2.upper() == "RELEASE"
+                                        and _selected2 in ("BENCH", "TEST")
+                                    ):
+                                        continue
+                                elif _prof2.upper() == "TEST":
+                                    continue
                                 _lv2 = _sv.strip().lower()
                                 _k2 = _key2.upper()
                                 if (
@@ -11241,6 +11295,24 @@ class TestBenchBuildModeGate:
             "time cargo bench --profile=dev\n"
             "time cargo test --profile test\n"
             "time env CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo bench\n"
+            "time env CARGO_PROFILE_BENCH_OPT_LEVEL=0 cargo bench\n"
+            "time env CARGO_PROFILE_BENCH_DEBUG_ASSERTIONS=1 cargo bench\n"
+            "time env CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test\n"
+            "time env CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo test --profile test\n"
+            "export CARGO_PROFILE_BENCH_OPT_LEVEL=0\n"
+            "time cargo bench\n"
+            "CARGO_PROFILE_BENCH_OPT_LEVEL=\n"
+            "time cargo bench\n"
+            "time cargo bench --profile bench\n"
+            "time cargo test --profile test\n"
+            "time env CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --release\n"
+            "time env CARGO_PROFILE_BENCH_OPT_LEVEL=3 cargo bench\n"
+            "CARGO_PROFILE_DEV_OPT_LEVEL=\n"
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL=\n"
+            "CARGO_PROFILE_TEST_OPT_LEVEL=\n"
+            "CARGO_PROFILE_BENCH_OPT_LEVEL=\n"
+            "RUSTFLAGS=\n"
+            "time cargo bench\n"
             "time cargo test\n"
             "time env CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo bench\n"
             "time env RUSTFLAGS=-Copt-level=0 cargo bench\n"
@@ -11270,7 +11342,7 @@ class TestBenchBuildModeGate:
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 15, offenders
+        assert len(offenders) == 19, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
