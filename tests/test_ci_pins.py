@@ -7661,11 +7661,22 @@ unshare() {
             assert entry.count("uv run") == entry.count("-u PYTHONPATH"), entry
             assert entry.count("uv run") == entry.count("-u PYTHONOPTIMIZE"), entry
         sync = _sync_yml_text()
-        for line in sync.splitlines():
-            if "uv run" in line and "rebrew" in line:
-                # The scrub is `unset PYTHONOPTIMIZE` on its own line (not
-                # `env -u`), matching every other ambient drop in the step.
-                assert "unset PYTHONOPTIMIZE" in sync, line
+        # The `rebrew` token sits on the continuation line of the `uv run`
+        # invocation; match the two-line window so the scan is not vacuous.
+        scrubbed = [
+            line
+            for line, nxt in zip(sync.splitlines(), sync.splitlines()[1:] + [""], strict=False)
+            if "uv run" in line and "rebrew" in line + nxt
+        ]
+        # Pin the scan: deleting the verdict run must fail, not pass vacuously.
+        assert scrubbed, "no `uv run` rebrew line scanned in toolchain-sync.yml"
+        scrub = re.search(r"unset[^\n]*\bPYTHONOPTIMIZE\b", sync)
+        assert scrub is not None, "toolchain-sync.yml must drop PYTHONOPTIMIZE"
+        for line in scrubbed:
+            # The scrub drops PYTHONOPTIMIZE on a multi-var `unset` line
+            # (not `env -u`), matching every other ambient drop in the
+            # step, and it must precede the run it scrubs.
+            assert scrub.start() < sync.index(line), line
         # The verdict run also pins the reproducible clock/locale/hash
         # seed the Makefile recipes and ci.yml export, so its bytes do
         # not depend on the runner's clock or locale.

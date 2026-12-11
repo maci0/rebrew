@@ -1008,9 +1008,12 @@ class TestReportPayloadShape:
         assert spilled is not None
         assert "(900 nodes, 899 direct edges, 0 dispatch edges)" in over
         assert "to keep the page small" in over
-        assert over.index("callgraph.mmd") < over.index("<pre") or over.index(
-            "href='callgraph.mmd'"
-        ) < over.index("</pre>"), "full source linked before the preview, not only after it"
+        # The intro link is the first callgraph.mmd occurrence and precedes
+        # the preview; the trailing link alone satisfies the old ``or``
+        # even if the intro link is deleted, so pin the first occurrence.
+        assert over.index("callgraph.mmd") < over.index("<pre"), (
+            "full source linked before the preview, not only after it"
+        )
         assert "This is Mermaid source, not a rendered diagram." in over
         assert "diagram above" not in over
 

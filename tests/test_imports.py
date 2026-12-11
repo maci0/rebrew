@@ -1238,6 +1238,15 @@ def test_imports_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
             cut = noise[1] % max(1, len(data) // 2)
             del data[len(data) - cut :]
 
+        # Pin the seed: the unmutated fixture parses to 2 imports / 1 stub,
+        # so a mutation that keeps the PE shape must not silently drop
+        # every import — the per-record loops below would pass vacuously
+        # on an always-empty/None parser for shaped inputs.
+        _seed = Path(td) / "seed.exe"
+        _seed.write_bytes(pe_bytes)
+        assert len(parse_imports(_seed)) == 2, "seed fixture shaped PE must parse"
+        assert parse_import_table(_seed), "seed fixture shaped PE must parse"
+
         p = Path(td) / "mutated.exe"
         p.write_bytes(bytes(data))
 
