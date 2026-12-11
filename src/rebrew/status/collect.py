@@ -860,9 +860,15 @@ def _similarity_mean(values: list[float]) -> float:
         if isinstance(value, float) and not math.isfinite(value):
             continue
         try:
-            finite.append(float(value))
+            as_float = float(value)
         except (TypeError, ValueError, OverflowError):
             continue
+        # String forms (``"nan"``, ``"inf"``) survive float() as non-finite
+        # and would poison fsum / JSON (allow_nan=False) the same way a
+        # bare float nan would; re-check after conversion.
+        if not math.isfinite(as_float):
+            continue
+        finite.append(as_float)
     if not finite:
         return 0.0
     try:

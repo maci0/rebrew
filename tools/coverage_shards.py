@@ -187,19 +187,30 @@ def partition(
     """*files* in at most *count* non-empty shards, balanced by *weights*.
 
     Longest first to the least loaded shard. A file missing from *weights*
-    (e.g. a new test) takes the median weight; with no weights, byte size
-    is the load.
+    (e.g. a new test) takes the median weight; with no weights, or when every
+    resolved load is zero (junit ``time="0"`` across the suite), byte size
+    is the load so shards stay non-empty.
     """
     shards: list[list[Path]] = [[] for _ in range(min(count, len(files)))]
     if not shards:
         return shards
-    # Direct callers may pass non-finite or negative weights (recorded_weights
-    # drops them); sanitize each load once so the median and picks stay sound.
-    usable = (
-        {path: value for path, value in weights.items() if math.isfinite(value) and value >= 0}
-        if weights
-        else None
-    )
+    # Direct callers may pass non-finite, negative, or bool weights
+    # (recorded_weights drops the first two; bool True is an int subclass
+    # that would invent a 1.0s load). Sanitize each load once so the median
+    # and picks stay sound. Huge ints past float range raise in isfinite.
+    usable: dict[Path, float] | None = None
+    if weights:
+        usable = {}
+        for path, value in weights.items():
+            if isinstance(value, bool):
+                continue
+            try:
+                if math.isfinite(value) and value >= 0:
+                    usable[path] = float(value)
+            except (TypeError, OverflowError):
+                continue
+        if not usable:
+            usable = None
     fallback = statistics.median(usable.values()) if usable else None
 
     # Resolve each path's load once: the size fallback is a ``stat`` syscall,
@@ -211,6 +222,15 @@ def partition(
         elif fallback is not None:
             file_loads[path] = fallback
         else:
+            file_loads[path] = float(path.stat().st_size)
+
+    # All-zero loads (junit ``time="0"`` across the suite, or a median of
+    # zeros) never raise ``loads``, so ``index(min(loads))`` keeps picking
+    # shard 0 and leaves the rest empty — pytest then exits "no tests
+    # collected" on those shards. Fall back to byte size like a missing
+    # weight map.
+    if file_loads and all(load == 0 for load in file_loads.values()):
+        for path in files:
             file_loads[path] = float(path.stat().st_size)
 
     loads = [0.0] * len(shards)
