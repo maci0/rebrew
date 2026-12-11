@@ -24,7 +24,7 @@ lazy from collections.abc import Callable
 lazy from urllib.parse import urljoin, urlparse
 
 lazy from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, fold_host, read_capped_body
+lazy from rebrew.utils import atomic_write_bytes, fold_host, read_capped_body, sha256_file
 
 
 class WiboError(RebrewError, RuntimeError):
@@ -193,10 +193,11 @@ def _dest_matches_pin(dest: Path, asset_name: str) -> bool:
     if pinned is None:
         return False
     try:
-        data = dest.read_bytes()
+        # Stream the digest: a whole-file ``read_bytes`` would pin the asset
+        # in memory only to answer a yes/no pin check on rerun.
+        return sha256_file(dest) == pinned.lower()
     except OSError:
         return False
-    return hashlib.sha256(data).hexdigest() == pinned.lower()
 
 
 #: Serializes :func:`download_wibo` so concurrent installers (parallel

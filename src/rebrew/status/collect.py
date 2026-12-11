@@ -1284,12 +1284,15 @@ def cut_range(ranges: list[tuple[int, int]], lo: int, hi: int) -> list[tuple[int
 def target_binary(cfg: ProjectConfig) -> tuple[Path, BinaryInfo] | None:
     """Path and parse of the configured target binary, or None if unusable."""
     path = getattr(cfg, "target_binary", None)
-    if path is None or not Path(path).is_file():
+    if path is None:
+        return None
+    binary = Path(path)
+    if not binary.is_file():
         return None
     try:
         from rebrew.formats.binary_loader import load_binary
 
-        return Path(path), load_binary(Path(path))
+        return binary, load_binary(binary)
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for target binary: %s", path, exc)
         return None

@@ -1055,7 +1055,13 @@ def find_neighbor_file(
 
     def _is_appendable(name: str) -> bool:
         """A `.c` source, not a `library_*.h` header file."""
-        return Path(name).suffix.casefold() not in (".h", ".hpp")
+        # Basename suffix without Path(): neighbor search walks outward past
+        # headers when skeletoning many VAs, and Path() was pure allocation.
+        base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        dot = base.rfind(".")
+        if dot < 0:
+            return True
+        return base[dot:].casefold() not in (".h", ".hpp")
 
     covered = _sorted_keys if _sorted_keys is not None else sorted(existing_vas)
     idx = bisect.bisect_left(covered, va)
@@ -1104,7 +1110,9 @@ def sanitize_name(ghidra_name: str) -> str:
     yield the same name.  Sharp s expands to ``ss`` (casefold) before
     decomposition, since NFKD leaves ``ß`` intact to be dropped.
     """
-    ghidra_name = unicodedata.normalize("NFC", ghidra_name)
+    # ASCII is already NFC; todo/skeleton call this per inventory row.
+    if not ghidra_name.isascii():
+        ghidra_name = unicodedata.normalize("NFC", ghidra_name)
     if ghidra_name.startswith("FUN_"):
         # FUN_<hex> -> func_<hex>, then the shared pipeline (no consecutive
         # underscores, leading-digit guard, 64-char cap).
@@ -1136,9 +1144,11 @@ def make_filename(
     # characters; a custom name gets the same restriction so it cannot carry
     # path separators or dots into the output path.
     if custom_name:
-        folded = ascii_fold_preserve_case(
-            unicodedata.normalize("NFC", custom_name).replace("ß", "ss").replace("ẞ", "SS")
+        # ASCII custom names are already NFC (same skip as sanitize_name).
+        custom = (
+            custom_name if custom_name.isascii() else unicodedata.normalize("NFC", custom_name)
         )
+        folded = ascii_fold_preserve_case(custom.replace("ß", "ss").replace("ẞ", "SS"))
         base = _SANITIZE_NON_ALNUM_RE.sub("_", folded).strip("_") or "unnamed"
     else:
         base = sanitize_name(ghidra_name)
