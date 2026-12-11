@@ -9255,7 +9255,7 @@ class TestBenchBuildModeGate:
     _SET_NOALLEXPORT = _SET_NOALLEXPORT_RE
     _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
     _CMAKE_CMD = re.compile(
-        r"\bcmake\b[^|;&]*(?:--build\b|--preset(?:=|\s)|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
+        r"\bcmake\b[^|;&]*(?:--build\b|--preset(?:=|\s)|-B\b|-S\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
     )
     # Generators that build a CMake tree without saying ``cmake --build``:
     # a timed ``ninja`` / ``samu`` / ``nmake`` / ``jom`` / ``make -C`` /
@@ -9273,12 +9273,23 @@ class TestBenchBuildModeGate:
     # ``--config``. Timed msbuild must name Release: VS defaults to
     # Debug, so a bare timed msbuild would price the wrong mode.
     _MSBUILD_CONFIG = re.compile(
-        r"(?:[/-]p:|/property:)Configuration\s*=\s*['\"]?([A-Za-z]+)",
+        r"(?:[/-]p:|[/-]property:)Configuration\s*=\s*['\"]?([A-Za-z]+)",
         re.IGNORECASE,
     )
     _C_EXT = re.compile(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)")
     _CMAKE_CONFIG = re.compile(r"--config(?:=|\s+)['\"]?([A-Za-z]+)")
     _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
+    # Env-carried ``CMAKE_BUILD_TYPE``: cmake initializes the cache var
+    # from the environment on configure (verified: ``CMAKE_BUILD_TYPE=
+    # Debug cmake -B build`` yields BT=Debug), so an env prefix/split
+    # assignment prices the same Debug tree as ``-DCMAKE_BUILD_TYPE=``.
+    # Command position only, so prose naming the variable stays inert.
+    # ``-D`` on the same line wins over the env value.
+    _CMAKE_BUILD_TYPE_ENV = re.compile(
+        r"^(?:(?:time|nice|command|sudo|env|export|perf\s+(?:stat|record)|hyperfine)\s+(?:-\S+\s+)*)*"
+        r"(?:[\w.]+\s*=\s*\S*\s+)*CMAKE_BUILD_TYPE\s*=\s*['\"]?([A-Za-z]+)"
+    )
+    _MESON_SETUP = re.compile(r"\bmeson\s+(?:setup|configure|init)\b")
     # ``cmake --preset <name>`` (configure or ``--build --preset``):
     # the preset name carries the build type the same way
     # ``CMAKE_BUILD_TYPE`` does. A name naming a non-Release
@@ -9524,6 +9535,9 @@ class TestBenchBuildModeGate:
                     _exported = _pythonoptimize_mode(_seg)
                     if _exported is not None:
                         exported_mode = _exported
+            _env_types = self._CMAKE_BUILD_TYPE_ENV.match(line.strip())
+            if _env_types:
+                cmake_build_type = _env_types.group(1)
             if _CMAKE_WORD_RE.search(line):
                 _types_here = self._CMAKE_BUILD_TYPE.findall(line)
                 if _types_here:
@@ -9641,6 +9655,20 @@ class TestBenchBuildModeGate:
                     if _bad_cmake:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
+                elif self._MESON_SETUP.search(line) is not None:
+                    # A timed ``meson setup --buildtype=debug/plain``
+                    # prices that configure the way a timed cmake
+                    # configure does; the split-setup posture above
+                    # only fails a later timed compile. Env CFLAGS
+                    # ride the setup the same way. A timed setup
+                    # naming no non-release buildtype and no bad
+                    # flags stays clean.
+                    _bad_meson_setup = meson_buildtype not in (None, "release") or any(
+                        self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values()
+                    )
+                    if _bad_meson_setup:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
                 elif self._GENERATOR_BUILD.search(line) is not None:
                     # ``ninja`` / ``samu`` / ``nmake`` / ``jom`` /
                     # ``make -C`` / ``msbuild`` rebuild the CMake tree
@@ -10953,6 +10981,54 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_env_cmake_type_timed_configure_and_meson_setup(
+        self, tmp_path: Path
+    ) -> None:
+        # Env-carried ``CMAKE_BUILD_TYPE`` initializes the cmake cache
+        # var on configure (verified 3.28: env Debug yields BT=Debug),
+        # so ``CMAKE_BUILD_TYPE=Debug cmake -B build`` above a timed
+        # bare ``--build``/configure priced Debug as Release while only
+        # ``-D`` posture was tracked. A timed bare configure
+        # (``time cmake -B build``) likewise inherits a split Debug
+        # posture / env CFLAGS the way ``--build`` does. A timed
+        # ``meson setup --buildtype=debug/plain`` prices that configure
+        # itself; only a later timed compile was caught before.
+        # ``-property:Configuration=Release`` is shipped MSVC mode and
+        # stays clean (the ``/property:``-only shape missed it).
+        # ``-D`` on the timed line, a Release env reset, shipped env
+        # flags, prose, and a release/no-buildtype meson setup stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "CMAKE_BUILD_TYPE=Debug cmake -B build\n"
+            "time cmake --build build\n"
+            "export CMAKE_BUILD_TYPE=Debug\n"
+            "time cmake -B build\n"
+            "time env CMAKE_BUILD_TYPE=Debug cmake -B build\n"
+            "time env CMAKE_BUILD_TYPE=Debug cmake --build build\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "time cmake -B build\n"
+            "time env CFLAGS=-O0 cmake -B build\n"
+            "CFLAGS=-O2\n"
+            "time env CMAKE_BUILD_TYPE=Debug cmake -B build -DCMAKE_BUILD_TYPE=Release\n"
+            "time env CMAKE_BUILD_TYPE=Release cmake -B build\n"
+            "CMAKE_BUILD_TYPE=Release\n"
+            "time cmake --build build\n"
+            "set CMAKE_BUILD_TYPE=Debug for local diagnosis (prose)\n"
+            "time cmake --build build\n"
+            "time meson setup build --buildtype=debug\n"
+            "time meson setup build --buildtype plain\n"
+            "hyperfine 'meson setup build --buildtype=debug'\n"
+            "time env CFLAGS=-O0 meson setup build --buildtype=release\n"
+            "CFLAGS=-O2\n"
+            "time meson setup build --buildtype=release\n"
+            "time meson setup build\n"
+            "time msbuild x.sln -property:Configuration=Release\n"
+            "time msbuild x.sln -property:Configuration=Debug\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 11, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
