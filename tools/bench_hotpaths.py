@@ -206,6 +206,29 @@ def _output_sha256(value: Any) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def clock_label() -> str:
+    """Live clock label for text tables: ``CLOCK`` re-probed per call.
+
+    Text (non-JSON) tables printed only ``[<build mode>]`` beside each
+    figure: on a host without ``RUSAGE_CHILDREN`` the table read as a
+    total-work verdict while ``child_cpu_counted=False`` lived only in
+    the JSON document and one probe-time stderr line. Naming the clock
+    in the table itself keeps a captured stdout table from crediting a
+    subprocess move as a speedup; counted hosts name the split exactly
+    as ``CLOCK`` does.
+    """
+    if _child_cpu_counted():
+        return (
+            "clock: process_time_ns (cpu, primary; child rusage beside, never summed),"
+            " perf_counter_ns (wall, regression veto); child_cpu_counted=True"
+        )
+    return (
+        "clock: process_time_ns self-only, child CPU NOT counted"
+        " (decides nothing on off-process work), perf_counter_ns (wall,"
+        " regression veto); child_cpu_counted=False"
+    )
+
+
 def git_provenance() -> dict[str, str]:
     """Revision + working-tree diff hash for a report's provenance fields.
 
@@ -2648,6 +2671,8 @@ def main() -> int:
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )
+    if not args.json:
+        print(clock_label())
     report = {
         "schema": 1,
         "clock": CLOCK,

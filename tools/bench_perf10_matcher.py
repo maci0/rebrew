@@ -49,6 +49,7 @@ from tools.bench_hotpaths import (
     _GcFrozen,
     _self_cpu_ns,
     check_timed_medians,
+    clock_label,
     git_provenance,
     refuse_optimized_mode,
     refuse_random_hash_seed,
@@ -529,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "
                 f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]{suffix}"
             )
+        print(clock_label())
     if saved is None:
         return 0
     return compare_exit_code(r["verdict"] for r in results.values())

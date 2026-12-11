@@ -39,7 +39,12 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import git_provenance, refuse_optimized_mode, refuse_random_hash_seed
+from tools.bench_hotpaths import (
+    clock_label,
+    git_provenance,
+    refuse_optimized_mode,
+    refuse_random_hash_seed,
+)
 from tools.bench_hotpaths import measure as _measure
 
 __all__ = [
@@ -604,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"{name:16} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms   "
                 f"wall {r['wall_median_seconds'] * 1000:9.2f} ms   [{BUILD_MODE}]{suffix} [{r['cache_state']}]"
             )
+        print(clock_label())
     if saved is None:
         return 0
     return compare_exit_code(r["verdict"] for r in results.values())
