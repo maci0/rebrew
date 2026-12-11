@@ -647,6 +647,11 @@ def load_data(
             # ``iter_source_bindings`` pass would re-read each file from disk.
             pending: list[tuple[Path, str, Any]] = []
             parse_failed: list[Path] = []
+            # With an explicit module (always here), address_comments_for_file
+            # selects by module key only, so one resolution serves every file;
+            # per file it re-stats and re-hashes the project TOML. Resolve
+            # lazily so a tree with no pending file pays nothing.
+            syntax_cache: dict[str, Any] = {}
             for cfile_str in unindexed:
                 cfile = Path(cfile_str)
                 try:
@@ -663,9 +668,12 @@ def load_data(
                     ):
                         continue
                 text = raw.decode("utf-8", errors="replace")
-                syntax = address_comments_for_file(
-                    cfile, module=module_name, project_root=project_root
-                )
+                syntax = syntax_cache.get(module_name)
+                if syntax is None:
+                    syntax = address_comments_for_file(
+                        cfile, module=module_name, project_root=project_root
+                    )
+                    syntax_cache[module_name] = syntax
                 try:
                     anchors = parse_address_anchors(text, syntax=syntax)
                 except ValueError:

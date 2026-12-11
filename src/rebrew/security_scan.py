@@ -353,12 +353,6 @@ def _get_call_query(language: ts.Language) -> ts.Query:
         return _call_query
 
 
-def _first_node(captures: dict[str, list[ts.Node]], name: str) -> ts.Node | None:
-    """First node for a named query capture, or ``None`` when absent."""
-    nodes = captures.get(name)
-    return nodes[0] if nodes else None
-
-
 def _enclosing_function(call: ts.Node, source_bytes: bytes) -> str:
     """Name of the function definition containing *call*, or ``""``."""
     node = call.parent
@@ -453,14 +447,20 @@ def _scan_source_unsorted(
     lines: list[str] | None = None
     cursor = ts.QueryCursor(_get_call_query(language))
     findings: list[dict[str, Any]] = []
+    rule_index_get = _RULE_INDEX.get
     for _pattern_index, captures in cursor.matches(tree.root_node):
-        call = _first_node(captures, "call")
-        callee_node = _first_node(captures, "callee")
-        args_node = _first_node(captures, "args")
-        if call is None or callee_node is None or args_node is None:
+        # The query always captures all three names; index the lists
+        # directly instead of a helper call per capture per call site.
+        call_list = captures.get("call")
+        callee_list = captures.get("callee")
+        args_list = captures.get("args")
+        if not call_list or not callee_list or not args_list:
             continue
+        call = call_list[0]
+        callee_node = callee_list[0]
+        args_node = args_list[0]
         callee = node_text(callee_node, source_bytes)
-        entries = _RULE_INDEX.get(callee)
+        entries = rule_index_get(callee)
         if not entries:
             continue
         # Args, enclosing-function walk, and snippet are control-plane work:
