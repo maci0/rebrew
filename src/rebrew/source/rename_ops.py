@@ -515,7 +515,11 @@ class _Project:
 
     def containing(self, name: str) -> list[Path]:
         with self._lock:
-            return self._containing_locked(name)
+            # Copy: callers on pool workers share this _Project, and a
+            # returned live list lets one worker's append/pop corrupt the
+            # cached answer every other worker iterates (and texts[path]
+            # then KeyErrors on the poisoned path).
+            return list(self._containing_locked(name))
 
     def _containing_locked(self, name: str) -> list[Path]:
         cached = self._containing_cache.get(name)
@@ -551,13 +555,23 @@ class _Project:
 
     def annotations(self, path: Path) -> list[SourceBinding]:
         with self._lock:
-            return self._annotations_locked(path)
+            # Copy for the same reason as containing(): the cached list
+            # must not escape to pool workers that could mutate it.
+            return list(self._annotations_locked(path))
 
     def _annotations_locked(self, path: Path) -> list[SourceBinding]:
         if path not in self._annotations:
             from rebrew.metadata.data import data_file_index, data_rows_for_path
 
+            # Live cache, not the public copy: data_file_index keys its
+            # cache on id(entries), so a fresh copy per file would miss
+            # every time. Caller holds _lock (RLock via annotations()).
             data_rows = self.data_rows()
+            if self._data_rows is not None:
+                data_rows = self._data_rows
+            function_rows = self.function_rows()
+            if self._function_rows is not None:
+                function_rows = self._function_rows
             if self._data_index is None:
                 self._data_index = data_file_index(
                     self._metadata_dir, data_entries=data_rows, copy=False
@@ -565,7 +579,7 @@ class _Project:
             self._annotations[path] = _rename_annotations(
                 self.cfg,
                 path,
-                function_entries=self.function_rows(),
+                function_entries=function_rows,
                 data_entries=data_rows,
                 preloaded_data_rows=data_rows_for_path(
                     self._metadata_dir, path, index=self._data_index
@@ -579,7 +593,12 @@ class _Project:
                 from rebrew.metadata.data import load_data_metadata
 
                 self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
-            return self._data_rows
+            # Shallow copy: pool workers share this _Project, and returning
+            # the live cache lets one worker's pop/update corrupt every
+            # other worker's iteration. Row dicts stay shared (planned
+            # reads never mutate them); internal index builders use
+            # _data_rows directly so their id-keyed caches stay stable.
+            return dict(self._data_rows)
 
     def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
         """Function rows loaded once per project (planned reads never mutate)."""
@@ -588,7 +607,7 @@ class _Project:
                 from rebrew.metadata.functions import load_metadata
 
                 self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
-            return self._function_rows
+            return dict(self._function_rows)
 
     def stored_file(self, path: Path) -> str:
         from rebrew.metadata.functions import identity_file
