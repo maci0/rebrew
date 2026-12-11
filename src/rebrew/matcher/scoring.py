@@ -1258,6 +1258,30 @@ if __debug__:
                             f"offsets={offsets!r} widths={widths!r}: "
                             f"numpy={numpy_score!r} scalar={scalar_score!r}"
                         )
+                # No-reloc lane: normalized-byte ``reloc_score`` counts via
+                # numpy ``count_nonzero`` vs the scalar ``sum``; the masked
+                # cases above never reach it. Short batches included so a
+                # spare/short-lane drift cannot hide behind the full path.
+                no_reloc_cases = (
+                    (target, bytes(cand)),
+                    (b"\x90", b"\x00"),
+                    (b"\x55\x8b\xec\xc3", b"\x55\x8b\xec\xc2"),
+                    (bytes(range(64)), bytes(range(63, -1, -1))),
+                )
+                for no_reloc_target, no_reloc_cand in no_reloc_cases:
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_CHECKED = True
+                        utils_mod._NUMPY_MOD = np_mod
+                    numpy_score = score_candidate(no_reloc_target, no_reloc_cand, None)
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_MOD = None
+                    scalar_score = score_candidate(no_reloc_target, no_reloc_cand, None)
+                    if numpy_score != scalar_score:
+                        raise AssertionError(
+                            f"no-reloc numpy lane diverged from scalar: "
+                            f"target={no_reloc_target!r} cand={no_reloc_cand!r}: "
+                            f"numpy={numpy_score!r} scalar={scalar_score!r}"
+                        )
             finally:
                 with utils_mod._NUMPY_PROBE_LOCK:
                     utils_mod._NUMPY_CHECKED = prev_checked
