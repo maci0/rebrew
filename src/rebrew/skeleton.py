@@ -615,13 +615,20 @@ def generate_test_command(filepath: str, symbol: str, va: int, size: int) -> str
     return f"rebrew test {filepath} --symbol {symbol} --va 0x{va:08x} --size {size}"
 
 
-def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
+def _stale_size_note(
+    cfg: ProjectConfig, va: int, size: int, *, binary_info: Any = None
+) -> str | None:
     """Return a warning string when the resolved *size* looks stale — the
     disassembly extent runs past it, so the first `rebrew test --size N`
     would fail with SIZE_MISMATCH (a stale inventory entry truncates
     mid-code), or the entry spans SEVERAL merged functions.  None when the
     size is fine or cannot be cross-checked.  x86-32 only — the extent
-    walker is an x86 disassembler."""
+    walker is an x86 disassembler.
+
+    *binary_info* is one already-parsed target binary for a batch caller
+    (``skeleton --batch``), so the per-function probe does not re-enter
+    ``load_binary``/``extract_raw_bytes`` per row; ``None`` keeps the
+    single-VA path (one stock parse through the shared cache)."""
     if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
         return None
     from rebrew.formats.binary_loader import function_extent_from_disasm
@@ -631,9 +638,16 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
     # inventory boundary) has multiple ret-terminated epilogues within
     # its declared size: the user should split it, not treat it as one.
     try:
-        from rebrew.formats.binary_loader import extract_raw_bytes
+        if binary_info is not None:
+            from rebrew.formats.binary_loader import extract_bytes_at_va
 
-        raw = extract_raw_bytes(cfg.target_binary, va, min(size, 512))
+            raw = extract_bytes_at_va(
+                binary_info, va, min(size, 512), trim_padding=False
+            ) or b""
+        else:
+            from rebrew.formats.binary_loader import extract_raw_bytes
+
+            raw = extract_raw_bytes(cfg.target_binary, va, min(size, 512))
         if raw:
             import capstone
 
@@ -674,7 +688,11 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
             from rebrew.formats.binary_loader import load_binary as _load_binary
 
             if getattr(_extent_from_bytes, "__module__", "") == "rebrew.formats.binary_loader":
-                result = _extent_from_bytes(_load_binary(cfg.target_binary), raw, va)
+                result = _extent_from_bytes(
+                    binary_info if binary_info is not None else _load_binary(cfg.target_binary),
+                    raw,
+                    va,
+                )
                 extent = int(result) if isinstance(result, int) else None
         if extent is None:
             extent = function_extent_from_disasm(cfg.target_binary, va)
@@ -1104,6 +1122,15 @@ def _run_batch_mode(
     from rebrew.binary.asm import build_function_lookup
 
     batch_func_lookup: FuncLookup = build_function_lookup(cfg)
+    # One target parse for every per-function size probe below, mirroring
+    # the one metadata rewrite: the stock helpers only hit the shared
+    # loader cache, so a batch paid stat+realpath per row and re-ran the
+    # extent walker's loader entry per row. Loaded lazily so a batch that
+    # skips/fails before any probe pays nothing; a patched/stubbed loader
+    # in tests keeps the per-row path (``_stale_size_note`` branches on
+    # the stock helpers), so only thread the parse when they are stock.
+    batch_binary_info: Any = None
+    batch_binary_tried = False
     # Distinct names can sanitize to one file; --force must not overwrite a file this batch wrote.
     batch_files: dict[Path, int] = {}
     # One project lock + one metadata rewrite for the batch: per-file locks
@@ -1146,7 +1173,23 @@ def _run_batch_mode(
         )
         symbol_val = "_" + sanitize_name(name_val)
         test_cmd = generate_test_command(rel_path, symbol_val, va_val, size_val)
-        size_warning = _stale_size_note(cfg, va_val, size_val)
+        if not batch_binary_tried:
+            batch_binary_tried = True
+            if getattr(cfg, "arch", "") == "x86_32":
+                try:
+                    import rebrew.formats.binary_loader as _bl
+
+                    if (
+                        getattr(_bl.extract_bytes_at_va, "__module__", "")
+                        == "rebrew.formats.binary_loader"
+                        and getattr(_bl.function_extent_from_bytes, "__module__", "")
+                        == "rebrew.formats.binary_loader"
+                    ):
+                        batch_binary_info = _bl.load_binary(cfg.target_binary)
+                except Exception:  # best-effort advisory, as in _stale_size_note
+                    logger.debug("batch binary probe setup failed", exc_info=True)
+                    batch_binary_info = None
+        size_warning = _stale_size_note(cfg, va_val, size_val, binary_info=batch_binary_info)
 
         if dry_run:
             console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
