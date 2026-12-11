@@ -844,10 +844,15 @@ def catalog_hash(name_to_va: dict[str, int]) -> str:
     Names are NFC-normalized first: one catalog keyed from an NFD source
     tree and one from NFC metadata must hash alike, or every volume that
     decomposes file names invalidates the cache on spelling alone.
-    ``ensure_ascii`` (the default) also keeps a lone surrogate in a
-    PE-derived name encodable instead of raising in the hasher.
+    ASCII names are already NFC, so the normalize pass stays off the
+    common path. ``ensure_ascii`` (the default) also keeps a lone
+    surrogate in a PE-derived name encodable instead of raising in the
+    hasher.
     """
-    pairs = sorted((unicodedata.normalize("NFC", name), va) for name, va in name_to_va.items())
+    pairs = sorted(
+        ((name if name.isascii() else unicodedata.normalize("NFC", name)), va)
+        for name, va in name_to_va.items()
+    )
     return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()
 
 

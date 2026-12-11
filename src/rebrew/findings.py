@@ -69,12 +69,15 @@ def _collect_documented_addresses(
         for index, line in enumerate(lines):
             if match := _HEADING.match(line):
                 heading = match.group(1).strip()
-            found = sorted(
-                {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
-            )
-            if not found:
-                continue
-            if total >= offset and (end is None or total < end):
+            # Page rows need a unique sorted VA list; hits outside the page
+            # only advance ``total``, so skip the set/sort there.
+            collecting = total >= offset and (end is None or total < end)
+            if collecting:
+                found = sorted(
+                    {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
+                )
+                if not found:
+                    continue
                 hit: dict[str, Any] = {
                     "doc": display,
                     "line": index + 1,
@@ -90,6 +93,8 @@ def _collect_documented_addresses(
                         )
                     ]
                 hits.append(hit)
+            elif not any(lo <= int(m[1], 16) <= hi for m in _ADDRESS.finditer(line)):
+                continue
             total += 1
     return hits, total
 

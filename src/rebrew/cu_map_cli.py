@@ -68,9 +68,8 @@ def report_cu_map(
     total_funcs = len(registry)
     clustered_count = len(clustered_vas)
     total_clusters = len(clusters)
-    paged = clusters[offset:]
-    if limit is not None:
-        paged = paged[:limit]
+    # One slice: avoid copying the whole tail when only a page is shown.
+    paged = clusters[offset : None if limit is None else offset + limit]
     truncated = page_truncated(total_clusters, offset, len(paged))
 
     if json_output:

@@ -2870,7 +2870,8 @@ def prepare_entries(
     for entry in selected:
         if entry.is_data:
             data_count += 1
-        elif Path(entry.filepath).suffix.casefold() == ".h":
+        elif entry.filepath.casefold().endswith(".h"):
+            # String end: avoid Path() per selected row on large verify batches.
             library_header_count += 1
         else:
             unique_entries.append(entry)

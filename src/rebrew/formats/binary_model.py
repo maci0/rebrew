@@ -71,7 +71,14 @@ class SectionInfo:
         flag wins either way, and an absent one falls back to the name.
         """
         if self.is_code is None:
-            return unicodedata.normalize("NFC", self.name).casefold() in CODE_SECTION_NAMES
+            # ASCII section names (``.text``, ``CODE``, …) are already NFC.
+            name = self.name
+            folded = (
+                name.casefold()
+                if name.isascii()
+                else unicodedata.normalize("NFC", name).casefold()
+            )
+            return folded in CODE_SECTION_NAMES
         return self.is_code
 
 
