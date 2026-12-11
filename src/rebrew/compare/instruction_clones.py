@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 lazy import difflib
 lazy import hashlib
+lazy import heapq
 lazy from types import SimpleNamespace
 lazy from typing import Any
 
@@ -591,6 +592,45 @@ def function_unit(
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
 
 
+def _select_eligible_by_va(
+    candidates: list[tuple[int, int, str]],
+    limit: int,
+    *,
+    _via_full_sort: bool = False,
+) -> tuple[list[tuple[int, int, str]], int]:
+    """Keep the lowest-*limit* VAs from *candidates*; report how many were cut.
+
+    The hot path uses ``heapq.nsmallest`` so a registry larger than *limit*
+    does not pay a full ``sorted`` of every eligible row. ``_via_full_sort``
+    forces the ``sorted(...)[:limit]`` reference so a caller can prove the
+    heap selection keeps the same rows (and order) after a change.
+    """
+    if limit <= 0:
+        return [], len(candidates)
+    if len(candidates) <= limit:
+        return sorted(candidates, key=lambda row: row[0]), 0
+    skipped = len(candidates) - limit
+    if _via_full_sort:
+        return sorted(candidates, key=lambda row: row[0])[:limit], skipped
+    return heapq.nsmallest(limit, candidates, key=lambda row: row[0]), skipped
+
+
+if __debug__:
+
+    def _check_eligible_va_selection_matches_full_sort() -> None:
+        rows = [(va, 16, f"f{va:x}") for va in (0x5000, 0x1000, 0x3000, 0x2000, 0x4000)]
+        for limit in (0, 1, 2, 5, 9):
+            fast, fast_skipped = _select_eligible_by_va(rows, limit)
+            slow, slow_skipped = _select_eligible_by_va(rows, limit, _via_full_sort=True)
+            if fast != slow or fast_skipped != slow_skipped:
+                raise AssertionError(
+                    f"eligible VA selection diverged from sorted reference at limit={limit}: "
+                    f"fast={fast!r} slow={slow!r} skipped=({fast_skipped}, {slow_skipped})"
+                )
+
+    _check_eligible_va_selection_matches_full_sort()
+
+
 def load_function_units(
     cfg: Any, limit: int = MAX_CLUSTER_CANDIDATES
 ) -> tuple[list[FunctionUnit], int]:
@@ -617,17 +657,7 @@ def load_function_units(
         if size <= 0:
             continue
         candidates.append((va, size, str(entry.get("list_name") or "")))
-    if limit <= 0:
-        eligible: list[tuple[int, int, str]] = []
-        skipped = len(candidates)
-    elif len(candidates) <= limit:
-        eligible = sorted(candidates, key=lambda row: row[0])
-        skipped = 0
-    else:
-        import heapq
-
-        eligible = heapq.nsmallest(limit, candidates, key=lambda row: row[0])
-        skipped = len(candidates) - limit
+    eligible, skipped = _select_eligible_by_va(candidates, limit)
     from rebrew.formats.binary_loader import extract_bytes_many
 
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])

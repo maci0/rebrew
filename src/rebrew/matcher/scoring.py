@@ -102,6 +102,8 @@ def normalize_with_reloc_offsets(
     reloc_offsets: dict[int, str] | list[int] | None,
     pointer_size: int = 4,
     reloc_widths: dict[int, int] | None = None,
+    *,
+    _allocate_zero_spans: bool = False,
 ) -> bytes:
     """Zero relocation slots described by explicit relocation offsets.
 
@@ -109,6 +111,9 @@ def normalize_with_reloc_offsets(
     that position (or the per-offset width from *reloc_widths* when given).
     When *reloc_offsets* is a dict, only the integer keys are used; the
     symbol-name values are ignored.
+
+    ``_allocate_zero_spans``: when True, always write ``b"\\x00" * span`` so a
+    caller can prove the in-place / ``_ZERO4`` hot path keeps the same bytes.
     """
     if reloc_offsets is None:
         return code
@@ -128,7 +133,9 @@ def normalize_with_reloc_offsets(
             # GA/flag-sweep hot path does not allocate a fresh zeros bytes
             # per reloc slot.
             span = end - start
-            if span == 4:
+            if _allocate_zero_spans:
+                out[start:end] = b"\x00" * span
+            elif span == 4:
                 out[start:end] = _ZERO4
             else:
                 for i in range(start, end):
@@ -199,6 +206,34 @@ _STD_MODRM_DISP32_OPS = frozenset(
     }
 )
 _ZERO4 = b"\x00\x00\x00\x00"
+
+
+if __debug__:
+
+    def _check_reloc_zeroing_matches_allocating_spans() -> None:
+        code = bytes(range(32))
+        cases: list[tuple[list[int] | dict[int, str], int, dict[int, int] | None]] = [
+            ([0], 4, None),
+            ([1], 4, None),
+            ([28], 4, None),  # clipped tail
+            ([0, 8, 16], 4, None),
+            ([2], 2, {2: 2}),
+            ([4], 8, {4: 8}),
+            ({0: "a", 12: "b"}, 4, None),
+            ([-1, 0], 4, None),
+        ]
+        for offsets, pointer_size, widths in cases:
+            fast = normalize_with_reloc_offsets(code, offsets, pointer_size, widths)
+            slow = normalize_with_reloc_offsets(
+                code, offsets, pointer_size, widths, _allocate_zero_spans=True
+            )
+            if fast != slow:
+                raise AssertionError(
+                    f"reloc zeroing diverged from allocating reference: "
+                    f"offsets={offsets!r} pointer_size={pointer_size} widths={widths!r}"
+                )
+
+    _check_reloc_zeroing_matches_allocating_spans()
 
 
 def _zero_u32_at(out: bytearray, addr: int, start: int) -> None:
