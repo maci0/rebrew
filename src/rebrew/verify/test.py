@@ -1005,9 +1005,12 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
         diff: list[str] = []
         n = len(target_bytes)
+        np = None
         if n >= 4096 and not inv_reloc_set:
-            import numpy as np
+            from rebrew.utils import numpy_module
 
+            np = numpy_module()
+        if np is not None:
             ta = np.frombuffer(target_bytes, dtype=np.uint8)
             oa = np.frombuffer(obj_bytes, dtype=np.uint8)
             for idx in np.flatnonzero(ta != oa):

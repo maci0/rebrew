@@ -31,6 +31,7 @@ from rebrew.cli import (
 lazy from rebrew.data.layout import built_data_va
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.utils import numpy_module
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -46,6 +47,11 @@ _EPILOG = (
 
 
 _MEAN_DELTA_MAX = float.fromhex("0x1.fffffffffffffp+1023")
+#: Below this width, a Python/XOR walk beats NumPy setup; above it, prefer the
+#: shared probe. Both lanes clamp oversize shifts with ``max(0, …)`` so a
+#: ``delta`` past either buffer scores an empty prefix (not a Python negative
+#: slice of the other side).
+_SHIFT_SCORE_VECTOR = 256
 
 
 def data_shift_scores(
@@ -56,14 +62,22 @@ def data_shift_scores(
     A size edit moves every byte after its cut. Score each shift on the tail
     and let the caller decide whether shift 0 already wins. Raises
     :class:`ValueError` when *step* is not positive.
+
+    Lane forms share the same window arithmetic: oversize positive or negative
+    shifts clamp to an empty prefix (``max(0, width ± delta)``). NumPy runs
+    only through :func:`rebrew.utils.numpy_module`, so tests can force the
+    scalar/XOR path on a machine that has the wide one.
     """
     if step < 1:
         raise ValueError("step must be positive")
     width = len(reference)
     scores: list[dict[str, int]] = []
-    if width >= 256 and len(built) >= 256:
-        import numpy as np
-
+    np = (
+        numpy_module()
+        if width >= _SHIFT_SCORE_VECTOR and len(built) >= _SHIFT_SCORE_VECTOR
+        else None
+    )
+    if np is not None:
         ref_arr = np.frombuffer(reference, dtype=np.uint8)
         built_arr = np.frombuffer(built, dtype=np.uint8)
         for delta in range(-shifts * step, shifts * step + 1, step):
@@ -80,9 +94,9 @@ def data_shift_scores(
     for delta in range(-shifts * step, shifts * step + 1, step):
         if delta < 0:
             ref_b = reference[-delta:]
-            cand_b = built[: width + delta]
+            cand_b = built[: max(0, width + delta)]
         else:
-            ref_b = reference[: width - delta]
+            ref_b = reference[: max(0, width - delta)]
             cand_b = built[delta : delta + len(ref_b)]
         limit = min(len(ref_b), len(cand_b))
         if limit == 0:
