@@ -425,12 +425,18 @@ def main(
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
-        error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)
+        error_exit(
+            "--instructions requires --json", json_mode=False, code=EXIT_ERROR, kind="usage"
+        )
     object_evidence = option_default(object_evidence, False)
     if object_evidence and (
         not option_default(json_output, False) or option_default(all_sources, False)
     ):
-        error_exit("--object-evidence requires --json and a source file", json_mode=json_output)
+        error_exit(
+            "--object-evidence requires --json and a source file",
+            json_mode=json_output,
+            kind="usage",
+        )
     all_targets = option_default(all_targets, False)
     source_targets = option_default(source_targets, False)
     compile_timeout = option_default(compile_timeout, None)
@@ -447,6 +453,7 @@ def main(
                     f"--all-targets and {why} are mutually exclusive "
                     "(each target resolves its own)",
                     json_mode=json_output,
+                    kind="usage",
                 )
     if source_targets:
         for scope_clash, flag in (
@@ -463,12 +470,19 @@ def main(
             value = option_default(scope_clash, None)
             if value or (flag == "--size" and value is not None):
                 error_exit(
-                    f"--source-targets and {flag} are mutually exclusive", json_mode=json_output
+                    f"--source-targets and {flag} are mutually exclusive",
+                    json_mode=json_output,
+                    kind="usage",
                 )
 
     if option_default(all_sources, False):
         if instructions:
-            error_exit("--instructions is single-function only", json_mode=True, code=EXIT_ERROR)
+            error_exit(
+                "--instructions is single-function only",
+                json_mode=True,
+                code=EXIT_ERROR,
+                kind="usage",
+            )
         for value, flag in (
             (cflags, "--cflags"),
             (toolchain, "--toolchain"),
@@ -482,6 +496,7 @@ def main(
                     f"{flag} cannot be combined with --all",
                     json_mode=option_default(json_output, False),
                     code=EXIT_ERROR,
+                    kind="usage",
                 )
     else:
         for unused, flag in ((batch_dir, "--dir"), (origin, "--module"), (jobs, "--jobs")):
@@ -490,6 +505,7 @@ def main(
                     f"{flag} requires --all",
                     json_mode=option_default(json_output, False),
                     code=EXIT_ERROR,
+                    kind="usage",
                 )
 
     if source_targets and source is not None:
@@ -572,10 +588,20 @@ def main(
         source = str(require_source_arg(cfg, source, json_mode=json_output))
 
     if watch and all_sources:
-        error_exit("--watch cannot be combined with --all", json_mode=json_output, code=EXIT_ERROR)
+        error_exit(
+            "--watch cannot be combined with --all",
+            json_mode=json_output,
+            code=EXIT_ERROR,
+            kind="usage",
+        )
 
     if linked and all_sources:
-        error_exit("--linked is single-function only", json_mode=json_output, code=EXIT_ERROR)
+        error_exit(
+            "--linked is single-function only",
+            json_mode=json_output,
+            code=EXIT_ERROR,
+            kind="usage",
+        )
     if linked and context is not None:
         # The linked path compiles inside a padded shell and never merges a
         # context: accepting the flag would silently drop it.
@@ -584,6 +610,7 @@ def main(
             "compiles a padded shell and takes no context",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
     if linked and fix_sizes:
         error_exit(
@@ -591,6 +618,7 @@ def main(
             "has no relocation masking to reclassify",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
 
     if source is not None:
@@ -606,12 +634,14 @@ def main(
                 "'rebrew test <file> --va <VA> --force-status'",
                 json_mode=json_output,
                 code=EXIT_ERROR,
+                kind="usage",
             )
         if fix_sizes:
             error_exit(
                 "--fix-sizes is file-scoped — batch size repair is 'rebrew verify --fix-sizes'",
                 json_mode=json_output,
                 code=EXIT_ERROR,
+                kind="usage",
             )
         # The batch path is verify's shared pipeline (scan → scope →
         # compile → STATUS sync), emitted in test's shape:
@@ -635,6 +665,7 @@ def main(
             "Provide a source file, or use --all to batch test all files.",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
 
     if watch:

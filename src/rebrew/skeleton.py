@@ -1857,6 +1857,7 @@ def main(
                 "--batch cannot be combined with " + ", ".join(clashes),
                 json_mode=option_default(json_output, False),
                 code=EXIT_ERROR,
+                kind="usage",
             )
     # --decomp-body is meaningless without --decomp: the body option only
     # changes how the decompiled C is embedded, and without a decompiler
@@ -1869,6 +1870,7 @@ def main(
             "C is written into the skeleton)",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
     try:
         endpoint = validate_http_url(endpoint, "--endpoint")

@@ -276,6 +276,7 @@ def all_targets_run(
         error_exit(
             "--all-targets and --target are mutually exclusive — pick one target or sweep them all",
             json_mode=json_mode,
+            kind="usage",
         )
     names = configured_target_names(root, json_mode=json_mode)
     if len(set(names)) != len(names):
@@ -332,7 +333,11 @@ def source_targets_run(
     if not enabled:
         return False
     if target is not None or all_targets:
-        error_exit("--source-targets excludes --target and --all-targets", json_mode=json_mode)
+        error_exit(
+            "--source-targets excludes --target and --all-targets",
+            json_mode=json_mode,
+            kind="usage",
+        )
     path = Path(source).resolve() if source else None
     if path is None or not path.is_file():
         error_exit("--source-targets requires an existing source file", json_mode=json_mode)
