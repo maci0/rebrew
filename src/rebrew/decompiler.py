@@ -916,11 +916,6 @@ def _kuna_decl_line_re() -> re.Pattern[str]:
     )
 
 
-_KUNA_DECL_FOR = {
-    "s": "extern char {name}[];",
-    "dat": "extern int {name};",
-    "sub": "int {name}();",
-}
 #: C99 spellings mapped in one pass in :func:`kuna_seed_source` (three
 #: sequential subs scanned the whole seed three times; measured ~2x on a
 #: 2,000-line seed). Replacements are word-bounded and never re-match.
@@ -959,24 +954,37 @@ def _kuna_declarations(source: str) -> list[str]:
     names = sorted(set(_KUNA_LABEL_RE.findall(source)))
     if not names:
         return []
+    name_set = set(names)
     declared: set[str] = set()
-    for match in _KUNA_STORAGE_RE.finditer(source):
-        # `{` opens a body and `=` an initializer. Labels there are uses.
-        # `extern int a, b;` has neither, so every declarator on the line counts.
-        head = match.group(0)
-        cut = len(head)
-        for marker in ("{", "="):
-            at = head.find(marker)
-            if at != -1 and at < cut:
-                cut = at
-        declared.update(_KUNA_LABEL_RE.findall(head[:cut]))
+    # One scan collects declared labels; both declaration shapes are anchored
+    # to a label, so intersect with referenced names before building strings.
+    # The storage scan needs a storage keyword anywhere in the text; without
+    # one it can collect nothing, and the substring gate (C-speed memmem)
+    # skips its full-text scan on the common seed shape.
+    if "extern" in source or "static" in source or "typedef" in source:
+        for match in _KUNA_STORAGE_RE.finditer(source):
+            # `{` opens a body and `=` an initializer. Labels there are uses.
+            # `extern int a, b;` has neither, so every declarator on the line counts.
+            head = match.group(0)
+            cut = len(head)
+            for marker in ("{", "="):
+                at = head.find(marker)
+                if at != -1 and at < cut:
+                    cut = at
+            declared.update(_KUNA_LABEL_RE.findall(head[:cut]))
     declared.update(match.group(1) for match in _kuna_decl_line_re().finditer(source))
+    declared &= name_set
     out: list[str] = []
     for name in names:
         if name in declared:
             continue
-        prefix = name.split("_", 1)[0]
-        out.append(_KUNA_DECL_FOR[prefix].format(name=name))
+        # Prefix-cut templates avoid a ``str.format`` parse per label.
+        if name.startswith("s_"):
+            out.append(f"extern char {name}[];")
+        elif name.startswith("dat_"):
+            out.append(f"extern int {name};")
+        else:
+            out.append(f"int {name}();")
     return out
 
 
