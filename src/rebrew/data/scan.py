@@ -1309,7 +1309,6 @@ def scan_globals(
     from rebrew.c_syntax.parser import array_type_shape
 
     result = ScanResult()
-    # Track all type declarations per name for conflict detection
     type_by_name: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     # Globals key by (name, va): the same name bound at two VAs in two
     # files is two globals (a TU-local collision), not one entry whose

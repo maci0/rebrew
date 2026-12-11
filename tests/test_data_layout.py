@@ -208,47 +208,53 @@ def test_insert_definition_replaces_hex_bound(tmp_path: Path) -> None:
     assert "unsigned char _dpad_1000[16];" in pad_text
 
 
-def test_insert_definition_replaces_nested_bracket_bound(tmp_path: Path) -> None:
-    """An extern whose bound contains a nested bracket is still that symbol.
+@pytest.mark.parametrize(
+    "source, name, c_type, bound, init, expected",
+    [
+        pytest.param(
+            "extern char g_wide[sizeof(wchar_t[3])];\n",
+            "g_wide",
+            "char",
+            6,
+            "{0}",
+            "char g_wide[6] = {0};",
+            id="nested-bracket-bound-extern",
+        ),
+        pytest.param(
+            "extern char (*g_row)[4];\n",
+            "g_row",
+            "char",
+            4,
+            "{0}",
+            "char g_row[4] = {0};",
+            id="pointer-to-array-extern",
+        ),
+        pytest.param(
+            "char (*g_row)[4] = {0};\n",
+            "g_row",
+            "char",
+            4,
+            "{0}",
+            "char g_row[4] = {0};",
+            id="pointer-to-array-definition",
+        ),
+    ],
+)
+def test_insert_definition_replaces_existing_declaration(
+    tmp_path: Path, source: str, name: str, c_type: str, bound: int, init: str, expected: str
+) -> None:
+    """A declaration whose name is nested or parenthesized is still that symbol.
 
-    ``[sizeof(wchar_t[3])]`` stopped at the inner ``]``, so the insert
-    appended a second line beside the extern.
-    """
-    extern = tmp_path / "mod.c"
-    extern.write_text("extern char g_wide[sizeof(wchar_t[3])];\n", encoding="utf-8")
-    assert insert_definition(extern, "g_wide", "char", 6, "{0}", dry_run=False)
-    text = extern.read_text(encoding="utf-8")
-    assert text.count("g_wide") == 1
-    assert "char g_wide[6] = {0};" in text
-    assert "extern" not in text
-
-
-def test_insert_definition_replaces_pointer_to_array_extern(tmp_path: Path) -> None:
-    """``extern char (*g_row)[4];`` is still the declaration of ``g_row``.
-
-    With the name inside parentheses, the insert appended a second line
-    beside the extern.
-    """
-    extern = tmp_path / "mod.c"
-    extern.write_text("extern char (*g_row)[4];\n", encoding="utf-8")
-    assert insert_definition(extern, "g_row", "char", 4, "{0}", dry_run=False)
-    text = extern.read_text(encoding="utf-8")
-    assert text.count("g_row") == 1
-    assert "char g_row[4] = {0};" in text
-    assert "extern" not in text
-
-
-def test_insert_definition_replaces_pointer_to_array_definition(tmp_path: Path) -> None:
-    """``char (*g_row)[4] = {0};`` is still the definition of ``g_row``.
-
-    The name sits inside parentheses, so a re-run appended a second line.
+    ``[sizeof(wchar_t[3])]`` stopped at the inner ``]``, and a name inside
+    parentheses was missed, so the insert appended a second line beside it.
     """
     f = tmp_path / "mod.c"
-    f.write_text("char (*g_row)[4] = {0};\n", encoding="utf-8")
-    assert insert_definition(f, "g_row", "char", 4, "{0}", dry_run=False)
+    f.write_text(source, encoding="utf-8")
+    assert insert_definition(f, name, c_type, bound, init, dry_run=False)
     text = f.read_text(encoding="utf-8")
-    assert text.count("g_row") == 1
-    assert "char g_row[4] = {0};" in text
+    assert text.count(name) == 1
+    assert expected in text
+    assert "extern" not in text
 
 
 def test_insert_definition_replaces_parenthesized_pointer_array(tmp_path: Path) -> None:

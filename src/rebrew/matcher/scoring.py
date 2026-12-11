@@ -1180,7 +1180,6 @@ def score_candidate(
     # instructions (larger side of each gap). Multiplying by
     # min(cand,target)/len(target) made short candidates score *better*.
 
-    # Continuity bonus: reward long matching runs
     continuity_bonus = (
         min(_CONTINUITY_CAP, longest_run * _CONTINUITY_PER_INSN)
         if longest_run > _CONTINUITY_MIN_RUN

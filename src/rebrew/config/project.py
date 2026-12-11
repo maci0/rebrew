@@ -1452,11 +1452,9 @@ def load_config(
 
     validate_source_directories(root, targets_dict, target, shared_dir_raw)
 
-    # Auto-detect CRT sources if not explicitly configured
     if not cfg.crt_sources:
         cfg.crt_sources = detect_crt_sources(root)
 
-    # Auto-detect binary layout if the binary exists
     if cfg.target_binary.exists():
         layout = detect_binary_layout(
             cfg.target_binary,

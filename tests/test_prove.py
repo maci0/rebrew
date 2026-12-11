@@ -1215,24 +1215,20 @@ class TestWatchVaHexParsing:
 
 
 class TestWatchVaValidation:
-    def test_out_of_range_hex_rejected(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "va",
+        [
+            pytest.param("0x1FFFFFFFF", id="out-of-range-hex"),
+            pytest.param("4294967296", id="decimal-overflow"),
+        ],
+    )
+    def test_overflow_watch_va_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, va: str
     ) -> None:
         """A watch VA beyond 32 bits is a clean argument error, not a silent no-op."""
         from rebrew.cli import EXIT_ERROR
 
-        result, _watched, reached = _watch_va_run(tmp_path, monkeypatch, "0x1FFFFFFFF")
-        assert result.exit_code == EXIT_ERROR
-        assert "Invalid watch VA" in result.output
-        assert not reached["prepare"]
-
-    def test_decimal_overflow_rejected(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """2^32 as a decimal is rejected the same way."""
-        from rebrew.cli import EXIT_ERROR
-
-        result, _watched, reached = _watch_va_run(tmp_path, monkeypatch, "4294967296")
+        result, _watched, reached = _watch_va_run(tmp_path, monkeypatch, va)
         assert result.exit_code == EXIT_ERROR
         assert "Invalid watch VA" in result.output
         assert not reached["prepare"]

@@ -886,7 +886,6 @@ def _add_target_locked(
         else:
             source_ext = ".c"
 
-    # Inherit defaults from first existing target in the project
     first_target: Any = None
     if targets:
         first_key = next(iter(targets), None)

@@ -422,47 +422,32 @@ class TestInit:
         )
         assert ignore.read_bytes() == b"/local-only/\r\n"
 
-    def test_msvc_6_0_resolves_available_toolchain(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "compiler_profile",
+        [
+            pytest.param(
+                "msvc-6.0",
+                id="msvc-6.0-even-with-vendored-toolchain-layout-on-disk",
+            ),
+            pytest.param("msvc-7.0", id="msvc-7.0"),
+        ],
+    )
+    def test_docker_backed_toolchain_resolves_available_toolchain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compiler_profile: str
     ) -> None:
-        """msvc-6.0 is docker-backed: init writes a docker-native config (empty
-        host command; the image is the compiler), no stale wine path, even
-        when a vendored toolchain layout exists on disk."""
+        """Docker-backed profiles write a docker-native config (empty host
+        command; the image is the compiler), no stale wine path."""
         monkeypatch.chdir(tmp_path)
         main(
             target_name="server",
             binary_name="server.dll",
-            compiler_profile="msvc-6.0",
+            compiler_profile=compiler_profile,
             install_wibo=False,
             json_output=False,
             write_completion_scripts=False,
         )
         content = (tmp_path / "rebrew-project.toml").read_text()
-        assert 'profile = "msvc-6.0"' in content
-        assert 'command = ""' in content
-        assert 'runner = ""' in content
-        # no host wine invocation in the active [compiler] block
-        assert not any(
-            line.strip().startswith(("command", "runner")) and "wine" in line
-            for line in content.splitlines()
-        )
-
-    def test_msvc7_resolves_available_toolchain(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """msvc-7.0 is docker-backed: init writes a docker-native config (empty
-        host command; the image is the compiler), no stale wine path."""
-        monkeypatch.chdir(tmp_path)
-        main(
-            target_name="server",
-            binary_name="server.dll",
-            compiler_profile="msvc-7.0",
-            install_wibo=False,
-            json_output=False,
-            write_completion_scripts=False,
-        )
-        content = (tmp_path / "rebrew-project.toml").read_text()
-        assert 'profile = "msvc-7.0"' in content
+        assert f'profile = "{compiler_profile}"' in content
         assert 'command = ""' in content
         assert 'runner = ""' in content
         # no host wine invocation in the active [compiler] block

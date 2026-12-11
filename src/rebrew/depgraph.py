@@ -45,7 +45,6 @@ lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
 
-# Pre-compiled regex for graph node ID sanitization.
 _NODE_ID_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 #: Text form of ``ADDRESS_BYTES_MODULE_RE`` so the unindexed-source probe can
@@ -1225,7 +1224,6 @@ def main(
                 json_mode=json_output,
             )
 
-    # Optionally load dispatch tables from the binary
     dispatch_tables = None
     if include_dispatch:
         assert bin_path is not None  # gated with include_dispatch above
