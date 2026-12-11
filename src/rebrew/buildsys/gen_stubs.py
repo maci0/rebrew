@@ -2104,9 +2104,11 @@ def _run_build_locked(
     # newline="": the backup/restore below must round-trip a CRLF
     # CMakeLists.txt byte-for-byte; universal-newline reads would strip the
     # CRs and atomic_write_text would then restore an LF-only file.
-    original_cmake = (
-        cmake_path.read_text(encoding="utf-8", newline="") if cmake_path.exists() else None
-    )
+    # One open: a probing exists() stat before the read was a second syscall.
+    try:
+        original_cmake: str | None = cmake_path.read_text(encoding="utf-8", newline="")
+    except FileNotFoundError:
+        original_cmake = None
     patched_cmake: str | None = None
     renamed: tuple[Path, Path] | None = None
 

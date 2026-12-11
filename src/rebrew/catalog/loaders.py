@@ -231,9 +231,13 @@ def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[st
     counter holds how many were, by reason.  No file gives ``([], Counter())``.
     Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
     """
-    if not path.exists():
+    # One open/stat pair: _parse_structure_rows fingerprints (stat) then
+    # reads; a probing exists() first doubled the stat on the common path.
+    # FileNotFoundError from either step means no inventory yet.
+    try:
+        rows, dropped_items = _parse_structure_rows(path)
+    except FileNotFoundError:
         return [], Counter()
-    rows, dropped_items = _parse_structure_rows(path)
     return [
         FunctionEntry(va, size, name, tool_name) for va, size, name, tool_name in rows
     ], Counter(dict(dropped_items))
@@ -289,25 +293,33 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
     if src_dir is None:
         return {}
 
+    # One open per candidate: probing exists() first cost a stat per file
+    # (two on the common fallback path) before the read that decides anyway.
+    # FileNotFoundError must precede OSError (it is a subclass).
     path = src_dir / "ghidra_data_labels.json"
-    if not path.exists():
-        path = src_dir / "ghidra_switchdata.json"
-    if not path.exists():
-        return {}
-
-    try:
-        entries = msgspec.json.decode(_read_json_bytes(path))
-        if not isinstance(entries, list):
+    entries: Any = None
+    for candidate in (path, src_dir / "ghidra_switchdata.json"):
+        try:
+            entries = msgspec.json.decode(_read_json_bytes(candidate))
+        except FileNotFoundError:
+            continue
+        except ValueError as exc:
             warnings.warn(
-                f"Ignoring corrupt Ghidra data labels at {path}: expected JSON array, got {type(entries).__name__}",
-                stacklevel=2,
+                f"Ignoring corrupt Ghidra data labels at {candidate}: {exc}", stacklevel=2
             )
             return {}
-    except ValueError as exc:
-        warnings.warn(f"Ignoring corrupt Ghidra data labels at {path}: {exc}", stacklevel=2)
+        except OSError as exc:
+            warnings.warn(f"Cannot read Ghidra data labels at {candidate}: {exc}", stacklevel=2)
+            return {}
+        path = candidate
+        break
+    else:
         return {}
-    except OSError as exc:
-        warnings.warn(f"Cannot read Ghidra data labels at {path}: {exc}", stacklevel=2)
+    if not isinstance(entries, list):
+        warnings.warn(
+            f"Ignoring corrupt Ghidra data labels at {path}: expected JSON array, got {type(entries).__name__}",
+            stacklevel=2,
+        )
         return {}
 
     result: dict[int, GhidraDataLabel] = {}

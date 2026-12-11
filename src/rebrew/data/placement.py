@@ -54,15 +54,38 @@ def coff_data_symbols(
         ):
             continue
         native = read(base, len(raw))
-        masked = {i for r in relocs for i in range(r.address, r.address + 4)}
-        if (
-            len(native) != len(raw)
-            or len(masked) == len(raw)
-            or any(
-                a != b for i, (a, b) in enumerate(zip(raw, native, strict=True)) if i not in masked
-            )
-        ):
+        if len(native) != len(raw):
             continue
+        # Masked memcmp in C speed: blank the 4-byte fixup sites in both
+        # copies, then one bytes compare -- was a per-byte Python loop over
+        # the whole section plus an offset set built per reloc. A section
+        # whose every byte lies in a fixup site carries no fixed-byte
+        # evidence and still rejects; coverage is the merged reloc
+        # intervals (sorted sites, no per-byte set). No relocs: the whole
+        # section is fixed evidence, so equality is the unmasked compare.
+        if not relocs:
+            if raw != native:
+                continue
+        else:
+            masked_raw = bytearray(raw)
+            masked_native = bytearray(native)
+            for r in relocs:
+                masked_raw[r.address : r.address + 4] = b"\0\0\0\0"
+                masked_native[r.address : r.address + 4] = b"\0\0\0\0"
+            if masked_raw != masked_native:
+                continue
+            covered = 0
+            span_lo = -1
+            span_hi = -1
+            for r in sorted(relocs, key=lambda r: r.address):
+                if r.address > span_hi:
+                    covered += max(0, span_hi - span_lo)
+                    span_lo, span_hi = r.address, r.address + 4
+                else:
+                    span_hi = max(span_hi, r.address + 4)
+            covered += max(0, span_hi - span_lo)
+            if covered >= len(raw):
+                continue
         candidates: dict[int, set[int]] = defaultdict(set)
         valid = True
         for reloc in relocs:

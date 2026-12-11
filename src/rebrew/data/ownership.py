@@ -446,15 +446,17 @@ def enrich_library_owners(
             library_names[key] = row.library
     common_names = {row.name for row in rows if row.common}
     explicit_names = {entry.link_symbol for entry in scan.globals.values() if entry.link_symbol}
+    # Hoisted: the per-archive loop below unioned this set twice per archive.
+    wanted_names = common_names | explicit_names
     common: dict[str, list[tuple[str, str, str]]] = {}
     for library, archive in cached_data_archives(cfg).items():
         members = selected.get(library, set())
-        if not members or not (common_names | explicit_names):
+        if not members or not wanted_names:
             continue
         try:
             archive_bytes = archive.read_bytes()
             definitions = _common_definitions(
-                archive, members, common_names | explicit_names, explicit_names, archive_bytes
+                archive, members, wanted_names, explicit_names, archive_bytes
             )
         except (OSError, ValueError, RuntimeError) as exc:
             log.warning("cannot read data ownership from %s: %s", archive, exc)
