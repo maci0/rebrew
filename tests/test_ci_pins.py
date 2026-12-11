@@ -6090,10 +6090,12 @@ unshare() {
         """
         text = _pre_commit_config_text()
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
-            "ruff-config hook files must name every ruff config file"
+        assert r"files: ^(Makefile|pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
+            "ruff-config hook files must name every ruff config carrier"
             " (pyproject.toml ([tool.ruff] lives there), ruff.toml and"
-            " .ruff.toml, which ruff reads in preference to pyproject)"
+            " .ruff.toml, which ruff reads in preference to pyproject,"
+            " and Makefile, whose lint/format-check recipes carry the"
+            " scope: a Makefile-only narrowing reached no ruff hook)"
         )
         # The ambient scrub wraps the entry; compare on whitespace-folded
         # text so the wrapped `ruff` / `format` split still reads as one command.

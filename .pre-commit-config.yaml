@@ -139,6 +139,10 @@ repos:
       # because a tightening edit (a newly selected rule, a dropped
       # per-file ignore) only shows in the files it newly flags; checking
       # the config file alone passes every edit that parses.
+      # Makefile is listed too: the lint/format-check recipes there carry
+      # the scope (`ruff check .`), so a Makefile-only edit narrowing
+      # that scope would reach no ruff hook (Makefile is not tagged
+      # python) and pass locally until CI's lint job.
       - id: ruff-config
         name: Ruff config (pyproject.toml)
         entry: >-
@@ -185,7 +189,7 @@ repos:
           --check .' --
         language: system
         pass_filenames: false
-        files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$
+        files: ^(Makefile|pyproject\.toml|ruff\.toml|\.ruff\.toml)$
 
       - id: import-cycles
         name: Detect module-level import cycles
