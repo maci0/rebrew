@@ -57,6 +57,7 @@ def prepare_guarded_inputs(
     if len(set(prefixes)) != 1:
         raise ValueError("guarded interleave requires an identical shared declaration preamble")
     prefix = prefixes[0]
+    prefix_bytes = prefix.encode("utf-8")
     prototype = _SHARED_PROTOTYPE.match(prefix)
     calls: list[str] = []
     references: set[str] = set()
@@ -167,7 +168,7 @@ def prepare_guarded_inputs(
             first = rows[0]["guards"][0]
             directive_ranges = [(first["start"], first["end"]), (start, end)]
         residual = bytearray(raw)
-        residual[: len(prefix.encode("utf-8"))] = b" " * len(prefix.encode("utf-8"))
+        residual[: len(prefix_bytes)] = b" " * len(prefix_bytes)
         for span in funcs:
             start, end = span_extent(raw, span, spans)
             residual[start:end] = b" " * (end - start)
@@ -222,7 +223,7 @@ def prepare_guarded_inputs(
                 )
             pending.extend((child, in_function, scope) for child in node.named_children)
         masked = bytearray(raw)
-        for i in range(len(prefix.encode("utf-8"))):
+        for i in range(len(prefix_bytes)):
             if masked[i] not in (10, 13):
                 masked[i] = 32
         for start, end in directive_ranges:

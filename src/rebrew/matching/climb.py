@@ -575,9 +575,10 @@ def main(
         )
     size_val = require_positive_size(size_val, json_mode=json_output)
     target_bytes = extract_raw_bytes(cfg.target_binary, va_int, size_val)
+    source_dir = path.resolve().parent
     toolchain_name, cflags_str = resolve_compile_overrides(
         cfg,
-        path.resolve().parent,
+        source_dir,
         getattr(selected, "toolchain", None),
         cflags or getattr(selected, "cflags", None),
         selected.module if selected is not None else target_module(cfg),
@@ -603,7 +604,7 @@ def main(
     else:
         scorer = _score
 
-    scorer = partial(scorer, extra_include_dirs=[str(path.resolve().parent)])
+    scorer = partial(scorer, extra_include_dirs=[str(source_dir)])
 
     # Every scored candidate is written and compiled; under --dry-run
     # ("Preview changes without writing") into a scratch copy beside other

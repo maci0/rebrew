@@ -3721,10 +3721,11 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
         """
         return is_function_opener(binary[j : j + 6])
 
-    for i in range(lo, min(hi, len(binary)) - 8):
+    n = len(binary)
+    for i in range(lo, min(hi, n) - 8):
         if binary[i] != 0xC3:  # ret
             continue
-        for j in range(i + 1, min(i + 13, len(binary) - 4)):
+        for j in range(i + 1, min(i + 13, n - 4)):
             if binary[j] == 0x90:  # skip the alignment nops
                 continue
             if opens_at(j):
@@ -3736,9 +3737,9 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     # 31 bytes before the 16-byte back-scan, and the next function starts at
     # +144 (`8b 44 24 04`). One comparison, no window.
     end = start_off + ann_size
-    if end + 4 <= len(binary):
+    if end + 4 <= n:
         j = end
-        while j < len(binary) and binary[j] in (0x90, 0xCC):
+        while j < n and binary[j] in (0x90, 0xCC):
             j += 1
         if opens_at(j):
             return True

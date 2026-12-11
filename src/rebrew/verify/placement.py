@@ -71,10 +71,11 @@ def data_shift_scores(
     if step < 1:
         raise ValueError("step must be positive")
     width = len(reference)
+    built_width = len(built)
     scores: list[dict[str, int]] = []
     np = (
         numpy_module()
-        if width >= _SHIFT_SCORE_VECTOR and len(built) >= _SHIFT_SCORE_VECTOR
+        if width >= _SHIFT_SCORE_VECTOR and built_width >= _SHIFT_SCORE_VECTOR
         else None
     )
     if np is not None:
