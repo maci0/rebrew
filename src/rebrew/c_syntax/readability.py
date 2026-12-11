@@ -95,6 +95,11 @@ def findings(
         if lines
         else {}
     )
+    # Context sets once per target: each changed file used to scan the full
+    # unknown list linearly.
+    unknown_contexts = {
+        name: {item["context"] for item in report["unknown"]} for name, report in reports.items()
+    }
     root = resolved_path(configs[0].root)
     items = []
     unavailable = []
@@ -140,7 +145,7 @@ def findings(
             if counts[site.function, site.value] == 1 and (selected is None or line in selected):
                 casts.append((site, line))
         for cfg in targets:
-            if any(item["context"] == file for item in reports[cfg.target_name]["unknown"]):
+            if file in unknown_contexts[cfg.target_name]:
                 unavailable.append(
                     {
                         "file": relative,

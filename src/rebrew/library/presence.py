@@ -14,6 +14,7 @@ selected this member: identical bodies and masked wrappers can overlap.
 
 from __future__ import annotations
 
+lazy import bisect
 lazy from fractions import Fraction
 lazy from operator import eq as _eq
 lazy from pathlib import Path
@@ -64,11 +65,17 @@ def _body_reloc_slots(body: bytes, relocs: set[int]) -> list[int]:
     return [i for i in relocs if 0 <= i < len(body)]
 
 
-def _anchor(body: bytes, relocs: set[int]) -> tuple[int, bytes] | None:
-    """First reloc-free window of *body*, short bodies use a narrower one."""
+def _anchor(body: bytes, reloc_slots: list[int]) -> tuple[int, bytes] | None:
+    """First reloc-free window of *body*, short bodies use a narrower one.
+
+    *reloc_slots* are the in-body reloc offsets (see :func:`_body_reloc_slots`);
+    sorted once so each window is a bisect, not ``width`` set probes.
+    """
     width = min(ANCHOR_BYTES, max(8, len(body)))
+    ordered = sorted(reloc_slots)
     for start in range(0, max(0, len(body) - width) + 1, 4):
-        if any(i in relocs for i in range(start, start + width)):
+        i = bisect.bisect_left(ordered, start)
+        if i < len(ordered) and ordered[i] < start + width:
             continue
         window = body[start : start + width]
         if window.count(0) >= 10:
@@ -92,7 +99,7 @@ def locate_body(
     total = len(body) - len(slots)
     if total < min_fixed or len(body) < 8:
         return None
-    anchor = _anchor(body, relocs)
+    anchor = _anchor(body, slots)
     if anchor is None:
         return None
     start, window = anchor

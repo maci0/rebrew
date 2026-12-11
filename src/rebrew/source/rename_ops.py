@@ -1186,6 +1186,9 @@ def plan_symbol_rename(
     if extra_data_rows and store != KIND_DATA:
         raise ValueError("additional data identities require a data rename")
     additional_rows = []
+    # Selected (store, module, va) once: each extra data row used to scan
+    # plan.rows linearly, and a rename can already carry hundreds of rows.
+    selected_row_keys = {(r.store, r.module, r.va) for r in plan.rows}
     for selection in extra_data_rows or []:
         selection_key = preset_module_key(selection.module)
         matches = [
@@ -1204,10 +1207,12 @@ def plan_symbol_rename(
             )
         key, row = matches[0]
         additional_rows.append((key, row))
-        if any((r.store, r.module, r.va) == (KIND_DATA, *key) for r in plan.rows):
+        row_key = (KIND_DATA, *key)
+        if row_key in selected_row_keys:
             raise RenameError(
                 f"data row {selection.module}.0x{selection.va:08x} is already selected", files=[]
             )
+        selected_row_keys.add(row_key)
         plan.rows.append(RowChange(KIND_DATA, *key, *_data_row_names(row, old_name, new_name)))
         prefix = f"left data row {key[0]}.0x{key[1]:08x} "
         plan.notes = [note for note in plan.notes if not note.startswith(prefix)]

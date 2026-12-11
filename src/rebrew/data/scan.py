@@ -394,6 +394,8 @@ def _store_names_the_file(
 
     if any(not (entry.get("name") or entry.get("link_symbol")) for _, _, entry in rows):
         return False
+    # Every row is named (gate above); probe (module, va) in O(1) per ADDRESS.
+    row_keys = {(row_module, row_va) for row_module, row_va, _ in rows}
     for module, hex_va in _ADDRESS_VA_RE.findall(text):
         try:
             va = int(hex_va, 16)
@@ -403,12 +405,7 @@ def _store_names_the_file(
         stored = function_entries.get((module_name, va))
         if isinstance(stored, dict) and (stored.get("name") or stored.get("symbol")):
             continue
-        if any(
-            row_module == module_name
-            and row_va == va
-            and (entry.get("name") or entry.get("link_symbol"))
-            for row_module, row_va, entry in rows
-        ):
+        if (module_name, va) in row_keys:
             continue
         return False
     return True

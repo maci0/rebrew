@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+lazy import bisect
 lazy from typing import Any
 
 from rebrew.compare.coff_reloc import CoffRelocRecord
@@ -129,9 +130,13 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
         raise ValueError("truncated object function bytes")
     indexed: dict[int, tuple[Any, str]] = {}
     index = 0
+    # Name -> defined symbols once: each literal reloc used to rescan the
+    # whole symbol table for the same name.
+    by_name: dict[str, list[Any]] = {}
     for s, name in zip(symbols, names, strict=True):
         indexed[index] = (s, name)
         index += 1 + len(s.auxiliary_symbols)
+        by_name.setdefault(name, []).append(s)
     relocs: list[CoffRelocRecord] = []
     literals: list[ObjectLiteral] = []
     local_symbols = {
@@ -142,6 +147,11 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     for s, name in zip(symbols, names, strict=True):
         if name in local_symbols and s.section_idx > 0 and s.value != local_symbols[name] + start:
             raise ValueError("ambiguous object-local symbol")
+    # Reloc addresses per section, sorted once; literal extents probe with
+    # bisect instead of scanning every reloc in the pool section.
+    reloc_addrs: dict[int, list[int]] = {}
+    for sec_i, sec in enumerate(sections, start=1):
+        reloc_addrs[sec_i] = sorted(int(r.address) for r in sec.relocations)
     for reloc in section.relocations:
         if reloc.address < start and reloc.address + 4 > start and int(reloc.type) & 0xFFFF:
             raise ValueError("relocation crosses the selected native start")
@@ -161,9 +171,7 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
             if kind != 6:
                 raise ValueError("literal reference requires IMAGE_REL_I386_DIR32")
             extent = literal_size(name)
-            definitions = [
-                s for s, n in zip(symbols, names, strict=True) if n == name and s.section_idx > 0
-            ]
+            definitions = [s for s in by_name.get(name, ()) if s.section_idx > 0]
             if len(definitions) != 1:
                 raise ValueError("literal definition is absent or ambiguous")
             definition = definitions[0]
@@ -171,7 +179,10 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
             a, b = definition.value, definition.value + extent
             if extent <= 0 or b > pool.sizeof_raw_data or pool.offset + b > len(raw):
                 raise ValueError("literal extent is not completely file-backed in the object")
-            if any(r.address < b and r.address + 4 > a for r in pool.relocations):
+            addrs = reloc_addrs[definition.section_idx]
+            # A DIR32 covers [address, address+4); overlap with [a, b).
+            i = bisect.bisect_left(addrs, a - 3)
+            if i < len(addrs) and addrs[i] < b:
                 raise ValueError("literal payload contains unresolved relocations")
             value = bytes(pool.content)[a:b]
             if len(value) != extent:
