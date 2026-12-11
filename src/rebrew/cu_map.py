@@ -57,6 +57,20 @@ def _score_hundredths(value: float) -> int:
     return scaled.numerator // scaled.denominator
 
 
+def safe_confidence(value: float) -> float:
+    """Finite confidence floored to 2dp in ``[0, 1]``, else ``0.0``.
+
+    Production clusters always hold integer hundredths, but a hand-built
+    cluster (test double, checkpoint) with NaN/inf would put non-JSON floats
+    in ``cluster_to_dict`` and print verbatim in the table; a value like
+    ``0.8499`` must not display as ``0.85`` beside counts it fails.
+    """
+    hundredths = _score_hundredths(value)
+    if hundredths < 0:
+        return 0.0
+    return min(hundredths, 100) / 100
+
+
 # ---------------------------------------------------------------------------
 # Data types
 # ---------------------------------------------------------------------------
@@ -437,7 +451,7 @@ def cluster_to_dict(
         "va_start": f"0x{va_start:08X}",
         "va_end": f"0x{va_end_actual:08X}",
         "function_count": len(cluster.functions),
-        "confidence": cluster.confidence,
+        "confidence": safe_confidence(cluster.confidence),
         "evidence": cluster.evidence,
         "functions": func_dicts,
     }

@@ -18,7 +18,7 @@ from rebrew.cli import (
     require_config,
     require_non_negative,
 )
-from rebrew.cu_map import cluster_target, cluster_to_dict
+from rebrew.cu_map import cluster_target, cluster_to_dict, safe_confidence
 lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import TerminalTable, try_parse_int
@@ -128,7 +128,7 @@ def report_cu_map(
             f"{va_start:08X}–{va_end:08X}",
             str(len(cluster.functions)),
             f"{total_bytes:,}",
-            f"{cluster.confidence:.2f}",
+            f"{safe_confidence(cluster.confidence):.2f}",
             boundary,
         )
 

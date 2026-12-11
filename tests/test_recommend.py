@@ -94,6 +94,22 @@ class TestMerge:
         )
         assert recs == []
 
+    def test_nonfinite_confidence_serializes_as_zero(self) -> None:
+        recs = recommend_layout(
+            [_cluster(0, [0x1000, 0x1100], conf=float("nan"))],
+            {0x1000: "a.c", 0x1100: "b.c"},
+        )
+        assert len(recs) == 1
+        assert recs[0].to_dict()["confidence"] == 0.0
+
+    def test_floored_confidence_serializes_below_threshold(self) -> None:
+        recs = recommend_layout(
+            [_cluster(0, [0x1000, 0x1100], conf=0.8499)],
+            {0x1000: "a.c", 0x1100: "b.c"},
+        )
+        assert len(recs) == 1
+        assert recs[0].to_dict()["confidence"] == 0.84
+
 
 class TestMove:
     def test_one_stray_function_recommends_move(self) -> None:

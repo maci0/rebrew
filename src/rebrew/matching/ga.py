@@ -1024,7 +1024,10 @@ class BinaryMatchingGA:
                 # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
         _log(
-            f"[{src_hash[:8]}] SUCCESS. Score={total:.2f} (len_bytes={len(obj_bytes)}, excess={excess})"
+            f"[{src_hash[:8]}] SUCCESS. Score={floor_places(total, 2):.2f} "
+            f"(len_bytes={len(obj_bytes)}, excess={excess})"
+            if math.isfinite(total) and abs(total) < 1e15
+            else f"[{src_hash[:8]}] SUCCESS. Score=n/a (len_bytes={len(obj_bytes)}, excess={excess})"
         )
 
         return total
@@ -1325,8 +1328,16 @@ class BinaryMatchingGA:
                     self.stagnant_gens += 1
 
                 if self.verbose:
+                    # Guard like run.py: an unscored/failed generation's
+                    # saturated fitness (float max) would flood the log with
+                    # a 300-digit number; non-finite would print verbatim.
+                    best_text = (
+                        f"{floor_places(best_score, 2):.2f}"
+                        if math.isfinite(best_score) and abs(best_score) < 1e15
+                        else "n/a"
+                    )
                     console.print(
-                        f"gen={gen:03d} best={best_score:.2f} div={diversity:.2f} stag={self.stagnant_gens}"
+                        f"gen={gen:03d} best={best_text} div={diversity:.2f} stag={self.stagnant_gens}"
                     )
 
                 if (

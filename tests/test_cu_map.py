@@ -528,6 +528,26 @@ class TestClusterToDict:
         assert func["size"] == 42
         assert func["gap_after"] is None
 
+    def test_nonfinite_confidence_serializes_as_zero(self) -> None:
+        cluster = TUCluster(
+            cluster_id=0,
+            functions=[0x1000],
+            gap_classes=[],
+            confidence=float("nan"),
+            evidence=[],
+        )
+        assert cluster_to_dict(cluster, {})["confidence"] == 0.0
+
+    def test_floored_confidence_serializes_below_threshold(self) -> None:
+        cluster = TUCluster(
+            cluster_id=0,
+            functions=[0x1000],
+            gap_classes=[],
+            confidence=0.8499,
+            evidence=[],
+        )
+        assert cluster_to_dict(cluster, {})["confidence"] == 0.84
+
 
 # ---------------------------------------------------------------------------
 # TestInvertCallMap

@@ -166,7 +166,11 @@ class Recommendation:
         return {
             "kind": self.kind,
             "cluster_id": self.cluster_id,
-            "confidence": self.confidence,
+            # Floored/clamped like the gate: a NaN/inf confidence (corrupt
+            # cluster row) would raise in json_print (allow_nan=False) and
+            # print verbatim in the table; 0.8499 must not display as 0.85,
+            # the threshold the gate just rejected it against.
+            "confidence": _confidence_hundredths(self.confidence) / 100,
             "functions": [
                 {"va": f"0x{va:08x}", "name": label.get(va, "")} for va in self.functions
             ],
@@ -1416,7 +1420,9 @@ def main(
             command = _DRY_RUN_TAG + untrusted_ident(command[len(_DRY_RUN_TAG) :])
         else:
             command = untrusted_ident(command)
-        table.add_row(rec.kind, detail, f"{rec.confidence:.2f}", command)
+        table.add_row(
+            rec.kind, detail, f"{_confidence_hundredths(rec.confidence) / 100:.2f}", command
+        )
     console.print(table)
 
 
