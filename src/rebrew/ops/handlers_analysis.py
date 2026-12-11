@@ -541,12 +541,16 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
             mv = memoryview(code)
             valid: set[tuple[int, int]] = set()
             for addr, size, _mnem, _op_str in lite.disasm_lite(mv, function.va):
-                offset = int(addr) - function.va
+                # Capstone returns plain ints; bare int() would truncate a float
+                # mock (2.9 -> 2) or treat True as 1 and probe the wrong bytes.
+                if type(addr) is not int or type(size) is not int or size <= 0:
+                    continue
+                offset = addr - function.va
                 if offset > max_off:
                     break
                 if offset in wanted_offs:
                     for instruction in detail.disasm(
-                        mv[offset : offset + int(size)], int(addr), count=1
+                        mv[offset : offset + size], addr, count=1
                     ):
                         valid.update(
                             (offset, index)
@@ -998,10 +1002,15 @@ def run_rebrew(
         if skipped_file.is_file():
             # A child killed while writing leaves an unreadable file: it skipped what it
             # logged, and the reply names none of it rather than failing the call.
+            # try_parse_int: bare int(va) truncates a corrupt float VA (12.9 -> 12)
+            # into the skipped set and treats True as VA 1.
+            from rebrew.utils import try_parse_int
+
             with contextlib.suppress(ValueError, TypeError):
                 note_skipped_records(
-                    (str(module), int(va))
+                    (str(module), parsed)
                     for module, va in json.loads(read_json_text(skipped_file))
+                    if (parsed := try_parse_int(va)) is not None
                 )
         remove_temp_dir(directory)
 

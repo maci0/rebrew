@@ -1681,19 +1681,19 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_per_op_requests_total Requests per op (bounded by the op set).",
                 "# TYPE rebrew_ops_per_op_requests_total counter",
                 *(
-                    f'rebrew_ops_per_op_requests_total{{op="{op}"}} {int(entry["count"])}'
+                    f'rebrew_ops_per_op_requests_total{{op="{op}"}} {_finite_count(entry["count"])}'
                     for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_server_errors_total 5xx responses per op.",
                 "# TYPE rebrew_ops_per_op_server_errors_total counter",
                 *(
-                    f'rebrew_ops_per_op_server_errors_total{{op="{op}"}} {int(entry["server_errors"])}'
+                    f'rebrew_ops_per_op_server_errors_total{{op="{op}"}} {_finite_count(entry["server_errors"])}'
                     for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_client_errors_total 4xx responses per op.",
                 "# TYPE rebrew_ops_per_op_client_errors_total counter",
                 *(
-                    f'rebrew_ops_per_op_client_errors_total{{op="{op}"}} {int(entry["client_errors"])}'
+                    f'rebrew_ops_per_op_client_errors_total{{op="{op}"}} {_finite_count(entry["client_errors"])}'
                     for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_total Total latency per op, in milliseconds.",

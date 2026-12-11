@@ -149,9 +149,14 @@ def mib_or_zero(byte_count: int) -> float:
     one byte short of the limit reads as at the limit. Flooring keeps
     the readout at-or-below the true size, like every stored percent.
     """
-    if isinstance(byte_count, float) and not math.isfinite(byte_count):
-        return 0.0
     if isinstance(byte_count, bool) or not isinstance(byte_count, (int, float)):
+        return 0.0
+    # Non-integral floats must not truncate (1048576.9 -> 1.0 MiB): only a
+    # whole-byte count is a size. Non-finite reads as 0.0 for the same reason
+    # round(inf / MiB) would poison stats JSON (allow_nan=False).
+    if isinstance(byte_count, float) and (
+        not math.isfinite(byte_count) or not byte_count.is_integer()
+    ):
         return 0.0
     if byte_count <= 0:
         return 0.0
