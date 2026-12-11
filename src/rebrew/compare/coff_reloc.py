@@ -252,13 +252,18 @@ def _ppc_field(rec: CoffRelocRecord) -> tuple[int, int] | None:
     return (rec.offset, field) if field is not None and rec.offset % 4 == 0 else None
 
 
-def _ppc_abs32(rec: CoffRelocRecord) -> bool:
-    """True for a PowerPC record that stores a whole 32-bit address."""
-    return (rec.format, rec.type) in {
+_PPC_ABS32: frozenset[tuple[str, int]] = frozenset(
+    {
         ("elf-ppc", _R_PPC_ADDR32),
         ("coff-ppc", _COFF_PPC_ADDR32),
         ("macho-ppc", _MACHO_PPC_VANILLA_LONG),
     }
+)
+
+
+def _ppc_abs32(rec: CoffRelocRecord) -> bool:
+    """True for a PowerPC record that stores a whole 32-bit address."""
+    return (rec.format, rec.type) in _PPC_ABS32
 
 
 def _ppc_no_patch(rec: CoffRelocRecord) -> bool:

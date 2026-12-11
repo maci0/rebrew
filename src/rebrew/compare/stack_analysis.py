@@ -94,7 +94,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
 
     Returns an empty frame when disassembly fails.
     """
-    word = {capstone.CS_MODE_64: 8, capstone.CS_MODE_32: 4}.get(cs_mode, 2)
+    word = 8 if cs_mode == capstone.CS_MODE_64 else 4 if cs_mode == capstone.CS_MODE_32 else 2
     # Per-thread handle: near-diag runs analyze_frame from GA/match worker
     # threads, and a shared ``Cs`` races on its libcapstone handle.
     md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)

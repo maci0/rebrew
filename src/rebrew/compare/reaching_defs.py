@@ -27,7 +27,8 @@ def explain_mismatch(
     """Report upstream instruction offsets and downstream return-register or store uses."""
     if not sites:
         return {"scope": "No differing instruction to trace."}
-    arch = {capstone.CS_MODE_32: "x86", capstone.CS_MODE_64: "amd64"}.get(resolve_capstone(cs_mode))
+    _mode = resolve_capstone(cs_mode)
+    arch = "x86" if _mode == capstone.CS_MODE_32 else "amd64" if _mode == capstone.CS_MODE_64 else None
     if resolve_capstone(cs_arch) != capstone.CS_ARCH_X86 or arch is None:
         return {"scope": "Reaching definitions support x86-32 and x86-64."}
     try:
