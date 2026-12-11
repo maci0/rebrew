@@ -62,7 +62,20 @@ class TestMerge:
         (rec,) = recommend_layout([_cluster(0, [0x1000, 0x1100])], {0x1000: "a.c", 0x1100: "b.c"})
         row = rec.to_dict({0x1000: "f"})
         assert (
-            undocumented_members(["recommendations", "applied", "failed", *row], "recommend") == []
+            undocumented_members(
+                [
+                    "recommendations",
+                    "applied",
+                    "failed",
+                    "count",
+                    "offset",
+                    "limit",
+                    "truncated",
+                    *row,
+                ],
+                "recommend",
+            )
+            == []
         )
         assert undocumented_members(row["functions"][0], "recommend") == []
 

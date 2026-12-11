@@ -180,6 +180,27 @@ class TestSolutionsCli:
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
         assert payload["count"] == 2
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
+        assert payload["rows"][0]["symbol"] == "_free"
+
+    def test_list_json_paginates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _write_solutions(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.matching.solutions_db.require_config",
+            lambda target=None, json_mode=False: _cfg(tmp_path),
+        )
+        result = CliRunner().invoke(
+            app, ["match", "solutions", "--json", "--offset", "0", "--limit", "1"]
+        )
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["count"] == 2
+        assert payload["offset"] == 0
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert len(payload["rows"]) == 1
         assert payload["rows"][0]["symbol"] == "_free"
 
     def test_symbol_filter(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,6 +212,7 @@ class TestSolutionsCli:
         result = CliRunner().invoke(app, ["match", "solutions", "--symbol", "malloc", "--json"])
         payload = cli_payload(result)
         assert payload["count"] == 1
+        assert payload["truncated"] is False
         assert payload["rows"][0]["symbol"] == "_malloc"
 
     def test_symbol_filter_unicode_nfc_nfd(

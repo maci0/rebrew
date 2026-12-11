@@ -624,6 +624,63 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "presets", "type": "array", "items": {"type": "string"}},
             {"name": "toolchain", "type": "string"},
         ]
+    elif path == "match solutions":
+        # Paginated GA solution / best-run rows: count stays the unpaged total
+        # while rows / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "target", "type": "string"},
+            {"name": "symbol", "type": "string"},
+            {"name": "size", "type": "integer"},
+            {"name": "cflags", "type": "string"},
+            {"name": "score", "type": ["number", "null"]},
+            {"name": "solved_at", "type": "string"},
+            {"name": "va", "type": "string"},
+            {"name": "matched", "type": "boolean"},
+            {"name": "ts", "type": "string"},
+        ]
+    elif path == "source findings":
+        # Paginated document hits: count stays the unpaged total while hits /
+        # offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "doc", "type": "string"},
+            {"name": "line", "type": "integer"},
+            {"name": "va", "type": "array", "items": {"type": "string"}},
+            {"name": "section", "type": "string"},
+            {"name": "text", "type": "string"},
+            {"name": "context", "type": "array", "items": {"type": "object"}},
+        ]
+    elif path == "recommend":
+        # Paginated advice rows: count stays the unpaged total while
+        # recommendations / offset / limit / truncated describe the page
+        # (--apply still acts on every recommendation).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "kind", "type": "string"},
+            {"name": "cluster_id", "type": "integer"},
+            {"name": "confidence", "type": "number"},
+            {"name": "command", "type": "string"},
+            {"name": "files", "type": "array", "items": {"type": "string"}},
+            {"name": "functions", "type": "array", "items": {"type": "object"}},
+            {"name": "evidence", "type": "array", "items": {"type": "string"}},
+            {"name": "applyable", "type": "boolean"},
+        ]
+    elif path == "binary switches":
+        # Paginated --all hit list: count stays the unpaged total while
+        # with_dispatches / offset / limit / truncated describe the page.
+        # A single-VA lookup stays a bounded switch list (no pagination).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "va", "type": "string"},
+            {"name": "name", "type": "string"},
+            {"name": "dispatches", "type": "integer"},
+            {"name": "cases", "type": "integer"},
+        ]
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
         entry["output_fields"] = [

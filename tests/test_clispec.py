@@ -254,6 +254,18 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
         "store",
         "status",
     }
+    solutions = _commands(schema_document)["match solutions"]
+    assert solutions["cardinality"] == "unbounded"
+    assert solutions["pagination"] == command["pagination"]
+    findings = _commands(schema_document)["source findings"]
+    assert findings["cardinality"] == "unbounded"
+    assert findings["pagination"] == command["pagination"]
+    recommend = _commands(schema_document)["recommend"]
+    assert recommend["cardinality"] == "unbounded"
+    assert recommend["pagination"] == command["pagination"]
+    switches = _commands(schema_document)["binary switches"]
+    assert switches["cardinality"] == "unbounded"
+    assert switches["pagination"] == command["pagination"]
 
 
 def test_schema_filters_a_command_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,18 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import RootOption, console, error_exit, json_print, parse_va, require_root
+from rebrew.cli import (
+    RootOption,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    parse_va,
+    require_non_negative,
+    require_root,
+    truncated_notice,
+)
 
 app = typer.Typer(
     help="Find prior documented findings mentioning a native address or address range.",
@@ -16,6 +27,7 @@ app = typer.Typer(
         "  rebrew source findings 0x10009838 --window 64 --json\n\n"
         "  rebrew source findings 0x100093a0 0x10009936 --context 2\n\n"
         "  rebrew source findings 0x10001000 --doc goal.md\n\n"
+        "  rebrew source findings 0x10001000 --offset 20 --limit 10 --json\n\n"
         "Document mentions are evidence pointers, not verified native bindings."
     ),
 )
@@ -87,11 +99,21 @@ def main(
     documents: list[Path] | None = typer.Option(
         None, "--doc", help="Document to search (repeatable; default: docs/**/*.md)"
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum hits to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many hits before listing"),
     root: Path | None = RootOption,
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Find prior findings before repeating a native-address experiment."""
     root = require_root(root, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     vas = [parse_va(value, json_mode=json_output) for value in addresses]
     try:
         hits = find_documented_addresses(
@@ -99,11 +121,36 @@ def main(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
+    total = len(hits)
+    paged = hits[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print({"vas": [f"0x{va:x}" for va in vas], "window": window, "hits": hits})
+        json_print(
+            {
+                "vas": [f"0x{va:x}" for va in vas],
+                "window": window,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "hits": paged,
+            }
+        )
         return
-    console.print(f"{len(hits)} documented mention(s)", markup=False)
-    for hit in hits:
+    console.print(f"{total} documented mention(s)", markup=False)
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for hit in paged:
         console.print(f"{hit['doc']}:{hit['line']} [{hit['section']}]", markup=False)
         for line in hit.get("context", [{"line": hit["line"], "text": hit["text"]}]):
             console.print(f"  {line['line']}: {line['text']}", markup=False)

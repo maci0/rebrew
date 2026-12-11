@@ -1221,15 +1221,19 @@ read); each twin group merges into a new `<first file stem>_twins.c` in `shared_
 `--json` prints `recommendations` rows: `kind` (lane), `cluster_id` (`cu-map`
 cluster, twin group for `shared-twins`, else `-1`), `confidence`, `functions`
 (`va`, `name`), `files`, `evidence`, `command` (empty when nothing runs) and
-`applyable` (whether `--apply` runs it). `--apply --json` prints `applied`, plus
-`failed` when a child failed; each entry is the child command line with its exit
-status.
+`applyable` (whether `--apply` runs it). `--offset` / `--limit` page the list;
+JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
+`truncated`. `--apply` still acts on every recommendation (paging is display-
+only). `--apply --json` prints `applied`, plus `failed` when a child failed;
+each entry is the child command line with its exit status.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--category` / `-c` | tu / hygiene / next | none | Filter lanes: tu, hygiene, next |
 | `--min-confidence` | float | `0.0` | Skip TU clusters below this confidence |
 | `--apply` | flag | `False` | Auto-fix safe lanes (lint, link-order, orphans, twins). Records children that exit 0. Exits with the highest child status. Twins merge passes --force |
+| `--limit` | int | none | Maximum recommendations to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many recommendations before listing |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Source
@@ -1306,7 +1310,9 @@ with bounded attribution, shared bindings and conflicts. Unauthenticated jump pr
 `rebrew source findings VA [END] --window N --context N --doc PATH --json` finds
 prior documented findings mentioning a native address or range. It searches project
 documentation (default `docs/**/*.md`) without target filtering; `--root` selects
-another project.
+another project. `--offset` / `--limit` page the hit list; JSON keeps `count` as
+the unpaged total and adds `offset`, `limit`, and `truncated` for the page in
+`hits` (alongside `vas` and `window`).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1314,6 +1320,8 @@ another project.
 | `--window` | int range (≥ 0) | `0` | Widen the address span by this many bytes |
 | `--context` | int range (≥ 0) | `0` | Include this many surrounding document lines |
 | `--doc` | path (repeatable) | none | Document to search (repeatable; default: docs/**/*.md) |
+| `--limit` | int | none | Maximum hits to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many hits before listing |
 | `--json` | flag | `False` | Output results as JSON |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
 
@@ -2555,8 +2563,10 @@ Query the GA solutions database. By default, list winning solution
 fingerprints from `.rebrew/ga_runs.jsonl` (target, symbol, size, cflags,
 score, solved_at), filtered by `--symbol`/`--min-size`/`--max-size`. `--best`
 instead folds every record of that append-only file into the best-known GA
-outcome per function. Read-only except `--backup` (writes a copy) and
-`--restore` (replaces the GA log).
+outcome per function. `--offset` / `--limit` page the rows; JSON keeps
+`count` as the unpaged total and adds `offset`, `limit`, and `truncated` for
+the page in `rows` (alongside `best`). Read-only except `--backup` (writes a
+copy) and `--restore` (replaces the GA log).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -2566,6 +2576,8 @@ outcome per function. Read-only except `--backup` (writes a copy) and
 | `--best` | flag | `False` | Show best-known GA score per function (run history) |
 | `--backup` | path | none | Copy the irreplaceable GA log to this directory and verify the copy |
 | `--restore` | path | none | Install a backup file made with --backup as the GA log (current log preserved) |
+| `--limit` | int | none | Maximum rows to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many rows before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match partitions`
@@ -2987,9 +2999,12 @@ first non-image entry (cap 256).
 
 `--all` scans every function-list entry and prints one line per function
 containing dispatches: dispatch/case counts and the `rebrew binary switches
-<va>` command to decode it. With `--angr`, the scan builds one CFG per target
-on the first miss. Recovered rows report linked VAs, table indices, entry
-encoding and whether the entry count was guessed; the 256-entry cap applies.
+<va>` command to decode it. `--offset` / `--limit` page that ranked hit list;
+JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
+`truncated` for the page in `with_dispatches` (alongside `scanned`). With
+`--angr`, the scan builds one CFG per target on the first miss. Recovered rows
+report linked VAs, table indices, entry encoding and whether the entry count
+was guessed; the 256-entry cap applies.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -2997,6 +3012,8 @@ encoding and whether the entry count was guessed; the 256-entry cap applies.
 | `--window` | int | `512` | Disassembly window size |
 | `--angr` | flag | `False` | On a native scan miss, recover jump tables with CFGFast. Requires `rebrew[prove]`. |
 | `--all` | flag | `False` | Every function-list entry in the selected target. Does not select other targets. |
+| `--limit` | int | none | Maximum `--all` hits to list (`0` = none; omitted = unlimited) |
+| `--offset` | int | `0` | Skip this many `--all` hits before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary functions`

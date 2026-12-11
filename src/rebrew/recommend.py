@@ -47,7 +47,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
+    truncated_notice,
 )
 lazy from rebrew.c_syntax.parser import function_definition_spans
 lazy from rebrew.config import ProjectConfig
@@ -75,6 +79,7 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew recommend  # Project advice: TU layout, hygiene, next steps\n\n"
     "  rebrew recommend --category hygiene --json  # Machine-readable advice\n\n"
+    "  rebrew recommend --offset 20 --limit 10 --json\n\n"
     "  rebrew recommend --apply --dry-run  # Show what --apply would change\n"
 )
 
@@ -1160,11 +1165,21 @@ def main(
         False, "--apply", help="Auto-fix safe lanes (lint, link-order, orphans, twins)"
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum recommendations to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many recommendations before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Deterministic project advice: TU layout, hygiene, next steps."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     bin_path = cfg.target_binary
     if not bin_path.exists():
@@ -1220,19 +1235,43 @@ def main(
             if rec.applyable:
                 rec.command = _DRY_RUN_TAG + rec.command
 
+    total = len(recs)
+    paged = recs[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
+
     if json_output:
-        json_print({"recommendations": [r.to_dict(names) for r in recs]})
+        json_print(
+            {
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "recommendations": [r.to_dict(names) for r in paged],
+            }
+        )
         return
 
-    if not recs:
+    if total == 0:
         console.print("Nothing to recommend — layout and hygiene look clean.")
         return
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Kind", style="cyan")
     table.add_column("Detail")
     table.add_column("Conf", justify="right")
     table.add_column("Command", style="yellow")
-    for rec in recs:
+    for rec in paged:
         detail = "\n".join(untrusted_ident(f) for f in rec.files) if rec.files else rec.kind
         if rec.kind in ("merge", "move"):
             detail += "\n" + ", ".join(f"0x{va:08x}" for va in rec.functions)

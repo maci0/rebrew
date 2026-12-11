@@ -34,7 +34,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
+    truncated_notice,
 )
 lazy from rebrew.binary.jump_table import (
     BOUND_WINDOW,
@@ -355,7 +359,8 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary switches 0x10311e0  # Show all switch dispatches\n\n"
         "  rebrew binary switches 0x10311e0 --json  # Machine-readable case tables\n\n"
-        "  rebrew binary switches 0x10311e0 --window 1024  # Wider disassembly window\n"
+        "  rebrew binary switches 0x10311e0 --window 1024  # Wider disassembly window\n\n"
+        "  rebrew binary switches --all --offset 20 --limit 10 --json\n"
     ),
 )
 
@@ -370,6 +375,12 @@ def main(
         "--angr",
         help="Try CFGFast when the pattern scan finds no dispatch (requires the prove extra)",
     ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Maximum --all hits to list (0 = none; omitted = unlimited)",
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many --all hits before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -377,8 +388,15 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.cli import parse_va
 
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
+
     if all_functions:
-        _scan_all(cfg, window, json_output, use_angr=use_angr)
+        _scan_all(cfg, window, json_output, use_angr=use_angr, offset=offset_val, limit=limit_val)
         return
 
     if va is None:
@@ -446,12 +464,21 @@ def main(
         console.print(table)
 
 
-def _scan_all(cfg: Any, window: int, json_output: bool, *, use_angr: bool = False) -> None:
+def _scan_all(
+    cfg: Any,
+    window: int,
+    json_output: bool,
+    *,
+    use_angr: bool = False,
+    offset: int = 0,
+    limit: int | None = None,
+) -> None:
     """Scan every discovery entry and report those containing dispatches.
 
     Recon pass for the "which of my remaining functions are switch
     dispatches?" question — each function is disassembled up to *window*
-    bytes and checked for an indirect jump-table jmp.
+    bytes and checked for an indirect jump-table jmp.  *offset* / *limit*
+    page the ranked hit list; ``count`` stays the unpaged total.
     """
     from rebrew.catalog import cached_function_list
 
@@ -486,18 +513,44 @@ def _scan_all(cfg: Any, window: int, json_output: bool, *, use_angr: bool = Fals
                 }
             )
 
+    ranked = sorted(found, key=lambda x: -x["dispatches"])
+    total = len(ranked)
+    paged = ranked[offset:]
+    if limit is not None:
+        paged = paged[:limit]
+    truncated = page_truncated(total, offset, len(paged))
+
     if json_output:
-        json_print({"scanned": "all", "with_dispatches": found})
+        json_print(
+            {
+                "scanned": "all",
+                "count": total,
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
+                "with_dispatches": paged,
+            }
+        )
         return
 
-    if not found:
+    if total == 0:
         console.print("[yellow]No function-list entry has a jump-table dispatch.[/]")
         raise typer.Exit(code=EXIT_OK)
-    console.print(f"[bold]{len(found)} function(s) with jump-table dispatches:[/]")
+    console.print(f"[bold]{total} function(s) with jump-table dispatches:[/]")
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset,
+                limit,
+                hint="increase --limit or omit it for all",
+            )
+        )
     table = TerminalTable()
     for label in ("VA", "Function", "Dispatches", "Cases", "Inspect"):
         table.add_column(label)
-    for f in sorted(found, key=lambda x: -x["dispatches"]):
+    for f in paged:
         table.add_row(
             f"[cyan]{f['va']}[/]",
             untrusted_ident(f["name"]),

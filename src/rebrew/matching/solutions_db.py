@@ -14,7 +14,16 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, json_print, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 lazy from rebrew.utils import TerminalTable, untrusted_text
 
 app = typer.Typer(
@@ -25,6 +34,7 @@ app = typer.Typer(
         "  rebrew match solutions  # List winning solutions\n\n"
         "  rebrew match solutions --symbol malloc  # Filter by symbol\n\n"
         "  rebrew match solutions --best --json  # Best GA score per function\n\n"
+        "  rebrew match solutions --offset 20 --limit 10 --json\n\n"
         "[dim]Reads .rebrew/ga_runs.jsonl (wins + run history).[/dim]"
     ),
 )
@@ -101,11 +111,21 @@ def main(
         "--restore",
         help="Install a backup file made with --backup as the GA log (current log preserved)",
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum rows to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many rows before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Query the GA solutions database."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     if backup is not None or restore is not None:
         from rebrew.cli import error_exit as _error_exit
@@ -146,11 +166,26 @@ def main(
         if max_size > 0:
             rows = [r for r in rows if r["size"] <= max_size]
 
+    total = len(rows)
+    paged = rows[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
+
     if json_output:
-        json_print({"count": len(rows), "best": best, "rows": rows})
+        json_print(
+            {
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "best": best,
+                "rows": paged,
+            }
+        )
         return
 
-    if not rows:
+    if total == 0:
         console.print("[dim]No solutions found.[/dim]")
         return
 
@@ -164,7 +199,7 @@ def main(
         table.add_column("Matched")
         table.add_column("Score", justify="right")
         table.add_column("When")
-        for r in rows:
+        for r in paged:
             table.add_row(
                 untrusted_text(r.get("target", "")),
                 str(r.get("va", "")),
@@ -180,7 +215,7 @@ def main(
         table.add_column("CFLAGS")
         table.add_column("Score", justify="right")
         table.add_column("Solved")
-        for r in rows:
+        for r in paged:
             table.add_row(
                 untrusted_text(r["target"] or "-"),
                 untrusted_text(r["symbol"]),
@@ -190,7 +225,18 @@ def main(
                 r["solved_at"],
             )
     console.print(table)
-    console.print(f"[dim]{len(rows)} entr{'y' if len(rows) == 1 else 'ies'}[/dim]")
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    else:
+        console.print(f"[dim]{total} entr{'y' if total == 1 else 'ies'}[/dim]")
 
 
 def main_entry() -> None:
