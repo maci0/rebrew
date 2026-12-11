@@ -75,10 +75,13 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
     32-bit mode with 4-byte entries.  16-bit dispatches have no scaled
     index (no SIB byte) — the entry count comes from the bounds check only.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     try:
-        raw = extract_raw_bytes(cfg.target_binary, va, window)
+        # One BinaryInfo for the function window and every dispatch table:
+        # extract_raw_bytes + a second load_binary per table was N+1 work.
+        info = load_binary(cfg.target_binary)
+        raw = extract_bytes_at_va(info, va, window, trim_padding=False) or b""
     except Exception:  # missing/unreadable binary → no dispatch
         # WARNING, not DEBUG (dropped by default): otherwise an unreadable
         # binary looks like one with no dispatch. The empty result stands.
@@ -123,7 +126,7 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
             continue
         index_reg, table_va = operand
         bounds = index_bound(insns[max(0, idx - BOUND_WINDOW) : idx], index_reg)
-        cases = _read_table(cfg, table_va, bounds, entry_width)
+        cases = _read_table(cfg, table_va, bounds, entry_width, info=info)
         results.append(
             {
                 "jmp_va": insn.address,
@@ -268,30 +271,36 @@ def _dispatch_operand(index_reg: str | None, table_va: int, entry_width: int) ->
 
 
 def _read_table(
-    cfg: Any, table_va: int, bounds: int | None, entry_width: int = 4
+    cfg: Any,
+    table_va: int,
+    bounds: int | None,
+    entry_width: int = 4,
+    *,
+    info: Any | None = None,
 ) -> list[tuple[int, int]]:
     """Read the dispatch table entries as ``(index, target_va)`` pairs.
 
     With a known bound, scan through the maximum index and skip invalid
     targets without renumbering cases. Otherwise stop at the first target
     outside the image or the entry cap. Return ``[]`` for an unreadable table.
+    *info* reuses a BinaryInfo already loaded by :func:`find_switches`.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     count = (bounds + 1) if bounds is not None else MAX_TABLE_ENTRIES
     count = max(1, min(count, MAX_TABLE_ENTRIES))
-    raw = extract_raw_bytes(cfg.target_binary, table_va, count * entry_width)
-    if raw is None or len(raw) < entry_width:
+    if info is None:
+        try:
+            info = load_binary(cfg.target_binary)
+        except Exception:  # unreadable binary → no table
+            logging.getLogger(__name__).debug(
+                "switch table load failed for %s", cfg.target_binary, exc_info=True
+            )
+            return []
+    raw = extract_bytes_at_va(info, table_va, count * entry_width, trim_padding=False) or b""
+    if len(raw) < entry_width:
         return []
     import struct
-
-    try:
-        info = load_binary(cfg.target_binary)
-    except Exception:  # unreadable binary → no table
-        logging.getLogger(__name__).debug(
-            "switch table load failed for %s", cfg.target_binary, exc_info=True
-        )
-        return []
 
     # x86 tables are little-endian, but read the image's own byte order (via
     # arch_byte_order, the same helper data.scan and catalog.registry use) so a big-endian

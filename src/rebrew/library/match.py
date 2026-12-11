@@ -74,7 +74,12 @@ from rebrew.cli import (
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.archives import stock_lib_cache as stock_lib_cache
 lazy from rebrew.formats.archives import stock_lib_valid as stock_lib_valid
-lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes
+lazy from rebrew.formats.binary_loader import (
+    decode_binary_name,
+    extract_bytes_at_va,
+    extract_raw_bytes,
+    load_binary,
+)
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases, parse_coff_obj
 lazy from rebrew.utils import (
@@ -379,6 +384,10 @@ def resolve_native_callees(
     loaded_by_owner: dict[str, Any] = {}
     for owner, blobs in contents.items():
         loaded_by_owner[owner] = load_coff(blobs[0]) if len(blobs) == 1 else None
+    # One target load for every REL32 site and callee body: extract_raw_bytes
+    # re-enters the binary cache per call, and a wrapper can have dozens of
+    # call sites each with multiple eligible callees.
+    binary_info = load_binary(binary)
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
@@ -415,7 +424,9 @@ def resolve_native_callees(
                         0xE9,
                     ):
                         continue
-                    reference = extract_raw_bytes(binary, va + offset, 4)
+                    reference = (
+                        extract_bytes_at_va(binary_info, va + offset, 4, trim_padding=False) or b""
+                    )
                     addend = int.from_bytes(
                         body[reloc.address : reloc.address + 4], "little", signed=True
                     )
@@ -443,16 +454,27 @@ def resolve_native_callees(
                     ]
                     if eligible and destination != va and callee != symbol:
                         outcomes: list[bool | None] = []
+                        # One native window covers every eligible length at
+                        # this destination; extract_bytes_at_va clamps to the
+                        # file-backed span so a longer request still yields
+                        # the shorter bytes a per-size read would have.
+                        need = max(len(code) for _, code, _ in eligible)
+                        try:
+                            native_window = (
+                                extract_bytes_at_va(
+                                    binary_info, destination, need, trim_padding=False
+                                )
+                                or b""
+                            )
+                        except OSError, ValueError:
+                            native_window = None
                         for obj, code, masks in eligible:
-                            try:
-                                native = extract_raw_bytes(binary, destination, len(code))
-                            except OSError, ValueError:
+                            if native_window is None or len(native_window) < len(code):
                                 outcomes.append(None)
                                 continue
+                            native = native_window[: len(code)]
                             outcomes.append(
                                 bool(match_bytes({callee: [(obj, code, masks)]}, native))
-                                if len(native) == len(code)
-                                else None
                             )
                         if any(outcome is True for outcome in outcomes):
                             call["status"] = "supported"

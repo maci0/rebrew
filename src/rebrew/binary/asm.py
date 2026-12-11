@@ -91,6 +91,16 @@ lazy from rebrew.utils import (
 
 logger = logging.getLogger(__name__)
 
+
+def _bytes_at_va(info: BinaryInfo) -> ImageReader:
+    """Image reader bound to one loaded ``BinaryInfo`` (no per-probe reload)."""
+
+    def read(at: int, n: int) -> bytes:
+        return _binary_loader.extract_bytes_at_va(info, at, n, trim_padding=False) or b""
+
+    return read
+
+
 # Pre-compiled regex for sanitizing NASM labels (used in disassemble_to_nasm).
 _NASM_LABEL_RE = re.compile(r"[^a-zA-Z0-9_]")
 
@@ -887,12 +897,23 @@ def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> l
 
     from rebrew.binary.cfg_ged import listing_items
 
+    # One BinaryInfo for every jump-table probe; fall back when tests patch
+    # extract_raw_bytes over an unparseable fixture.
+    try:
+        info = _binary_loader.load_binary(binary)
+    except (OSError, KeyError, ValueError):
+        info = None
+    read_image: ImageReader = (
+        functools.partial(_binary_loader.extract_raw_bytes, binary)
+        if info is None
+        else _bytes_at_va(info)
+    )
     listing = listing_items(
         data,
         va,
         CS_ARCH_X86,
         CS_MODE_32,
-        functools.partial(_binary_loader.extract_raw_bytes, binary),
+        read_image,
     )
     index_of = {insn.address: k for k, insn in enumerate(insn_list)}
     return [
@@ -1176,7 +1197,21 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     if extent is None:
         return _cfg_payload(va_int, 0, None, _CFG_NO_EXTENT_NOTE)
 
-    code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
+    # One BinaryInfo for the body and every out-of-extent jump-table probe.
+    # Fall back to extract_raw_bytes when the image cannot be parsed (tests
+    # patch that helper and leave a truncated fixture on disk).
+    try:
+        info = _binary_loader.load_binary(cfg.target_binary)
+    except (OSError, KeyError, ValueError):
+        info = None
+    if info is None:
+        code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
+        read_image: ImageReader = functools.partial(
+            _binary_loader.extract_raw_bytes, cfg.target_binary
+        )
+    else:
+        code = _binary_loader.extract_bytes_at_va(info, va_int, extent, trim_padding=False) or b""
+        read_image = _bytes_at_va(info)
     if not code:
         return _cfg_payload(va_int, 0, None, f"no bytes readable at 0x{va_int:08x}")
 
@@ -1187,7 +1222,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
         code,
         va_int,
         cfg.capstone_mode,
-        read_image=lambda at, n: _binary_loader.extract_raw_bytes(cfg.target_binary, at, n),
+        read_image=read_image,
     )
     return _cfg_payload(va_int, len(code), view, None)
 
@@ -2017,11 +2052,18 @@ def batch_extract_nasm(
             console.print(f"  \\[{i}/{total}] Would write {out_file} ({len(code)}B)")
             continue
 
+        # Prefer the batch-loaded BinaryInfo; fall back only when tests
+        # patch extract_raw_bytes and leave binary_info unset.
+        nasm_read: ImageReader = (
+            _bytes_at_va(binary_info)
+            if binary_info is not None
+            else functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
+        )
         nasm_src, stats = disassemble_to_nasm(
             code,
             va,
             symbol,
-            functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary),
+            nasm_read,
         )
         # Multi-function sources share a file stem; include the VA or the
         # second function's output would silently overwrite the first's.
@@ -2278,9 +2320,24 @@ def disassemble(
         assert va_int is not None  # va_str is truthy above
         computed_va = va_int
 
-        code = _binary_loader.extract_raw_bytes(cfg.target_binary, computed_va, effective_size)
-        read_image = functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
-        if code is None:
+        # One BinaryInfo for the body and every NASM jump-table image probe;
+        # extract_raw_bytes remains the fallback for patched/unparseable fixtures.
+        try:
+            nasm_info = _binary_loader.load_binary(cfg.target_binary)
+        except (OSError, KeyError, ValueError):
+            nasm_info = None
+        if nasm_info is None:
+            code = _binary_loader.extract_raw_bytes(cfg.target_binary, computed_va, effective_size)
+            read_image = functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
+        else:
+            code = (
+                _binary_loader.extract_bytes_at_va(
+                    nasm_info, computed_va, effective_size, trim_padding=False
+                )
+                or b""
+            )
+            read_image = _bytes_at_va(nasm_info)
+        if not code:
             error_exit(
                 f"Could not extract {effective_size} bytes at VA 0x{computed_va:08X}",
                 json_mode=json_output,

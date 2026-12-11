@@ -122,10 +122,13 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     end = start + size
     if end > boundary or start < 0 or section.offset + boundary > len(raw):
         raise ValueError("native extent exceeds the complete object function span")
-    tail = bytes(section.content)[end:boundary]
+    # LIEF section.content is materialized once; the code and padding slices
+    # share that buffer instead of converting the section twice.
+    content = bytes(section.content)
+    tail = content[end:boundary]
     if len(tail) > 15 or any(byte not in {0x90, 0xCC} for byte in tail):
         raise ValueError("object function extends beyond the selected native extent")
-    code = bytes(section.content)[start:end]
+    code = content[start:end]
     if len(code) != size:
         raise ValueError("truncated object function bytes")
     indexed: dict[int, tuple[Any, str]] = {}
@@ -151,6 +154,9 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     reloc_addrs: dict[int, list[int]] = {}
     for sec_i, sec in enumerate(sections, start=1):
         reloc_addrs[sec_i] = sorted(int(r.address) for r in sec.relocations)
+    # Pool section bytes by index: many literals share one .rdata/.data, and
+    # converting LIEF content per literal was N+1 work on the same buffer.
+    pool_bytes: dict[int, bytes] = {}
     for reloc in section.relocations:
         if reloc.address < start and reloc.address + 4 > start and int(reloc.type) & 0xFFFF:
             raise ValueError("relocation crosses the selected native start")
@@ -174,16 +180,21 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
             if len(definitions) != 1:
                 raise ValueError("literal definition is absent or ambiguous")
             definition = definitions[0]
-            pool = sections[definition.section_idx - 1]
+            pool_idx = definition.section_idx
+            pool = sections[pool_idx - 1]
             a, b = definition.value, definition.value + extent
             if extent <= 0 or b > pool.sizeof_raw_data or pool.offset + b > len(raw):
                 raise ValueError("literal extent is not completely file-backed in the object")
-            addrs = reloc_addrs[definition.section_idx]
+            addrs = reloc_addrs[pool_idx]
             # A DIR32 covers [address, address+4); overlap with [a, b).
             i = bisect.bisect_left(addrs, a - 3)
             if i < len(addrs) and addrs[i] < b:
                 raise ValueError("literal payload contains unresolved relocations")
-            value = bytes(pool.content)[a:b]
+            pool_content = pool_bytes.get(pool_idx)
+            if pool_content is None:
+                pool_content = bytes(pool.content)
+                pool_bytes[pool_idx] = pool_content
+            value = pool_content[a:b]
             if len(value) != extent:
                 raise ValueError("truncated literal payload")
         except ValueError as exc:
@@ -192,30 +203,39 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     return ObjectFunction(code, tuple(relocs), tuple(literals), local_symbols, len(tail))
 
 
-def native_span(info: BinaryInfo, va: int, size: int) -> bytes:
-    """Read a complete file-backed native span, excluding BSS and truncated tails."""
+def _native_span_from(sections: list[Any], data: bytes, va: int, size: int) -> bytes:
+    """Read a complete file-backed span using a pre-listed section table.
+
+    ``audit_literals`` probes once per literal; listing ``info.sections`` once
+    keeps that loop from rebuilding the candidate walk on every call.
+    """
     if size <= 0:
         raise ValueError("native span must have a positive extent")
     candidates = [
-        s
-        for s in info.sections.values()
-        if s.va <= va and va + size <= s.va + min(s.size, s.raw_size)
+        s for s in sections if s.va <= va and va + size <= s.va + min(s.size, s.raw_size)
     ]
     if len(candidates) != 1:
         raise ValueError("native span is not inside one file-backed section")
     section = candidates[0]
     offset = section.file_offset + va - section.va
-    value = info.data[offset : offset + size]
+    value = data[offset : offset + size]
     if offset < 0 or len(value) != size:
         raise ValueError("native span exceeds the actual file bytes")
     return value
+
+
+def native_span(info: BinaryInfo, va: int, size: int) -> bytes:
+    """Read a complete file-backed native span, excluding BSS and truncated tails."""
+    return _native_span_from(list(info.sections.values()), info.data, va, size)
 
 
 def audit_literals(function: ObjectFunction, info: BinaryInfo, va: int) -> dict[str, Any]:
     """Compare complete values at addresses selected by native relocation operands."""
     if info.arch != "x86_32":
         raise ValueError("literal audit currently requires an x86_32 target")
-    native = native_span(info, va, len(function.code))
+    sections = list(info.sections.values())
+    data = info.data
+    native = _native_span_from(sections, data, va, len(function.code))
     rows: list[dict[str, Any]] = []
     for literal in function.literals:
         row: dict[str, Any] = {
@@ -237,7 +257,7 @@ def audit_literals(function: ObjectFunction, info: BinaryInfo, va: int) -> dict[
             base = (int.from_bytes(native[offset : offset + 4], "little") - addend) & 0xFFFFFFFF
             row["native_va"] = base
             try:
-                actual = native_span(info, base, len(literal.value))
+                actual = _native_span_from(sections, data, base, len(literal.value))
                 row.update(
                     status="equal" if actual == literal.value else "different",
                     reason="",
