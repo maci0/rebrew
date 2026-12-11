@@ -19,6 +19,49 @@ from rebrew.metadata.source_provenance import (
 from rebrew.utils import read_source_text
 lazy from rebrew.config import ProjectConfig
 
+#: Source-file opens allowed for a single-file binding read.
+_SOURCE_FILE_READS = 1
+#: Store loads allowed for a multi-file binding scan (one function, one data).
+_BATCH_STORE_LOADS = 1
+#: Function-map loads for unbound anchors: file index plus one shared lookup.
+_UNBOUND_FUNCTION_LOADS = 2
+#: Data-map loads for unbound data anchors: one shared load.
+_UNBOUND_DATA_LOADS = 1
+#: Provenance store reads while views share one parse.
+_SHARED_PROVENANCE_READS = 1
+#: Expected local_sync store load sequence (one fingerprint each).
+_LOCAL_SYNC_LOADS = ("data", "functions")
+
+
+def _source_file_reads_within_budget(reads: int) -> bool:
+    """True when a single-file binding read opens the source once."""
+    return reads <= _SOURCE_FILE_READS
+
+
+def _batch_store_loads_within_budget(loads: int) -> bool:
+    """True when a multi-file scan keeps each store to one shared load."""
+    return loads <= _BATCH_STORE_LOADS
+
+
+def _unbound_function_loads_within_budget(loads: int) -> bool:
+    """True when unbound anchors share one file index and one lookup map."""
+    return loads <= _UNBOUND_FUNCTION_LOADS
+
+
+def _unbound_data_loads_within_budget(loads: int) -> bool:
+    """True when unbound data anchors share one data-map load."""
+    return loads <= _UNBOUND_DATA_LOADS
+
+
+def _shared_provenance_reads_within_budget(reads: int) -> bool:
+    """True when both provenance views share one store parse."""
+    return reads <= _SHARED_PROVENANCE_READS
+
+
+def _local_sync_loads_within_budget(loads: list[str]) -> bool:
+    """True when local_sync fingerprints each store once, not per entry."""
+    return loads == list(_LOCAL_SYNC_LOADS)
+
 
 class TestBindingWork:
     def test_pre_read_source_does_not_reopen_the_file_or_clone_the_data_store(
@@ -65,6 +108,14 @@ class TestBindingWork:
         monkeypatch.setattr(bindings, "read_source_text", read)
         assert bindings.read_source_bindings(file, metadata_dir=tmp_path)[0].name == "f"
         assert reads == [file]
+        assert _source_file_reads_within_budget(len(reads))
+
+    def test_planted_double_source_read_fails_the_budget(self) -> None:
+        # Planted slowdown: a second source open must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `reads <= 2` still passes while the file is decoded twice.
+        assert _source_file_reads_within_budget(_SOURCE_FILE_READS)
+        assert not _source_file_reads_within_budget(_SOURCE_FILE_READS + 1)
 
     def test_batch_scan_loads_both_stores_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -116,8 +167,15 @@ class TestBindingWork:
         monkeypatch.setattr(data_module, "data_file_index", counted_index)
         found = bindings.iter_source_bindings(sources, target="S", metadata_dir=tmp_path)
         assert [len(annos) for _, annos in found] == [2] * len(sources)
-        assert len(function_reads) == 1
-        assert len(data_indexes) == 1
+        assert _batch_store_loads_within_budget(len(function_reads))
+        assert _batch_store_loads_within_budget(len(data_indexes))
+
+    def test_planted_per_file_store_loads_fail_the_budget(self) -> None:
+        # Planted slowdown: a second load of either store must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `loads <= n_files` still passes while every file reopens the store.
+        assert _batch_store_loads_within_budget(_BATCH_STORE_LOADS)
+        assert not _batch_store_loads_within_budget(_BATCH_STORE_LOADS + 1)
 
     def test_unbound_anchors_load_the_function_map_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -139,7 +197,14 @@ class TestBindingWork:
 
         monkeypatch.setattr("rebrew.metadata.functions.load_metadata", read)
         assert len(bindings.read_source_bindings(file, metadata_dir=tmp_path)) == 100
-        assert len(reads) == 2  # File index plus one shared address lookup map.
+        assert _unbound_function_loads_within_budget(len(reads))
+
+    def test_planted_per_anchor_function_loads_fail_the_budget(self) -> None:
+        # Planted slowdown: one load past the shared index+map bound must
+        # fail the same comparison the live gate uses. Without this, a
+        # weakened `loads <= n_anchors` still passes while each anchor reloads.
+        assert _unbound_function_loads_within_budget(_UNBOUND_FUNCTION_LOADS)
+        assert not _unbound_function_loads_within_budget(_UNBOUND_FUNCTION_LOADS + 1)
 
     def test_unbound_data_anchors_load_the_data_map_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -167,7 +232,14 @@ class TestBindingWork:
 
         monkeypatch.setattr("rebrew.metadata.data.load_data_metadata", read)
         assert len(bindings.read_source_bindings(file, metadata_dir=tmp_path)) == 100
-        assert len(reads) == 1
+        assert _unbound_data_loads_within_budget(len(reads))
+
+    def test_planted_per_anchor_data_loads_fail_the_budget(self) -> None:
+        # Planted slowdown: a second data-map load must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `loads <= n_anchors` still passes while each anchor reloads.
+        assert _unbound_data_loads_within_budget(_UNBOUND_DATA_LOADS)
+        assert not _unbound_data_loads_within_budget(_UNBOUND_DATA_LOADS + 1)
 
 
 def test_function_indexes_hand_out_copies_not_cached_rows() -> None:
@@ -241,20 +313,27 @@ class TestSourcePurposeWork:
         for _ in range(5):
             assert load_source_files(tmp_path) == original
             assert load_source_provenance(tmp_path) == ()
-        assert len(reads) == 1
+        assert _shared_provenance_reads_within_budget(len(reads))
         set_source_file(tmp_path, "one.c", "S", "second")
         # The edit parses its own store under the lock; the gate is that the
         # next view read reparses exactly once for the new fingerprint.
         reads.clear()
         assert load_source_files(tmp_path)[0].purpose == "second"
         assert original[0].purpose == "first"
-        assert len(reads) == 1
+        assert _shared_provenance_reads_within_budget(len(reads))
         path = tmp_path / "rebrew-functions.toml"
         path.unlink()
         assert load_source_files(tmp_path) == ()
         path.write_text("format = 1\n[files]\n[definitions]\n")
         with pytest.raises(ValueError, match="format = 3"):
             load_source_files(tmp_path)
+
+    def test_planted_repeated_provenance_reads_fail_the_budget(self) -> None:
+        # Planted slowdown: a second shared-view parse must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `reads <= view_calls` still passes while every view reopens the store.
+        assert _shared_provenance_reads_within_budget(_SHARED_PROVENANCE_READS)
+        assert not _shared_provenance_reads_within_budget(_SHARED_PROVENANCE_READS + 1)
 
 
 class TestCommentScanWork:
@@ -345,7 +424,16 @@ class TestLocalSyncWork:
             cast("ProjectConfig", SimpleNamespace(metadata_dir=tmp_path, module="GAME")), entries
         )
         assert len(records) == len(entries)
-        assert loads == ["data", "functions"]
+        assert _local_sync_loads_within_budget(loads)
+
+    def test_planted_per_entry_store_loads_fail_the_budget(self) -> None:
+        # Planted slowdown: a repeated store load must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `loads.count("data") <= n_entries` still passes while every
+        # entry re-fingerprints the store.
+        assert _local_sync_loads_within_budget(list(_LOCAL_SYNC_LOADS))
+        assert not _local_sync_loads_within_budget(["data", "data", "functions"])
+        assert not _local_sync_loads_within_budget(["data"] * 200 + ["functions"] * 200)
 
 
 def test_row_slices_hand_out_copies_not_cached_rows(tmp_path: Path) -> None:

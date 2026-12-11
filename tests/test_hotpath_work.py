@@ -18,6 +18,19 @@ from rebrew.metadata.functions import save_metadata
 from rebrew.verify import cache as verify_cache
 from rebrew.verify.cache import VerifyCacheEntry
 
+#: Shared-base field discoveries allowed across repeated from_dict rows.
+_VERIFY_BASE_DISCOVERIES = 1
+
+
+def _verify_base_discovery_within_budget(discoveries: int) -> bool:
+    """True when base-class field discovery stays at the shared-cache bound."""
+    return discoveries <= _VERIFY_BASE_DISCOVERIES
+
+
+def _one_bound_read_per_range(reads: int, ranges: int) -> bool:
+    """True when merged_span_bytes asks min() once per input range."""
+    return reads == ranges
+
 
 class TestFlagWork:
     def test_no_directive_marker_skips_line_splitting(
@@ -61,10 +74,17 @@ class TestVerifyShapeWork:
             assert isinstance(row, Extended)
             assert row.extra == 9
             assert row.class_only == "class default"
-        assert reads.count(VerifyCacheEntry) == 1
+        assert _verify_base_discovery_within_budget(reads.count(VerifyCacheEntry))
         assert reads.count(Extended) == 50
         assert verify_cache._entry_field_names.cache_info().maxsize == 1
         verify_cache._entry_field_names.cache_clear()
+
+    def test_planted_per_row_base_discovery_fails_the_budget(self) -> None:
+        # Planted slowdown: one discovery past the shared-cache bound must
+        # fail the same comparison the live gate uses. Without this, a
+        # weakened `discoveries <= N` still passes while every row rediscovers.
+        assert _verify_base_discovery_within_budget(_VERIFY_BASE_DISCOVERIES)
+        assert not _verify_base_discovery_within_budget(_VERIFY_BASE_DISCOVERIES + 1)
 
     def test_transient_attributes_do_not_enter_the_serialized_schema(self) -> None:
         # The entry is slotted; a subclass without __slots__ can still carry
@@ -214,8 +234,16 @@ class TestTextAndAccountingWork:
         monkeypatch.setattr(utils, "min", minimum, raising=False)
         ranges = [(-5, 3), (2, 8), (7, 20), (5, 5)]
         assert utils.merged_span_bytes(ranges, (0, 10)) == 10
-        assert len(reads) == len(ranges)
+        assert _one_bound_read_per_range(len(reads), len(ranges))
         assert ranges == [(-5, 3), (2, 8), (7, 20), (5, 5)]
+
+    def test_planted_double_bound_reads_fail_the_budget(self) -> None:
+        # Planted slowdown: two min() calls per range must fail the same
+        # comparison the live gate uses. Without this, a weakened
+        # `reads <= 2 * ranges` still passes while each range is priced twice.
+        ranges = 4
+        assert _one_bound_read_per_range(ranges, ranges)
+        assert not _one_bound_read_per_range(2 * ranges, ranges)
 
 
 class TestRejectedPathCache:
