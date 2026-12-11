@@ -247,13 +247,17 @@ def _nonmatching_from_cache(cfg: Any, image_base: int, text_rva: int) -> list[tu
         if not isinstance(entry, dict):
             continue
         status = entry.get("status")
-        delta = entry.get("delta") or 0
+        # try_parse_int: a string/float delta would make ``delta > 0`` raise or
+        # mis-rank, and a float size (12.9) would float the extent end used
+        # for attributing diffs (``lo + size``).
+        delta = try_parse_int(entry.get("delta") or 0) or 0
         passed = entry.get("passed", False)
         if not passed or delta > 0 or status in ("STUB", "SIZE_MISMATCH"):
             va = try_parse_int(entry.get("va", "0"))
             if va is None:
                 continue
-            out.append((va - image_base - text_rva, entry.get("size") or 0, entry.get("name", "?")))
+            size = try_parse_int(entry.get("size") or 0) or 0
+            out.append((va - image_base - text_rva, size, entry.get("name", "?")))
     return out
 
 

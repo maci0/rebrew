@@ -83,7 +83,6 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
     fold_ident,
-    parse_int_literal,
     preset_module_key,
     strip_body,
     try_parse_int,
@@ -381,8 +380,11 @@ def _apply_global_entry(
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
-    if entry.get("size"):
-        fields["size"] = parse_int_literal(str(entry["size"]))
+    # try_parse_int: parse_int_literal(str(16.0)) rejects the integral float
+    # TOML/JSON sometimes carries ("16.0"), and bare int() truncates 12.9 -> 12.
+    parsed_size = try_parse_int(entry.get("size") or 0) or 0
+    if parsed_size:
+        fields["size"] = parsed_size
     set_data_fields_batch(
         cfg.metadata_dir,
         [{"module": module, "va": dst_va, "fields": fields, "updated_by": "binsync-import"}],

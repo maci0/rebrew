@@ -110,9 +110,17 @@ def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
     for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
         if comment.addr is None:
             continue
-        out[int(comment.addr)] = {
+        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12)
+        # into the wrong comment slot, and raises OverflowError on inf.
+        addr = try_parse_int(comment.addr)
+        if addr is None:
+            continue
+        func_addr = (
+            try_parse_int(comment.func_addr) if comment.func_addr is not None else None
+        )
+        out[addr] = {
             "comment": comment.comment or "",
-            "func_addr": int(comment.func_addr) if comment.func_addr is not None else None,
+            "func_addr": func_addr,
         }
     return out
 
@@ -128,10 +136,16 @@ def _fold_provenance_comments(
     """
     for addr, comment in comments.items():
         text = str(comment.get("comment") or "")
-        func_addr = comment.get("func_addr")
-        if func_addr is None:
+        raw_func = comment.get("func_addr")
+        if raw_func is None:
             func_addr = int(addr) - 1
-        func_entry = funcs.get(int(func_addr))
+        else:
+            # try_parse_int: bare int() truncates a corrupt float owner (12.9 -> 12).
+            parsed_func = try_parse_int(raw_func)
+            if parsed_func is None:
+                continue
+            func_addr = parsed_func
+        func_entry = funcs.get(func_addr)
         if func_entry is None:
             continue
         if text.startswith(_NOTE_PREFIX):
@@ -180,6 +194,10 @@ def load_binsync_state(
                     addr = int(toml_path.stem, 16)
                 except ValueError:
                     continue
+            # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
+            parsed_addr = try_parse_int(addr)
+            if parsed_addr is None:
+                continue
             entry: dict[str, Any] = {}
             if func.name:
                 entry["name"] = func.name
@@ -198,12 +216,16 @@ def load_binsync_state(
                 }
             if stack_vars:
                 entry["stack_vars"] = stack_vars
-            funcs[int(addr)] = entry
+            funcs[parsed_addr] = entry
 
     globals_map: dict[int, dict[str, Any]] = {}
     for gvar in serial.load_many(state_dir / serial.GLOBAL_VARS_FILE, "global_variable"):
         addr = gvar.addr
         if addr is None:
+            continue
+        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
+        parsed_addr = try_parse_int(addr)
+        if parsed_addr is None:
             continue
         record: dict[str, Any] = {}
         if gvar.name:
@@ -212,7 +234,7 @@ def load_binsync_state(
             record["type"] = gvar.type.strip()
         if gvar.size is not None:
             record["size"] = str(gvar.size)
-        globals_map[int(addr)] = record
+        globals_map[parsed_addr] = record
 
     _fold_provenance_comments(
         funcs, comments if comments is not None else load_binsync_comments(state_dir)
@@ -660,11 +682,14 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "size":
         return as_metadata_int(value) if value not in (None, "") else 0
     if field == "stack_vars":
+        # try_parse_int: bare ``v.get("size") or 0`` left string ``"4"`` and
+        # float ``12.9`` alone, so sync compared them unequal to int ``4`` /
+        # refused a truncated size (same rule as normalize_stack_vars).
         return {
             str(parse_int_literal(str(k))): {
                 "name": v.get("name") or "",
                 "type": v.get("type") or "",
-                "size": v.get("size") or 0,
+                "size": try_parse_int(v.get("size") or 0) or 0,
             }
             for k, v in (value or {}).items()
             if isinstance(v, dict)
@@ -734,7 +759,11 @@ def local_sync_records(
         address = getattr(entry, "va", None)
         if address is None:
             continue
-        va = int(address)
+        # try_parse_int: bare int() truncates a corrupt float VA (12.9 -> 12).
+        parsed_va = try_parse_int(address)
+        if parsed_va is None:
+            continue
+        va = parsed_va
         kind = "global" if getattr(entry, "is_data", False) else "function"
         module = getattr(entry, "module", "") or default_module
         key = (unicodedata.normalize("NFC", module), va)
