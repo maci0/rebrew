@@ -640,6 +640,7 @@ class TestPullDataThreadedFetch:
         ]
         seen: list[str] = []
         seen_lock = threading.Lock()
+        fetch_threads: set[int] = set()
 
         def _fetch_raw(
             client: Any,
@@ -658,6 +659,7 @@ class TestPullDataThreadedFetch:
                 addr = str(arguments["addressOrSymbol"])
                 with seen_lock:
                     seen.append(addr)
+                    fetch_threads.add(threading.get_ident())
                 return {
                     "address": addr,
                     "dataType": "int",
@@ -684,6 +686,9 @@ class TestPullDataThreadedFetch:
         # Every job ran exactly once, whatever order the workers finished in.
         assert sorted(seen) == sorted(s["address"] for s in symbols)
         assert len(seen) == len(set(seen)) == len(symbols)
+        # Banded proof: fetches ran off the main thread. Without this a
+        # silent serial fallback compares the one-thread path with itself.
+        assert fetch_threads - {threading.get_ident()}, "banded fetch used no worker threads"
         header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
         for sym in symbols:
             assert f"extern int {sym['name']};" in header
