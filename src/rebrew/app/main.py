@@ -1796,22 +1796,13 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
     posix_child = _load_cmd_main("rebrew.utils", "posix_child")
     emit: dict[str, str] = {}
     root_str = os.fspath(cfg.root)
-    root_prefix = (
-        (root_str if root_str.endswith("/") else f"{root_str}/")
-        if os.sep == "/" and root_str.startswith("/")
-        else ""
-    )
-    root_prefix_len = len(root_prefix)
     for path_str, flags in files_str.items():
-        if root_prefix and path_str.startswith(root_prefix) and "\\" not in path_str:
-            emit[path_str[root_prefix_len:]] = flags
-        else:
-            child = posix_child(path_str, root_str)
-            emit[
-                child
-                if child is not None
-                else os.path.relpath(path_str, root_str).replace(os.sep, "/")
-            ] = flags
+        child = posix_child(path_str, root_str)
+        emit[
+            child
+            if child is not None
+            else os.path.relpath(path_str, root_str).replace(os.sep, "/")
+        ] = flags
     text = cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
     if cache_path is not None and cache_key is not None:
         _cmake_cache_write(cache_path, cache_key, unindexed, text)

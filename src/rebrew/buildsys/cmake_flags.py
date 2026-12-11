@@ -179,24 +179,15 @@ def main(
             _tc, flags = resolve_compile_overrides_cached(cfg, path.parent, None, None, "")
             emit[rel] = flags
     root_str = os.fspath(cfg.root)
-    root_prefix = (
-        (root_str if root_str.endswith("/") else f"{root_str}/")
-        if os.sep == "/" and root_str.startswith("/")
-        else ""
-    )
-    root_prefix_len = len(root_prefix)
     for path_str, flags in files_str.items():
         if selected_str is not None and path_str in selected_str:
             continue
-        if root_prefix and path_str.startswith(root_prefix) and "\\" not in path_str:
-            emit[path_str[root_prefix_len:]] = flags
-        else:
-            child = posix_child(path_str, root_str)
-            emit[
-                child
-                if child is not None
-                else os.path.relpath(path_str, root_str).replace(os.sep, "/")
-            ] = flags
+        child = posix_child(path_str, root_str)
+        emit[
+            child
+            if child is not None
+            else os.path.relpath(path_str, root_str).replace(os.sep, "/")
+        ] = flags
 
     if not json_output:
         for line in notes:

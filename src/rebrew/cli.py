@@ -2175,12 +2175,8 @@ def _argv_no_color(argv: list[str]) -> bool:
     must take effect from argv in :func:`run_cli` to strip help/error color.
     Tokens after ``--`` are operands (compiler flags), not rebrew options.
     """
-    for arg in argv:
-        if arg == "--":
-            return False
-        if arg == "--no-color":
-            return True
-    return False
+    head = argv[: argv.index("--")] if "--" in argv else argv
+    return "--no-color" in head
 
 
 def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:

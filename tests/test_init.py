@@ -69,46 +69,54 @@ class TestCompilerDefaults:
 class TestTemplateRendering:
     """Tests for DEFAULT_REBREW_TOML template string."""
 
-    def test_toml_template_renders(self) -> None:
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_name"),
+        [
+            (
+                {
+                    "project_name": "myproject",
+                    "target_name": "game.exe",
+                    "binary_name": "game.exe",
+                    "compiler_command": "wine CL.EXE",
+                    "compiler_includes": "tools/include",
+                    "compiler_libs": "tools/lib",
+                    "cflags": "/O2 /Gd",
+                    "base_cflags": "/nologo /c /MT",
+                },
+                "myproject",
+            ),
+            (
+                {
+                    "project_name": "test",
+                    "target_name": "t",
+                    "binary_name": "t.exe",
+                    "compiler_command": "cl",
+                    "compiler_includes": "inc",
+                    "compiler_libs": "lib",
+                    "cflags": "/O2",
+                    "base_cflags": "",
+                },
+                "test",
+            ),
+        ],
+    )
+    def test_toml_template_renders(self, kwargs: dict[str, str], expected_name: str) -> None:
         """Template renders without KeyError and produces valid TOML."""
         import tomllib
 
         result = DEFAULT_REBREW_TOML.format(
-            project_name="myproject",
-            target_name="game.exe",
             module_name="GAME",
-            binary_name="game.exe",
             module="GAME",
             compiler_profile="msvc-6.0",
-            compiler_command="wine CL.EXE",
-            compiler_includes="tools/include",
-            compiler_libs="tools/lib",
-            cflags="/O2 /Gd",
-            base_cflags="/nologo /c /MT",
             default_jobs=DEFAULT_PROJECT_JOBS,
             compile_timeout=DEFAULT_COMPILE_TIMEOUT,
+            **kwargs,
         )
         parsed = tomllib.loads(result)
-        assert parsed["project"]["name"] == "myproject"
-        assert "game.exe" in result
-
-    def test_toml_template_has_project_section(self) -> None:
-        result = DEFAULT_REBREW_TOML.format(
-            project_name="test",
-            target_name="t",
-            binary_name="t.exe",
-            module="T",
-            compiler_profile="msvc-6.0",
-            compiler_command="cl",
-            compiler_includes="inc",
-            compiler_libs="lib",
-            cflags="/O2",
-            base_cflags="",
-            default_jobs=DEFAULT_PROJECT_JOBS,
-            compile_timeout=DEFAULT_COMPILE_TIMEOUT,
-        )
+        assert parsed["project"]["name"] == expected_name
         assert "[project]" in result
         assert "[compiler]" in result
+        assert kwargs["binary_name"] in result
 
     def test_agents_template_renders(self) -> None:
         """AGENTS.md template renders without KeyError."""

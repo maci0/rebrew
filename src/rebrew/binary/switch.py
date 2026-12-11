@@ -361,11 +361,10 @@ def _va_in_image(info: Any, va: int) -> bool:
     Containment uses the virtual size (the mapped extent); the raw size is
     the fallback when a section reports no virtual size.
     """
-    for section in info.sections.values():
-        extent = section.size or section.raw_size
-        if section.va <= va < section.va + extent:
-            return True
-    return False
+    return any(
+        section.va <= va < section.va + (section.size or section.raw_size)
+        for section in info.sections.values()
+    )
 
 
 def _resolve_name(cfg: Any, va: int, func_lookup: dict[int, tuple[str, str]] | None = None) -> str:
