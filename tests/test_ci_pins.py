@@ -425,6 +425,19 @@ class TestCiPins:
         assert "docs.astral.sh/uv/getting-started/installation" not in readme
         assert f"releases/tag/{_makefile_uv_version()}" in readme
 
+    def test_threat_model_names_the_exact_uv_required_version(self) -> None:
+        """Threat-model CI row must name the live `[tool.uv] required-version`.
+
+        The row once claimed ``>=0.11,<0.12`` after the pin moved to an exact
+        ``==UV_VERSION`` match with the Makefile and uv-env action.  A stale
+        range reads as a second source of truth and tells operators the wrong
+        uv is accepted.  Keep the documented pin identical to pyproject.toml.
+        """
+        threat = (ROOT / "docs" / "THREAT_MODEL.md").read_text(encoding="utf-8")
+        pin = f'required-version = "=={_makefile_uv_version()}"'
+        assert pin in threat
+        assert 'required-version = ">=0.11,<0.12"' not in threat
+
     def test_makefile_pins_rustup_selection_for_every_recipe(self) -> None:
         """Ambient RUSTUP_TOOLCHAIN must not reach `make check` hook children.
 
