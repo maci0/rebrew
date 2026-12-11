@@ -196,10 +196,11 @@ class TestPgsqlConfig:
             # Covering tail index: ``path`` rides along as a trailing key so
             # ``provisioned_documents_named`` reads its ``(path, digest)``
             # rows from the index (SQLite v11 parity), not a heap fetch each.
-            # Unique + NULLS NOT DISTINCT: no duplicate path may pair twice
-            # into the named-documents token.
+            # Plain, not UNIQUE (SQLite parity): the (project, path) primary
+            # key already decides path uniqueness, so a unique tail key
+            # could never fire beyond it and only taxed every write.
             assert any(
-                f"({expr}), path)" in sql and name in sql and "UNIQUE" in sql for sql in creates
+                f"({expr}), path)" in sql and name in sql and "UNIQUE" not in sql for sql in creates
             )
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
