@@ -14,7 +14,7 @@ lazy from pathlib import Path
 from rebrew.errors import RebrewError
 from rebrew.workspace.status import MATCHED_STATUSES
 lazy from rebrew.metadata.functions import canonical_status
-lazy from rebrew.utils import read_source_text
+lazy from rebrew.utils import numpy_module, read_source_text
 
 #: Status strings :class:`CompareResult` may carry.  Superset of the
 #: annotation vocabulary; includes machine outcomes (``COMPILE_ERROR``,
@@ -415,6 +415,43 @@ def classify_match_status(
     return "STUB"
 
 
+def _count_compare_mismatches(
+    target_bytes: bytes,
+    obj_bytes: bytes,
+    relocs: list[int],
+) -> tuple[int, int]:
+    """Return ``(mismatches, cmp_len)`` with each reloc's 4-byte span masked.
+
+    Prefer NumPy lanes; fall back to a scalar scan when the shared
+    :func:`rebrew.utils.numpy_module` probe has no numpy so tests can force
+    the plain form (same contract as ``ne_compare`` / fingerprints).
+    """
+    cmp_len = min(len(target_bytes), len(obj_bytes))
+    if cmp_len == 0:
+        return 0, 0
+    np = numpy_module()
+    if np is not None:
+        t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=cmp_len)
+        o_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=cmp_len)
+        diff_mask = t_arr != o_arr
+        if relocs:
+            reloc_mask = np.zeros(cmp_len, dtype=bool)
+            for r in relocs:
+                if 0 <= r < cmp_len:
+                    end = min(r + 4, cmp_len)
+                    reloc_mask[r:end] = True
+            diff_mask &= ~reloc_mask
+        return int(np.count_nonzero(diff_mask)), cmp_len
+    masked: set[int] = set()
+    for r in relocs:
+        if 0 <= r < cmp_len:
+            masked.update(range(r, min(r + 4, cmp_len)))
+    mismatches = sum(
+        1 for i in range(cmp_len) if target_bytes[i] != obj_bytes[i] and i not in masked
+    )
+    return mismatches, cmp_len
+
+
 def classify_compare_result(
     matched: bool,
     msg: str,
@@ -504,29 +541,18 @@ def classify_compare_result(
     match_percent = 0.0
     delta = 0
     matching_bytes = 0
-    if target_bytes is not None:
-        import numpy as np
-
+    # obj_bytes is non-None past the COMPILE_ERROR return above; the joint
+    # guard keeps the type checker and a defensive caller aligned.
+    if target_bytes is not None and obj_bytes is not None:
         target_len = len(target_bytes)
-        cmp_len = min(target_len, len(obj_bytes))
-        t_arr = np.frombuffer(target_bytes[:cmp_len], dtype=np.uint8)
-        o_arr = np.frombuffer(obj_bytes[:cmp_len], dtype=np.uint8)
-        diff_mask = t_arr != o_arr
-        if relocs and cmp_len > 0:
-            reloc_mask = np.zeros(cmp_len, dtype=bool)
-            for r in relocs:
-                if 0 <= r < cmp_len:
-                    end = min(r + 4, cmp_len)
-                    reloc_mask[r:end] = True
-            diff_mask &= ~reloc_mask
-        mismatches = int(np.count_nonzero(diff_mask))
+        mismatches, cmp_len = _count_compare_mismatches(target_bytes, obj_bytes, relocs)
         matching_bytes = cmp_len - mismatches
         match_percent = floored_match_percent(matching_bytes, target_len)
         # size_delta is the pre-truncation length diff callers pass for a
         # SIZE_MISMATCH; the abs() term covers untruncated calls. Count the
         # length diff once: max, not sum, or a truncated 10B-vs-5B compare
         # charged the 5 missing bytes twice (delta 11 for 1 diff + 5 missing).
-        delta = max(abs(len(target_bytes) - len(obj_bytes)), size_delta) + mismatches
+        delta = max(abs(target_len - len(obj_bytes)), size_delta) + mismatches
 
     if size_mismatch or "SIZE_MISMATCH" in msg:
         orig_cand = full_obj_size if full_obj_size is not None else len(obj_bytes or b"")
