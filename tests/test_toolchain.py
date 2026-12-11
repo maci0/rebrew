@@ -87,6 +87,9 @@ def _git_tracked_files(repo: Path) -> set[str] | None:
     return {p for p in proc.stdout.decode("utf-8", "replace").split("\0") if p}
 
 
+DOCKER_FAKE_IMAGE_ID = "sha256:" + "d" * 64
+
+
 def _monkey_docker(monkeypatch, *, available: bool = True, image: bool = True) -> list[list[str]]:
     """Fake docker availability + image presence + capture invocations."""
     calls: list[list[str]] = []
@@ -98,6 +101,12 @@ def _monkey_docker(monkeypatch, *, available: bool = True, image: bool = True) -
     monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: available)
     monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: available and image)
     monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
+    # Dispatch admits the digest now; without a stub the fake would need a
+    # real `docker image inspect` and fall back to the mutable tag.
+    monkeypatch.setattr(
+        "rebrew.compiler.toolchain.cached_image_digest",
+        lambda *a, **k: DOCKER_FAKE_IMAGE_ID,
+    )
     return calls
 
 
@@ -442,7 +451,7 @@ class TestRunToolchain:
         if kvm:
             index = calls[0].index("--device")
             assert calls[0][index + 1] == "/dev/kvm"
-            assert index < calls[0].index(spec.image)
+            assert index < calls[0].index(DOCKER_FAKE_IMAGE_ID)
 
     def test_kvm_device_omitted_without_host_device(self, tmp_path: Path, monkeypatch) -> None:
         """Without /dev/kvm a dosemu2 compile passes no --device: docker fails
@@ -460,7 +469,7 @@ class TestRunToolchain:
         calls = _monkey_docker(monkeypatch)
         spec = TOOLCHAINS["msvc-6.0"]
         assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
-        assert calls[0].index("SOURCE_DATE_EPOCH=1071482016") < calls[0].index(spec.image)
+        assert calls[0].index("SOURCE_DATE_EPOCH=1071482016") < calls[0].index(DOCKER_FAKE_IMAGE_ID)
 
     def test_source_date_epoch_pins_tz_to_utc(self, tmp_path: Path, monkeypatch) -> None:
         """__DATE__/__TIME__ expand in local time but the cache key hashes only
@@ -470,7 +479,7 @@ class TestRunToolchain:
         calls = _monkey_docker(monkeypatch)
         spec = TOOLCHAINS["msvc-6.0"]
         assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
-        assert calls[0].index("TZ=UTC0") < calls[0].index(spec.image)
+        assert calls[0].index("TZ=UTC0") < calls[0].index(DOCKER_FAKE_IMAGE_ID)
 
     def test_image_compile_pins_tz_without_epoch(self, tmp_path: Path, monkeypatch) -> None:
         """Without an epoch the ambient zone must not reach the compile: the
@@ -637,7 +646,7 @@ class TestRunToolchain:
             "/usr/local/bin/cl",
             "--",
         ]
-        assert calls[0][name_at + 15] == "rebrew/t:latest"
+        assert calls[0][name_at + 15] == DOCKER_FAKE_IMAGE_ID
         assert calls[0][name_at + 16 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
@@ -671,7 +680,7 @@ class TestRunToolchain:
         assert include in cmd
         assert "LIB=Z:\\opt\\msvc6.0-sp1\\VC98\\Lib" in cmd
         # env must precede the image tag, or docker reads it as a command.
-        assert cmd.index(include) < cmd.index(spec.image)
+        assert cmd.index(include) < cmd.index(DOCKER_FAKE_IMAGE_ID)
 
     def test_docker_without_entrypoint_passes_no_command(self, tmp_path: Path, monkeypatch) -> None:
         """Without image_entrypoint nothing follows the image tag: the image
@@ -680,7 +689,7 @@ class TestRunToolchain:
         calls = _monkey_docker(monkeypatch)
         run_toolchain(spec, ["-zq", "f.c"], workdir=tmp_path)
         assert "--pull=never" in calls[0]
-        assert calls[0][calls[0].index(spec.image) + 1 :] == ["-zq", "f.c"]
+        assert calls[0][calls[0].index(DOCKER_FAKE_IMAGE_ID) + 1 :] == ["-zq", "f.c"]
 
     def test_docker_passes_entrypoint_wrapper(self, tmp_path: Path, monkeypatch) -> None:
         """An explicit image_entrypoint is passed as ``--entrypoint`` right
@@ -693,7 +702,7 @@ class TestRunToolchain:
         )
         calls = _monkey_docker(monkeypatch)
         run_toolchain(spec, ["hello.dpr"], workdir=tmp_path)
-        image_at = calls[0].index(spec.image)
+        image_at = calls[0].index(DOCKER_FAKE_IMAGE_ID)
         assert calls[0][image_at - 3 : image_at] == ["--entrypoint", "/usr/local/bin/dcc", "--"]
         assert calls[0][image_at + 1 :] == ["hello.dpr"]
 
@@ -960,6 +969,7 @@ class TestRunToolchain:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: True)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
 
         with pytest.raises(ToolchainError, match="docker invocation failed") as error:
@@ -985,6 +995,7 @@ class TestRunToolchain:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: True)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
 
         with pytest.raises(KeyboardInterrupt):
@@ -1006,6 +1017,7 @@ class TestRunToolchain:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: True)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
 
         with pytest.raises(ToolchainError, match="docker invocation failed"):
@@ -1045,6 +1057,9 @@ class TestRunToolchain:
         host fallback."""
         spec = ToolchainSpec(name="t", image="rebrew/t:latest", binary="cl")
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: ""
+        )
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
         with pytest.raises(ToolchainError, match="not built") as ei:
             run_toolchain(spec, ["/c", "t.c"], workdir=tmp_path)

@@ -2291,6 +2291,7 @@ build: warn-uv-version
 	trap 'rm -f "$$tmpinfo"' EXIT; \
 	uv_ver=$$(uv --version); \
 	py_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" --version); \
+	zlib_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" -c 'import zlib; print(zlib.ZLIB_VERSION)'); \
 	rust_ver=$$(rustc --version 2>/dev/null || echo n/a); \
 	cargo_ver=$$(cargo --version 2>/dev/null || echo n/a); \
 	rustup_ver=$$(rustup --version 2>/dev/null || echo n/a); \
@@ -2314,6 +2315,7 @@ build: warn-uv-version
 	  echo "uv-version=$(UV_VERSION)"; \
 	  echo "python=$$py_ver"; \
 	  echo "python-version=$(PYTHON_PIN)"; \
+	  echo "python-zlib=$$zlib_ver"; \
 	  echo "python-managed=true"; \
 	  echo "setuptools=$$st"; \
 	  echo "rustc=$$rust_ver"; \
@@ -2497,6 +2499,10 @@ verify-dist: require-dist ensure-uv
 	[ -n "$$pyproject_pin" ] || { echo "ERROR: no setuptools pin in pyproject.toml [build-system] requires" >&2; exit 1; }; \
 	check setuptools "$$RECORDED" "$$pyproject_pin"; \
 	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
+	rec python-zlib; \
+	zlib_recorded=$$RECORDED; \
+	zlib_installed=$$("$(shell uv python find --managed-python --offline $(PYTHON_PIN) 2>/dev/null)" -c 'import zlib; print(zlib.ZLIB_VERSION)' 2>/dev/null || echo n/a); \
+	[ "$$zlib_recorded" = "$$zlib_installed" ] || { echo "ERROR: python-zlib: buildinfo records $$zlib_recorded, installed interpreter reports $$zlib_installed" >&2; exit 1; }; \
 	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
 	rec rust-version; check rust-version "$$RECORDED" "$(RUST_VERSION)"; \
 	rec maturin-version; check maturin-version "$$RECORDED" "$(MATURIN_VERSION)"; \

@@ -13,9 +13,11 @@ lazy from rebrew.compiler.toolchain import (
     ToolchainError,
     ToolchainSpec,
     bind_mount,
+    cached_image_digest,
     containerd_image_id,
     docker_hardening_args,
     finite_compile_timeout,
+    image_content_id,
     image_runner_override,
     run_compiler_container,
 )
@@ -80,7 +82,15 @@ def build_linked_link_cmd(
             name=spec.name,
         )
     backend = container_backend(execution_backend)
-    image = containerd_image_id(spec, backend) if backend in CONTAINERD_SHIMS else spec.image
+    if backend in CONTAINERD_SHIMS:
+        image = containerd_image_id(spec, backend)
+    else:
+        # Pin to the admitted digest, as the compile path does: a retagged
+        # image must not silently swap the LINK.EXE bytes a compare links with.
+        admitted = image_content_id(
+            cached_image_digest(spec.image, runtime=execution_backend, refresh=True)
+        )
+        image = admitted or spec.image
     win_root = PurePosixPath(spec.tool_root).parent.as_posix().replace("/", "\\")
     script = '. /usr/local/lib/rebrew/wrapper-common.sh && rebrew_run "$REBREW_LINK_EXE" "$@"'
     link_args = [

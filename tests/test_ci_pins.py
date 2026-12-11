@@ -2771,6 +2771,23 @@ class TestCiPins:
                 body = [entry for entry in body if entry]
                 assert body and body[0] == "set -euo pipefail", (path.name, body[:2])
 
+    def test_no_single_line_run_steps(self) -> None:
+        """No ``run: <one-liner>`` survives: it inherits ``bash -e`` only.
+
+        ``test_workflow_multiline_steps_fail_fast`` sweeps ``run: |``
+        blocks and ``test_single_line_run_steps_pin_bash`` checks parsed
+        steps, but a plain ``run: make check`` line was the gap between
+        them: parsed as a one-line string it failed the newline check,
+        yet a regex sweep over raw text never named it. Pin the raw
+        shape here so the next one-liner is refused at review time.
+        """
+        for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
+            lines = _repo_text(path).splitlines()
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("run:") and stripped not in ("run: |", "run: |-"):
+                    raise AssertionError(f"{path.name}: single-line run step: {stripped!r}")
+
     def test_test_targets_pin_locale_timezone_and_hash_seed(self) -> None:
         """`make test` compiles C embedding __DATE__/__TIME__ and timestamps.
 
@@ -4213,6 +4230,11 @@ class TestCiPins:
         # `uv python find` discovers beside the checkout.
         assert "uv python find --managed-python --offline $(PYTHON_PIN)" in text
         assert "uv python find)" not in text
+        # Same version string can carry a different zlib (see .python-version
+        # comment): record it and bind it in verify-dist, or `python=` alone
+        # describes bytes the shipped archives do not have.
+        assert 'echo "python-zlib=$$zlib_ver"' in text
+        assert "rec python-zlib" in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()
@@ -4430,9 +4452,12 @@ class TestCiPins:
             ).stdout.strip()
             or "uv 0.13.10 x"
         )
+        import zlib
+
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
-            f"python-version=3.15.2\nuv-version=0.13.10\nuv={uv_line}\n"
+            f"python-version=3.15.2\npython-zlib={zlib.ZLIB_VERSION}\n"
+            f"uv-version=0.13.10\nuv={uv_line}\n"
             "rust-version=1.99.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
@@ -4518,6 +4543,7 @@ class TestCiPins:
             ("rust-version", "rust-version=0.0.0"),
             ("maturin-version", "maturin-version=0.0.0"),
             ("rustup", "rustup=rustup 0.0.0 x"),
+            ("python-zlib", "python-zlib=0.0.0"),
         ):
             restored = [bad if line.startswith(key + "=") else line for line in good_lines]
             buildinfo.write_text("\n".join(restored) + "\n", encoding="utf-8")

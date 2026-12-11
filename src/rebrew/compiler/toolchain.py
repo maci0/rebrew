@@ -2027,13 +2027,21 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         )
     if run.image_id is None and backend in CONTAINERD_SHIMS:
         target = containerd_image_id(spec, backend)
-    elif run.image_id is None and not image_present(spec.image, **runtime_options):
-        raise ToolchainError(
-            f"toolchain {spec.name!r}: docker image {spec.image} not built. "
-            f"run `rebrew toolchain build {spec.name}`",
-            kind="missing",
-            name=spec.name,
+    elif run.image_id is None:
+        # Pin to the digest admitted at dispatch: a retagged tag must not
+        # silently swap the bytes a batch compiled against.
+        admitted = image_content_id(
+            cached_image_digest(spec.image, runtime=runtime_options.get("runtime"))
         )
+        if admitted:
+            target = admitted
+        elif not image_present(spec.image, **runtime_options):
+            raise ToolchainError(
+                f"toolchain {spec.name!r}: docker image {spec.image} not built. "
+                f"run `rebrew toolchain build {spec.name}`",
+                kind="missing",
+                name=spec.name,
+            )
     container_name = f"rebrew-{uuid.uuid4().hex[:12]}"
     cmd = [
         runtime,
