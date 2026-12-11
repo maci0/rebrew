@@ -142,7 +142,8 @@ MOV_EDI_EDI = bytes.fromhex("8b ff")
 #: rewrites every plain VC6 float compare to `test ah,0x44; jp` / `test ah,5`,
 #: while the plain generators use `test ah,0x40` / `test ah,0x01`.  Verified
 #: against nine registered VC6 code generators x nine flag sets; see
-#: docs/general-knowledge.md in guild-rebrew and docs/codegen/ in this repo.
+#: docs/general-knowledge.md in the guild-rebrew sibling repo (not this tree)
+#: and docs/codegen/ in this repo.
 PP_COMPARES = tuple(bytes.fromhex(h) for h in ("df e0 f6 c4 44", "df e0 f6 c4 05"))
 PLAIN_COMPARES = tuple(bytes.fromhex(h) for h in ("df e0 f6 c4 40", "df e0 f6 c4 01"))
 

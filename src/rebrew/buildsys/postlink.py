@@ -564,8 +564,8 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     #
     # guild-rebrew overshot by 0x282 and shipped 638 bytes: a stub DllMain (`6a 01 58 c2 0c 00`)
     # and ~100 `ff 25` IAT thunks dead-stripped from the original. Its
-    # ``scripts/postlink_residual.py`` normalized them for measurement while `rebrew build postlink`
-    # still shipped them.
+    # ``scripts/postlink_residual.py`` in the guild-rebrew sibling repo (not this tree)
+    # normalized them for measurement while `rebrew build postlink` still shipped them.
     if text_b.size > text_m.vs:
         pad_start = text_b.file_offset + text_m.vs
         pad_end = min(text_b.file_offset + text_m.raw, text_b.file_offset + text_b.raw_size)

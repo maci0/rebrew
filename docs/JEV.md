@@ -921,7 +921,7 @@ What "simple" must mean, or it is a no:
 | One **English behavior card** for one function ("else stores 0 into slot[9]") | yes | §5.13 verdict; a small LLM wrote the card from C/`asm` |
 
 guild-rebrew already measured the detector limit
-(`general-knowledge.md`): `rebrew toolchain detect` on
+(guild-rebrew `docs/general-knowledge.md`): `rebrew toolchain detect` on
 `server.dll` returns `"confidence": "high"` while `version_hint`
 says "may be MSVC 4.x/5.0" and evidence includes **5 pre-6.0
 constant-hoist sites**. That detector result cannot split SP0–SP6. Guild reported three observed

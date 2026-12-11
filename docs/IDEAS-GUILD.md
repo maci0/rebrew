@@ -382,7 +382,7 @@ failures without another authority or storage system.
   has no guard. Feature: compare the build artifact's mtime against the
   newest source; if the artifact is missing or older, exit non-zero with
   "residue not measured" instead of a number. Evidence: guild-rebrew round
-  889, `docs/measure-traps.md` section 9.
+  889, guild-rebrew `docs/measure-traps.md` section 9.
 - [ ] **`gate.sh` should print the split-alignment count next to the residue.**
   Pain: different tools produce the residue line and the composition-collapse
   signal, so a collapsed run reads as a normal regression. Evidence:
@@ -415,7 +415,7 @@ failures without another authority or storage system.
   `_collect_start_data` skip them. Evidence: guild-rebrew `rebrew todo`: 224
   of 226 remaining items are `start-data`, 18 of them `__imp__*`; IAT bytes
   confirmed identical to the reference at `0x10024000..0x10024044`;
-  `docs/measure-traps.md` section 9, round 883.
+  guild-rebrew `docs/measure-traps.md` section 9, round 883.
   Applied (round 1078): `_collect_start_data` skips `__imp_` names,
   `section = ".idata"`, `section = ".bss"`, and any symbol whose extent runs
   past its section's `raw_size`. On guild-rebrew the lane went from 123 items
