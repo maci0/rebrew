@@ -47,7 +47,12 @@ _V4_PATH_CHECK = (
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
 _PRE_NUL_PATH_CHECK = _V4_PATH_CHECK + " AND right(path, 2) <> '/.' AND right(path, 3) <> '/..'"
-_PATH_CHECK = _PRE_NUL_PATH_CHECK + " AND position(chr(0) IN path) = 0"
+#: Backslash = 92: keys are ``Path.as_posix()`` (forward slashes only), so a
+#: ``\`` segment separator is foreign and would split listings differently
+#: on Windows-facing consumers. ``_PRE_BACKSLASH_PATH_CHECK`` is the form
+#: before it, a prior definition the writer upgrade may replace.
+_PRE_BACKSLASH_PATH_CHECK = _PRE_NUL_PATH_CHECK + " AND position(chr(0) IN path) = 0"
+_PATH_CHECK = _PRE_BACKSLASH_PATH_CHECK + " AND position(chr(92) IN path) = 0"
 #: Tenant key CHECK: nonempty without NUL, matching ``validate_pgsql_settings``.
 _PROJECT_CHECK = "project <> '' AND position(chr(0) IN project) = 0"
 #: CHECK names and source text. The names are those PostgreSQL gave the
@@ -106,23 +111,38 @@ _TAIL_INDEX_DDLS = tuple(
 # ``_NAMED_DIGESTS_SQL`` except the server hashes ``content`` (as
 # ``_revision`` does), so lookups transfer ``(path, digest)`` rows, never
 # document bodies.
+# ``UNION ALL`` of the two arms, as in ``sqlite.py``: ``path = name`` and
+# ``right(path, len(name)+1) = '/'||name`` are disjoint, so no dedup is
+# needed and each arm rides its index instead of an OR bitmap sort.
 _NAMED_DIGESTS_SQL: dict[int, LiteralString] = {
     17: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
         "FROM public.rebrew_metadata_documents "
-        "WHERE project = %s AND (path = %s OR right(path, 17) = %s) "
+        "WHERE project = %s AND path = %s "
+        "UNION ALL "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND right(path, 17) = %s "
         'ORDER BY path COLLATE "C"'
     ),
     18: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
         "FROM public.rebrew_metadata_documents "
-        "WHERE project = %s AND (path = %s OR right(path, 18) = %s) "
+        "WHERE project = %s AND path = %s "
+        "UNION ALL "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND right(path, 18) = %s "
         'ORDER BY path COLLATE "C"'
     ),
     22: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
         "FROM public.rebrew_metadata_documents "
-        "WHERE project = %s AND (path = %s OR right(path, 22) = %s) "
+        "WHERE project = %s AND path = %s "
+        "UNION ALL "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND right(path, 22) = %s "
         'ORDER BY path COLLATE "C"'
     ),
 }
@@ -145,6 +165,7 @@ _REFERENCE_TABLE = "pg_temp.rebrew_metadata_documents"
 _PRIOR_PATH_CHECKS = (
     ("rebrew_metadata_documents_v4_path_check", _V4_PATH_CHECK),
     ("rebrew_metadata_documents_pre_nul_path_check", _PRE_NUL_PATH_CHECK),
+    ("rebrew_metadata_documents_pre_backslash_path_check", _PRE_BACKSLASH_PATH_CHECK),
 )
 _COLUMNS_SQL = (
     "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute "
@@ -744,16 +765,19 @@ class PgsqlStore:
             if len(name) + 1 in _NAMED_DIGESTS_SQL:
                 rows = connection.execute(
                     _NAMED_DIGESTS_SQL[len(name) + 1],
-                    (self.project, name, "/" + name),
+                    (self.project, name, self.project, "/" + name),
                 ).fetchall()
             else:
                 rows = connection.execute(
                     "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
                     "FROM public.rebrew_metadata_documents "
-                    "WHERE project = %s "
-                    "AND (path = %s OR right(path, length(%s) + 1) = %s) "
+                    "WHERE project = %s AND path = %s "
+                    "UNION ALL "
+                    "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                    "FROM public.rebrew_metadata_documents "
+                    "WHERE project = %s AND right(path, length(%s) + 1) = %s "
                     'ORDER BY path COLLATE "C"',
-                    (self.project, name, name, "/" + name),
+                    (self.project, name, self.project, name, "/" + name),
                 ).fetchall()
             return tuple((str(path), str(digest)) for path, digest in rows)
 

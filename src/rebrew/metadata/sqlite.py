@@ -115,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 12
+_SCHEMA_VERSION = 13
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -144,8 +144,16 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 #: TEXT. ``instr(path, char(0))`` rejects embedded NULs, which
 #: ``Path.as_posix()`` never emits and C-facing consumers truncate at. ``1.0``
 #: still binds as ``1`` (affinity precedes CHECK) and writers bind
-#: ``str``/``int``, so no legitimate row changes meaning.
-_PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
+#: ``str``/``int``, so no legitimate row changes meaning. Schema v13 adds
+#: ``instr(path, char(92)) = 0``: keys are ``as_posix()`` (forward slashes
+#: only), so a backslash separator is foreign and split listings apart on
+#: Windows-facing consumers. ``_V12_PATH_TYPE_CHECK`` is the v12 form, kept
+#: for the v12→v13 rebuild probe (a violating row aborts and rolls back).
+_V12_PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
+_PATH_TYPE_CHECK = (
+    f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND instr(path, char(92)) = 0 "
+    f"AND ({_PATH_CHECK})"
+)
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
 #: Schema v8 admitted any 64-character TEXT digest; readers treated non-hex
@@ -162,7 +170,7 @@ _SHA256_TYPE_CHECK = (
 _V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v9). ``content_sha256`` precedes
+#: The one DDL this store creates (schema v13). ``content_sha256`` precedes
 #: ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
@@ -173,10 +181,18 @@ _EXPECTED_DDL = (
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
+#: DDL of schema v12 (same columns as v13 without the backslash path guard).
+_V12_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
 #: DDL of schema v8 (inline ``content_sha256`` without lowercase-hex CHECK).
 _V8_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
-    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_V8_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
@@ -184,7 +200,7 @@ _V8_DDL = (
 #: DDL of schema v6/v7 (before inline ``content_sha256``).
 _V6_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
-    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
@@ -297,18 +313,29 @@ _PATH_SHA_INDEX_DDL = (
     "CREATE INDEX metadata_documents_path_sha ON metadata_documents(path, content_sha256)"
 )
 _PATH_SHA_INDEX_NAME = "metadata_documents_path_sha"
+# ``UNION ALL`` of the two arms (like ``documents()``'s recursive listing):
+# the ``path = name`` arm and the ``substr(path, -(len(name)+1)) = '/'||name``
+# arm are disjoint (the tail arm needs at least ``len(name)+1`` characters),
+# so no dedup is needed, and the planner merges the two ordered arms instead
+# of a MULTI-INDEX OR plus temp B-tree sort (verified with EXPLAIN QUERY PLAN).
 _NAMED_DIGESTS_SQL = {
     17: (
+        "SELECT path, content_sha256 FROM metadata_documents WHERE path = ? "
+        "UNION ALL "
         "SELECT path, content_sha256 FROM metadata_documents "
-        "WHERE path = ? OR substr(path, -17) = ? ORDER BY path"
+        "WHERE substr(path, -17) = ? ORDER BY path"
     ),
     18: (
+        "SELECT path, content_sha256 FROM metadata_documents WHERE path = ? "
+        "UNION ALL "
         "SELECT path, content_sha256 FROM metadata_documents "
-        "WHERE path = ? OR substr(path, -18) = ? ORDER BY path"
+        "WHERE substr(path, -18) = ? ORDER BY path"
     ),
     22: (
+        "SELECT path, content_sha256 FROM metadata_documents WHERE path = ? "
+        "UNION ALL "
         "SELECT path, content_sha256 FROM metadata_documents "
-        "WHERE path = ? OR substr(path, -22) = ? ORDER BY path"
+        "WHERE substr(path, -22) = ? ORDER BY path"
     ),
 }
 #: DDL of the 6.24.0 store (``path`` primary key, no surrogate ``id``). This
@@ -329,6 +356,7 @@ _BACKUP_TABLES = frozenset(
         "metadata_documents_v5",
         "metadata_documents_v7",
         "metadata_documents_v8",
+        "metadata_documents_v12",
     }
 )
 
@@ -657,7 +685,7 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=7,
         from_ddl=_V6_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V12_DDL,
         backup_table="metadata_documents_v7",
     )
     # Indexes first so the backfill probe rides the partial NULL index
@@ -686,7 +714,7 @@ def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=8,
         from_ddl=_V8_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V12_DDL,
         backup_table="metadata_documents_v8",
     )
     _finalize_schema(connection, version=10)
@@ -728,7 +756,7 @@ def _upgrade_v10_schema(connection: sqlite3.Connection, location: Path) -> None:
     Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
     rolls back and leaves the v10 database untouched.
     """
-    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+    if not _table_ddl_matches(connection, _V12_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 10")
     if [obj for obj in _schema_objects(connection) if obj not in _allowed_v10_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 10")
@@ -749,7 +777,7 @@ def _upgrade_v9_schema(connection: sqlite3.Connection, location: Path) -> None:
     ``_backfill_content_sha256`` is missing. Runs inside the caller's
     ``BEGIN IMMEDIATE`` transaction, like the v6→v7 root-index step.
     """
-    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+    if not _table_ddl_matches(connection, _V12_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 9")
     if [obj for obj in _schema_objects(connection) if obj not in _allowed_v9_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 9")
@@ -767,7 +795,7 @@ def _upgrade_v11_schema(connection: sqlite3.Connection, location: Path) -> None:
     Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
     rolls back and leaves the v11 database untouched.
     """
-    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+    if not _table_ddl_matches(connection, _V12_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
     if [obj for obj in _schema_objects(connection) if obj not in _allowed_v11_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
@@ -777,7 +805,46 @@ def _upgrade_v11_schema(connection: sqlite3.Connection, location: Path) -> None:
     ):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
     connection.execute(_PATH_SHA_INDEX_DDL)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    connection.execute("PRAGMA user_version = 12")
+    _upgrade_v12_schema(connection, location)
+
+
+def _upgrade_v12_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v12 database under schema v13 (backslash path guard).
+
+    Same columns and indexes as v13; only the ``path`` CHECK gains
+    ``instr(path, char(92)) = 0``. The rebuild's copy ``INSERT`` enforces it,
+    so a pre-existing backslash row aborts and rolls back rather than being
+    dropped or trusted (writer-produced ``as_posix()`` keys never contain
+    one). Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.
+    """
+    if not _table_ddl_matches(connection, _V12_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 12")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 12")
+    if not _indexes_match(
+        connection,
+        _expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    ):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 12")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=12,
+        from_ddl=_V12_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v12",
+    )
+    # The rebuild recreates the pre-covering tail indexes; swap them for the
+    # covering set, then finalize (root/NULL-sha/path-sha indexes, trigger,
+    # current version stamp) exactly as a fresh v13 database is built.
+    for name in _INDEX_NAMES:
+        connection.execute(f"DROP INDEX {name}")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
+    _finalize_schema(connection)
 
 
 _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
@@ -788,7 +855,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v11 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v12 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -822,6 +889,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v10_schema(connection, location)
     elif version == 11:
         _upgrade_v11_schema(connection, location)
+    elif version == 12:
+        _upgrade_v12_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -913,7 +982,7 @@ def _is_upgradable_v9(location: Path) -> bool:
     return _has_upgradable_schema(
         location,
         9,
-        _EXPECTED_DDL,
+        _V12_DDL,
         allowed=_allowed_v9_objects(),
         with_root=True,
     )
@@ -927,7 +996,7 @@ def _is_upgradable_v10(location: Path) -> bool:
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != 10:
                 return False
-            if not _table_ddl_matches(connection, _EXPECTED_DDL):
+            if not _table_ddl_matches(connection, _V12_DDL):
                 return False
             if [obj for obj in _schema_objects(connection) if obj not in _allowed_v10_objects()]:
                 return False
@@ -945,7 +1014,7 @@ def _is_upgradable_v11(location: Path) -> bool:
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != 11:
                 return False
-            if not _table_ddl_matches(connection, _EXPECTED_DDL):
+            if not _table_ddl_matches(connection, _V12_DDL):
                 return False
             if [obj for obj in _schema_objects(connection) if obj not in _allowed_v11_objects()]:
                 return False
@@ -955,6 +1024,29 @@ def _is_upgradable_v11(location: Path) -> bool:
             )
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v11): %s", location, exc)
+        return False
+
+
+def _is_upgradable_v12(location: Path) -> bool:
+    """Whether *location* is a schema-v12 database eligible for the v13 rebuild."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 12:
+                return False
+            if not _table_ddl_matches(connection, _V12_DDL):
+                return False
+            if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+                return False
+            return _indexes_match(
+                connection,
+                _expected_indexes(
+                    with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+                ),
+            )
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v12): %s", location, exc)
         return False
 
 
@@ -1158,6 +1250,7 @@ class SqliteStore:
                     or _is_upgradable_v9(self.location)
                     or _is_upgradable_v10(self.location)
                     or _is_upgradable_v11(self.location)
+                    or _is_upgradable_v12(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -1368,8 +1461,10 @@ class SqliteStore:
             ).fetchall()
         else:
             rows = connection.execute(
+                "SELECT path, content_sha256 FROM metadata_documents WHERE path = ? "
+                "UNION ALL "
                 "SELECT path, content_sha256 FROM metadata_documents "
-                "WHERE path = ? OR substr(path, -(length(?)+1)) = ? ORDER BY path",
+                "WHERE substr(path, -(length(?)+1)) = ? ORDER BY path",
                 (name, name, "/" + name),
             ).fetchall()
         result: list[tuple[str, str]] = []

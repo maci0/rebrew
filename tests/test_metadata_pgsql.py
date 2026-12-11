@@ -296,11 +296,17 @@ class TestPgsqlConfig:
         # Server-side digest only: no document body crosses the wire.
         assert "sha256(convert_to(content, 'UTF8'))" in named[0][0]
         assert "SELECT path, content" not in named[0][0]
-        assert named[0][1] == ("proj", "rebrew-libraries.toml", "/rebrew-libraries.toml")
+        assert named[0][1] == ("proj", "rebrew-libraries.toml", "proj", "/rebrew-libraries.toml")
         store.provisioned_documents_named("weird_name.toml")
         gated = [entry for entry in seen if "right(path, length(%s) + 1)" in entry[0]]
         assert gated and "sha256(convert_to(content, 'UTF8'))" in gated[0][0]
-        assert gated[0][1] == ("proj", "weird_name.toml", "weird_name.toml", "/weird_name.toml")
+        assert gated[0][1] == (
+            "proj",
+            "weird_name.toml",
+            "proj",
+            "weird_name.toml",
+            "/weird_name.toml",
+        )
         store._present = lambda _connection: False  # type: ignore[method-assign]
         assert store.provisioned_documents_named("rebrew-libraries.toml") is None
         assert store.provisioned() is False
