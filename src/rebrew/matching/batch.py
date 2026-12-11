@@ -384,6 +384,30 @@ def _pragmas_outside(raw: bytes, start: int, end: int) -> list[bytes]:
     ]
 
 
+def _publish_stub_backup(filepath: Path, bak_path: Path) -> None:
+    """Publish the first stub ``.c.bak`` without replacing or tearing an existing one.
+
+    Stages a full ``copy2`` into a sibling temp, then ``os.link`` to *bak_path*
+    so the backup name appears only after the bytes are complete (a crash mid-
+    copy leaves no ``.c.bak``) and a concurrent second splice cannot overwrite
+    the first stub backup (``FileExistsError`` keeps the winner).
+    """
+    import os
+
+    # Fast path for retries: link below still serializes the first create.
+    if bak_path.exists():
+        return
+    tmp = bak_path.with_name(f".{bak_path.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(filepath, tmp)
+        try:
+            os.link(tmp, bak_path)
+        except FileExistsError:
+            pass
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def update_stub_to_matched(
     filepath: Path,
     best_src: str,
@@ -403,9 +427,11 @@ def update_stub_to_matched(
     STATUS write that then fails restores the stub body and re-raises, so
     the file and its status never disagree.
 
-    The ``.c.bak`` is written only when absent: a second splice (retry after
-    a STATUS promotion failure, or another stub in the same file) must not
-    overwrite the original stub backup with already-matched content.
+    The ``.c.bak`` is published only when absent (temp copy then ``os.link``):
+    a second splice (retry after a STATUS promotion failure, or another stub
+    in the same file) must not overwrite the original stub backup with
+    already-matched content, and a crash mid-copy must not leave a half-written
+    ``.c.bak`` that later splices treat as the stub.
 
     Returns True when the splice landed, the file was rewritten, and STATUS
     was promoted; False when the stub's VA does not bind to exactly one C
@@ -482,8 +508,7 @@ def update_stub_to_matched(
     # succeeded: a failed atomic_write_text (disk full, read-only dir) must not
     # leave rebrew-functions.toml claiming RELOC on the stub body.
 
-    if not bak_path.exists():
-        shutil.copy2(filepath, bak_path)
+    _publish_stub_backup(filepath, bak_path)
     atomic_write_text(filepath, updated, encoding=encoding)
 
     meta_root = metadata_dir or filepath.parent
