@@ -10390,6 +10390,13 @@ def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) 
         metrics, _buckets, per_op = server.metrics_snapshot()
         assert metrics["latency_ms_total"] == 0.0
         assert per_op["/ping"]["latency_ms"] == 0.0
+        # A corrupt huge-int max must read as unmeasured, not raise
+        # OverflowError out of _finite_latency_ms on /health or /metrics.
+        server._latency_ms_max = 10**400
+        server._per_op["/ping"]["latency_ms_max"] = 10**400
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_max"] == 0.0
+        assert per_op["/ping"]["latency_ms_max"] == 0.0
     finally:
         server.server_close()
 

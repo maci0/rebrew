@@ -25,6 +25,13 @@ class DfmError(RebrewError, ValueError):
     """The byte stream is not a form this decoder understands."""
 
 
+def _require_int(value: int, lo: int, hi: int, label: str) -> int:
+    """Signed *label* value or DfmError: bools/floats must not coerce/truncate."""
+    if type(value) is not int or not lo <= value <= hi:
+        raise DfmError(f"{label} value is outside its signed range")
+    return value
+
+
 @dataclass(slots=True)
 class Component:
     """One ``object Name: Class`` block with ordered properties and children."""
@@ -79,9 +86,7 @@ class Int8(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed byte; range-checked."""
-        if not -128 <= self.value <= 127:
-            raise DfmError("Int8 value is outside its signed byte range")
-        return struct.pack("<b", self.value)
+        return struct.pack("<b", _require_int(self.value, -128, 127, "Int8"))
 
 
 class Int16(Value):
@@ -95,9 +100,7 @@ class Int16(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed short; range-checked."""
-        if not -32768 <= self.value <= 32767:
-            raise DfmError("Int16 value is outside its signed 16-bit range")
-        return struct.pack("<h", self.value)
+        return struct.pack("<h", _require_int(self.value, -32768, 32767, "Int16"))
 
 
 class Int32(Value):
@@ -111,9 +114,7 @@ class Int32(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed int; range-checked."""
-        if not -2147483648 <= self.value <= 2147483647:
-            raise DfmError("Int32 value is outside its signed 32-bit range")
-        return struct.pack("<i", self.value)
+        return struct.pack("<i", _require_int(self.value, -2147483648, 2147483647, "Int32"))
 
 
 class Str(Value):

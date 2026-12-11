@@ -132,7 +132,18 @@ def _finite_latency_ms(value: Any) -> float:
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0.0
-    return float(value) if math.isfinite(value) and value >= 0 else 0.0
+    # Check floats in their own type first: ``math.isfinite`` coerces an
+    # int to float and raises OverflowError past float range (a corrupt
+    # huge-int max must read as unmeasured, not crash /health).
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    if value < 0:
+        return 0.0
+    try:
+        result = float(value)
+    except OverflowError:
+        return 0.0
+    return result if math.isfinite(result) else 0.0
 
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
@@ -739,6 +750,7 @@ class OpsServer(ThreadingHTTPServer):
                 {
                     op: {
                         **entry,
+                        "latency_ms_max": _finite_latency_ms(entry.get("latency_ms_max", 0.0)),
                         "latency_ms": telemetry.latency_ms_from_ns(entry["latency_ns"]),
                         "latency_figures_decide_nothing": 1
                         if _finite_count(entry.get("unmeasured_latency", 0))
