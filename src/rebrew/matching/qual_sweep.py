@@ -42,7 +42,7 @@ from rebrew.cli import (
     select_annotation,
 )
 lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
-lazy from rebrew.compiler.compile import compile_and_compare
+lazy from rebrew.compiler.compile import compile_and_compare, matched_byte_count
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
 lazy from rebrew.matching.climb import function_span as climb_function_span
@@ -178,11 +178,16 @@ def score_fn(
     cflags: str,
     source_dir: Path | None = None,
 ) -> tuple[float, int]:
-    """(match_percent, obj_len) via the project's compile-and-compare path.
+    """(matched_bytes, obj_len) via the project's compile-and-compare path.
 
     *toolchain*/*cflags* are the function's resolved overrides
     (:func:`rebrew.compiler.overrides.resolve_compile_overrides`), so the sweep
     scores with the compiler ``rebrew test``/``verify`` use.
+
+    Score with the integer matched-byte count, not ``match_percent``: climb
+    already documents that the floored percent invents/drops a byte on
+    multi-KiB functions, and two consecutive byte counts floor to the same
+    6dp percent once ``size > 1e8``. A one-byte qualifier win must still win.
     """
     from rebrew.formats.binary_loader import extract_raw_bytes
 
@@ -196,10 +201,19 @@ def score_fn(
         toolchain=toolchain,
         extra_include_dirs=[str(source_dir)] if source_dir is not None else None,
     )
-    obj_len = len(res.obj_bytes) if res.obj_bytes else -1
-    if res.full_obj_size is not None:
-        obj_len = res.full_obj_size
-    return res.match_percent, obj_len
+    obj_bytes = res.obj_bytes or b""
+    full_size = getattr(res, "full_obj_size", None)
+    obj_len = full_size if full_size is not None else (len(obj_bytes) or -1)
+    compared = len(obj_bytes)
+    total = max(size, compared) if (obj_bytes or size) else 0
+    matched = matched_byte_count(
+        getattr(res, "match_percent", None),
+        matched=bool(getattr(res, "matched", False)),
+        compared_len=compared,
+        total=total,
+        match_count=getattr(res, "match_count", None),
+    )
+    return float(matched), obj_len
 
 
 @app.callback(invoke_without_command=True)

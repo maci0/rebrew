@@ -655,7 +655,10 @@ class BinaryMatchingGA:
         if resume_from is not None and resume_from.args_hash == self.args_hash:
             self.population = list(resume_from.population)
             self.best_source = resume_from.best_source
-            self.best_score = float(resume_from.best_score)
+            # Saturate like scored fitness: a hand-built or stale checkpoint
+            # with NaN/inf makes ``best_score < self.best_score`` always false,
+            # so best.c never updates (concrete: best_score=float("nan")).
+            self.best_score = _saturate_fitness(resume_from.best_score)
             self.applied_mutations = set(resume_from.applied_mutations)
             self.restarts = int(resume_from.restarts)
             self.stagnant_gens = int(resume_from.stagnant_gens)

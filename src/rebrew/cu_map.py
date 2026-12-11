@@ -248,6 +248,11 @@ def _call_graph_boost(
     a static (file-scope) function — strong evidence of same-TU membership.
 
     Returns ``(boost, evidence)`` with boost capped at 0.10.
+
+    Boost is counted in integer hundredths (5 per signal, cap 10), matching
+    :func:`_contiguity_score`: ``static_signals * 0.05`` in float is exact for
+    the values below the cap today, but a later cap change or a non-dyadic
+    step would reintroduce the drift that hundredths were introduced to kill.
     """
     static_signals = 0
     for va in cluster_vas:
@@ -255,7 +260,9 @@ def _call_graph_boost(
         if callers and callers.issubset(cluster_vas):
             static_signals += 1
 
-    boost = min(static_signals * 0.05, 0.10)
+    # Integer hundredths: 0.05 per signal, capped at 0.10 (10 hundredths).
+    boost_hundredths = min(static_signals * 5, 10)
+    boost = boost_hundredths / 100
     evidence: list[str] = []
     if static_signals:
         evidence.append(
