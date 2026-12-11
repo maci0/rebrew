@@ -8703,22 +8703,49 @@ class TestBenchBuildModeGate:
         r"(?:env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b|PYTHONOPTIMIZE\s*=\s*0\b|unset\s+PYTHONOPTIMIZE\b)"
     )
 
+    # Object-compile hardening ``compiler/unshare.py`` /
+    # ``c-optimized-check`` / ``tools/c_compile_cost.py`` apply at
+    # ``-O2`` (linker-only ``-pie`` / ``-Wl,`` stay out of the timed
+    # ``-c`` figure). A timed helper compile missing any of these
+    # measures a cheaper build than the shipped helper pays.
+    _SHIPPED_HELPER_OBJECT_FLAGS = (
+        "-fstack-protector-strong",
+        "-D_FORTIFY_SOURCE=2",
+        "-fPIE",
+        "-fcf-protection",
+    )
+    # Explicit undoes of the shipped object set: same role as
+    # ``-U_FORTIFY_SOURCE`` for fortify. Presence anywhere on the
+    # timed segment fails closed even when the positive flag also
+    # appears (a trailing undo would otherwise price a weaker build).
+    _SHIPPED_HELPER_UNDO = (
+        "-U_FORTIFY_SOURCE",
+        "-fno-stack-protector",
+        "-fno-PIE",
+        "-fno-pie",
+        "-fno-cf-protection",
+    )
+
     @staticmethod
-    def _helper_missing_shipped_fortify(line: str, seg: str) -> bool:
-        """True when a timed helper compile omits or undoes shipped fortify.
+    def _helper_missing_shipped_hardening(line: str, seg: str) -> bool:
+        """True when a timed helper compile omits or undoes shipped hardening.
 
         ``compiler/unshare.py`` / ``c-optimized-check`` build
-        ``unshare_runner`` at ``-O2`` with ``-D_FORTIFY_SOURCE=2``. A
-        timed ``-O2`` of that source without the define, or with
-        ``-U_FORTIFY_SOURCE``, measures a different compile than the
-        shipped helper. Generic C sources (CMake Release ``-O2``) are
-        not the helper and stay unchecked here.
+        ``unshare_runner`` at ``-O2`` with the object flags in
+        ``_SHIPPED_HELPER_OBJECT_FLAGS`` (same set ``c_compile_cost``
+        times). A timed ``-O2`` of that source with only fortify, or
+        with an undo from ``_SHIPPED_HELPER_UNDO``, measures a
+        different compile than the shipped helper. Generic C sources
+        (CMake Release ``-O2``) are not the helper and stay unchecked
+        here.
         """
         if TestBenchBuildModeGate._UNSHARE_NAME.search(line) is None:
             return False
-        if "-U_FORTIFY_SOURCE" in seg:
+        if any(undo in seg for undo in TestBenchBuildModeGate._SHIPPED_HELPER_UNDO):
             return True
-        return "-D_FORTIFY_SOURCE=2" not in seg
+        return any(
+            flag not in seg for flag in TestBenchBuildModeGate._SHIPPED_HELPER_OBJECT_FLAGS
+        )
 
     def _offenders(self, path: Path) -> list[str]:
         hits: list[str] = []
@@ -8921,13 +8948,15 @@ class TestBenchBuildModeGate:
                 # compile whose last -O token is not exactly -O2, or
                 # which carries sanitizers/coverage, prices a build
                 # nobody ships. The helper's shipped build also carries
-                # fortify (``-D_FORTIFY_SOURCE=2``); a timed -O2 of
-                # ``unshare_runner`` without it, or with
-                # ``-U_FORTIFY_SOURCE``, measures a different compile
-                # than ``compiler/unshare.py`` / ``c-optimized-check``.
-                # Generic ``foo.c`` stays at -O2 alone (CMake Release).
-                # A shipped-mode timed compile continues past the
-                # Python scans exactly like an MSVC line.
+                # the object hardening set (stack protector, fortify,
+                # PIE, CET); a timed -O2 of ``unshare_runner`` missing
+                # any of them, or carrying ``-U_FORTIFY_SOURCE``,
+                # measures a different compile than
+                # ``compiler/unshare.py`` / ``c-optimized-check`` /
+                # ``c_compile_cost``. Generic ``foo.c`` stays at -O2
+                # alone (CMake Release). A shipped-mode timed compile
+                # continues past the Python scans exactly like an MSVC
+                # line.
                 _cc_any = self._CC_ANY.search(line)
                 if _cc_any is not None and self._C_EXT.search(line) is not None and _cl is None:
                     _seg = line[_cc_any.start() :]
@@ -8938,7 +8967,7 @@ class TestBenchBuildModeGate:
                         or not _shipped
                         or _modes[-1].start() != _shipped[-1].start()
                         or self._C_INSTRUMENTED.search(_seg) is not None
-                        or self._helper_missing_shipped_fortify(line, _seg)
+                        or self._helper_missing_shipped_hardening(line, _seg)
                     )
                     if _bad:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -9022,18 +9051,19 @@ class TestBenchBuildModeGate:
                     # Instrumentation changes the built code just as
                     # much as -O: a timed -O2 compile carrying
                     # sanitizers/coverage/profiling flags prices a
-                    # build nobody ships (shipped flags: -O2 + fortify
-                    # + hardening, compiler/unshare.py). -fsanitize=*
-                    # at any -O, -pg, --coverage/-fprofile-*,
+                    # build nobody ships (shipped flags: -O2 + the
+                    # object hardening set, compiler/unshare.py).
+                    # -fsanitize=* at any -O, -pg, --coverage/-fprofile-*,
                     # -finstrument-functions, -ftest-coverage fail
-                    # closed. The helper also needs
-                    # ``-D_FORTIFY_SOURCE=2`` (and must not carry
-                    # ``-U_FORTIFY_SOURCE``); a plain -O2 of
+                    # closed. The helper also needs every flag in
+                    # ``_SHIPPED_HELPER_OBJECT_FLAGS`` (and must not
+                    # carry an undo from ``_SHIPPED_HELPER_UNDO``);
+                    # fortify alone on a timed -O2 of
                     # ``unshare_runner`` is not the shipped compile.
                     if self._C_INSTRUMENTED.search(_seg):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
-                    if self._helper_missing_shipped_fortify(line, _seg):
+                    if self._helper_missing_shipped_hardening(line, _seg):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                 continue
@@ -9308,14 +9338,14 @@ class TestBenchBuildModeGate:
                 7,
             ),
             # A timed compile of the shipped C helper at other than its shipped ``-O2``
-            # + fortify (``compiler/unshare.py``) records a compile cost nobody ships:
-            # ``time cc -O0``/bare ``cc`` (``-O0`` by default)/``-Os``/``-O1`` sanitizer,
-            # ``hyperfine``/``perf`` wrappers, ``-ftime-report``, ``time make
-            # c-unoptimized-check``, and a timed ``-O2`` of ``unshare_runner`` without
-            # ``-D_FORTIFY_SOURCE=2`` all slipped the Python-only figure scan (no
-            # ``bench_``/``cProfile`` token). The plain gate recipes, ``make help`` text
-            # and shipped ``-O2``+fortify timings stay clean; a later ``-O2`` wins over
-            # an earlier ``-O0`` (last flag applies).
+            # + object hardening (``compiler/unshare.py`` / ``c_compile_cost``) records
+            # a compile cost nobody ships: ``time cc -O0``/bare ``cc`` (``-O0`` by
+            # default)/``-Os``/``-O1`` sanitizer, ``hyperfine``/``perf`` wrappers,
+            # ``-ftime-report``, ``time make c-unoptimized-check``, and a timed ``-O2``
+            # of ``unshare_runner`` missing the hardening set all slipped the
+            # Python-only figure scan (no ``bench_``/``cProfile`` token). The plain
+            # gate recipes, ``make help`` text and full shipped-hardening timings stay
+            # clean; a later ``-O2`` wins over an earlier ``-O0`` (last flag applies).
             pytest.param(
                 "wrong_mode_c_compile_times",
                 (
@@ -9333,13 +9363,13 @@ class TestBenchBuildModeGate:
                     "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
                     "time cc -O2 -U_FORTIFY_SOURCE -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "time make c-optimized-check\n"
-                    "time cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "hyperfine 'cc -O2 -D_FORTIFY_SOURCE=2 src/rebrew/compiler/unshare_runner.c'\n"
+                    "time cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "hyperfine 'cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection src/rebrew/compiler/unshare_runner.c'\n"
                     "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "make c-unoptimized-check\n"
                     "make c-fast\n"
                     "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "time cc -O0 -O2 -D_FORTIFY_SOURCE=2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time cc -O0 -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
                 ),
                 13,
             ),
@@ -9348,7 +9378,7 @@ class TestBenchBuildModeGate:
             # earlier ``-O2`` read clean; the wrong-mode scan named only ``0|1|s|z``. A
             # backslash-escaped ``\time`` (bypassing the shell keyword) and a ``$(CC)``
             # compiler spelling likewise slipped the timed-line match. Shipped ``-O2``
-            # + fortify spellings in each wrapper stay clean.
+            # + object-hardening spellings in each wrapper stay clean.
             pytest.param(
                 "trailing_wrong_mode_c_flags",
                 (
@@ -9361,10 +9391,10 @@ class TestBenchBuildModeGate:
                     "time ${CC} -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "\\time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "\\time -p cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "time $(CC) -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "time ${CC} -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "\\time cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "time -p cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time $(CC) -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time ${CC} -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time -p cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                 ),
                 9,
             ),
@@ -9421,8 +9451,8 @@ class TestBenchBuildModeGate:
             ),
             # Instrumentation changes the built code like -O does: a timed -O2 compile
             # carrying sanitizers/coverage/-pg prices a build nobody ships (shipped helper
-            # flags: -O2 + fortify + hardening). The shipped -O2+fortify compile stays
-            # clean; a timed -O2 of the helper without fortify fails closed too.
+            # flags: -O2 + object hardening). The full shipped-hardening compile stays
+            # clean; a timed -O2 of the helper without that set fails closed too.
             pytest.param(
                 "instrumented_shipped_mode_c_times",
                 (
@@ -9431,7 +9461,7 @@ class TestBenchBuildModeGate:
                     "time cc -O2 -pg -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "hyperfine 'cc -O2 -fsanitize=undefined src/rebrew/compiler/unshare_runner.c'\n"
                     "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-                    "time cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                 ),
                 5,
             ),
@@ -9585,7 +9615,7 @@ class TestBenchBuildModeGate:
                     "hyperfine 'cc -O2 -g -c foo.c'\n"
                     "time cl /O2 /DEBUG src/rebrew/compiler/unshare_runner.c\n"
                     "time cl /O2 /DEBUG:FULL foo.c\n"
-                    "time cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "time cc -O2 -c foo.c -o /tmp/foo.g.o\n"
                     "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
                     "the compile added -g debug info at /DEBUG (prose, no figure)\n"
@@ -9839,12 +9869,19 @@ class TestBenchBuildModeGate:
         assert "c-optimized-check" not in self._FIGURE.pattern
         assert "c-optimized-check" not in self._C_GATE.pattern
 
-    def test_timed_helper_requires_shipped_fortify(self, tmp_path: Path) -> None:
-        # Shipped helper mode is ``-O2`` + ``-D_FORTIFY_SOURCE=2``
-        # (``compiler/unshare.py``). A timed ``-O2`` of ``unshare_runner``
-        # without fortify, or with ``-U_FORTIFY_SOURCE``, stood in for
-        # that compile cost while reading clean. Generic ``foo.c`` at
-        # ``-O2`` alone (CMake Release) stays clean.
+    def test_timed_helper_requires_shipped_hardening(self, tmp_path: Path) -> None:
+        # Shipped helper mode is ``-O2`` plus the object hardening set
+        # (stack protector, fortify, PIE, CET: ``compiler/unshare.py``,
+        # ``c_compile_cost``). A timed ``-O2`` of ``unshare_runner``
+        # missing any of those, with only fortify, or with
+        # ``-U_FORTIFY_SOURCE``, stood in for that compile cost while
+        # reading clean. The full object set on a timed line, generic
+        # ``foo.c`` at ``-O2`` alone (CMake Release), and an untimed
+        # helper compile stay clean.
+        from tools import c_compile_cost
+
+        assert self._SHIPPED_HELPER_OBJECT_FLAGS == c_compile_cost._SHIPPED_O2_OBJECT_FLAGS
+        _hard = " ".join(self._SHIPPED_HELPER_OBJECT_FLAGS)
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
@@ -9854,12 +9891,16 @@ class TestBenchBuildModeGate:
             "cc -O2 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
             "time cc -O2 -D_FORTIFY_SOURCE=2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
             "hyperfine 'cc -O2 -D_FORTIFY_SOURCE=2 src/rebrew/compiler/unshare_runner.c'\n"
+            f"time cc -O2 {_hard} -fno-stack-protector -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            f"time cc -O2 {_hard} -fno-PIE -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            f"time cc -O2 {_hard} -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            f"hyperfine 'cc -O2 {_hard} src/rebrew/compiler/unshare_runner.c'\n"
             "time cc -O2 -c foo.c\n"
             "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 5, offenders
+        assert len(offenders) == 9, offenders
 
     def test_offenders_catch_split_cmake_configure_wrong_mode(self, tmp_path: Path) -> None:
         # An untimed Debug / debug-info / wrong-flags configure on its own
