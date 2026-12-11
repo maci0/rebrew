@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import logging
 import re
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -75,6 +74,7 @@ lazy from rebrew.binsync.state import (
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.naming import avoid_windows_reserved
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.utils import (
@@ -713,7 +713,7 @@ def import_state(
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
 
     def _stored_entry(module: str, va: int) -> dict[str, Any]:
-        return function_entries.get((unicodedata.normalize("NFC", module), va), {})
+        return function_entries.get((nfc_module(module), va), {})
 
     def _record_stub(
         path: Path, mod: str, va: int, bs_name: str, bs_proto: str, size_hint: int
@@ -1059,7 +1059,7 @@ def import_state(
         if local is not None:
             record = before_sync.get(local_global_keys.get(va, ""), {})
         else:
-            record = dict(data_entries.get((unicodedata.normalize("NFC", mod), va), {}))
+            record = dict(data_entries.get((nfc_module(mod), va), {}))
         try:
             changes = _global_changes(record, bs_entry)
         except ValueError as exc:

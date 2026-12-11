@@ -170,10 +170,11 @@ def _strip_claim(block: str, claim: tuple[str, int], *, syntax: Any = None) -> s
     """Remove one superseded address while preserving the declaration and other targets."""
     from rebrew.metadata.anchors import parse_address_anchors
 
+    claim_module = preset_module_key(claim[0])
     removed = {
         a.line
         for a in parse_address_anchors(block, syntax=syntax)
-        if preset_module_key(a.module) == preset_module_key(claim[0]) and a.va == claim[1]
+        if preset_module_key(a.module) == claim_module and a.va == claim[1]
     }
     return "".join(
         ("\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else "")
@@ -1058,8 +1059,9 @@ def symbol_for_va(
     from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.metadata.bindings import derive_c_symbol
 
+    module_key = preset_module_key(module)
     for anchor in parse_address_anchors(text, syntax=syntax):
-        if preset_module_key(anchor.module) == preset_module_key(module) and anchor.va == va:
+        if preset_module_key(anchor.module) == module_key and anchor.va == va:
             return anchor.name, derive_c_symbol(anchor.name, anchor.prototype)
     return fallback, "_" + fallback
 
@@ -1094,9 +1096,8 @@ def source_flags(
             anns = []
     else:
         anns = annotations
+    target_key = preset_module_key(target_module(cfg_src) or "")
     for ann in anns:
-        if ann.va == src_va and preset_module_key(ann.module) == preset_module_key(
-            target_module(cfg_src) or ""
-        ):
+        if ann.va == src_va and preset_module_key(ann.module) == target_key:
             return resolve_cflags(cfg_src, ann.cflags, ann.module)
     return resolve_cflags(cfg_src, "", "")

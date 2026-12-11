@@ -19,7 +19,6 @@ lazy import json
 lazy import os
 lazy import threading
 lazy import tomllib
-lazy import unicodedata
 lazy import warnings
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
@@ -34,6 +33,7 @@ lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
 lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
@@ -62,7 +62,7 @@ def _sync_identity(key: str) -> tuple[str, str, int] | None:
     if kind not in {"function", "global"}:
         return None
     module, address = identity.rsplit(".", 1)
-    return kind, unicodedata.normalize("NFC", module), int(address, 16)
+    return kind, nfc_module(module), int(address, 16)
 
 
 def _sync_metadata_entry(
@@ -772,7 +772,7 @@ def local_sync_records(
         va = parsed_va
         kind = "global" if getattr(entry, "is_data", False) else "function"
         module = getattr(entry, "module", "") or default_module
-        key = (unicodedata.normalize("NFC", module), va)
+        key = (nfc_module(module), va)
         fields = {
             field: getattr(entry, attr, "")
             for field, (attr, _direction) in SYNC_FIELD_RULES[kind].items()

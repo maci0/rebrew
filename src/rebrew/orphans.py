@@ -15,7 +15,6 @@ source selection only walks existing files, so the entry would stay unseen.
 ``rebrew orphans drop`` removes one VA's block on demand.
 """
 
-lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -131,9 +130,9 @@ def _snapshot_documents(cfg: Any, store_name: str) -> list[dict[str, Any]]:
 
 def _block_was_stored(cfg: Any, module: str, va: int) -> bool:
     """True when a drop or prune snapshot holds *module*'s block at *va*."""
-    from rebrew.metadata.document import parse_metadata_key
+    from rebrew.metadata.document import nfc_module, parse_metadata_key
 
-    wanted = (unicodedata.normalize("NFC", module), va)
+    wanted = (nfc_module(module), va)
     return any(
         parse_metadata_key(str(key)) == wanted
         for name in ("rebrew-functions.toml", "rebrew-data.toml")

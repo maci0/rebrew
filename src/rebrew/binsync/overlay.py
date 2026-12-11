@@ -31,7 +31,6 @@ Typical flow::
 from __future__ import annotations
 
 import logging
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -79,6 +78,7 @@ lazy from rebrew.cross_import import (
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
@@ -630,10 +630,7 @@ def overlay_state(
             bs_note = (remote.get("note") or "").strip()
             if bs_note:
                 local_note = str(
-                    function_entries.get(
-                        (unicodedata.normalize("NFC", local_module), dst_va), {}
-                    ).get("note")
-                    or ""
+                    function_entries.get((nfc_module(local_module), dst_va), {}).get("note") or ""
                 )
                 if local_note.strip() != bs_note:
                     if dry_run:
@@ -772,6 +769,7 @@ def overlay_state(
             skipped += sum(len(group) for group in by_section.values()) - len(mapping)
 
             mod = wanted_module or target_module(cfg)
+            mod_key = nfc_module(mod) if mod else ""
             # One snapshot for the loop (get_data_entry re-hashes the whole store
             # per call). Matched VAs are unique (match_globals_by_content maps
             # only once-occurring blobs), so no read sees an earlier write.
@@ -783,8 +781,7 @@ def overlay_state(
                     skipped += 1
                     continue
                 local_name = str(
-                    data_entries.get((unicodedata.normalize("NFC", mod), dst_va), {}).get("name")
-                    or ""
+                    data_entries.get((mod_key, dst_va), {}).get("name") or ""
                 ).strip()
                 if fold_ident(local_name) == fold_ident(bs_name):
                     continue

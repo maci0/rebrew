@@ -122,7 +122,10 @@ def sanitize_name(name: str) -> str:
     """
     import unicodedata
 
-    cleaned = _SANITIZE_RE.sub("_", unicodedata.normalize("NFC", name))
+    # ASCII names are already NFC (same skip as metadata.document.nfc_module).
+    cleaned = _SANITIZE_RE.sub(
+        "_", name if name.isascii() else unicodedata.normalize("NFC", name)
+    )
     if cleaned.upper() in RESERVED_WINDOWS_STEMS:
         return cleaned + "_"
     return cleaned
