@@ -15,6 +15,21 @@ import pytest
 
 from tools import bench_source_scans as scans
 
+
+def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin a fixed hash seed so ``--compare`` tests reach their named refusal.
+
+    ``refuse_random_hash_seed`` runs first on ``--compare``. Under a bare
+    pytest without ``PYTHONHASHSEED=0`` the ambient seed is ``random`` and
+    that refusal would hide the build-mode / output / slowdown checks these
+    tests pin. ``make test-one`` already exports ``PYTHONHASHSEED=0``.
+    """
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
+    monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    monkeypatch.setattr(scans, "HASH_SEED", "0")
+    monkeypatch.setattr(scans, "HASH_RANDOMIZATION", False)
+
+
 # (outer variant count, inner length of every variant) for the list/dict
 # cases, read from the workload construction in tools/bench_source_scans.py.
 _EXPECTED_INNER: dict[str, tuple[int, int]] = {
@@ -299,6 +314,7 @@ def test_main_compare_refuses_other_build_mode(
     import json as json_mod
     import platform
 
+    _pin_fixed_hash_seed(monkeypatch)
     _fp = hashlib.sha256()
     _fp.update(Path(scans.__file__).read_bytes())
     _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
@@ -308,8 +324,8 @@ def test_main_compare_refuses_other_build_mode(
         "python": sys.version,
         "platform": platform.platform(),
         "native_threads": 1,
-        "hash_randomization": scans.HASH_RANDOMIZATION,
-        "hash_seed": scans.HASH_SEED,
+        "hash_randomization": False,
+        "hash_seed": "0",
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": "0" * 64,
@@ -339,6 +355,7 @@ def test_main_compare_refuses_wrong_output_before_timing(
     import json as json_mod
     import platform
 
+    _pin_fixed_hash_seed(monkeypatch)
     _fp = hashlib.sha256()
     _fp.update(Path(scans.__file__).read_bytes())
     _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
@@ -348,8 +365,8 @@ def test_main_compare_refuses_wrong_output_before_timing(
         "python": sys.version,
         "platform": platform.platform(),
         "native_threads": 1,
-        "hash_randomization": scans.HASH_RANDOMIZATION,
-        "hash_seed": scans.HASH_SEED,
+        "hash_randomization": False,
+        "hash_seed": "0",
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": "0" * 64,
@@ -388,6 +405,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     import platform as _platform
     import statistics as _st
 
+    _pin_fixed_hash_seed(monkeypatch)
     output = _stub_struct_scan(monkeypatch)
     tight_old = [0.9, 1.0, 1.1]
     tight_new = [1.9, 2.0, 2.1]
@@ -416,8 +434,8 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "python": sys.version,
         "platform": _platform.platform(),
         "native_threads": 1,
-        "hash_randomization": scans.HASH_RANDOMIZATION,
-        "hash_seed": scans.HASH_SEED,
+        "hash_randomization": False,
+        "hash_seed": "0",
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": output,

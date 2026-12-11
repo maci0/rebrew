@@ -49,6 +49,7 @@ from tools.bench_hotpaths import (
     check_timed_medians,
     git_provenance,
     refuse_optimized_mode,
+    refuse_random_hash_seed,
 )
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 
@@ -396,6 +397,7 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_random_hash_seed(parser, saving=bool(args.compare or args.json))
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,

@@ -83,6 +83,24 @@ def refuse_optimized_mode(parser: argparse.ArgumentParser, build_mode: str = BUI
         parser.error(OPTIMIZED_REFUSAL)
 
 
+def refuse_random_hash_seed(parser: argparse.ArgumentParser, *, saving: bool) -> None:
+    """Refuse a saved or compared report under a per-process random hash seed.
+
+    ``hash_seed='random'`` labels a draw that no later run can match, so a
+    baseline written under it can never verdict (``validate_compare_baseline``
+    refuses ``random`` even against itself). Plain tables and ``--json`` to
+    stdout still print; ``--output`` / ``--compare`` must run with
+    ``PYTHONHASHSEED=0``.
+    """
+    if not saving or HASH_SEED != "random":
+        return
+    parser.error(
+        "refusing to save or compare under a random hash seed "
+        f"(hash_seed={HASH_SEED!r}); a 'random' label is a per-process draw "
+        "and cannot verdict equal workloads; re-run with PYTHONHASHSEED=0"
+    )
+
+
 #: Hash randomization as this process measured it. Set iteration order
 #: differs between processes under randomization, and several workloads
 #: time code whose cost follows that order; a baseline timed under a
@@ -2457,6 +2475,7 @@ def main() -> int:
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_random_hash_seed(parser, saving=bool(args.compare or args.output))
     if args.bench and len(args.bench) != len(set(args.bench)):
         # A repeated name collapses in the results dict: the report carries
         # fewer results than cases requested, so a reader counting cases

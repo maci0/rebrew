@@ -785,6 +785,8 @@ def score_candidate(
     *,
     _pre_norm_target: bytes | None = None,
     _pre_target_mnems: list[str] | None = None,
+    _identical_fast_path: bool = True,
+    _mnemonic_equal_fast_path: bool = True,
 ) -> Score:
     """Score a candidate against the target bytes.
 
@@ -792,6 +794,10 @@ def score_candidate(
         _pre_norm_target: Pre-computed ``_normalize_and_mnems_x86_32(target_bytes)``
             normalized bytes, as returned by :func:`precompute_target`.
         _pre_target_mnems: Pre-computed mnemonic list from target disassembly.
+        _identical_fast_path: When False, skip the byte-identical early return so
+            tests can compare that shortcut against the full computation.
+        _mnemonic_equal_fast_path: When False, skip the equal-mnemonic shortcut
+            and always run ``_mnemonic_edits`` (tests only).
     """
     len_diff = abs(len(target_bytes) - len(candidate_bytes))
     min_len = min(len(target_bytes), len(candidate_bytes))
@@ -799,7 +805,7 @@ def score_candidate(
     # Exact-match fast path: identical bytes zero every metric but the
     # prologue bonus. Skipping disassembly and numpy compares pays off in
     # converged GA populations full of byte-identical copies.
-    if target_bytes == candidate_bytes:
+    if _identical_fast_path and target_bytes == candidate_bytes:
         prologue_bonus = _PROLOGUE_BONUS if min_len >= _PROLOGUE_LEN else 0.0
         return Score(
             length_diff=0,
@@ -918,7 +924,7 @@ def score_candidate(
         cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0x1000)]
 
     # Candidates that differ only in immediates often have identical mnemonics.
-    if target_mnems == cand_mnems:
+    if _mnemonic_equal_fast_path and target_mnems == cand_mnems:
         total_diffed = 0
         longest_run = len(target_mnems)
     else:
@@ -1660,6 +1666,8 @@ def code_similarity(
     candidate_bytes: bytes,
     cs_arch: int = _DEFAULT_CS_ARCH,
     cs_mode: int = _DEFAULT_CS_MODE,
+    *,
+    _identical_fast_path: bool = True,
 ) -> float:
     """Structural similarity (0–100) between two function byte buffers.
 
@@ -1675,8 +1683,11 @@ def code_similarity(
     the result is a float, with 100.0 representing identical normalized
     structure. Raise :class:`SimilarityUnavailable` if the optional Resembl
     scorer cannot be imported.
+
+    ``_identical_fast_path``: when False, skip the byte-identical early return
+    so tests can compare that shortcut against the full scorer path.
     """
-    if target_bytes == candidate_bytes:
+    if _identical_fast_path and target_bytes == candidate_bytes:
         return 100.0
     try:
         # Lazy import: resembl's heavy_db loads only when this path runs.

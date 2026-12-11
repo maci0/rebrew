@@ -29,7 +29,12 @@ lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-lazy from tools.bench_hotpaths import git_provenance, measure, refuse_optimized_mode
+lazy from tools.bench_hotpaths import (
+    git_provenance,
+    measure,
+    refuse_optimized_mode,
+    refuse_random_hash_seed,
+)
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
 # worker on a loaded host inflates the CPU figure. Forced here and printed
@@ -312,6 +317,10 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    # A report timed under hash_seed='random' can never verdict; refuse
+    # --compare before timing. Plain measurement still prints (its
+    # hash_seed label keeps a later compare from trusting it).
+    refuse_random_hash_seed(parser, saving=bool(args.compare))
     # ``measure``/``compare_verdict`` come from bench_hotpaths: hashing only
     # this file would accept a baseline timed under a different timed
     # region or verdict rule as the same workload.

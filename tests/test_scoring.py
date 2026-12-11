@@ -991,6 +991,63 @@ class TestScoreFastPaths:
         assert s.prologue_bonus == expected_bonus
         assert s.total == expected_bonus
 
+    def test_identical_bytes_matches_full_path(self) -> None:
+        """The identical-bytes shortcut must match the full computation.
+
+        A hand-built expected Score can drift from the slow path after a
+        flag or normalizer change; forcing ``_identical_fast_path=False``
+        re-runs the reference every time.
+        """
+        from rebrew.matcher.scoring import score_candidate
+
+        target = b"\x55\x8b\xec" + b"\x90" * 64
+        relocs = {8: "x", 16: "y"}
+        fast = score_candidate(target, target, relocs)
+        full = score_candidate(target, target, relocs, _identical_fast_path=False)
+        assert fast == full
+
+    def test_identical_bytes_short_matches_full_path(self) -> None:
+        from rebrew.matcher.scoring import score_candidate
+
+        target = b"\x55\x8b\xec\xc3"  # 4 bytes < _PROLOGUE_LEN
+        fast = score_candidate(target, target, {1: "x"})
+        full = score_candidate(target, target, {1: "x"}, _identical_fast_path=False)
+        assert fast == full
+
+    def test_sabotaged_identical_shortcut_fails_full_path_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A planted wrong identical shortcut must diverge from the full path.
+
+        Proves the parity assert would catch a fast path that invents metrics.
+        """
+        import rebrew.matcher.scoring as scoring
+
+        target = b"\x55\x8b\xec" + b"\x90" * 64
+        real = scoring.score_candidate
+        full = real(target, target, {}, _identical_fast_path=False)
+
+        def sabotaged(
+            target_bytes: bytes,
+            candidate_bytes: bytes,
+            *args: object,
+            _identical_fast_path: bool = True,
+            **kwargs: object,
+        ) -> object:
+            if _identical_fast_path and target_bytes == candidate_bytes:
+                return scoring.Score(0, 7.0, 0.0, 0.0, full.prologue_bonus)
+            return real(
+                target_bytes,
+                candidate_bytes,
+                *args,
+                _identical_fast_path=False,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(scoring, "score_candidate", sabotaged)
+        planted = scoring.score_candidate(target, target, {})
+        assert planted != full
+
     def test_identical_bytes_short_function(self) -> None:
         from rebrew.matcher.scoring import score_candidate
 
@@ -1050,6 +1107,16 @@ class TestScoreFastPaths:
             max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in opcodes if tag != "equal"
         )
         assert total_diffed == 0
+
+    def test_mnemonic_equal_matches_full_edits_path(self) -> None:
+        """Equal-mnemonic shortcut must match ``_mnemonic_edits`` on the same lists."""
+        from rebrew.matcher.scoring import score_candidate
+
+        a = b"\x55\x8b\xec\xb8\x10\x00\x00\x00\x5d\xc3"  # mov eax, 0x10
+        b = b"\x55\x8b\xec\xb8\x20\x00\x00\x00\x5d\xc3"  # mov eax, 0x20
+        fast = score_candidate(a, b, {})
+        full = score_candidate(a, b, {}, _mnemonic_equal_fast_path=False)
+        assert fast == full
 
     def test_mnemonic_differing_still_diffed(self) -> None:
         """The fast path must not fire when mnemonics actually differ."""
@@ -1145,6 +1212,52 @@ class TestCodeSimilarity:
         from rebrew.matcher.scoring import code_similarity
 
         assert code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A) == 100.0
+
+    def test_identical_matches_full_scorer_path(self) -> None:
+        """Byte-identical shortcut must match the Resembl scorer on the same bytes."""
+        from rebrew.matcher.scoring import code_similarity
+
+        fast = code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A)
+        full = code_similarity(
+            TestCodeSimilarity.FUNC_A,
+            TestCodeSimilarity.FUNC_A,
+            _identical_fast_path=False,
+        )
+        assert fast == full == 100.0
+
+    def test_sabotaged_identical_code_similarity_fails_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A planted wrong identical shortcut must diverge from the full scorer."""
+        import rebrew.matcher.scoring as scoring
+
+        real = scoring.code_similarity
+        full = real(
+            TestCodeSimilarity.FUNC_A,
+            TestCodeSimilarity.FUNC_A,
+            _identical_fast_path=False,
+        )
+
+        def sabotaged(
+            target_bytes: bytes,
+            candidate_bytes: bytes,
+            *args: object,
+            _identical_fast_path: bool = True,
+            **kwargs: object,
+        ) -> float:
+            if _identical_fast_path and target_bytes == candidate_bytes:
+                return 87.5
+            return real(
+                target_bytes,
+                candidate_bytes,
+                *args,
+                _identical_fast_path=False,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(scoring, "code_similarity", sabotaged)
+        planted = scoring.code_similarity(TestCodeSimilarity.FUNC_A, TestCodeSimilarity.FUNC_A)
+        assert planted != full
 
     def test_register_insensitive(self) -> None:
         """Register allocation differences must not tank the score."""

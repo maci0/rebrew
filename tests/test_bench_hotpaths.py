@@ -296,6 +296,25 @@ class TestMeasurement:
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
 
+    def test_main_refuses_save_or_compare_under_random_hash_seed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline written under hash_seed='random' can never verdict;
+        # refuse --output/--compare before timing rather than after.
+        monkeypatch.setattr(bench, "HASH_SEED", "random")
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "random hash seed" in capsys.readouterr().err
+        monkeypatch.setattr(sys, "argv", ["bench", "--output", str(tmp_path / "out.json")])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "random hash seed" in capsys.readouterr().err
+
     def test_compare_refuses_when_child_cpu_uncounted(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -39,7 +39,7 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import git_provenance, refuse_optimized_mode
+from tools.bench_hotpaths import git_provenance, refuse_optimized_mode, refuse_random_hash_seed
 from tools.bench_hotpaths import measure as _measure
 
 __all__ = [
@@ -528,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args(argv)
     refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_random_hash_seed(parser, saving=bool(args.compare or args.json))
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,

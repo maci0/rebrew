@@ -2783,7 +2783,9 @@ Two exact shortcuts skip work and produce the scores the full computation would:
 
 `TestPrecomputedTarget` in `tests/test_scoring.py` locks the `_pre_*` contract;
 `TestScoreFastPaths` covers the fast paths (exact zero metrics,
-mnemonic-equality reference check, a differing-mnemonics case still penalized).
+mnemonic-equality reference check, a differing-mnemonics case still penalized,
+and full-path parity via ``_identical_fast_path=False`` /
+``_mnemonic_equal_fast_path=False`` so a shortcut that invents metrics fails).
 
 ## Aligned climb scoring
 
