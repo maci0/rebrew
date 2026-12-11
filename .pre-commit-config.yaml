@@ -250,6 +250,29 @@ repos:
         language: system
         types: [shell]
 
+      # .shellcheckrc carries enable=all the shell files above are
+      # judged by, but has no shell type tag, so `types: [shell]` never
+      # selects it and an rc-only edit triggered no shellcheck run —
+      # only the shellcheckrc presence hook below. This hook runs on
+      # that edit and re-judges every tracked shell file under the new
+      # rules (its own entry drops the rc from "$@": comments parse as
+      # broken directives there). Naming the tree's shell files by
+      # `git ls-files` keeps the set the gate checks in step with the
+      # tree instead of a hand-kept list.
+      - id: shellcheck-rules
+        name: ShellCheck rules (.shellcheckrc re-judges shell files)
+        entry: >-
+          bash -c 'command -v shellcheck 2>/dev/null ||
+          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)" >&2; exit 0; };
+          shellcheck --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-shellcheck: launcher present but broken (CI installs a working shellcheck)" >&2; exit 0; };
+          files=$(git ls-files | grep -E "\.(sh|bash)$" || true);
+          [ -n "$files" ] || exit 0;
+          exec shellcheck $files' --
+        language: system
+        pass_filenames: false
+        files: ^\.shellcheckrc$
+
       # .shellcheckrc carries enable=all, the strictness the shell files
       # above are judged by, but it is not a shell file (no pre-commit
       # type tags), so the shellcheck hook never receives it and an
@@ -378,7 +401,11 @@ repos:
       # instead of passing the commit stage untouched. The shipped
       # .mjs pair is in the list too: biome.json includes both, so an
       # edit to either must trigger the hook instead of passing the
-      # commit stage untouched.
+      # commit stage untouched. dashboard.py is in the list too: it
+      # renders both shipped scripts into the wire copy (placeholder
+      # and hash replacement in dashboard_assets.py, injected into the
+      # shell here), so an edit weakening that rendering must re-run
+      # the same check instead of passing the commit stage untouched.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -389,7 +416,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
 
       - id: ty
         name: ty type check

@@ -4926,13 +4926,20 @@ class TestCiPins:
         # biome.json selects the includes and rules the hook runs, so a
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
-        assert "dashboard_assets" in hook, "biome hook files must cover the shipped JS"
+        assert "dashboard(_assets)?" in hook, "biome hook files must cover the shipped JS"
         # biome.json includes the shipped .mjs pair, so an edit to either
         # must trigger the hook: dashboard_assets.py alone did not select
         # them (the hook matches staged paths), and a lint error in a
         # shipped chunk passed the commit stage untouched.
         assert "dashboard_(app|views)" in hook, (
             "biome hook files must cover the shipped dashboard .mjs pair"
+        )
+        # dashboard.py renders both shipped scripts into the wire copy
+        # (placeholder/hash replacement in dashboard_assets.py, injected
+        # into the shell here), so an edit weakening that rendering must
+        # re-run this check: `dashboard(_assets)?` covers both modules.
+        assert "dashboard(_assets)?" in hook, (
+            "biome hook files must cover dashboard.py beside dashboard_assets.py"
         )
         # The Makefile carries the biome recipes, so a recipe-only edit
         # (a changed flag) must re-run this same check at the commit
@@ -6036,7 +6043,23 @@ unshare() {
         assert "types: [shell]" in hook
         # .shellcheckrc is the rule set (enable=all) but carries no
         # pre-commit shell type, so types:[shell] never passes it to the
-        # shellcheck hook and an rc-only edit triggers nothing locally.
+        # shellcheck hook and an rc-only edit triggered no shellcheck
+        # run locally (only the shellcheckrc presence hook below). The
+        # shellcheck-rules hook names the rc and re-judges every tracked
+        # shell file under the edited rules in the same commit, so a
+        # tightening that flags a tools/*.sh fails here, not only in CI.
+        rules_hook = text.split("- id: shellcheck-rules\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^\.shellcheckrc$" in rules_hook, (
+            "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there)"
+        )
+        assert "pass_filenames: false" in rules_hook, (
+            "shellcheck-rules hook must ignore staged filenames and re-judge the tracked shell set"
+        )
+        assert "git ls-files" in rules_hook and r"\.(sh|bash)$" in rules_hook, (
+            "shellcheck-rules hook must derive the shell-file set from the tree, not a hand-kept list"
+        )
+        assert "SKIPPED-shellcheck: not on PATH" in rules_hook
+        assert "SKIPPED-shellcheck: launcher present but broken" in rules_hook
         # The shellcheckrc hook names it and fails closed, and this pin
         # fails if a typo'd directive (shellcheck silently ignores
         # unknown rc keys, dropping enable=all so style-class findings
