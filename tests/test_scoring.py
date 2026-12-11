@@ -3,6 +3,7 @@
 import difflib
 import json
 import random
+import sys
 from dataclasses import asdict
 
 import capstone
@@ -368,6 +369,8 @@ class TestScoreCandidate:
             reloc_widths: dict[int, int] | None,
             pointer_size: int = 4,
         ) -> float:
+            if not target and not cand:
+                return sys.float_info.max
             min_len = min(len(target), len(cand))
             prologue = min(20, min_len)
             masked: set[int] = set()
@@ -413,7 +416,7 @@ class TestScoreCandidate:
             want = _scalar_byte(target, cand, offs, widths)
             assert got.byte_score == want, (len(target), len(cand), offs, widths)
             # Planted fault: under-scoring by one prologue weight must fail.
-            if want >= 3.0:
+            if (target or cand) and want >= 3.0:
                 assert got.byte_score != want - 3.0
 
     def test_different_code(self) -> None:
@@ -502,11 +505,11 @@ class TestScoreCandidate:
         score = score_candidate(b"", b"")
         assert isinstance(score, Score)
         assert score.length_diff == 0
-        assert score.byte_score == 0.0
+        assert score.byte_score == sys.float_info.max
         assert score.reloc_score == 0.0
         assert score.mnemonic_score == 0.0
         assert score.prologue_bonus == 0.0
-        assert score.total == 0.0
+        assert score.total == sys.float_info.max
 
     def test_prologue_bonus_for_matching_start(self) -> None:
         # First 20 bytes identical → prologue_bonus should be negative (bonus)
@@ -960,7 +963,9 @@ class TestScoringFuzzing:
                 assert score.length_diff == abs(len(tgt) - len(cand))
                 assert score.byte_score >= 0.0
                 assert isinstance(score.total, float)
-                if tgt == cand:
+                if not tgt and not cand:
+                    assert score.total == sys.float_info.max
+                elif tgt == cand:
                     assert (score.byte_score, score.reloc_score, score.mnemonic_score) == (
                         0.0,
                         0.0,
@@ -992,7 +997,7 @@ class TestScoringFuzzing:
                 assert 0.0 <= sim.structural_ratio <= 1.0
 
                 if tgt == cand:
-                    assert score.byte_score == 0.0
+                    assert score.byte_score == (0.0 if tgt else sys.float_info.max)
                     assert sim.structural == 0
                     assert score.length_diff == 0
 
