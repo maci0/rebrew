@@ -184,8 +184,9 @@ class CrtIndex(list[CrtSourceEntry]):
         # publishing _raw before _norm / _built_for let a peer answer from a
         # torn pair, and an unlocked append during a hits() rebuild resized
         # the list under the iterator (missed/duplicate entries or
-        # RuntimeError). Build, read, and mutate share one section.
-        self._hits_lock = threading.Lock()
+        # RuntimeError). Build, read, and mutate share one section. RLock:
+        # hits() rebuilds by iterating self while holding it.
+        self._hits_lock = threading.RLock()
 
     def _invalidate_hits_locked(self) -> None:
         """Drop the name maps; caller holds ``_hits_lock``."""
@@ -276,6 +277,42 @@ class CrtIndex(list[CrtSourceEntry]):
                 snapshot = list(self)
             return CrtIndex([*snapshot, *other])
         return NotImplemented
+
+    # ``sort``/``reverse``/``__imul__`` bypass the mutators above: under
+    # ``hits()`` a concurrent sort raises (list modified during sort) and
+    # leaves the maps stale, and ``*=`` duplicates entries with no
+    # invalidation. Guard them the same way.
+    @override
+    def sort(
+        self,
+        *,
+        key: Any = None,
+        reverse: bool = False,
+    ) -> None:
+        with self._hits_lock:
+            super().sort(key=key, reverse=reverse)
+            self._invalidate_hits_locked()
+
+    @override
+    def reverse(self) -> None:
+        with self._hits_lock:
+            super().reverse()
+            self._invalidate_hits_locked()
+
+    @override
+    def __imul__(self, n: Any) -> Self:
+        with self._hits_lock:
+            super().__imul__(n)
+            self._invalidate_hits_locked()
+        return self
+
+    @override
+    def __iter__(self) -> Any:
+        # Snapshot under the lock so iteration never observes a concurrent
+        # resize (missed/duplicate entries). Copy via the base iterator so
+        # this does not recurse through ``list(self)``.
+        with self._hits_lock:
+            return iter(list(super().__iter__()))
 
 
 def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
