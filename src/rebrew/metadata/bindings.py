@@ -72,6 +72,12 @@ class BindingConflictError(RebrewError, ValueError):
 _BINDING_CONFLICTS: contextvars.ContextVar[tuple[set[tuple[str, int]], ...]] = (
     contextvars.ContextVar("rebrew_binding_conflicts", default=())
 )
+#: Guards every collector set: ``copy_context().run`` workers (``verify -j``,
+#: GA pools under the top-level collector in ``rebrew.cli``) inherit the same
+#: set objects, so the seen-check plus add in :func:`_record_conflict` must be
+#: one locked section, not a check-then-act two peers can both pass (duplicate
+#: warnings) or tear on a free-threaded build.
+_BINDING_CONFLICTS_LOCK = threading.Lock()
 #: Set by :func:`strict_bindings`: a disagreeing record raises instead of being skipped.
 _STRICT_BINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "rebrew_strict_bindings", default=False
@@ -126,6 +132,11 @@ class _ReusedBindings:
 _REUSED_BINDINGS: contextvars.ContextVar[dict[tuple[Any, ...], _ReusedBindings] | None] = (
     contextvars.ContextVar("rebrew_reused_bindings", default=None)
 )
+#: Guards the shared ``_REUSED_BINDINGS`` dict: ``copy_context().run`` workers
+#: inherit the same dict object, so its get/pop/store need this lock (the
+#: input comparison and re-bind stay outside it). Same shape as
+#: ``source.rename_ops._REUSED_BOUND_LOCK``.
+_REUSED_BINDINGS_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -154,7 +165,10 @@ def recorded_binding_conflicts() -> frozenset[tuple[str, int]]:
     :func:`strict_bindings`.
     """
     collectors = _BINDING_CONFLICTS.get()
-    return frozenset(collectors[0]) if collectors else frozenset()
+    if not collectors:
+        return frozenset()
+    with _BINDING_CONFLICTS_LOCK:
+        return frozenset(collectors[0])
 
 
 #: Set by ``rebrew.ops.run_rebrew`` for a child command: the file the child writes the
@@ -179,9 +193,11 @@ def report_skipped_records() -> Generator[None]:
         finally:
             # Temp+rename: a child killed mid-write must not leave a truncated
             # JSON file the parent then parses (or fails to) as skipped keys.
+            with _BINDING_CONFLICTS_LOCK:
+                skipped_keys = sorted([m, va] for m, va in skipped)
             atomic_write_text(
                 Path(target),
-                json.dumps(sorted([m, va] for m, va in skipped)),
+                json.dumps(skipped_keys),
                 encoding="utf-8",
                 durable=False,
             )
@@ -190,15 +206,17 @@ def report_skipped_records() -> Generator[None]:
 def note_skipped_records(keys: Iterable[tuple[str, int]]) -> None:
     """Add records a child command skipped (and logged) to the open collectors."""
     items = tuple(keys)
-    for collected in _BINDING_CONFLICTS.get():
-        collected.update(items)
+    with _BINDING_CONFLICTS_LOCK:
+        for collected in _BINDING_CONFLICTS.get():
+            collected.update(items)
 
 
 def _record_conflict(module: str, va: int) -> None:
     collectors = _BINDING_CONFLICTS.get()
-    seen = any((module, va) in collected for collected in collectors)
-    for collected in collectors:
-        collected.add((module, va))
+    with _BINDING_CONFLICTS_LOCK:
+        seen = any((module, va) in collected for collected in collectors)
+        for collected in collectors:
+            collected.add((module, va))
     if not seen and not _STRICT_BINDINGS.get():
         logger.warning(
             "skipping function record %s.0x%08x: its source's address anchor names another "
@@ -1802,7 +1820,8 @@ def read_source_bindings(
             data_entries,
         )
 
-    previous = reused.get(key)
+    with _REUSED_BINDINGS_LOCK:
+        previous = reused.get(key)
     if (
         previous is not None
         and previous.text == text
@@ -1814,12 +1833,13 @@ def read_source_bindings(
     # Bindings came back, so the anchors parsed; this is the parse cache's copy.
     anchors = tuple(parse_address_anchors(text, syntax=syntax))
     inputs = _inputs(anchors)
-    if inputs is None:
-        reused.pop(key, None)
-    else:
-        reused[key] = _ReusedBindings(
-            text, syntax, anchors, inputs, tuple(copy.copy(binding) for binding in bindings)
-        )
+    with _REUSED_BINDINGS_LOCK:
+        if inputs is None:
+            reused.pop(key, None)
+        else:
+            reused[key] = _ReusedBindings(
+                text, syntax, anchors, inputs, tuple(copy.copy(binding) for binding in bindings)
+            )
     return bindings
 
 
