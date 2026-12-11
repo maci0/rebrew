@@ -6932,6 +6932,21 @@ unshare() {
         assert any("syntax error" in e for e in errors), errors
         script.write_text("#!/usr/bin/env bash\necho hi\n", encoding="utf-8")
         assert check_files([Path("helper.sh")], tmp_path) == []
+        # Two bodies whose open quotes borrow across a concatenated
+        # batch probe parse clean together but fail alone; each body
+        # must fail here, not pass on its neighbour's closing quote.
+        (tmp_path / "ci.yaml").unlink(missing_ok=True)
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Open1\n"
+            '        run: echo "unterminated\n'
+            "      - name: Open2\n"
+            '        run: trailing"\n',
+            encoding="utf-8",
+        )
+        errors = check_files([Path("ci.yml")], tmp_path)
+        assert errors and all("syntax error" in e for e in errors), errors
+        assert len(errors) == 2, errors
         # The pwsh skip is named on stderr, not stdout: pre-commit shows
         # only stderr of a passing hook, so a stdout skip would read as
         # a silent pass in `make check` (verbose-only otherwise).

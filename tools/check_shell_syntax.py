@@ -273,13 +273,25 @@ def _syntax_ok(parser: str, script: str, tmpdir: Path) -> str | None:
     return (result.stderr or result.stdout).strip() or f"{parser} -n exited {result.returncode}"
 
 
-def _batch_syntax_ok(parser: str, scripts: list[str], tmpdir: Path) -> bool:
-    """Fast-path: parse all *scripts* in one ``parser -n`` call; True only when all parse."""
-    chunks = [f"(\n:\n{s if s.endswith('\n') else s + '\n'})\n" for s in scripts]
-    probe = tmpdir / "batch.sh"
-    probe.write_text("".join(chunks), encoding="utf-8")
-    result = subprocess.run([parser, "-n", str(probe)], capture_output=True, text=True, check=False)
-    return result.returncode == 0
+def _batch_syntax_ok(parser: str, scripts: list[str]) -> bool:
+    """Parse every *script* on its own; True only when all parse.
+
+    A concatenated probe shares quotes and ``$( )`` across bodies, so
+    two bodies each leaving a quote open parse clean together while
+    each fails alone — a broken recipe reading as a pass. Per-body
+    probes keep each verdict its own.
+    """
+    for script in scripts:
+        result = subprocess.run(
+            [parser, "-n", "/dev/stdin"],
+            input=script if script.endswith("\n") else script + "\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            return False
+    return True
 
 
 def check_files(paths: list[Path], root: Path) -> list[str]:
@@ -289,9 +301,10 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
     file, unparsable YAML, no shell bodies, or a missing parser is an
     error naming the file.
 
-    Bodies across *paths* share one ``parser -n`` probe per shell when
-    every body parses (the green gate path); a failed batch falls back to
-    per-body probes so the error still names the broken recipe or step.
+    Bodies across *paths* parse one per ``parser -n`` probe (the green
+    gate path; a concatenated probe lets one body's open quote close
+    in the next, passing two broken bodies); a failed body still names
+    its own recipe or step.
     """
     errors: list[str] = []
     parser_cache: dict[str, str | None] = {}
@@ -350,7 +363,7 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                     continue
                 by_parser.setdefault(parser, []).append((label, script))
         for parser, items in by_parser.items():
-            if len(items) > 1 and _batch_syntax_ok(parser, [s for _, s in items], tmpdir):
+            if len(items) > 1 and _batch_syntax_ok(parser, [s for _, s in items]):
                 continue
             for label, script in items:
                 problem = _syntax_ok(parser, script, tmpdir)
