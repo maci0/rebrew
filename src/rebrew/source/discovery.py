@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 lazy from typing import cast
 
@@ -372,6 +372,35 @@ def iter_library_headers(
     return files
 
 
+def _make_single_matcher(ext: str) -> Callable[[str], bool] | None:
+    """Fast ``s.endswith(ext)`` matcher for one ASCII dotted *ext*, else ``None``.
+
+    The endswith fast lane avoids a folded-suffix computation for the
+    common ASCII name; a non-ASCII name still folds, so an NFD suffix
+    matches an NFC *ext*. ``None`` for a non-ASCII or dotless extension,
+    where callers fold every name instead.
+    """
+    if not (ext.isascii() and len(ext) >= 2 and ext[0] == "."):
+        return None
+    exts = (ext, ext.upper())
+    ext_len = len(ext)
+    sep = os.sep
+    altsep = os.altsep or sep
+    bad_prev = (sep, altsep, ".")
+    single_char_ext = ext_len == 2
+
+    def _match_single(s: str) -> bool:
+        if s.endswith(exts):
+            if len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
+                return True
+            return _str_folded_suffix(s) == ext
+        if single_char_ext and s.isascii():
+            return False
+        return _str_folded_suffix(s) == ext
+
+    return _match_single
+
+
 def files_with_ext(
     directory: Path | str, wanted: set[str], *, scanned: Sequence[Path] | None = None
 ) -> list[Path]:
@@ -388,37 +417,10 @@ def files_with_ext(
     folded = {fold_suffix(ext) for ext in wanted}
     if len(folded) == 1:
         (ext,) = folded
-        if ext.isascii() and len(ext) >= 2 and ext[0] == ".":
-            ext_upper = ext.upper()
-            ext_len = len(ext)
-            sep = os.sep
-            altsep = os.altsep or sep
-
-            exts = (ext, ext_upper)
-            bad_prev = (sep, altsep, ".")
-            single_char_ext = ext_len == 2
-
-            def _match_single(s: str) -> bool:
-                if s.endswith(exts):
-                    if len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
-                        return True
-                    return _str_folded_suffix(s) == ext
-                if single_char_ext and s.isascii():
-                    return False
-                return _str_folded_suffix(s) == ext
-
+        _match_single = _make_single_matcher(ext)
+        if _match_single is not None:
             if scanned is not None:
                 os_fspath = os.fspath
-                if single_char_ext:
-                    return [
-                        p
-                        for p in scanned
-                        if (
-                            ((len(s) > 2 and s[-3] not in bad_prev) or _str_folded_suffix(s) == ext)
-                            if (s := os_fspath(p)).endswith(exts)
-                            else (not s.isascii() and _str_folded_suffix(s) == ext)
-                        )
-                    ]
                 return [p for p in scanned if _match_single(os_fspath(p))]
             matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
             if os.name == "posix":
@@ -488,55 +490,15 @@ def files_with_ext_strs(
     folded = {fold_suffix(ext) for ext in wanted}
     if len(folded) == 1:
         (ext,) = folded
-        if ext.isascii() and len(ext) >= 2 and ext[0] == ".":
-            ext_upper = ext.upper()
-            ext_len = len(ext)
-            sep = os.sep
-            altsep = os.altsep or sep
-
-            exts = (ext, ext_upper)
-            bad_prev = (sep, altsep, ".")
-            single_char_ext = ext_len == 2
-
-            def _match_single(s: str) -> bool:
-                if s.endswith(exts):
-                    if len(s) > ext_len and s[-(ext_len + 1)] not in bad_prev:
-                        return True
-                    return _str_folded_suffix(s) == ext
-                if single_char_ext and s.isascii():
-                    return False
-                return _str_folded_suffix(s) == ext
-
+        _match_single = _make_single_matcher(ext)
+        if _match_single is not None:
             if scanned is not None:
                 if not scanned:
                     return []
                 if type(scanned[0]) is str:
                     str_scanned = cast("Sequence[str]", scanned)
-                    if single_char_ext:
-                        return [
-                            s
-                            for s in str_scanned
-                            if (
-                                (
-                                    (len(s) > 2 and s[-3] not in bad_prev)
-                                    or _str_folded_suffix(s) == ext
-                                )
-                                if s.endswith(exts)
-                                else (not s.isascii() and _str_folded_suffix(s) == ext)
-                            )
-                        ]
                     return [s for s in str_scanned if _match_single(s)]
                 os_fspath = os.fspath
-                if single_char_ext:
-                    return [
-                        s
-                        for p in scanned
-                        if (
-                            ((len(s) > 2 and s[-3] not in bad_prev) or _str_folded_suffix(s) == ext)
-                            if (s := os_fspath(p)).endswith(exts)
-                            else (not s.isascii() and _str_folded_suffix(s) == ext)
-                        )
-                    ]
                 return [s for p in scanned if _match_single(s := os_fspath(p))]
             matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
             if os.name == "posix":

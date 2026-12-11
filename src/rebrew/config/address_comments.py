@@ -36,7 +36,7 @@ lazy from rebrew.utils import (
     path_is_relative_to,
     preset_module_key,
     resolved_path,
-    sha256_file,
+    sha256_file_or_none,
 )
 
 ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
@@ -256,7 +256,7 @@ def project_toml(path: Path) -> dict[str, Any]:
         st.st_size,
         st.st_ino,
         st.st_ctime_ns,
-        _content_hash(path) if is_racy_stat(st.st_mtime_ns) else None,
+        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
     )
     raw = _touch_project_cache(PROJECT_TOML, path, stamp)
     if raw is not None:
@@ -278,19 +278,11 @@ def project_toml(path: Path) -> dict[str, Any]:
         st_now.st_size,
         st_now.st_ino,
         st_now.st_ctime_ns,
-        _content_hash(path) if is_racy_stat(st_now.st_mtime_ns) else None,
+        sha256_file_or_none(path) if is_racy_stat(st_now.st_mtime_ns) else None,
     )
     if live == stamp:
         remember_project_cache(PROJECT_TOML, path, (stamp, retained))
     return raw
-
-
-def _content_hash(path: Path) -> str | None:
-    """Content digest for a racily-clean stamp, or ``None`` when unreadable."""
-    try:
-        return sha256_file(path)
-    except OSError:
-        return None
 
 
 def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLayout:
@@ -334,7 +326,7 @@ def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
         st.st_size,
         st.st_ino,
         st.st_ctime_ns,
-        _content_hash(path) if is_racy_stat(st.st_mtime_ns) else None,
+        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
     )
     layout = _touch_project_cache(PROJECT_LAYOUT, path, stamp)
     if layout is not None:
@@ -351,7 +343,7 @@ def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
         st_now.st_size,
         st_now.st_ino,
         st_now.st_ctime_ns,
-        _content_hash(path) if is_racy_stat(st_now.st_mtime_ns) else None,
+        sha256_file_or_none(path) if is_racy_stat(st_now.st_mtime_ns) else None,
     )
     if live == stamp:
         remember_project_cache(PROJECT_LAYOUT, path, (stamp, layout))

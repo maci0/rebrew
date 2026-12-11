@@ -1943,6 +1943,27 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def sha256_file_or_none(path: Path) -> str | None:
+    """Streamed SHA-256 hex digest of *path*, or ``None`` when unreadable.
+
+    Stamp-keyed caches add this digest only for racy-stat files, where an
+    equal-size rewrite inside one stat tick must not read as unchanged.
+    """
+    try:
+        return sha256_file(path)
+    except OSError:
+        return None
+
+
+def source_stamp(path: Path) -> list[int] | None:
+    """Stat fingerprint ``[mtime_ns, size, ino, ctime_ns]`` for *path*, or ``None``."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return [stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns]
+
+
 def files_equal(left: Path, right: Path) -> bool:
     """Whether two files hold identical bytes, without loading either whole.
 

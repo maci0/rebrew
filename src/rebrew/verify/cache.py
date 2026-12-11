@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     read_toml_text,
     resolved_path,
     sha256_file,
+    sha256_file_or_none,
     try_parse_int,
 )
 lazy from rebrew.verify.hash import (
@@ -302,20 +303,6 @@ def _drop_memo_for(path_key: str) -> None:
         _VERIFY_CACHE_MEMO_HASH.pop(old, None)
 
 
-def _content_hash(cache_path: Path) -> str | None:
-    """SHA-256 of the TOML bytes, or None when unreadable.
-
-    Stat alone cannot distinguish an equal-size rewrite inside one tick on a
-    filesystem with coarse mtime/ctime steps; the hash can. Streamed:
-    the caller re-reads the document next, so holding the whole file
-    only to hash it pinned a second copy.
-    """
-    try:
-        return sha256_file(cache_path)
-    except OSError:
-        return None
-
-
 def _read_cache_document(cache_path: Path) -> dict[str, Any]:
     """Parse *cache_path* as a TOML document via ``rtoml``.
 
@@ -449,7 +436,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # file's stat cannot tell a rewrite with a restored mtime from the bytes
     # a cached parse was made from.  Validate by content hash on every read;
     # the hash is what tells the two apart.
-    content_hash = _content_hash(cache_path)
+    content_hash = sha256_file_or_none(cache_path)
     hit: object = _VERIFY_CACHE_MEMO_MISS
     with _VERIFY_CACHE_MEMO_LOCK:
         if key in _VERIFY_CACHE_MEMO:

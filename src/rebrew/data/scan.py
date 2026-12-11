@@ -45,6 +45,7 @@ lazy from rebrew.utils import (
     rel_display_path,
     replace_lone_surrogates,
     resolved_path,
+    source_stamp,
     try_parse_int,
 )
 lazy from rebrew.workspace.config import walk_up_to_root
@@ -543,12 +544,7 @@ def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str
     return _path_key(path), stamp
 
 
-def _source_stamp(path: Path) -> list[int] | None:
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return [stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns]
+_source_stamp = source_stamp
 
 
 def _stamp_list(value: object) -> list[int] | None:

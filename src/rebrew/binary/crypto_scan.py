@@ -310,7 +310,9 @@ def _glob_matches(parts: tuple[str, ...], lowered: str) -> bool:
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
     lowered = name.lower()
-    for group, pattern, needle, glob_parts in _MATCHERS_BY_FIRST.get(lowered[:1], _MATCHERS_BY_FIRST[""]):
+    for group, pattern, needle, glob_parts in _MATCHERS_BY_FIRST.get(
+        lowered[:1], _MATCHERS_BY_FIRST[""]
+    ):
         if glob_parts is not None:
             if not _glob_matches(glob_parts, lowered):
                 continue

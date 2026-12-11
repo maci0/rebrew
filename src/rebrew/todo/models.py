@@ -16,7 +16,10 @@ lazy from rebrew.utils import (
     posix_child,
     read_json_text,
     rel_display_path,
+    source_stamp,
 )
+
+extern_source_stamp = source_stamp
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -393,15 +396,6 @@ def display_path(path: Path, base: Path, base_text: str) -> str:
     if relative and "//" not in relative and "/./" not in relative:
         return relative
     return rel_display_path(path, base)
-
-
-def extern_source_stamp(path: Path) -> list[int] | None:
-    """Return stat fingerprint ``[mtime_ns, size, ino, ctime_ns]`` for *path*."""
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return [stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns]
 
 
 def extern_cache_dir(cfg: ProjectConfig) -> Path:
