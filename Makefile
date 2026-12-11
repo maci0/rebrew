@@ -1220,9 +1220,37 @@ warn-test-extras: ensure-uv
 # (ensure-local-gates) print CHECK but exit 0 so bootstrap continues —
 # setup and test-one only warn on those. Missing ../resembl or venv
 # extras alone also exit 0 and name the setup targets.
+# Wall clock: run ensure-uv first (uv-dependent skips need it), fan the
+# rest out in parallel, then print in list order. .NOTPARALLEL only
+# serializes distinct make goals; shell jobs inside this recipe are fine.
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; suite_rc=0; gates_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
+	tmpdir=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpdir"' EXIT; \
+	out=$$($(MAKE) --no-print-directory ensure-uv 2>&1); \
+	st=$$?; \
+	printf '%s' "$$out" > "$$tmpdir/ensure-uv.out"; \
+	printf '%s\n' "$$st" > "$$tmpdir/ensure-uv.st"; \
+	if [ $$st -ne 0 ]; then uv_rc=1; fi; \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
+	  [ "$$check" = ensure-uv ] && continue; \
+	  case $$check in \
+	    warn-uv-version|ensure-resembl|ensure-extras) \
+	      if [ $$uv_rc -ne 0 ]; then \
+	        : > "$$tmpdir/$$check.out"; \
+	        printf '%s\n' skip-uv > "$$tmpdir/$$check.st"; \
+	        continue; \
+	      fi ;; \
+	  esac; \
+	  ( \
+	    out=$$($(MAKE) --no-print-directory $$check 2>&1); \
+	    st=$$?; \
+	    printf '%s' "$$out" > "$$tmpdir/$$check.out"; \
+	    printf '%s\n' "$$st" > "$$tmpdir/$$check.st"; \
+	  ) & \
+	done; \
+	wait; \
 	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
@@ -1269,21 +1297,17 @@ doctor:
 	  # Without uv, the uv-dependent checks would each repeat the uv error \
 	  # instead of what they check, so they print SKIP; they still count in \
 	  # rc/setup_rc, so the exit code is unchanged. \
-	  case $$check in \
-	    warn-uv-version|ensure-resembl|ensure-extras) \
-	      if [ $$uv_rc -ne 0 ]; then \
-	        case $$check in \
-	          ensure-resembl) setup_rc=1; resembl_rc=1 ;; \
-	          ensure-extras) setup_rc=1; extras_rc=1 ;; \
-	          *) rc=1 ;; \
-	        esac; \
-	        printf 'SKIP  %s (needs uv; re-run make doctor once uv is installed)\n' "$$label"; \
-	        continue; \
-	      fi ;; \
-	  esac; \
-	  out=$$($(MAKE) --no-print-directory $$check 2>&1); \
-	  st=$$?; \
-	  if [ $$check = ensure-uv ] && [ $$st -ne 0 ]; then uv_rc=1; fi; \
+	  st=$$(cat "$$tmpdir/$$check.st" 2>/dev/null || echo 1); \
+	  if [ "$$st" = skip-uv ]; then \
+	    case $$check in \
+	      ensure-resembl) setup_rc=1; resembl_rc=1 ;; \
+	      ensure-extras) setup_rc=1; extras_rc=1 ;; \
+	      *) rc=1 ;; \
+	    esac; \
+	    printf 'SKIP  %s (needs uv; re-run make doctor once uv is installed)\n' "$$label"; \
+	    continue; \
+	  fi; \
+	  out=$$(cat "$$tmpdir/$$check.out" 2>/dev/null || true); \
 	  if [ -z "$$out" ]; then \
 	    printf 'ok    %s\n' "$$label"; \
 	  else \
