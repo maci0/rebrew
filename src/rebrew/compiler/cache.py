@@ -928,6 +928,17 @@ def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:
         yield from _scan_include_specs(text)
 
 
+def _include_spec_from_tail(is_next: bool, tail: str) -> tuple[str, str]:
+    """Classify one ``#include`` operand into ``(kind, name)``."""
+    if tail.startswith('"'):
+        end = tail.find('"', 1)
+        return (("next" if is_next else "quote"), tail[1:end]) if end != -1 else ("nonliteral", "")
+    if tail.startswith("<"):
+        end = tail.find(">")
+        return (("next" if is_next else "angle"), tail[1:end]) if end != -1 else ("nonliteral", "")
+    return ("nonliteral", "")
+
+
 def _scan_include_specs(text: str) -> Iterator[tuple[str, str]]:
     """Yield ``(kind, name)`` for every ``#include`` directive in *text*.
 
@@ -956,24 +967,7 @@ def _scan_include_specs(text: str) -> Iterator[tuple[str, str]]:
         and masked.isascii()
     ):
         for m in _INCLUDE_LINE_RE.finditer(masked):
-            is_next = m.group(1) is not None
-            tail = m.group(2).lstrip()
-            if tail.startswith('"'):
-                end = tail.find('"', 1)
-                yield (
-                    (("next" if is_next else "quote"), tail[1:end])
-                    if end != -1
-                    else ("nonliteral", "")
-                )
-            elif tail.startswith("<"):
-                end = tail.find(">")
-                yield (
-                    (("next" if is_next else "angle"), tail[1:end])
-                    if end != -1
-                    else ("nonliteral", "")
-                )
-            else:
-                yield ("nonliteral", "")
+            yield _include_spec_from_tail(m.group(1) is not None, m.group(2).lstrip())
         return
     for raw in split_source_lines(masked):
         line = raw.lstrip()
@@ -985,20 +979,7 @@ def _scan_include_specs(text: str) -> Iterator[tuple[str, str]]:
         m = _INCLUDE_RE.match(rest)
         if not m:
             continue
-        is_next = m.group().endswith("_next")
-        tail = rest[m.end() :].lstrip()
-        if tail.startswith('"'):
-            end = tail.find('"', 1)
-            yield (
-                (("next" if is_next else "quote"), tail[1:end]) if end != -1 else ("nonliteral", "")
-            )
-        elif tail.startswith("<"):
-            end = tail.find(">")
-            yield (
-                (("next" if is_next else "angle"), tail[1:end]) if end != -1 else ("nonliteral", "")
-            )
-        else:
-            yield ("nonliteral", "")
+        yield _include_spec_from_tail(m.group().endswith("_next"), rest[m.end() :].lstrip())
 
 
 def include_specs(text: str) -> Iterator[tuple[str, str]]:

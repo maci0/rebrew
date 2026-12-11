@@ -1291,14 +1291,14 @@ class _RegisterImportCalls:
         self._effects: dict[int, tuple[int, int, int]] = {}
         self._op_mem = _op_constants()[2]
 
-    def observe_lite(
+    def _observe_core(
         self,
         va: int,
         mnemonic: str,
         op_str: str,
-        refs: tuple[tuple[str, int, int], ...] = (),
+        refs: tuple[tuple[str, int, int], ...],
     ) -> None:
-        """Record a ``disasm_lite`` instruction (and any lite-classified refs) without a CsInsn."""
+        """Record fall-through, branch sources, entries and tracked call/jmp sites."""
         self._vas.append(va)
         self._falls_through.append(mnemonic not in _NO_FALLTHROUGH)
         for kind, _from_va, to_va in refs:
@@ -1314,6 +1314,16 @@ class _RegisterImportCalls:
             target = _immediate_address(op_str)
             if target is not None:
                 self._branch_sources.setdefault(target, []).append(va)
+
+    def observe_lite(
+        self,
+        va: int,
+        mnemonic: str,
+        op_str: str,
+        refs: tuple[tuple[str, int, int], ...] = (),
+    ) -> None:
+        """Record a ``disasm_lite`` instruction (and any lite-classified refs) without a CsInsn."""
+        self._observe_core(va, mnemonic, op_str, refs)
 
     def observe(
         self,
@@ -1329,21 +1339,7 @@ class _RegisterImportCalls:
         """
         va = int(insn.address)
         op_str = insn.op_str
-        self._vas.append(va)
-        self._falls_through.append(mnemonic not in _NO_FALLTHROUGH)
-        for kind, _from_va, to_va in refs:
-            if kind == "jmp":
-                self._branch_sources.setdefault(to_va, []).append(va)
-            elif kind not in _IAT_KINDS and self._base <= to_va < self._end:
-                self._entries.add(to_va)
-        if mnemonic in ("call", "jmp"):
-            register = _TRACKED_REGISTERS.get(op_str)
-            if register is not None:
-                self._sites.append((va, mnemonic, register))
-        elif mnemonic.startswith(("j", "loop")):
-            target = _immediate_address(op_str)
-            if target is not None:
-                self._branch_sources.setdefault(target, []).append(va)
+        self._observe_core(va, mnemonic, op_str, refs)
         if prints_image_address and "[" in op_str:
             for op in insn.operands:
                 mem = op.mem if op.type == self._op_mem else None
