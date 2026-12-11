@@ -56,6 +56,7 @@ lazy from rebrew.binsync.importer import (
     resolve_state_dir,
     same_function_name,
     strip_cdecl_prefix,
+    type_definition_scan,
 )
 lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
@@ -814,8 +815,19 @@ def overlay_state(
                 else:
                     skipped += 1
 
+    # One tree walk + type-block parse for structs/enums/typedefs.
+    type_files = type_names = None
+    if "types" in fields:
+        type_files, type_names = type_definition_scan(cfg)
     applied_structs, applied_enums, applied_typedefs = (
-        import_type_definitions(cfg, defs, dry_run=dry_run, proposed=proposed)
+        import_type_definitions(
+            cfg,
+            defs,
+            dry_run=dry_run,
+            proposed=proposed,
+            files=type_files,
+            local_names=type_names,
+        )
         if "types" in fields and (defs := loader(state_dir))
         else 0
         for loader in (load_binsync_structs, load_binsync_enums, load_binsync_typedefs)

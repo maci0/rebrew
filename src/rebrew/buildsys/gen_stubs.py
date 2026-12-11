@@ -61,6 +61,7 @@ lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_prin
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
     load_tomllib,
@@ -695,12 +696,12 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
             continue
         try:
             raw_bytes = src_file.read_bytes()
-            if raw_bytes.startswith(b"\xef\xbb\xbf"):
-                text = read_source_text(src_file)[0]
-            else:
-                text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
+        except OSError:
             text = read_source_text(src_file)[0]
+        else:
+            # Decode the bytes already in hand; a BOM used to re-open the file.
+            encoding = detect_source_encoding(raw_bytes)
+            text = raw_bytes.decode(encoding, errors="replace")
         yield src_file, _stripped_source(src_str, st.st_mtime_ns, st.st_size, st.st_ino, text)
 
 
@@ -1178,14 +1179,12 @@ def collect_source_facts(
         src_file = Path(src_str)
         try:
             raw_bytes = src_file.read_bytes()
-            if raw_bytes.startswith(b"\xef\xbb\xbf"):
-                raw_text = read_source_text(src_file)[0]
-            else:
-                raw_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            raw_text = read_source_text(src_file)[0]
         except OSError:
             raw_text = read_source_text(src_file)[0]
+        else:
+            # Decode the bytes already in hand; a BOM used to re-open the file.
+            encoding = detect_source_encoding(raw_bytes)
+            raw_text = raw_bytes.decode(encoding, errors="replace")
 
         text = strip_comment_blocks(raw_text)
         if not text:

@@ -137,10 +137,20 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     preset_table = all_library_presets()
     known_toolchains = ", ".join(sorted(TOOLCHAINS))
 
+    # Same (module, toolchain, cflags) share one parent-walk result; a multi-
+    # function TU otherwise re-walks rebrew-libraries.toml per annotation.
+    override_cache: dict[tuple[str, str, str], tuple[str | None, str, list[dict[str, Any]]]] = {}
+
     def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
-        toolchain, cflags, steps = resolve_overrides_steps(
-            cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
-        )
+        key = (module, fn_toolchain, fn_cflags)
+        cached = override_cache.get(key)
+        if cached is None:
+            cached = resolve_overrides_steps(
+                cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
+            )
+            override_cache[key] = cached
+        toolchain, cflags, base_steps = cached
+        steps = list(base_steps)
         if pin_toolchain or pin_cflags:
             steps = [
                 *steps,

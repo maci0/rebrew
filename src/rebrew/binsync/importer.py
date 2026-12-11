@@ -1177,6 +1177,8 @@ def import_state(
             structs_by_name.pop(name, None)
 
     # --- Structs / enums / typedefs: unknown definitions into a local header ---
+    # One tree walk + type-block parse for all three kinds (not once per kind).
+    type_files, type_names = type_definition_scan(cfg)
     type_applied = {"struct": applied_members, "enum": 0, "typedef": 0}
     for kind, definitions in (
         ("struct", structs_by_name),
@@ -1191,6 +1193,8 @@ def import_state(
                 proposed=proposed,
                 update_names=type_updates[kind],
                 skipped_details=skipped_details,
+                files=type_files,
+                local_names=type_names,
             )
     applied_structs = type_applied["struct"]
     applied_enums = type_applied["enum"]
@@ -1554,6 +1558,16 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
     return names
 
 
+def type_definition_scan(cfg: ProjectConfig) -> tuple[list[Path], set[str]]:
+    """Local definition files and type names for a multi-kind type import.
+
+    Callers that import structs, enums, and typedefs in one run share this
+    scan so the tree is walked and parsed once.
+    """
+    files = _definition_files(cfg)
+    return files, _local_type_names(cfg, files=files)
+
+
 def _definition_kind(entry: dict[str, object]) -> str:
     """``"enum"`` / ``"typedef"`` / ``"struct"`` from the entry's shape."""
     if "members" in entry:
@@ -1694,6 +1708,8 @@ def import_type_definitions(
     proposed: list[dict[str, str]],
     update_names: set[str] | None = None,
     skipped_details: list[dict[str, str]] | None = None,
+    files: list[Path] | None = None,
+    local_names: set[str] | None = None,
 ) -> int:
     """Write unknown BinSync type definitions into ``binsync_types.h``.
 
@@ -1702,14 +1718,18 @@ def import_type_definitions(
     definition is validated through the shared type model; an unparseable one
     imports as a comment instead of compile-breaking code.  Returns the
     applied count (dry-run counts without writing).
+
+    Pass *files* / *local_names* when the caller imports several kinds in one
+    run so the tree is walked and parsed once; names written here are added
+    to *local_names* so a later kind does not re-import them.
     """
-    files = _definition_files(cfg)
-    local_names = _local_type_names(cfg, files=files)
+    scan_files = files if files is not None else _definition_files(cfg)
+    names = local_names if local_names is not None else _local_type_names(cfg, files=scan_files)
     rewritten = 0
     if update_names:
         from rebrew.c_syntax.struct_parser import replace_type_definition
 
-        files_with_key = [(path, str(path)) for path in files]
+        files_with_key = [(path, str(path)) for path in scan_files]
         edits: dict[str, tuple[Path, str, str]] = {}
         file_texts: dict[str, tuple[str, str]] = {}
         for name in sorted(update_names):
@@ -1765,7 +1785,7 @@ def import_type_definitions(
         if not dry_run:
             for path, text, encoding in edits.values():
                 atomic_write_text(path, text, encoding=encoding)
-    new = {name: entry for name, entry in definitions.items() if name not in local_names}
+    new = {name: entry for name, entry in definitions.items() if name not in names}
     if not new:
         return rewritten
     if dry_run:
@@ -1774,6 +1794,7 @@ def import_type_definitions(
             proposed.append(
                 {kind: name, "field": f"{kind}_definition", "local": "", "binsync": name}
             )
+        names.update(new)
         return rewritten + len(new)
 
     reversed_dir = Path(cfg.reversed_dir)
@@ -1788,6 +1809,7 @@ def import_type_definitions(
         " * Regenerate/extend via: rebrew binsync import\n */\n\n"
     ]
     written = 0
+    landed_names: set[str] = set()
     # ``landed`` includes blocks appended in this call so two keys that emit
     # the same text cannot both land.  A type the header already declares is
     # out of ``new`` (``local_names`` parses this header too); a substring
@@ -1811,11 +1833,13 @@ def import_type_definitions(
         block = definition + "\n\n"
         blocks.append(block)
         landed += block
+        landed_names.add(name)
         written += 1
 
     if written == 0:
         return rewritten
     atomic_write_text(header, "".join(blocks), encoding=header_encoding, lenient=True)
+    names.update(landed_names)
     return rewritten + written
 
 

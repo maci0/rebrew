@@ -479,17 +479,28 @@ def import_shared_function(
 
     from rebrew.metadata.bindings import (
         FUNCTION_KINDS,
-        read_source_bindings,
+        source_bindings,
         split_address_sections,
     )
 
-    existing = read_source_bindings(
+    # Bindings from the already-read text; avoid re-opening the file for the
+    # destination module, source module, and source_flags lookups below.
+    existing = source_bindings(
+        text,
         target_path,
-        target_name=module,
-        metadata_dir=cfg_dst.metadata_dir,
+        module,
+        None,
+        cfg_dst.metadata_dir,
         project_root=cfg_dst.root,
     )
     src_module = target_module(cfg_src) or cfg_src.target_name
+    src_anns = source_bindings(
+        text,
+        target_path,
+        src_module,
+        None,
+        getattr(cfg_src, "metadata_dir", None),
+    )
     superseded = any(e.va == dst_va for e in existing)
     syntax = getattr(cfg_src, "address_comments", None)
     if syntax != getattr(cfg_dst, "address_comments", None):
@@ -518,9 +529,7 @@ def import_shared_function(
     # Managed identities can bind another definition in this same file.
     name, symbol = symbol_for_va(text, src_module, src_va, target_path.stem, syntax=syntax)
     if fold_ident(name) == fold_ident(target_path.stem):
-        for ann in read_source_bindings(
-            target_path, target_name=src_module, metadata_dir=getattr(cfg_src, "metadata_dir", None)
-        ):
+        for ann in src_anns:
             if ann.va == src_va and ann.name and ann.kind in FUNCTION_KINDS:
                 name, symbol = ann.name, ann.symbol or ("_" + ann.name)
                 break
@@ -557,7 +566,7 @@ def import_shared_function(
     from rebrew.metadata.bindings import SourceBinding
     from rebrew.metadata.functions import remove_field, update_field
 
-    src_flags = source_flags(cfg_src, target_path, src_va)
+    src_flags = source_flags(cfg_src, target_path, src_va, annotations=src_anns)
     # No source-dir /I (unlike the copy path): relative #includes resolve from
     # the file's own directory (compiler/compile.py adds src_parent). An absolute
     # ``/I<parent>`` bakes one checkout path into metadata and breaks on
@@ -744,17 +753,14 @@ def import_function(
     src_module = target_module(cfg_src) or cfg_src.target_name
     from rebrew.metadata.bindings import FUNCTION_KINDS, read_source_bindings
 
+    donor_anns = read_source_bindings(
+        src_path,
+        target_name=src_module,
+        metadata_dir=cfg_src.metadata_dir,
+        project_root=cfg_src.root,
+    )
     donor = next(
-        (
-            ann
-            for ann in read_source_bindings(
-                src_path,
-                target_name=src_module,
-                metadata_dir=cfg_src.metadata_dir,
-                project_root=cfg_src.root,
-            )
-            if ann.va == src_va and ann.kind in FUNCTION_KINDS
-        ),
+        (ann for ann in donor_anns if ann.va == src_va and ann.kind in FUNCTION_KINDS),
         None,
     )
     extracted = (
@@ -820,12 +826,15 @@ def import_function(
         ]
         other = [entry for entry in existing if entry not in own]
         src_module = target_module(cfg_src) or cfg_src.target_name
+        # Reuse the already-loaded destination text (no second disk read).
         src_in_file = any(
             e.va == src_va
-            for e in read_source_bindings(
+            for e in source_bindings(
+                dst_text,
                 dst_path,
-                target_name=src_module,
-                metadata_dir=cfg_src.metadata_dir,
+                src_module,
+                None,
+                cfg_src.metadata_dir,
                 project_root=cfg_src.root,
             )
         )
@@ -907,7 +916,7 @@ def import_function(
     # (MSVC resolves `#include "../../Units/Error/error.h"` against it), else
     # C1083 and no effective CFLAGS. The absolute path breaks on clone/move;
     # the shared path avoids that.
-    src_flags = source_flags(cfg_src, src_path, src_va)
+    src_flags = source_flags(cfg_src, src_path, src_va, annotations=donor_anns)
     include = "-I" if cfg_dst.posix_style else "/I"
     cflags = f"{src_flags} {include}{src_path.parent}".strip()
     from rebrew.metadata.functions import identity_file, record_function_identity
@@ -1055,24 +1064,36 @@ def symbol_for_va(
     return fallback, "_" + fallback
 
 
-def source_flags(cfg_src: ProjectConfig, src_path: Path, src_va: int) -> str:
+def source_flags(
+    cfg_src: ProjectConfig,
+    src_path: Path,
+    src_va: int,
+    *,
+    annotations: list[Any] | None = None,
+) -> str:
     """The source entry's effective flags: stored CFLAGS, else preset, else default.
 
     The copy needs its source build's flags: MSVCRT built at ``/O1`` will not
     compare under the destination's ``/O2``.
+
+    Pass *annotations* when the caller already loaded bindings for *src_path*
+    so this path does not re-read the file.
     """
     from rebrew.compiler.overrides import resolve_cflags
     from rebrew.metadata.bindings import read_source_bindings
 
-    try:
-        anns = read_source_bindings(
-            src_path,
-            target_name=target_module(cfg_src),
-            metadata_dir=cfg_src.metadata_dir,
-            project_root=cfg_src.root,
-        )
-    except OSError:
-        anns = []
+    if annotations is None:
+        try:
+            anns = read_source_bindings(
+                src_path,
+                target_name=target_module(cfg_src),
+                metadata_dir=cfg_src.metadata_dir,
+                project_root=cfg_src.root,
+            )
+        except OSError:
+            anns = []
+    else:
+        anns = annotations
     for ann in anns:
         if ann.va == src_va and preset_module_key(ann.module) == preset_module_key(
             target_module(cfg_src) or ""
