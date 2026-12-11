@@ -50,7 +50,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
@@ -1434,14 +1434,14 @@ def main(
         )
     else:
         console.print(f"[green]{total} functions[/green] from {d.sources}")
-        if truncated:
-            print_truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or use --json for all",
-            )
+        print_truncated_if(
+            truncated,
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
+            hint="increase --limit or use --json for all",
+        )
         if output:
             console.print(f"  wrote {output}")
         else:

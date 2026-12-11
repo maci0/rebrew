@@ -24,7 +24,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     resolve_binary_arg,
@@ -318,13 +318,9 @@ def inspect_imports(
     paged_imports = ordered[offset:]
     if limit is not None:
         paged_imports = paged_imports[:limit]
-    if page_truncated(total, offset, len(paged_imports)):
-        print_truncated_notice(
-            len(paged_imports),
-            total,
-            offset,
-            limit,
-        )
+    print_truncated_if(
+        page_truncated(total, offset, len(paged_imports)), len(paged_imports), total, offset, limit
+    )
     console.print(f"[bold]{total}[/] imported APIs from [bold]{untrusted_ident(binary)}[/]:")
     for rec in paged_imports:
         if rec["name"]:

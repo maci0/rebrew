@@ -36,7 +36,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
@@ -245,13 +245,7 @@ def main(
     table.add_column("Text")
     if xref:
         table.add_column("Xrefs")
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for s in paged:
         row = [
             f"0x{s['va']:08x}",

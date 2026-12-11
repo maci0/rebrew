@@ -14,7 +14,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
 )
@@ -103,13 +103,7 @@ def report_cu_map(
         f"\n[bold]Compilation Unit Map[/bold]  "
         f"({clustered_count}/{total_funcs} functions in {total_clusters} clusters)\n"
     )
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total_clusters,
-            offset,
-            limit,
-        )
+    print_truncated_if(truncated, len(paged), total_clusters, offset, limit)
 
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Cluster", justify="right", style="dim")

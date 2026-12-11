@@ -14,7 +14,7 @@ from rebrew.cli import (
     page_truncated,
     parse_va,
     print_report,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -178,13 +178,7 @@ def preview_extents(
             }
         )
         return
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for item in paged:
         console.print(
             f"{item['va']}  {item['state']}  size={item.get('size')}",

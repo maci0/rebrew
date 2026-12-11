@@ -31,7 +31,7 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
-    print_truncated_notice,
+    print_truncated_if,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
@@ -362,13 +362,7 @@ def main(
         console.print(f"no references to 0x{target_va:08X}")
         return
 
-    if truncated:
-        print_truncated_notice(
-            len(refs),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(refs), total, offset_val, limit_val)
     console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08X}[/]:")
     import_name = payload["import_name"]
     if import_name is not None:

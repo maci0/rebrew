@@ -156,7 +156,7 @@ def render_globals(
     *offset* / *limit* page the sorted rows after conflict filtering. The table
     title still names the unpaged count when a page truncates the list.
     """
-    from rebrew.cli import page_truncated, print_truncated_notice
+    from rebrew.cli import page_truncated, print_truncated_if
 
     entries = list(scan.globals.values())
     if conflicts_only:
@@ -180,13 +180,7 @@ def render_globals(
     paged = ordered[offset:]
     if limit is not None:
         paged = paged[:limit]
-    if page_truncated(total, offset, len(paged)):
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset,
-            limit,
-        )
+    print_truncated_if(page_truncated(total, offset, len(paged)), len(paged), total, offset, limit)
 
     tbl = TerminalTable(show_header=True, header_style="bold", border_style="dim")
     tbl.add_column("VA", style="cyan", no_wrap=True)

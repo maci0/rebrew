@@ -36,7 +36,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -1219,13 +1219,7 @@ def main(
             f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
             f"({total} identified, {total - len(fresh)} already annotated)."
         )
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for c in paged:
         marked = (
             f" (architecture not stated: {untrusted_ident(c.signature_file)})"

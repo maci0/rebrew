@@ -28,7 +28,7 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -109,13 +109,13 @@ def cmd_list(
     table.add_column("Name", style="magenta")
     for i, (va, size, name) in enumerate(candidates):
         table.add_row(str(offset + i), f"0x{va:08X}", f"{size}B", untrusted_ident(name))
-    if page_truncated(total_count, offset, len(candidates)):
-        print_truncated_notice(
-            len(candidates),
-            total_count,
-            offset,
-            limit,
-        )
+    print_truncated_if(
+        page_truncated(total_count, offset, len(candidates)),
+        len(candidates),
+        total_count,
+        offset,
+        limit,
+    )
     console.print(table)
 
 

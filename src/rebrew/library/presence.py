@@ -30,7 +30,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -405,13 +405,7 @@ def main(
         f"{object_path.name}: {counts['present']} present, {counts['absent']} absent, "
         f"{counts['unknown']} unknown"
     )
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for row in paged:
         detail = row["symbol"]
         if row["va"]:

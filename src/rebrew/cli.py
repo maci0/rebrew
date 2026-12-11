@@ -2327,6 +2327,20 @@ def print_truncated_notice(
     console.print(truncated_notice(shown, total, offset, limit, hint=hint))
 
 
+def print_truncated_if(
+    truncated: bool,
+    shown: int,
+    total: int,
+    offset: int,
+    limit: int | None,
+    *,
+    hint: str = _DEFAULT_TRUNCATED_HINT,
+) -> None:
+    """Print the truncated notice when *truncated* holds."""
+    if truncated:
+        print_truncated_notice(shown, total, offset, limit, hint=hint)
+
+
 def select_annotation(
     cfg: ProjectConfig, source_arg: str, va: str | None, *, json_mode: bool = False
 ) -> tuple[Path, SourceBinding, int | None]:
@@ -2432,6 +2446,7 @@ __all__ = [
     "page_truncated",
     "parse_va",
     "print_report",
+    "print_truncated_if",
     "print_truncated_notice",
     "refusal_kind",
     "refuse_reference_binary_output",

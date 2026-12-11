@@ -343,12 +343,7 @@ class TestPrepareEntriesCache:
             "message": "" if passed else "9B diff",
         }
 
-    def test_cached_pass_reused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        entry = _ann(0x1000)
-        cfg = self._setup(tmp_path, monkeypatch, entry)
-        cache = {
-            "0x00001000": verify_cache_mod.VerifyCacheEntry.from_dict(self._cache_entry("f.c"))
-        }
+    def _serve_cache(self, monkeypatch: pytest.MonkeyPatch, cache: dict) -> None:
         monkeypatch.setattr(
             verify_mod,
             "load_verify_cache",
@@ -356,6 +351,14 @@ class TestPrepareEntriesCache:
                 version=2, compiler_hash="", headers_hash="", target="", entries=cache
             ),
         )
+
+    def test_cached_pass_reused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        entry = _ann(0x1000)
+        cfg = self._setup(tmp_path, monkeypatch, entry)
+        cache = {
+            "0x00001000": verify_cache_mod.VerifyCacheEntry.from_dict(self._cache_entry("f.c"))
+        }
+        self._serve_cache(monkeypatch, cache)
         (
             entries,
             passed,
@@ -389,13 +392,7 @@ class TestPrepareEntriesCache:
         cache = {
             "0x00001000": verify_cache_mod.VerifyCacheEntry.from_dict(self._cache_entry("f.c"))
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         ctx = CompileContext(path=tmp_path / "ctx.c", text="typedef int myint;\n", sha256="abc123")
 
         _e, _p, _f, _fd, _r, cached_no_ctx, _sd, _ms, _dup, _n2v, _inv = verify_mod.prepare_entries(
@@ -441,13 +438,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", size=32)  # cached with a different size
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -465,13 +456,7 @@ class TestPrepareEntriesCache:
             )
         }
         cache["0x00001000"].status = "PROVEN"
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -488,13 +473,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", cflags="/O1")
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -516,13 +495,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", cflags="/O2 /Gd")
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         # First pass: cache hit (resolved flags match the cached entry).
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
@@ -542,13 +515,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", passed=False)
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         (
             entries,
             passed,
@@ -582,13 +549,7 @@ class TestPrepareEntriesCache:
             )
         }
         cache["0x00001000"].toolchain = "watcom-2.0-win32"  # cached under a library override
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -603,13 +564,7 @@ class TestPrepareEntriesCache:
         cache = {
             "0x00001000": verify_cache_mod.VerifyCacheEntry.from_dict(self._cache_entry("f.c"))
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -627,13 +582,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", cflags="/Gd /O2")
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -653,13 +602,7 @@ class TestPrepareEntriesCache:
             )
         }
         cache["0x00001000"].defines = "V1"  # cached under an older version switch
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -675,13 +618,7 @@ class TestPrepareEntriesCache:
             )
         }
         cache["0x00001000"].defines = "(none)"
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _, _, _, _, _, cached, _, _, _dup, _n2v, _inv = verify_mod.prepare_entries(
             cfg, full=False, json_output=False
         )
@@ -695,13 +632,7 @@ class TestPrepareEntriesCache:
         cache = {
             "0x00001000": verify_cache_mod.VerifyCacheEntry.from_dict(self._cache_entry("other.c"))
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _entries, passed, _failed, _fd, results, cached, size_div, _miss, _dup, _n2v, _inv = (
             verify_mod.prepare_entries(cfg, full=False, json_output=False)
         )
@@ -720,13 +651,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", mtime=0, source_hash="stale-hash")
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _entries, passed, _failed, _fd, results, cached, size_div, _miss, _dup, _n2v, _inv = (
             verify_mod.prepare_entries(cfg, full=False, json_output=False)
         )
@@ -745,13 +670,7 @@ class TestPrepareEntriesCache:
                 self._cache_entry("f.c", mtime=real_mtime, source_hash="stale-hash")
             )
         }
-        monkeypatch.setattr(
-            verify_mod,
-            "load_verify_cache",
-            lambda *a, **k: verify_cache_mod.VerifyCache(
-                version=2, compiler_hash="", headers_hash="", target="", entries=cache
-            ),
-        )
+        self._serve_cache(monkeypatch, cache)
         _entries, passed, _failed, _fd, results, cached, size_div, _miss, _dup, _n2v, _inv = (
             verify_mod.prepare_entries(cfg, full=False, json_output=False)
         )

@@ -36,7 +36,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -573,13 +573,7 @@ def _scan_all(
         console.print("[yellow]No function-list entry has a jump-table dispatch.[/]")
         raise typer.Exit(code=EXIT_OK)
     console.print(f"[bold]{total} function(s) with jump-table dispatches:[/]")
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset,
-            limit,
-        )
+    print_truncated_if(truncated, len(paged), total, offset, limit)
     table = TerminalTable()
     for label in ("VA", "Function", "Dispatches", "Cases", "Inspect"):
         table.add_column(label)

@@ -37,7 +37,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -696,13 +696,7 @@ def main(
     if total == 0:
         console.print(f"[yellow]No security findings in {untrusted_text(directory)}.[/]")
         return
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     by_severity = result["by_severity"]
     console.print(
         f"[bold]{total}[/] finding(s) across "

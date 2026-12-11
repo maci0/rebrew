@@ -29,7 +29,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -578,13 +578,7 @@ def manage_orphans(
         if total == 0 and not support:
             console.print("[green]No orphaned metadata blocks.[/green]")
             return
-        if truncated:
-            print_truncated_notice(
-                len(paged),
-                total,
-                offset,
-                limit,
-            )
+        print_truncated_if(truncated, len(paged), total, offset, limit)
         for o in paged:
             flag = f" [red]{o['status']}[/red]" if o["status"] in EARNED_STATUSES else ""
             console.print(f"  [yellow]orphan[/yellow] {o['module']} {o['va']} ({o['store']}){flag}")

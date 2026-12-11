@@ -19,7 +19,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -467,13 +467,7 @@ def main(
             }
         )
     else:
-        if truncated:
-            print_truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-            )
+        print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
         for item in paged:
             console.print(
                 f"{item['state']} {item['file']} {item.get('symbol', '')} {item['detail']}",

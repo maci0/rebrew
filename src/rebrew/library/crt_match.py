@@ -33,7 +33,7 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -785,13 +785,7 @@ def main(
                 }
             )
         else:
-            if truncated:
-                print_truncated_notice(
-                    len(paged),
-                    total,
-                    offset_val,
-                    limit_val,
-                )
+            print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
             _render_index_table(paged)
         return
 

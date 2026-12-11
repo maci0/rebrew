@@ -107,6 +107,7 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
 lazy from rebrew.utils import floor_pct, resolved_path, truncate_text, untrusted_ident
+lazy from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
 
 log = logging.getLogger(__name__)
 
@@ -1614,8 +1615,6 @@ def _run_test_impl(
             json_mode=json_output,
         )
 
-    from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
-
     measured_inputs = comparison_inputs(
         cfg,
         Path(source),
@@ -2143,8 +2142,6 @@ def _test_multi(
             tuple[int | None, tuple[int, str, int, int], dict[str, Any], bool]
         ] = []
         status_promotions: list[tuple[int, str, str, int]] = []
-        from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
-
         group_inputs: dict[tuple[str | None, str], dict[str, str] | None] = {}
         for group_idx, (tc_name, cf) in enumerate(_effective_overrides(a) for a in annotations):
             # One compile per distinct (toolchain, cflags): every annotation

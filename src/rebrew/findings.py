@@ -14,7 +14,7 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
-    print_truncated_notice,
+    print_truncated_if,
     require_non_negative,
     require_root,
     select_output_fields,
@@ -185,13 +185,7 @@ def main(
         )
         return
     console.print(f"{total} documented mention(s)", markup=False)
-    if truncated:
-        print_truncated_notice(
-            len(hits),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(hits), total, offset_val, limit_val)
     for hit in hits:
         console.print(f"{hit['doc']}:{hit['line']} [{hit['section']}]", markup=False)
         for line in hit.get("context", [{"line": hit["line"], "text": hit["text"]}]):

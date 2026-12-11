@@ -32,7 +32,7 @@ lazy from rebrew.cli import (
     error_exit,
     json_print,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_non_negative,
     select_output_fields,
 )
@@ -291,8 +291,7 @@ def list_skills(
         console.print("[yellow]No skills found under agent-skills/.[/yellow]")
         return
 
-    if truncated:
-        print_truncated_notice(len(page), len(skills), offset, limit)
+    print_truncated_if(truncated, len(page), len(skills), offset, limit)
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
     table.add_column("Description")

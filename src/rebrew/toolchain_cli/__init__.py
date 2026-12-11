@@ -29,7 +29,7 @@ from rebrew.cli import (
     error_exit,
     json_print,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -139,9 +139,7 @@ def list_cmd(
             }
         )
         return
-    if truncated:
-        print_truncated_notice(len(page), len(rows), offset, limit)
-    rows = page
+    print_truncated_if(truncated, len(page), len(rows), offset, limit)
     table = TerminalTable(title="Toolchains", header_style="bold")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
     columns = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]

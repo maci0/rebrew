@@ -258,12 +258,7 @@ def main(
             )
     console.print(table)
     if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+        print_truncated_notice(len(paged), total, offset_val, limit_val)
     else:
         console.print(f"[dim]{total} entr{'y' if total == 1 else 'ies'}[/dim]")
 

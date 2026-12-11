@@ -38,7 +38,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
-    print_truncated_notice,
+    print_truncated_if,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -423,13 +423,7 @@ def main(
                 }
             )
             return
-        if truncated:
-            print_truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-            )
+        print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
         for name in paged:
             _say(name)
         _say(f"{total} member(s) reference {refs}")
@@ -457,13 +451,7 @@ def main(
                 }
             )
             return
-        if truncated:
-            print_truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-            )
+        print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
         for hit in paged:
             _say(f"{hit['member']}  {hit['how']}")
         _say(f"{total} definition(s) of {defines}")
@@ -486,13 +474,7 @@ def main(
             }
         )
         return
-    if truncated:
-        print_truncated_notice(
-            len(paged),
-            total,
-            offset_val,
-            limit_val,
-        )
+    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for row in paged:
         _print_member(row)
 
