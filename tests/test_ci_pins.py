@@ -107,6 +107,8 @@ _PROFILING_TIMED_HINT_RE = re.compile(
     r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
 )
 _PROFILING_EXPORT_RE = re.compile(r"^\s*export\b")
+_SET_ALLEXPORT_RE = re.compile(r"\bset\s+(?:-[A-Za-z]*a[A-Za-z]*\b|-o\s+allexport\b)")
+_SET_NOALLEXPORT_RE = re.compile(r"\bset\s+(?:\+[A-Za-z]*a[A-Za-z]*\b|\+o\s+allexport\b)")
 #: ``uv run``/``export``/``sync``/``lock`` without a frozen/no-project pin.
 _UV_RESOLVING_RE = re.compile(
     r"(?:^\s*(?:[A-Z_]+=\S*\s+)*|run:\s*|[;&|]\s*)"
@@ -7109,18 +7111,43 @@ unshare() {
             if buf:
                 joined.append((start, buf))
             exported_standard = False
+            allexport = False
+            pyopt_exported = False
             for lineno, line in joined:
                 # A later optimized assignment replaces an earlier
                 # standard export for every recipe after it. The mode
                 # is CPython's (``_pythonoptimize_mode``): ``=yes`` /
                 # ``=0junk`` optimize just like ``=1``, and only a true
-                # standard value pins.
-                if "PYTHONOPTIMIZE" in line and export_re.search(line):
-                    mode = _pythonoptimize_mode(line)
-                    if mode == "optimized":
+                # standard value pins. ``set -a``/``set -o allexport``
+                # exports a bare assignment the same way (once exported
+                # a variable stays exported; ``unset`` clears it), so
+                # walk ``;`` segments left to right like the figure gate.
+                for _seg in re.split(r"[;&|]", line):
+                    _ton = _SET_ALLEXPORT_RE.search(_seg)
+                    _toff = _SET_NOALLEXPORT_RE.search(_seg)
+                    if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
+                        allexport = False
+                    elif _ton is not None:
+                        allexport = True
+                    if "PYTHONOPTIMIZE" not in _seg:
+                        continue
+                    if re.search(r"\bunset\s+PYTHONOPTIMIZE\b", _seg):
                         exported_standard = False
-                    elif mode == "standard":
-                        exported_standard = True
+                        pyopt_exported = False
+                    elif export_re.search(_seg):
+                        pyopt_exported = True
+                        mode = _pythonoptimize_mode(_seg)
+                        if mode == "optimized":
+                            exported_standard = False
+                        elif mode == "standard":
+                            exported_standard = True
+                    elif allexport or pyopt_exported:
+                        pyopt_exported = pyopt_exported or allexport
+                        mode = _pythonoptimize_mode(_seg)
+                        if mode == "optimized":
+                            exported_standard = False
+                        elif mode == "standard":
+                            exported_standard = True
                 if optimized_recipe(line):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
                     continue
@@ -9159,6 +9186,8 @@ class TestBenchBuildModeGate:
         r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
     )
     _UNSET_PYOPT = re.compile(r"\bunset\s+PYTHONOPTIMIZE\b")
+    _SET_ALLEXPORT = _SET_ALLEXPORT_RE
+    _SET_NOALLEXPORT = _SET_NOALLEXPORT_RE
     _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
     _CMAKE_CMD = re.compile(
         r"\bcmake\b[^|;&]*(?:--build\b|--preset(?:=|\s)|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
@@ -9367,7 +9396,13 @@ class TestBenchBuildModeGate:
         # PYTHONOPTIMIZE=1`` on its own line above the bench recipe
         # optimized every later figure line unseen, the mirror of the
         # standard export the sibling profiling-recipes gate tracks.
+        # ``set -a`` / ``set -o allexport`` (and its ``+a``/``+o
+        # allexport`` off spellings) makes a bare assignment exported,
+        # so it sets the same inherited mode; a bare assignment with
+        # allexport off does not (verified: child sees optimize=0).
         exported_mode: str | None = None
+        allexport = False
+        pyopt_exported = False
         # CMake configure posture across lines (same idea as
         # PYTHONOPTIMIZE): an untimed ``cmake -B build
         # -DCMAKE_BUILD_TYPE=Debug`` (or ``-DREBREW_DEBUG_INFO=ON``,
@@ -9395,13 +9430,35 @@ class TestBenchBuildModeGate:
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
-            if "PYTHONOPTIMIZE" in line:
-                if self._EXPORT_PYOPT.search(line):
-                    _exported = _pythonoptimize_mode(line)
+            # Walk ``;``/``&``/``|`` segments left to right: allexport
+            # state applies only to assignments after its toggle on the
+            # same line (``set -a; PYTHONOPTIMIZE=1`` exports; the bare
+            # assignment before ``set -a`` does not).
+            for _seg in re.split(r"[;&|]", line):
+                _ton = self._SET_ALLEXPORT.search(_seg)
+                _toff = self._SET_NOALLEXPORT.search(_seg)
+                if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
+                    allexport = False
+                elif _ton is not None:
+                    allexport = True
+                if "PYTHONOPTIMIZE" not in _seg:
+                    continue
+                if self._UNSET_PYOPT.search(_seg):
+                    exported_mode = "standard"
+                    pyopt_exported = False
+                elif self._EXPORT_PYOPT.search(_seg):
+                    pyopt_exported = True
+                    _exported = _pythonoptimize_mode(_seg)
                     if _exported is not None:
                         exported_mode = _exported
-                elif self._UNSET_PYOPT.search(line):
-                    exported_mode = "standard"
+                elif allexport or pyopt_exported:
+                    # Once exported a variable stays exported: bare
+                    # reassignment after ``set +a`` still reaches the
+                    # environment (verified under bash).
+                    pyopt_exported = pyopt_exported or allexport
+                    _exported = _pythonoptimize_mode(_seg)
+                    if _exported is not None:
+                        exported_mode = _exported
             if _CMAKE_WORD_RE.search(line):
                 _types_here = self._CMAKE_BUILD_TYPE.findall(line)
                 if _types_here:
@@ -9874,6 +9931,36 @@ class TestBenchBuildModeGate:
                     "python tools/bench_hotpaths.py --json\n"
                 ),
                 1,
+            ),
+            # Regression pin for the allexport respelling: ``set -a`` /
+            # ``set -o allexport`` exports a bare assignment (verified:
+            # child sees optimize=1), so it inherits like ``export``;
+            # a bare assignment with allexport off, or before the toggle
+            # on the same line, never reaches the environment. Once
+            # exported a variable stays exported, so a bare ``=0`` after
+            # ``set +a`` clears it, and ``unset`` clears it too.
+            pytest.param(
+                "allexport_optimized_assignment",
+                (
+                    "set -a\n"
+                    "PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "set +a\n"
+                    "PYTHONOPTIMIZE=0\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "set -o allexport\n"
+                    "PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "unset PYTHONOPTIMIZE\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "set +o allexport\n"
+                    "PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "PYTHONOPTIMIZE=1; set -a\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "set -a; PYTHONOPTIMIZE=1; python tools/bench_hotpaths.py --json\n"
+                ),
+                3,
             ),
             # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit`` run the same
             # optimized code as ``python -O`` bench: each must fail closed. A standard
