@@ -1032,6 +1032,28 @@ class TestMutationsProvenance:
         assert record["score"] == 0.09
         assert record["score"] < 0.1
 
+    def test_record_ga_run_generations_rejects_truncating_values(self, tmp_path: Path) -> None:
+        # int(True) is 1 and int(12.9) is 12; neither is a generation count.
+        import json
+
+        def _last(path: Path) -> dict:
+            return json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+
+        for bad in (True, 12.9, 0, -3, "12.9", None):
+            p = record_ga_run(
+                tmp_path,
+                target="T",
+                va="0x1000",
+                symbol="_f",
+                matched=False,
+                generations=bad,  # type: ignore[arg-type]
+            )
+            assert "generations" not in _last(p), bad
+        p = record_ga_run(
+            tmp_path, target="T", va="0x2000", symbol="_g", matched=False, generations=7
+        )
+        assert _last(p)["generations"] == 7
+
     def test_record_ga_run_surrogateescape_symbol(self, tmp_path: Path) -> None:
         """A non-UTF-8 symbol/path lands as U+FFFD instead of crashing msgspec."""
         import json

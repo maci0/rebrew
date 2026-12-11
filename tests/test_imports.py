@@ -8,7 +8,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from bin_util import make_elf, make_pe
+from bin_util import le32, make_elf, make_pe
 from cli_json import cli_payload
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -19,6 +19,15 @@ from rebrew.formats.import_table import find_import_stubs, parse_import_table, p
 
 IMAGE_BASE = 0x400000
 TEXT_VA = 0x1000
+
+
+def test_le32_packs_signed_immediates() -> None:
+    # A relative displacement of -5 is the imm32 ``fbffffff``. Bare
+    # ``int.to_bytes`` raised OverflowError, so callers could not assemble
+    # a backward rel32 through this helper.
+    assert le32(-5) == "fbffffff"
+    assert le32(0x401000) == "00104000"
+    assert le32(0xFFFFFFFF) == "ffffffff"
 
 
 def _pe_with_stub(work_dir: Path) -> tuple[bytes, int, int]:

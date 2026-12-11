@@ -211,6 +211,78 @@ class TestFindSimilar:
         assert similar_mod.find_similar(cfg, 0x1000, min_score=95.0) == []
         assert 0x2000 not in seen
 
+    def test_float_canonical_size_is_not_truncated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # int(12.9) invented a 12-byte query and sliced the image; a
+        # fractional inventory size must read as absent (no candidates).
+        registry: dict[int, dict[str, Any]] = {
+            0x1000: {"canonical_size": 12.9, "list_name": "_query"},
+            0x2000: {"canonical_size": 12, "list_name": "_twin"},
+        }
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
+        monkeypatch.setattr(
+            "rebrew.catalog.build_function_registry",
+            lambda funcs, cfg, bin_path: registry,
+        )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.extract_bytes_at_va",
+            lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("must not extract")),
+        )
+        cfg = type(
+            "Cfg",
+            (),
+            {
+                "capstone_arch": "CS_ARCH_X86",
+                "capstone_mode": "CS_MODE_32",
+                "reversed_dir": Path("/tmp"),
+                "target_binary": Path("/tmp/target.dll"),
+            },
+        )()
+        assert similar_mod.find_similar(cfg, 0x1000) == []
+
+    def test_size_prefilter_keeps_exact_cut_and_skips_just_below(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """At ``min_score=95`` the feasible ratio is exactly 0.75.
+
+        ``20 * lo >= need * hi`` keeps 75/100 and skips 74/100. A float
+        ``lo/hi + 1e-9`` comparison drifted either side of the cut.
+        """
+        seen: list[int] = []
+
+        def extract(binary: Any, va: int, size: int, *, trim_padding: bool) -> bytes:
+            seen.append(va)
+            return _CALL_RET
+
+        registry: dict[int, dict[str, Any]] = {
+            0x1000: {"canonical_size": 100, "list_name": "_query"},
+            0x2000: {"canonical_size": 75, "list_name": "_at_cut"},
+            0x3000: {"canonical_size": 74, "list_name": "_below"},
+        }
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
+        monkeypatch.setattr(
+            "rebrew.catalog.build_function_registry",
+            lambda funcs, cfg, bin_path: registry,
+        )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_bytes_at_va", extract)
+        cfg = type(
+            "Cfg",
+            (),
+            {
+                "capstone_arch": "CS_ARCH_X86",
+                "capstone_mode": "CS_MODE_32",
+                "reversed_dir": Path("/tmp"),
+                "target_binary": Path("/tmp/target.dll"),
+            },
+        )()
+        similar_mod.find_similar(cfg, 0x1000, min_score=95.0)
+        assert 0x1000 in seen  # query itself
+        assert 0x2000 in seen  # exact cut kept for scoring
+        assert 0x3000 not in seen  # just below skipped before disassembly
+
     def test_top_limits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run, _reg = self._setup(
             monkeypatch,
