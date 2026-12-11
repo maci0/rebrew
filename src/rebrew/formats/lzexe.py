@@ -227,41 +227,6 @@ def lzexe_version(path: str | Path) -> int | None:
     return _lzexe_version_from_parts(head, size, sig)
 
 
-class _BitReader:
-    """16-bit LSB-first bitstream reader.
-
-    Mirrors unlzexe's ``getbit`` exactly: the refill that fetches the next
-    control word happens *while consuming the 16th bit of the current word*
-    (not lazily before the 17th), which keeps the interleaving of control
-    words and data bytes aligned with the original stub.
-    """
-
-    __slots__ = ("bits", "bp", "data", "si")
-
-    def __init__(self, data: bytes, offset: int) -> None:
-        self.data = data
-        self.si = offset
-        self.bp = int(_UNPACK_U16(data, self.si)[0])
-        self.si += 2
-        self.bits = 16
-
-    def bit(self) -> int:
-        v = self.bp & 1
-        if self.bits == 1:
-            self.bp = int(_UNPACK_U16(self.data, self.si)[0])
-            self.si += 2
-            self.bits = 16
-        else:
-            self.bp >>= 1
-            self.bits -= 1
-        return v
-
-    def byte(self) -> int:
-        v = self.data[self.si]
-        self.si += 1
-        return v
-
-
 _UNPACK_U16 = struct.Struct("<H").unpack_from
 
 
@@ -288,24 +253,55 @@ def _decompress(data: bytes, stream_off: int, *, max_out: int | None = None) -> 
 
 
 def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
-    r = _BitReader(data, stream_off)
+    # 16-bit LSB-first bitstream, mirrors unlzexe's ``getbit`` exactly: the
+    # refill that fetches the next control word happens *while consuming the
+    # 16th bit of the current word* (not lazily before the 17th), which keeps
+    # the interleaving of control words and data bytes aligned with the
+    # original stub.  Inlined in locals: this loop runs per bit/payload byte.
+    si = stream_off
+    bp = int(_UNPACK_U16(data, si)[0])
+    si += 2
+    bits = 16
     out = bytearray()
+    append = out.append
     while True:
-        if r.bit():
+        # Consume one LSB-first control bit (refill on the 16th bit).
+        v = bp & 1
+        if bits == 1:
+            bp = int(_UNPACK_U16(data, si)[0])
+            si += 2
+            bits = 16
+        else:
+            bp >>= 1
+            bits -= 1
+        if v:
             if len(out) >= max_out:
                 raise NotLzexeError(
                     f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes"
                 )
-            out.append(r.byte())  # literal
+            append(data[si])  # literal
+            si += 1
             continue
-        if r.bit():
+        # Consume one LSB-first control bit (refill on the 16th bit).
+        v = bp & 1
+        if bits == 1:
+            bp = int(_UNPACK_U16(data, si)[0])
+            si += 2
+            bits = 16
+        else:
+            bp >>= 1
+            bits -= 1
+        if v:
             # Word match: span = low byte, len = high byte.
-            span = r.byte()
-            lenb = r.byte()
+            span = data[si]
+            si += 1
+            lenb = data[si]
+            si += 1
             span |= ((lenb & ~0x07) << 5) | 0xE000
             length = (lenb & 0x07) + 2
             if length == 2:
-                b2 = r.byte()
+                b2 = data[si]
+                si += 1
                 if b2 == 0:
                     break  # end of compressed load module
                 if b2 == 1:
@@ -313,8 +309,26 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
                 length = b2 + 1
         else:
             # Short match: 2 length bits + distance byte.
-            length = ((r.bit() << 1) | r.bit()) + 2
-            span = r.byte() | 0xFF00
+            v = bp & 1
+            if bits == 1:
+                bp = int(_UNPACK_U16(data, si)[0])
+                si += 2
+                bits = 16
+            else:
+                bp >>= 1
+                bits -= 1
+            length = (v << 1) + 2
+            v = bp & 1
+            if bits == 1:
+                bp = int(_UNPACK_U16(data, si)[0])
+                si += 2
+                bits = 16
+            else:
+                bp >>= 1
+                bits -= 1
+            length |= v
+            span = data[si] | 0xFF00
+            si += 1
         dist = 0x10000 - span
         if dist > len(out):
             raise NotLzexeError(
@@ -328,7 +342,7 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
             out.extend(out[start : start + length])
         else:
             for k in range(length):
-                out.append(out[start + k])
+                append(out[start + k])
     return bytes(out)
 
 
