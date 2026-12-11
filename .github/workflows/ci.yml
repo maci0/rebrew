@@ -265,6 +265,15 @@ jobs:
             echo "tests/test_borland31_roundtrip.py, tests/test_delphi16.py,"
             echo "tests/test_pak_extract.py) skip in this job"
           fi
+          # Same posture for the sibling rebrew-test-projects checkout:
+          # the notepad analysis-identity case (tests/test_analysis_capture_inventory.py)
+          # skipif-gates on that binary, and this job clones only resembl,
+          # so name the skip up front instead of leaving only the -rs line.
+          if [ ! -f ../rebrew-test-projects/win2k-notepad-rebrew/notepad.exe ]; then
+            echo "SKIPPED-test-projects: no sibling rebrew-test-projects"
+            echo "notepad.exe; notepad analysis-identity test"
+            echo "(tests/test_analysis_capture_inventory.py) skips in this job"
+          fi
       - name: Install dependencies
         # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
         # installed the group, so the real-subprocess decompiler path ran

@@ -5304,6 +5304,20 @@ unshare() {
         assert "SKIPPED-toolchains:" in ci_text
         assert "pak_extract" in warn_toolchains
         assert "pak_extract" in ci_text
+        # The sibling rebrew-test-projects notepad.exe gates the same way:
+        # the analysis-identity case skips without it
+        # (tests/test_analysis_capture_inventory.py). Full gates name that
+        # skip up front (CI names it too); the single-file loop stays soft.
+        assert "warn-test-projects" in _makefile_prereqs("test")
+        assert "warn-test-projects" in _makefile_prereqs("coverage")
+        assert "warn-test-projects" not in _makefile_prereqs("test-one")
+        warn_test_projects = text.split("\nwarn-test-projects:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_analysis_capture_inventory.py" in warn_test_projects
+        assert "tests/test_analysis_capture_inventory.py" in ci_text
+        assert "SKIPPED-test-projects:" in warn_test_projects
+        assert "SKIPPED-test-projects:" in ci_text
+        assert "notepad.exe" in warn_test_projects
+        assert "notepad.exe" in ci_text
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
@@ -5571,6 +5585,10 @@ unshare() {
         for extra in ("ensure-test-extras", "warn-test-extras"):
             if "ensure-extras" in checked:
                 used.discard(extra)
+        # test-one argument guards (empty T=, FLAGS shape), not host tools:
+        # doctor has nothing to report about them before a caller picks a target.
+        used.discard("ensure-test-one-t")
+        used.discard("ensure-flags-value")
         assert used, "no preflight targets found; the regex may be stale"
         assert used <= checked, f"make doctor skips: {sorted(used - checked)}"
         # Read-only: the report runs the checks, it must not install anything.
