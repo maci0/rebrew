@@ -62,19 +62,28 @@ def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
     MSVC 6.0 can generate different code when source line numbers shift.
     Return the new text and the names declared.
     """
+    import bisect
+
     from rebrew.c_syntax.parser import find_extern_variables, mask_msvc_syntax, parse_c_source
 
     lines = text.splitlines(keepends=True)
     tree, raw = parse_c_source(mask_msvc_syntax(text))
     nodes = tree.root_node.children
+    # Declaration row spans once (source order): each extern used to rescan
+    # every top-level node for the same row membership.
+    decl_spans = [
+        (node.start_point.row, node.end_point.row) for node in nodes if node.type == "declaration"
+    ]
+    decl_starts = [start for start, _ in decl_spans]
+
+    def _row_in_declaration(row: int) -> bool:
+        i = bisect.bisect_right(decl_starts, row) - 1
+        return i >= 0 and decl_spans[i][0] <= row <= decl_spans[i][1]
+
     variables = [
         var
         for var in find_extern_variables(text, include_definitions=True)
-        if any(
-            node.type == "declaration"
-            and node.start_point.row <= var.line - 1 <= node.end_point.row
-            for node in nodes
-        )
+        if _row_in_declaration(var.line - 1)
     ]
     declared = {var.name for var in variables}
     wanted = [name for name in dict.fromkeys(names) if name not in declared]
@@ -102,17 +111,20 @@ def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
         first_body = next(
             (node.start_byte for node in nodes if node.type == "function_definition"), len(raw)
         )
+        # Node byte spans once: each blank line used to probe every top-level node.
+        node_starts = [node.start_byte for node in nodes]
+        node_ends = [node.end_byte for node in nodes]
         blank = None
         offset = 0
         for i, line in enumerate(lines):
             end = offset + len(line.encode("utf-8", errors="surrogateescape"))
             if end > first_body:
                 break
-            if not line.strip() and not any(
-                node.start_byte < end and offset < node.end_byte for node in nodes
-            ):
-                blank = i
-                break
+            if not line.strip():
+                j = bisect.bisect_left(node_starts, end) - 1
+                if j < 0 or offset >= node_ends[j]:
+                    blank = i
+                    break
             offset = end
         if blank is None:
             raise ValueError("no one-line top-level extern declaration or empty line to declare in")

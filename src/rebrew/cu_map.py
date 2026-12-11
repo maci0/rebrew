@@ -41,6 +41,22 @@ def _canonical_size(entry: Any) -> int:
     return try_parse_int(entry.get("canonical_size", 0)) or 0
 
 
+def _score_hundredths(value: float) -> int:
+    """Floor *value* to hundredths as an integer count of 0.01 units.
+
+    ``round`` banker's-rounds (0.995 -> 1.0, 0.985 -> 0.98), and
+    ``int(score * 100)`` loses a point on float dust (0.57 * 100 ==
+    56.999...). Non-finite parts read as 0.0. Integer hundredths come
+    from the decimal, not ``round(floored * 100)``, which raises
+    OverflowError past ~1e306.
+    """
+    from decimal import Decimal
+    from fractions import Fraction
+
+    scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
+    return scaled.numerator // scaled.denominator
+
+
 # ---------------------------------------------------------------------------
 # Data types
 # ---------------------------------------------------------------------------
@@ -349,20 +365,7 @@ def cluster_functions(
 
         if call_map:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
-            # Floor to hundredths in decimal via ``floor_places``: ``round``
-            # banker's-rounds (0.995 -> 1.0, 0.985 -> 0.98), and
-            # ``int(score * 100)`` loses a point on float dust (0.57 * 100 ==
-            # 56.999...). Non-finite parts read as 0.0. Integer hundredths come
-            # from the decimal, not ``round(floored * 100)``, which raises
-            # OverflowError past ~1e306.
-            from decimal import Decimal
-            from fractions import Fraction
-
-            def _hundredths(value: float) -> int:
-                scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
-                return scaled.numerator // scaled.denominator
-
-            hundredths = _hundredths(score) + _hundredths(boost)
+            hundredths = _score_hundredths(score) + _score_hundredths(boost)
             score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 

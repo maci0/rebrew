@@ -3054,10 +3054,11 @@ def _ident_query() -> Any:
     """Thread-local native query matching C identifiers."""
     query = getattr(_tls, "ident_query", None)
     if query is None:
-        import tree_sitter_c
-        from tree_sitter import Language, Query
+        from tree_sitter import Query
 
-        query = Query(Language(tree_sitter_c.language()), "(identifier) @id")
+        # Reuse the process Language from _get_parser; a second Language()
+        # paid the same C binding cost on every cold TLS slot.
+        query = Query(_get_parser()[1], "(identifier) @id")
         _tls.ident_query = query
     return query
 
