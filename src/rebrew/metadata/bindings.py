@@ -862,8 +862,11 @@ def _metadata_module_index(
     key = id(entries)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            cached = _METADATA_MODULE_INDEX[key]
-            return _module_index_copy(cached) if copy else cached
+            # ``.get``: owner and index are updated as a pair under this lock,
+            # but a divergent miss must rebuild rather than KeyError.
+            cached = _METADATA_MODULE_INDEX.get(key)
+            if cached is not None:
+                return _module_index_copy(cached) if copy else cached
     index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         index.setdefault((preset_module_key(module), va), []).append((module, entry))
@@ -873,8 +876,9 @@ def _metadata_module_index(
         # this one walked the table would overwrite a newer index.  Keep the
         # stored one, and evict the oldest entries past the cap.
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            cached = _METADATA_MODULE_INDEX[key]
-            return _module_index_copy(cached) if copy else cached
+            cached = _METADATA_MODULE_INDEX.get(key)
+            if cached is not None:
+                return _module_index_copy(cached) if copy else cached
         _METADATA_MODULE_INDEX[key] = index
         _METADATA_MODULE_INDEX_OWNER[key] = entries
         while len(_METADATA_MODULE_INDEX) > _METADATA_FILE_INDEX_MAX:
