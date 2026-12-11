@@ -3072,20 +3072,22 @@ class TestEncodingNegotiation:
     def test_append_chunk_and_show_more_step_stay_bounded(self) -> None:
         """Throttled Show-more must not re-grow into a single long layout task.
 
-        A 500-row step with 50-row slices, and later a 250-row step, still
-        recorded a long task on every narrow 4×-CPU sample
-        (docs/PERFORMANCE.md). The wire copy keeps the 100-row step (same as
-        the first page) and 25-row cold slice so a later edit cannot silently
-        undo that. Growing tables shrink the slice (15 at 200 rows, 10 at
-        400) and yield once before the first insert so the Show-more loading
-        label paints instead of sharing the click task with layout.
+        A 500-row step with 50-row slices, and later a 250- then 100-row
+        step, still recorded a long task on every narrow 4×-CPU sample
+        (docs/PERFORMANCE.md). The wire copy keeps the 50-row step and
+        25-row cold slice so a later edit cannot silently undo that. The
+        first filtered page stays at PAGE_LIMIT (100). Growing tables shrink
+        the slice (15 at 200 rows, 10 at 400) and yield once before the
+        first insert so the Show-more loading label paints instead of
+        sharing the click task with layout.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
         # PAGE_STEP is published on globalThis so the lazy /views.js module
         # import can read the same binding (classic const alone is invisible).
         assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
-        assert "const PAGE_STEP=100;" in APP_JS_WIRE
+        assert "const PAGE_STEP=50;" in APP_JS_WIRE
+        assert "const PAGE_LIMIT=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
         assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
         assert "existingCount>=400" in APP_JS_WIRE
