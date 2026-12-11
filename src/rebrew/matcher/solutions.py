@@ -783,7 +783,9 @@ def record_ga_run(
     parsed_generations = try_parse_int(generations)
     if parsed_generations is not None and parsed_generations > 0:
         record["generations"] = parsed_generations
-    if rng_seed is not None:
+    # type() rejects bool: isinstance(True, int) is true, and JSON would
+    # store true/false; Random(True) is Random(1), so a bool seed lies.
+    if type(rng_seed) is int:
         record["rng_seed"] = rng_seed
     if matched:
         # Solution fingerprint (see SolutionEntry): only wins seed later runs.

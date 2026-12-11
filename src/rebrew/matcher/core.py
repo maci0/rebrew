@@ -166,7 +166,9 @@ class GACheckpoint:
             "applied_mutations": sorted(self.applied_mutations),
             "restarts": self.restarts,
             "stagnant_gens": self.stagnant_gens,
-            "rng_seed": self.rng_seed,
+            # Drop a bool seed the same way from_dict does: True/False are
+            # ints under isinstance and would JSON-emit as true/false.
+            "rng_seed": self.rng_seed if type(self.rng_seed) is int else None,
         }
 
     @classmethod
@@ -231,5 +233,7 @@ class GACheckpoint:
             ),
             restarts=_counter(d.get("restarts", 0), field="restarts"),
             stagnant_gens=_counter(d.get("stagnant_gens", 0), field="stagnant_gens"),
-            rng_seed=seed if isinstance(seed, int) else None,
+            # type() rejects bool: isinstance(True, int) is true, so a
+            # hand-edited ``"rng_seed": true`` would resume as Random(1).
+            rng_seed=seed if type(seed) is int else None,
         )
