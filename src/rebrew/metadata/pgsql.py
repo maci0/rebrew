@@ -96,14 +96,19 @@ _ROOT_INDEX = (
 #: ``METADATA_FILENAMES``). ``provisioned_documents_named`` filters on
 #: ``right(path, len(name) + 1) = '/' || name`` (plus ``path = name`` at root),
 #: which otherwise scans the project per call. The leading ``project`` column
-#: scopes the lookup to one tenant, like the primary key.
+#: scopes the lookup to one tenant, like the primary key. The trailing
+#: ``path`` key makes each index covering for that query's ``(path, digest)``
+#: rows (SQLite parity: its v11 tail indexes carry ``path, content_sha256``),
+#: so the server hashes ``content`` from the heap row the index already
+#: points at instead of a second heap fetch per matched row; the digest
+#: itself cannot be indexed (it is computed from ``content`` per query).
 _TAIL_LENGTHS = (17, 18, 22)
 _TAIL_INDEXES = tuple(
     (f"rebrew_metadata_documents_path_tail{length}", f"right(path, {length})")
     for length in _TAIL_LENGTHS
 )
 _TAIL_INDEX_DDLS = tuple(
-    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}))"
+    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}), path)"
     for name, expr in _TAIL_INDEXES
 )
 # Literal SQL per tail length (no interpolation), each the exact expression

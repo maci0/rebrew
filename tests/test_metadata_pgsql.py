@@ -191,8 +191,11 @@ class TestPgsqlConfig:
         assert len(creates) == 2 + len(pgsql._TAIL_INDEX_DDLS)
         assert any(pgsql._INDEX_NAME in sql for sql in creates)
         assert any(pgsql._ROOT_INDEX_NAME in sql for sql in creates)
-        for name, _expr in pgsql._TAIL_INDEXES:
-            assert any(name in sql for sql in creates)
+        for name, expr in pgsql._TAIL_INDEXES:
+            # Covering tail index: ``path`` rides along as a trailing key so
+            # ``provisioned_documents_named`` reads its ``(path, digest)``
+            # rows from the index (SQLite v11 parity), not a heap fetch each.
+            assert any(f"({expr}), path)" in sql and name in sql for sql in creates)
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
@@ -671,7 +674,8 @@ class TestPgsqlSchemaCatalog:
     def test_writer_upgrades_a_v4_table_in_place(self, tmp_path: Path) -> None:
         # The table older releases left: the v4 path CHECK, no revision or
         # schema_version CHECK, no revision default, a tail index over the
-        # wrong key and a root index without its predicate.
+        # wrong key, a pre-covering tail index, and a root index without its
+        # predicate.
         from rebrew.metadata import pgsql
 
         catalog = _current_catalog()
@@ -679,6 +683,10 @@ class TestPgsqlSchemaCatalog:
         table["checks"] = {pgsql._PATH_CHECK_NAME: [pgsql._V4_PATH_CHECK, True]}
         del table["defaults"]["revision"]
         table["indexes"]["rebrew_metadata_documents_path_tail17"] = (True, " (path)")
+        table["indexes"]["rebrew_metadata_documents_path_tail18"] = (
+            True,
+            " (project, (right(path, 18)))",
+        )
         table["indexes"][pgsql._ROOT_INDEX_NAME] = (True, " (project, path text_pattern_ops)")
         store = _catalog_store(tmp_path, catalog)
         with pytest.raises(MetadataStorageError, match="unsupported"):
@@ -696,6 +704,7 @@ class TestPgsqlSchemaCatalog:
         assert sorted(sql.split()[-1] for sql in statements if sql.startswith("DROP INDEX")) == [
             f"public.{pgsql._ROOT_INDEX_NAME}",
             "public.rebrew_metadata_documents_path_tail17",
+            "public.rebrew_metadata_documents_path_tail18",
         ]
         assert _catalog_store(tmp_path, catalog)._present(catalog) is True
 
@@ -1089,7 +1098,8 @@ class TestPgsqlSchemaOnServer:
 
             # Replace it with the table and indexes an older release left:
             # the v4 path CHECK, no default on revision, a tail index over
-            # the wrong key, and a root index without its predicate.
+            # the wrong key, a pre-covering tail index (no trailing ``path``
+            # key), and a root index without its predicate.
             _sql(
                 dsn,
                 "DROP TABLE public.rebrew_metadata_documents",
@@ -1100,6 +1110,8 @@ class TestPgsqlSchemaOnServer:
                 "VALUES ('game', 'rebrew-functions.toml', 'format = 3', 4)",
                 "CREATE INDEX rebrew_metadata_documents_path_tail17 "
                 "ON public.rebrew_metadata_documents (path)",
+                "CREATE INDEX rebrew_metadata_documents_path_tail18 "
+                "ON public.rebrew_metadata_documents (project, (right(path, 18)))",
                 "CREATE INDEX rebrew_metadata_documents_path_root "
                 "ON public.rebrew_metadata_documents (project, path text_pattern_ops)",
             )
