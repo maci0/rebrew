@@ -8,13 +8,14 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field, fields
+from typing import override
 lazy import bisect
 lazy import copy
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
-lazy from typing import Any, ClassVar, Final, override
+lazy from typing import Any, ClassVar, Final
 
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
@@ -98,7 +99,9 @@ class ConflictCollector(set[tuple[str, int]]):
     while reads snapshot under the lock.
     """
 
-    __hash__ = set.__hash__  # mutable set: explicitly unhashable, as ``set`` itself
+    # Defining __eq__ without __hash__ (PLW1641): collectors are mutable
+    # set views, unhashable like set itself; equality stays member-wise.
+    __hash__: ClassVar[None] = None
 
     def _snapshot(self) -> set[tuple[str, int]]:
         with _BINDING_CONFLICTS_LOCK:

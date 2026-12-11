@@ -6404,6 +6404,7 @@ unshare() {
             "invalid-enum-member-annotation",
             "invalid-legacy-positional-parameter",
             "invalid-named-tuple-override",
+            "missing-override-decorator",
             "unsound-yield",
             "useless-overload-body",
         ):

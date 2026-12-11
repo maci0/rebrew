@@ -844,6 +844,12 @@ mismatched-namedtuple-name = "error"
 mismatched-sentinel-name = "error"
 mismatched-type-alias-name = "error"
 mismatched-typeddict-name = "error"
+# missing-override-decorator promoted (verified tree-clean with
+# `--error missing-override-decorator` on the ty-checked scope): the
+# findings were undecorated set-subclass overrides in
+# `metadata/bindings.py`; a missing @override is a silent contract
+# drift, not a warning to scroll past. Pinning error keeps it blocking
+# if --error-on-warning is ever dropped.
 missing-override-decorator = "error"
 possibly-missing-implicit-call = "error"
 possibly-missing-import = "error"
