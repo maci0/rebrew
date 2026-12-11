@@ -97,6 +97,9 @@ RUST_VERSION = 1.99.1
 MATURIN_VERSION = 1.15.0
 RUSTUP_VERSION = 1.29.3
 BIOME_VERSION = 2.6.6
+# CI apt pin is 2.16.01-1build1 (tools/ci_apt_install.sh); nasm --version
+# prints "NASM version 2.16.01". Drift warns, like bun.
+NASM_VERSION = 2.16.01
 
 # Single-file / nodeid override for the edit-test loop:
 #   make test-one T=tests/test_annotation_roundtrip.py
@@ -543,10 +546,14 @@ ensure-nasm:
 	  echo "Install it, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	  exit 1; \
 	fi; \
-	if ! nasm --version >/dev/null 2>&1; then \
+	nasm_out=$$(nasm --version 2>/dev/null || true); \
+	nasm_ver=$$(printf '%s\n' "$$nasm_out" | sed -n 's/.*NASM version \([0-9][0-9.]*\).*/\1/p' | head -n 1); \
+	if [ -z "$$nasm_ver" ]; then \
 	  echo "ERROR: nasm launcher present but broken (required for asm round-trip tests, same as CI)."; \
-	  echo "Install a working nasm, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	  echo "Install a working nasm $(NASM_VERSION), then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	  exit 1; \
+	elif [ "$$nasm_ver" != "$(NASM_VERSION)" ]; then \
+	  echo "WARNING: nasm $$nasm_ver differs from CI pin NASM_VERSION=$(NASM_VERSION) (apt 2.16.01-1build1). Asm round-trip bytes may differ; upgrade when you can."; \
 	fi
 
 # Soft check for setup / test-one: name the host dep before the first ``make test`` failure.
@@ -555,9 +562,15 @@ warn-nasm:
 	if ! command -v nasm >/dev/null 2>&1; then \
 	  echo "SKIPPED-nasm: nasm not on PATH (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
 	  echo "Install it before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
-	elif ! nasm --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-nasm: nasm launcher present but broken (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
-	  echo "Install a working nasm before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	else \
+	  nasm_out=$$(nasm --version 2>/dev/null || true); \
+	  nasm_ver=$$(printf '%s\n' "$$nasm_out" | sed -n 's/.*NASM version \([0-9][0-9.]*\).*/\1/p' | head -n 1); \
+	  if [ -z "$$nasm_ver" ]; then \
+	    echo "SKIPPED-nasm: nasm launcher present but broken (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
+	    echo "Install a working nasm $(NASM_VERSION) before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	  elif [ "$$nasm_ver" != "$(NASM_VERSION)" ]; then \
+	    echo "WARNING: nasm $$nasm_ver differs from CI pin NASM_VERSION=$(NASM_VERSION) (apt 2.16.01-1build1). Asm round-trip bytes may differ; upgrade when you can."; \
+	  fi; \
 	fi
 
 # Soft check for cc, pkg-config and json-c for setup and test-one.
@@ -1290,7 +1303,7 @@ doctor:
 	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
 	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
 	    warn-git) label='git on PATH (BinSync tests)' ;; \
-	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
+	    ensure-nasm) label="nasm $(NASM_VERSION) on PATH (make test; optional for test-one)" ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) or node on PATH (CI pin / fallback; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config, json-c, and unshare userns (native runner / make test)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \

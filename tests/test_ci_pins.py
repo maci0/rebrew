@@ -4624,10 +4624,20 @@ class TestCiPins:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
         assert "warn-nasm" in _makefile_prereqs("test-one")
         assert "ensure-nasm" in _makefile_prereqs("test")
+        # NASM_VERSION mirrors the ci_apt_install.sh pin: drift warns like bun.
+        text = _makefile_text()
+        m = re.search(r"(?m)^NASM_VERSION\s*=\s*(\S+)\s*$", text)
+        assert m is not None, "NASM_VERSION missing from Makefile"
+        apt = (ROOT / "tools/ci_apt_install.sh").read_text(encoding="utf-8")
+        assert f"[nasm]={m.group(1)}-" in apt, (
+            f"Makefile NASM_VERSION={m.group(1)} lacks apt pin in tools/ci_apt_install.sh"
+        )
+        for target in ("ensure-nasm", "warn-nasm"):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "NASM_VERSION" in recipe and "| head -n 1" in recipe, target
         # A broken nasm stub on PATH passes ``command -v`` while the
         # asm tests still fail opaquely: both the hard gate and the
         # soft warn must probe that nasm runs.
-        text = _makefile_text()
         for target in (
             "ensure-nasm",
             "warn-nasm",
@@ -4847,6 +4857,7 @@ class TestCiPins:
             "MATURIN_VERSION",
             "RUSTUP_VERSION",
             "BIOME_VERSION",
+            "NASM_VERSION",
             "COV_FLOOR",
         ):
             assert re.search(rf"(?m)^{name} = \S+\s*$", text), f"{name} pin missing"

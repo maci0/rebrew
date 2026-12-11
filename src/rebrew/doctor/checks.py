@@ -269,19 +269,26 @@ def toolchain_download_hint(path_str: str) -> str:
     if "7.0-win32" in path_str or "msvc-7.0" in path_str:
         return " Assemble it: rebrew toolchain vendor msvc-7.0"
     if "5.0-win32" in path_str or "msvc500" in path_str or "msvc-5.0" in path_str:
+        # Pinned commit, matching toolchains.json msvc-5.0 source (sha256 there).
         return (
-            " Download: https://codeload.github.com/archaic-msvc/msvc500/tar.gz/refs/heads/master"
+            " Download: https://codeload.github.com/archaic-msvc/msvc500/tar.gz/"
+            "8abf95ce980161ad87b0b02402269cce76988953"
         )
     if "6.0-win32" in path_str or "msvc-6.0" in path_str:
-        return " Download: https://github.com/itsmattkc/msvc-6.0-win32"
+        # Pinned commit, matching toolchains.json msvc-6.0 source (sha256 there).
+        return (
+            " Download: https://codeload.github.com/archaic-msvc/msvc600/tar.gz/"
+            "34d4fc4004e880b8d5c44ae5babd7229eeaad993"
+        )
     if "4.0-win32" in path_str or "msvc-4.0" in path_str:
         return " Download: " + _MIRROR.format(repo="msvc400", asset="MSVC400-master.tar.gz")
     if "4.2-win32" in path_str or "msvc-4.2" in path_str:
         # The vendored 4.2 tree comes from the archaic-msvc repo (its own
         # README + the pinned ToolchainSource); the itsmattkc mirror is a
-        # different, older snapshot.
+        # different, older snapshot. Pin the commit from toolchains.json.
         return (
-            " Download: https://codeload.github.com/archaic-msvc/msvc420/tar.gz/refs/heads/master"
+            " Download: https://codeload.github.com/archaic-msvc/msvc420/tar.gz/"
+            "b42c244f0a83ba15ba2ffb62b0dc240d7b2dea50"
         )
     if "wcc" in path_str or "watcom" in path_str:
         return " Download (Watcom C/C++): " + _MIRROR.format(

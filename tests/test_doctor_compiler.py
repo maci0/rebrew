@@ -108,7 +108,7 @@ class TestCompilerAvailability:
         )
         assert result.status == FAIL
         assert "CL.EXE not found" in result.message
-        assert "msvc-6.0-win32" in result.fix  # msvc-6.0 hint
+        assert "34d4fc4004e880b8d5c44ae5babd7229eeaad993" in result.fix  # pinned msvc-6.0 commit
 
     def test_wine_cl_missing_msvc400_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
@@ -797,6 +797,19 @@ class TestToolchainDownloadHint:
         from rebrew.doctor.checks import toolchain_download_hint
 
         assert toolchain_download_hint("tools/weird/cc") == ""
+
+    def test_msvc_hints_pin_commits_not_branch_heads(self) -> None:
+        """Doctor hints name toolchains.json commits, not refs/heads/master."""
+        from rebrew.doctor.checks import toolchain_download_hint
+
+        for path, commit in (
+            ("toolchain/msvc/5.0-win32/bin/cl.exe", "8abf95ce980161ad87b0b02402269cce76988953"),
+            ("toolchain/msvc/6.0-win32/bin/cl.exe", "34d4fc4004e880b8d5c44ae5babd7229eeaad993"),
+            ("toolchain/msvc/4.2-win32/bin/cl.exe", "b42c244f0a83ba15ba2ffb62b0dc240d7b2dea50"),
+        ):
+            hint = toolchain_download_hint(path)
+            assert commit in hint, (path, hint)
+            assert "refs/heads/" not in hint, (path, hint)
 
     def test_missing_image_fix_has_build_hint(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.doctor import check_compiler
