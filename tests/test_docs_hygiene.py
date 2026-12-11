@@ -28,6 +28,7 @@ import re
 from functools import cache
 from pathlib import Path
 
+from cli_json import cli_reference_text
 from stmt_walk import iter_statements
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS
@@ -622,10 +623,9 @@ def _prd_index_text() -> str:
     return (ROOT / "docs" / "prd" / "README.md").read_text(encoding="utf-8")
 
 
-@cache
 def _cli_md() -> str:
-    """``docs/CLI.md``; half a dozen CLI hygiene tests re-read it."""
-    return (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+    """``docs/CLI.md``; half a dozen CLI hygiene tests share the process cache."""
+    return cli_reference_text()
 
 
 @cache

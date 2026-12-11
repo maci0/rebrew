@@ -27,7 +27,7 @@ from typing import Any, override
 lazy from collections.abc import Generator, Iterator, Mapping
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, cli_reference_text
 from typer.testing import CliRunner
 
 from rebrew.coverage import dashboard as dashboard_module
@@ -6858,9 +6858,10 @@ size = 16
 _DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
+@cache
 def _cli_dashboard_section() -> str:
     """The `rebrew coverage serve` section of ``CLI.md``, from its heading to the next one."""
-    text = (_DOCS / "CLI.md").read_text(encoding="utf-8")
+    text = cli_reference_text()
     start = text.index("### `rebrew coverage serve`")
     end = text.index("\n## ", start)
     return text[start:end]

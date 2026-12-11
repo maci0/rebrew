@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Any, Self, cast
 
 import pytest
-from cli_json import cli_payload, undocumented_members
+from cli_json import cli_command_section, cli_payload, undocumented_members
 from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
@@ -387,8 +387,7 @@ class TestSkeletonCliModes:
         assert cli_payload(second)["action"] == "already_present"
         assert target.read_bytes() == after_first
         # docs/CLI.md names every member of the reply.
-        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
-        section = cli_md.split("### `rebrew skeleton`\n", 1)[1].split("\n### ", 1)[0]
+        section = cli_command_section("skeleton")
         assert "already_present" in section
         assert [
             key

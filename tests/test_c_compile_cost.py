@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,24 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools" / "c-compile-baseline"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 MAKEFILE = ROOT / "Makefile"
+
+
+@cache
+def _makefile_text() -> str:
+    """Makefile body; several gates in this module re-read it."""
+    return MAKEFILE.read_text(encoding="utf-8")
+
+
+@cache
+def _tool_text() -> str:
+    """``tools/c_compile_cost.py``; pin tests re-read the same source."""
+    return (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+
+
+@cache
+def _unshare_text() -> str:
+    """``compiler/unshare.py`` warning/hardening flags the cost tool must match."""
+    return (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
 
 
 def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +63,7 @@ def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(SystemExit, match="gcc/cc not on PATH"):
         c_compile_cost.pinned_cc()
     monkeypatch.setattr(shutil, "which", real_which)
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     assert 'shutil.which("gcc") or shutil.which("cc")' in tool
     assert '= shutil.which("cc")' not in tool
 
@@ -85,7 +104,7 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
     assert env.get("SCCACHE_DISABLE") == "1"
     assert "PKG_CONFIG_PATH" not in env
     assert "PKG_CONFIG_LIBDIR" not in env
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     assert '"CCACHE_DISABLE": "1"' in tool
     assert '"SCCACHE_DISABLE": "1"' in tool
 
@@ -118,14 +137,14 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     # helper. The Makefile -O0 gate and c-fast compile recipe must stay
     # in the same warning set, or the edit loop / cost check prices a
     # cheaper pass than CI and the helper build.
-    unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
+    unshare = _unshare_text()
     shipped = {
         token.strip('",')
         for token in unshare.split()
         if token.strip('",').startswith("-W") and not token.strip('",').startswith("-Wl,")
     }
     measured = {flag for flag in c_compile_cost._WARNING_FLAGS if flag.startswith("-W")}
-    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    tool = _tool_text()
     measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
     assert shipped <= measured
     assert '"-U_FORTIFY_SOURCE"' in tool or "'-U_FORTIFY_SOURCE'" in tool
@@ -137,7 +156,7 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     )
     for flag in c_compile_cost._SHIPPED_O2_OBJECT_FLAGS:
         assert flag in unshare, flag
-    makefile = MAKEFILE.read_text(encoding="utf-8")
+    makefile = _makefile_text()
     unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split("\nc-optimized-check:", 1)[
         0
     ]
@@ -459,7 +478,7 @@ class TestCiWiring:
         assert "C_COMPILE_REFRESH" not in run
         assert "--refresh" not in run
         assert "git diff" not in run
-        text = MAKEFILE.read_text(encoding="utf-8")
+        text = _makefile_text()
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline\n" in text
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert '--check "$(C_COMPILE_BASELINE)"' in recipe

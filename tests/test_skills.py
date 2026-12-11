@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from cli_json import cli_payload
+from cli_json import cli_command_section, cli_payload
 from typer.testing import CliRunner
 
 from rebrew.skills import _find_skill, _list_skills, parse_frontmatter
@@ -113,14 +113,11 @@ class TestCLISkillsList:
 
     def test_list_json_members_are_documented(self) -> None:
         """docs/CLI.md names every member `skills list --json` prints."""
-        from pathlib import Path
-
         result = runner.invoke(skills_app, ["list", "--json", "--limit", "1"])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
         assert payload["truncated"] is (payload["total"] > 1)
-        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
-        section = cli_md.split("### `rebrew skills list`\n", 1)[1].split("\n### ", 1)[0]
+        section = cli_command_section("skills list")
         assert [key for key in payload if f'"{key}"' not in section] == []
 
     def test_list_fields_require_json(self) -> None:

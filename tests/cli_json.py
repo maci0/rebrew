@@ -9,7 +9,11 @@ that view through :func:`cli_payload`.
 from __future__ import annotations
 
 import json
+from functools import cache
+from pathlib import Path
 from typing import Any
+
+_CLI_MD = Path(__file__).resolve().parents[1] / "docs" / "CLI.md"
 
 
 def cli_payload(result: Any) -> Any:
@@ -49,10 +53,19 @@ def _legacy_error(data: Any, result: Any) -> dict[str, Any] | None:
     return {"error": error["message"], "code": getattr(result, "exit_code", None)}
 
 
+@cache
+def cli_reference_text() -> str:
+    """``docs/CLI.md`` body; shared by reply-shape pins so the suite reads it once."""
+    return _CLI_MD.read_text(encoding="utf-8")
+
+
+@cache
+def cli_command_section(command: str) -> str:
+    """Body of ``### `rebrew <command>``` through the next ``### `` heading."""
+    return cli_reference_text().split(f"### `rebrew {command}`\n", 1)[1].split("\n### ", 1)[0]
+
+
 def undocumented_members(members: Any, command: str) -> list[str]:
     """Members of a JSON reply that the ``### `rebrew <command>``` section of docs/CLI.md never names."""
-    from pathlib import Path
-
-    cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
-    section = cli_md.split(f"### `rebrew {command}`\n", 1)[1].split("\n### ", 1)[0]
+    section = cli_command_section(command)
     return [key for key in members if f"`{key}`" not in section]
