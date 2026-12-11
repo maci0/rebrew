@@ -2596,7 +2596,7 @@ def _inventory_count(cfg: ProjectConfig, reversed_dir: Path) -> int:
         return 0
 
 
-def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
+def _library_header_rows(cfg: Any) -> Mapping[int, Mapping[str, str]]:
     """Rows the ``library_*.h`` headers of this target contribute, cached.
 
     Keyed on the target's source root, the header paths and their
@@ -2610,6 +2610,10 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
 
     The parse runs outside the lock and the publish inside it, so two
     workers racing on the same key both parse but only one entry survives.
+    The published value is a :class:`~types.MappingProxyType` of
+    per-row proxies: the cache hands the same object to concurrent
+    ``verify -j`` readers, so a caller cannot drop a VA (or rewrite a
+    row) another worker is iterating.
     """
     from rebrew.function_providers import compiled_source_annotations
     from rebrew.metadata.bindings import library_bindings_for_file, library_inventory_bindings
@@ -2680,10 +2684,12 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
             "name": entry.name,
             "symbol": entry.symbol,
         }
-    # Publish an immutable view: the cache hands this same mapping to
-    # concurrent readers, so a caller must not be able to mutate a row (or
-    # the row set) another worker is reading.
-    frozen: dict[int, Mapping[str, str]] = {va: MappingProxyType(row) for va, row in rows.items()}
+    # Freeze the row set and each row: a plain dict of MappingProxyType
+    # rows still lets one worker ``del``/``clear`` the VA map another is
+    # iterating under ``verify -j``.
+    frozen: Mapping[int, Mapping[str, str]] = MappingProxyType(
+        {va: MappingProxyType(row) for va, row in rows.items()}
+    )
     # Bounded LRU, not clear-on-miss: ``verify --all-targets`` walks one
     # target per iteration in this process, and a single slot re-parsed the
     # whole ``library_*.h`` tree on every target's turn.
@@ -2695,10 +2701,22 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     return frozen
 
 
-_LIBRARY_HEADER_CACHE: OrderedDict[Any, dict[int, Mapping[str, str]]] = OrderedDict()
+_LIBRARY_HEADER_CACHE: OrderedDict[Any, Mapping[int, Mapping[str, str]]] = OrderedDict()
 _LIBRARY_HEADER_CACHE_MAX = 8
 # Guarded: verify -j N resolves library VAs from worker threads.
 _LIBRARY_HEADER_CACHE_LOCK = threading.Lock()
+
+
+def clear_library_header_cache() -> None:
+    """Drop every retained library-header row map.
+
+    Callers that need an empty cache (tests, forced refresh) must go through
+    this helper: an unlocked ``_LIBRARY_HEADER_CACHE.clear()`` races the hit
+    path's ``move_to_end`` under :data:`_LIBRARY_HEADER_CACHE_LOCK`
+    (``KeyError``, or a torn dict under free-threading).
+    """
+    with _LIBRARY_HEADER_CACHE_LOCK:
+        _LIBRARY_HEADER_CACHE.clear()
 
 
 def _stat_identity(path: Path) -> tuple[int, int, int, int]:

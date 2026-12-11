@@ -1,6 +1,7 @@
 """Compiled library identities and evidence for prebuilt link providers."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -1079,14 +1080,77 @@ def test_library_header_rows_key_spans_root(
     # ``file`` identities against different roots must not share cached rows.
     from dataclasses import replace
 
-    from rebrew.verify.cli import _LIBRARY_HEADER_CACHE, _library_header_rows
+    from rebrew.verify.cli import (
+        _LIBRARY_HEADER_CACHE,
+        _library_header_rows,
+        clear_library_header_cache,
+    )
 
     cfg = _project(tmp_path)
     other_root = tmp_path / "elsewhere"
     other_root.mkdir()
     alt = replace(cfg, root=other_root)
-    _LIBRARY_HEADER_CACHE.clear()
+    clear_library_header_cache()
     _library_header_rows(cfg)
     first = set(_LIBRARY_HEADER_CACHE)
     _library_header_rows(alt)
     assert len(_LIBRARY_HEADER_CACHE) == len(first) + 1
+
+
+def test_library_header_rows_are_immutable(tmp_path: Path) -> None:
+    """Cached rows refuse mutation so verify -j workers cannot corrupt peers."""
+    from types import MappingProxyType
+
+    from rebrew.verify.cli import _library_header_rows, clear_library_header_cache
+
+    cfg = _project(tmp_path)
+    clear_library_header_cache()
+    rows = _library_header_rows(cfg)
+    assert isinstance(rows, MappingProxyType)
+    with pytest.raises(TypeError):
+        rows[0xDEAD] = {"kind": "LIBRARY", "module": "", "name": "x", "symbol": "_x"}  # type: ignore[index]
+    if rows:
+        first = next(iter(rows.values()))
+        assert isinstance(first, MappingProxyType)
+        with pytest.raises(TypeError):
+            first["kind"] = "FUNCTION"  # type: ignore[index]
+    assert _library_header_rows(cfg) is rows
+
+
+def test_library_header_cache_survives_concurrent_clear(tmp_path: Path) -> None:
+    """Locked clear must not KeyError against a concurrent hit-path reinsert."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rebrew.verify.cli import _library_header_rows, clear_library_header_cache
+
+    cfg = _project(tmp_path)
+    clear_library_header_cache()
+    assert isinstance(_library_header_rows(cfg), Mapping)
+    errors: list[BaseException] = []
+    start = threading.Barrier(9, timeout=5)
+
+    def lookup() -> None:
+        start.wait()
+        try:
+            for _ in range(64):
+                rows = _library_header_rows(cfg)
+                list(rows.items())
+        except BaseException as exc:
+            errors.append(exc)
+
+    def clear() -> None:
+        start.wait()
+        try:
+            for _ in range(64):
+                clear_library_header_cache()
+        except BaseException as exc:
+            errors.append(exc)
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        futs = [pool.submit(lookup) for _ in range(8)]
+        futs.append(pool.submit(clear))
+        for fut in futs:
+            fut.result(timeout=10)
+    assert errors == []
+    assert isinstance(_library_header_rows(cfg), Mapping)
