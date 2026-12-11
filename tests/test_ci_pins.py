@@ -325,6 +325,12 @@ def _cmake_define_values_re(name: str) -> re.Pattern[str]:
 
 
 @cache
+def _shell_assign_value_re(name: str) -> re.Pattern[str]:
+    """``NAME=digits`` finder; retry-policy gates re-scan the same two names."""
+    return re.compile(rf"(?m)^{re.escape(name)}=(\d+)$")
+
+
+@cache
 def _makefile_uv_targets() -> set[str]:
     """Targets whose recipe actually executes ``uv``, read from the Makefile.
 
@@ -1230,8 +1236,8 @@ class TestCiPins:
         assert "sleep $((attempt * RETRY_BASE_DELAY_SECONDS))" in text
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         assert "GIT_TERMINAL_PROMPT=0" in text
@@ -1778,8 +1784,8 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         # A missing curl/tar/java fails every attempt identically, so the loop
@@ -1929,8 +1935,8 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         # A missing curl fails every attempt identically, so the loop would
@@ -8193,8 +8199,8 @@ class TestCiUvSync:
         helper = _repo_text(self.HELPER)
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value = re.search(rf"(?m)^{name}=(\d+)$", helper)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value = _shell_assign_value_re(name).search(helper)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value is not None and apt_match is not None, name
             assert apt_match.group(1) == value.group(1), name
 

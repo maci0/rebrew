@@ -25,6 +25,9 @@ from rebrew.compiler.toolchain import (
 )
 from rebrew.toolchain_cli.smoke import DOCKER_BUILD_TIMEOUT_S
 
+#: Dockerfile ENTRYPOINT wrapper; image-entrypoint gate scans every toolchain.
+_DOCKERFILE_ENTRYPOINT_RE = re.compile(r'^ENTRYPOINT \["([^"]+)"\]', re.MULTILINE)
+
 
 class _FakeProc:
     def __init__(self, rc: int = 0, out: str = "", err: str = "") -> None:
@@ -2096,8 +2099,6 @@ class TestDockerfileSanity:
     def test_image_entrypoint_matches_dockerfile(self) -> None:
         """ToolchainSpec.image_entrypoint equals its Dockerfile's ENTRYPOINT
         wrapper, so the two cannot drift."""
-        import re
-
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         repo = self._repo()
@@ -2108,11 +2109,7 @@ class TestDockerfileSanity:
             dockerfile = repo / spec.family / verarch / "Dockerfile"
             if not dockerfile.is_file():
                 continue
-            match = re.search(
-                r'^ENTRYPOINT \["([^"]+)"\]',
-                dockerfile.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
+            match = _DOCKERFILE_ENTRYPOINT_RE.search(dockerfile.read_text(encoding="utf-8"))
             assert match is not None, f"{dockerfile.relative_to(repo)}: no ENTRYPOINT line"
             assert spec.image_entrypoint == match.group(1), name
 

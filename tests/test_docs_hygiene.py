@@ -46,6 +46,8 @@ _CLI_HEADING_RE = re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.M)
 _CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.M)
 #: Long-option tokens inside a documented table cell.
 _LONG_OPTION_RE = re.compile(r"--[a-z0-9-]+")
+#: Entry Points table row: command, surface count, purpose (one pass, not per cmd).
+_ENTRY_POINTS_ROW_RE = re.compile(r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \| ([^|]+) \|")
 #: Backticked dotted names on an ``Externals`` allowlist line.
 _EXTERNALS_NAME_RE = re.compile(r"`([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)`")
 #: Draw.io cell values and the CLI route tokens they may carry.
@@ -319,12 +321,9 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
             return 1 + sum(surface_count(child) for child in command.commands.values())
         return 1
 
-    documented = {
-        name: int(count)
-        for name, count in re.findall(
-            r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \|", reference
-        )
-    }
+    rows = _ENTRY_POINTS_ROW_RE.findall(reference)
+    documented = {name: int(count) for name, count, _purpose in rows}
+    purposes = {name: purpose.strip() for name, _count, purpose in rows}
     assert isinstance(root, TyperGroup)
     actual = {name: surface_count(command) for name, command in root.commands.items()}
     assert documented == actual, (
@@ -333,8 +332,7 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
     # The Purpose column quotes each top-level command's help first line.
     for name, command in root.commands.items():
         paragraph = (command.help or "").strip().split("\n\n", 1)[0].replace("\n", " ")
-        row = re.search(rf"\| \[`rebrew {name}`\]\([^)]*\) \| \d+ \| ([^|]+) \|", reference)
-        assert row is not None and row.group(1).strip() == paragraph, (
+        assert purposes.get(name) == paragraph, (
             f"docs/CLI.md Entry Points purpose for {name!r} should quote its help: {paragraph!r}"
         )
 
