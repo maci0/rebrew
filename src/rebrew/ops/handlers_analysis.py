@@ -861,13 +861,14 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
                 kinds: dict[str, list[str]] = result.pop("kinds")
                 entries: list[dict[str, Any]] = []
                 size = 0
+                max_files = ops_binding("MAX_REPORT_FILES", MAX_REPORT_FILES)
+                max_bytes = ops_binding("MAX_REPORT_BYTES", MAX_REPORT_BYTES)
                 for path in sorted(out.rglob("*")):
                     if path.is_symlink():
                         raise report_output_invalid("the generated report holds a symlink")
                     if path.is_file():
-                        size += path.stat().st_size
-                        max_files = ops_binding("MAX_REPORT_FILES", MAX_REPORT_FILES)
-                        max_bytes = ops_binding("MAX_REPORT_BYTES", MAX_REPORT_BYTES)
+                        file_size = path.stat().st_size
+                        size += file_size
                         if len(entries) >= max_files or size > max_bytes:
                             raise report_output_invalid(
                                 f"the generated report is over {max_files} files "
@@ -881,7 +882,7 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
                         entries.append(
                             {
                                 "path": relative,
-                                "size": path.stat().st_size,
+                                "size": file_size,
                                 "digest": sha256_file(path),
                                 "kinds": kinds[relative],
                             }

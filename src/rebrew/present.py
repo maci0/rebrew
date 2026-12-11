@@ -57,17 +57,26 @@ def filled_cells(part: float, whole: float, width: int = BAR_WIDTH) -> int:
     # cells instead of 29). Float inputs read through their shortest
     # repr decimal, like ``utils.floor_pct``'s stored-percent lane, so a
     # share the caller wrote as a decimal floors at that decimal.
-    from decimal import Decimal
-    from fractions import Fraction
+    # Decimal division floors identically to the exact rational for a
+    # quotient whose cell count fits in *width*: a quotient landing
+    # exactly on an integer is representable, and any other quotient
+    # stays clear of the integer below it by more than the rounding
+    # error at the precision pinned below (the repr decimals carry at
+    # most 17 significant digits), so ``int()`` truncating the
+    # non-negative quotient floors it without the Fraction detour this
+    # per-bar call used to pay. The context is pinned because a caller
+    # lowering the thread-global precision must not move the floor.
+    from decimal import Decimal, localcontext
 
     try:
-        exact = Fraction(Decimal(repr(part))) * width / Fraction(Decimal(repr(whole)))
+        if part >= whole:
+            return width
+        with localcontext() as ctx:
+            ctx.prec = 28
+            quot = (Decimal(repr(part)) * width) / Decimal(repr(whole))
+        cells = int(quot)
     except ValueError, ZeroDivisionError, OverflowError:
         cells = int(ratio)
-    else:
-        if exact >= width:
-            return width
-        cells = exact.numerator // exact.denominator
     if cells <= 0:
         return 1
     return min(width, cells)
