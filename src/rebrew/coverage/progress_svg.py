@@ -208,10 +208,16 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         )
         top = y + 30 + _NAME_LEADING * (len(names[name]) - 1)
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
-        for index, (_, state) in enumerate(sorted(items)):
-            x = 24 + index % 133 * 5
-            cy = top + index // 133 * 5
-            paths[state].append(f"M{x} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
+        # Stepped columns/rows replace a divmod per block: same ``index % 133``
+        # and ``index // 133`` values, advanced one block at a time.
+        col = 24
+        cy = top
+        for _, state in sorted(items):
+            paths[state].append(f"M{col} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
+            col += 5
+            if col >= 24 + 133 * 5:
+                col = 24
+                cy += 5
         for state, commands in paths.items():
             if commands:
                 parts.append(
@@ -220,9 +226,15 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                 )
         y += heights[name]
     parts.append('<g id="legend">')
-    for index, (state, (color, label)) in enumerate(MAP_COLORS.items()):
-        x = 24 + index % 5 * 133
-        cy = y + index // 5 * 22
+    legend_x = 24
+    legend_y = y
+    for state, (color, label) in MAP_COLORS.items():
+        x = legend_x
+        cy = legend_y
+        legend_x += 133
+        if legend_x >= 24 + 5 * 133:
+            legend_x = 24
+            legend_y += 22
         hole = "m2 2v5h5v-5z" if state in _HOLLOW else ""
         parts.append(f'<path fill="{color}" d="M{x} {cy}h9v9h-9z{hole}"/>')
         parts.append(

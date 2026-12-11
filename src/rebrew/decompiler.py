@@ -23,7 +23,6 @@ import logging
 import re
 import threading
 from dataclasses import dataclass
-from functools import cache
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
@@ -905,16 +904,15 @@ _KUNA_STORAGE_RE = re.compile(r"\b(?:extern|static|typedef)\b[^;\n]*")
 #: A definition or prototype whose declarator is an address label.
 # A parenthesized pointer (``(*dat_…)``, ``(__cdecl *dat_…)``,
 # ``(* const dat_…)``) already declares the label. The name is not
-# a fresh ``extern int``.
-@cache
-def _kuna_decl_line_re() -> re.Pattern[str]:
-    return re.compile(
-        r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
-        r"(?:[A-Za-z_]\w*[ \t]+)+"
-        r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
-        r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
-        re.MULTILINE,
-    )
+# a fresh ``extern int``. Built once at import: ``CALLING_CONVENTION`` is a
+# fixed string here, so a cached factory only re-keyed on every seed.
+_KUNA_DECL_LINE_RE = re.compile(
+    r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
+    r"(?:[A-Za-z_]\w*[ \t]+)+"
+    r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
+    r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
+    re.MULTILINE,
+)
 
 
 #: C99 spellings mapped in one pass in :func:`kuna_seed_source` (three
@@ -973,7 +971,7 @@ def _kuna_declarations(source: str) -> list[str]:
                 if at != -1 and at < cut:
                     cut = at
             declared.update(_KUNA_LABEL_RE.findall(head[:cut]))
-    declared.update(match.group(1) for match in _kuna_decl_line_re().finditer(source))
+    declared.update(match.group(1) for match in _KUNA_DECL_LINE_RE.finditer(source))
     declared &= name_set
     out: list[str] = []
     for name in names:

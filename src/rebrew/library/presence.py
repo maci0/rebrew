@@ -54,9 +54,10 @@ def _require_presence_ratio(min_ratio: float) -> Fraction:
             raise ValueError("min_ratio must be a finite number in [0, 1]")
     except OverflowError as exc:
         raise ValueError("min_ratio must be a finite number in [0, 1]") from exc
-    if not 0.0 <= float(min_ratio) <= 1.0:
+    value = float(min_ratio)
+    if not 0.0 <= value <= 1.0:
         raise ValueError("min_ratio must be a finite number in [0, 1]")
-    return Fraction(str(float(min_ratio)))
+    return Fraction(str(value))
 
 
 def _require_presence_fixed(min_fixed: int) -> int:
@@ -99,7 +100,8 @@ app = typer.Typer(
 
 def _body_reloc_slots(body: bytes, relocs: set[int]) -> list[int]:
     """Reloc offsets that fall inside *body*; shared by anchor and locate."""
-    return [i for i in relocs if 0 <= i < len(body)]
+    body_len = len(body)
+    return [i for i in relocs if 0 <= i < body_len]
 
 
 def _anchor(body: bytes, reloc_slots: list[int]) -> tuple[int, bytes] | None:
@@ -108,11 +110,13 @@ def _anchor(body: bytes, reloc_slots: list[int]) -> tuple[int, bytes] | None:
     *reloc_slots* are the in-body reloc offsets (see :func:`_body_reloc_slots`);
     sorted once so each window is a bisect, not ``width`` set probes.
     """
-    width = min(ANCHOR_BYTES, max(8, len(body)))
+    body_len = len(body)
+    width = min(ANCHOR_BYTES, max(8, body_len))
     ordered = sorted(reloc_slots)
-    for start in range(0, max(0, len(body) - width) + 1, 4):
+    ordered_len = len(ordered)
+    for start in range(0, max(0, body_len - width) + 1, 4):
         i = bisect.bisect_left(ordered, start)
-        if i < len(ordered) and ordered[i] < start + width:
+        if i < ordered_len and ordered[i] < start + width:
             continue
         window = body[start : start + width]
         if window.count(0) >= 10:
@@ -134,8 +138,10 @@ def locate_body(
     # Reloc slots inside *body* once: every window hit used to re-filter the
     # full reloc set, which paid O(|relocs|) per candidate on large objects.
     slots = reloc_slots if reloc_slots is not None else _body_reloc_slots(body, relocs)
-    total = len(body) - len(slots)
-    if total < min_fixed or len(body) < 8:
+    body_len = len(body)
+    text_len = len(text)
+    total = body_len - len(slots)
+    if total < min_fixed or body_len < 8:
         return None
     anchor = _anchor(body, slots)
     if anchor is None:
@@ -145,8 +151,8 @@ def locate_body(
     pos = text.find(window)
     while pos >= 0:
         base = pos - start
-        if base >= 0 and base + len(body) <= len(text):
-            window_ref = text[base : base + len(body)]
+        if base >= 0 and base + body_len <= text_len:
+            window_ref = text[base : base + body_len]
             # A byte matches where the XOR of the two bodies is zero:
             # big-int XOR plus bytes.count run over whole words in C
             # instead of one Python comparison per byte per anchor hit
@@ -154,8 +160,8 @@ def locate_body(
             # status.compare_file_bytes). Chunked so a huge body never
             # materializes one giant int.
             same_total = 0
-            for off in range(0, len(body), _COMPARE_CHUNK):
-                end = min(off + _COMPARE_CHUNK, len(body))
+            for off in range(0, body_len, _COMPARE_CHUNK):
+                end = min(off + _COMPARE_CHUNK, body_len)
                 xor = int.from_bytes(window_ref[off:end], "little") ^ int.from_bytes(
                     body[off:end], "little"
                 )

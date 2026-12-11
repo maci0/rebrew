@@ -356,13 +356,15 @@ def parse_coff_obj(
         by_value = sorted(((sym.value, name) for sym, name in section_syms), key=lambda row: row[0])
         values = [value for value, _ in by_value]
         addresses = [row[0] for row in relocations]
+        content_len = len(content)
+        ordered_len = len(ordered)
         for sym, sym_name in section_syms:
             if sym.value not in starts:
                 continue
             func_start = sym.value
             idx = bisect.bisect_right(ordered, func_start)
-            func_end = ordered[idx] if idx < len(ordered) else len(content)
-            if func_end > len(content) or func_end - func_start < 4:
+            func_end = ordered[idx] if idx < ordered_len else content_len
+            if func_end > content_len or func_end - func_start < 4:
                 continue
             inside = by_value[
                 bisect.bisect_right(values, func_start) : bisect.bisect_left(values, func_end)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from functools import cache
 lazy import base64
 lazy import hashlib
 lazy import json
@@ -586,15 +585,30 @@ CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 
 #: Max-effort compression (zstd 19 runs at MB/s) cost ~10 ms import time on
 #: every `rebrew` command (CLI composition imports this module), so build on
-#: the first serving request; the server is the only caller.
-@cache
-def _precompressed(raw: bytes, encoding: WireEncoding) -> bytes:
-    return precompress(raw, encoding) or raw
-
-
+#: the first serving request; the server is the only caller. Each blob keeps
+#: its own memo cell (see ``_blob``); no shared cache key hashes raw bytes
+#: per request.
 def _blob(raw: bytes, encoding: WireEncoding) -> Callable[[], bytes]:
-    """Zero-argument accessor for one lazily built precompressed blob."""
-    return lambda: _precompressed(raw, encoding)
+    """Zero-argument accessor for one lazily built precompressed blob.
+
+    Each blob memoizes in its own cell: the shared ``_precompressed``
+    cache keyed its entry by hashing and comparing up to 29 KiB of raw
+    bytes on every serving request, to reach a result fixed for this
+    blob's life.
+    """
+    built: bytes | None = None
+
+    def blob() -> bytes:
+        nonlocal built
+        if built is None:
+            built = _precompressed_unshared(raw, encoding)
+        return built
+
+    return blob
+
+
+def _precompressed_unshared(raw: bytes, encoding: WireEncoding) -> bytes:
+    return precompress(raw, encoding) or raw
 
 
 index_html_zstd = _blob(INDEX_HTML_BYTES, "zstd")
