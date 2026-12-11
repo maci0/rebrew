@@ -891,6 +891,26 @@ def _write_target(node: typing.Any, data: bytes) -> tuple[str, bool] | None:
     return None
 
 
+def _counts_as_written_object(
+    name: str, is_pointee: bool, info_by_name: dict[str, dict[str, typing.Any]]
+) -> bool:
+    """Whether a ``(name, is_pointee)`` write target forbids a ``const`` definition.
+
+    Single owner for the rule shared by :func:`collect_written_symbols` (the
+    standalone scan) and the ``collect_written`` tail of
+    :func:`_collect_externs` (the cached scan): the two copies must not drift,
+    or a symbol could be emitted ``const`` by one path and writable by the
+    other. A function name never counts; a pointee store counts only when the
+    object is neither an array nor a pointer-typed object (``*p = x`` and
+    ``p[i] = x`` write the pointee/storage, not the pointer object itself).
+    """
+    info = info_by_name.get(name)
+    if info and info.get("is_func"):
+        return False
+    pointee_store = is_pointee and not (info and info.get("is_array"))
+    return not (pointee_store and info and "*" in str(info.get("type", "")))
+
+
 def collect_written_symbols(
     src_dir: Path, extern_info: dict[str, dict[str, typing.Any]] | None = None
 ) -> set[str]:
@@ -922,11 +942,8 @@ def collect_written_symbols(
                 target = _write_target(lhs, data)
                 if target is not None:
                     name, is_pointee = target
-                    info = info_by_name.get(name)
-                    if not (info and info.get("is_func")):
-                        pointee_store = is_pointee and not (info and info.get("is_array"))
-                        if not (pointee_store and info and "*" in str(info.get("type", ""))):
-                            written.add(name)
+                    if _counts_as_written_object(name, is_pointee, info_by_name):
+                        written.add(name)
             stack.extend(node.named_children)
     return written
 
@@ -1447,11 +1464,8 @@ def collect_source_facts(
     written: set[str] = set()
     if collect_written:
         for name, is_pointee in raw_writes:
-            info = externs.get(name)
-            if not (info and info.get("is_func")):
-                pointee_store = is_pointee and not (info and info.get("is_array"))
-                if not (pointee_store and info and "*" in str(info.get("type", ""))):
-                    written.add(name)
+            if _counts_as_written_object(name, is_pointee, externs):
+                written.add(name)
 
     return externs, called, aliases, written
 

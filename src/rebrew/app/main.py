@@ -1614,7 +1614,13 @@ def _cache_doc_if_fresh(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] 
 def _cache_doc_write(
     cache_path: Any, key: dict[str, Any], extra_paths: list[str], body: dict[str, Any]
 ) -> None:
-    """Best-effort atomic write of a cache entry with *body* fields merged in."""
+    """Best-effort atomic write of a cache entry with *body* fields merged in.
+
+    A body a strict JSON encoder rejects (a non-finite float) is not cached:
+    ``msgspec`` encodes one as ``null``, so a warm hit would print a different
+    document than the cold run that raised. The strict ``json`` probe keeps
+    the cached payload identical to what :func:`_fast_json_print` prints.
+    """
     extra_stats: list[list[Any]] = []
     for p in extra_paths:
         st = _cmake_stat_tuple(p)
@@ -1622,6 +1628,9 @@ def _cache_doc_write(
             return
         extra_stats.append([p, st])
     try:
+        import json
+
+        json.dumps(body, allow_nan=False)
         import msgspec
 
         payload = msgspec.json.encode({"key": key, "extra_stats": extra_stats, **body})
