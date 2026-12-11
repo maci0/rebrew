@@ -555,11 +555,15 @@ class TestMatcherBenchmarkWindow:
         import sys
         import time
 
+        spawned: list[subprocess.Popen[bytes]] = []
+
         def run_handoff() -> Any:
-            subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(0.05)"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            spawned.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(0.05)"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             )
             return {"v": [1, 2, 3]}
 
@@ -576,7 +580,8 @@ class TestMatcherBenchmarkWindow:
                     "cache_state": "x",
                 }
             )
-        time.sleep(0.3)
+        for child in spawned:
+            child.wait(timeout=5)
 
     def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Per-run verify must refuse a timed run returning an emptied result.

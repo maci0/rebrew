@@ -74,17 +74,22 @@ def test_measure_refuses_unawaited_child_work() -> None:
     import sys
     import time
 
+    spawned: list[subprocess.Popen[bytes]] = []
+
     def handoff() -> int:
-        subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(0.05)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        spawned.append(
+            subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.05)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         )
         return 42
 
     with pytest.raises(RuntimeError, match="unwaited"):
         bench._measure(handoff, 1)
-    time.sleep(0.3)
+    for child in spawned:
+        child.wait(timeout=5)
 
 
 def test_archive_cache_state_does_not_claim_omf_clear() -> None:

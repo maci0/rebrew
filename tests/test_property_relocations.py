@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fuzz_harness import apply_mutations
-from hypothesis import event, given, settings
+from hypothesis import event, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
@@ -52,8 +52,13 @@ def _spans_or_refuse(blob: bytes, suffix: str) -> list[tuple[int, int]] | None:
 
 
 class TestRelocationSpansFuzz:
+    # Pin the parsed arm: mutated fixtures are refused most of the time,
+    # so without an example the loop below asserts nothing on the draws
+    # that reach it and a relocation_spans that refused every mutated
+    # image would pass unseen.
     @_SETTINGS
     @given(_mutated(_PE_SEED))
+    @example(_PE_SEED)
     def test_pe_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:  # type: ignore[misc]
         spans = _spans_or_refuse(blob, ".exe")
         event("parsed" if spans is not None else "rejected")
@@ -66,6 +71,7 @@ class TestRelocationSpansFuzz:
 
     @_SETTINGS
     @given(_mutated(_ELF_SEED))
+    @example(_ELF_SEED)
     def test_elf_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:  # type: ignore[misc]
         spans = _spans_or_refuse(blob, ".elf")
         event("parsed" if spans is not None else "rejected")
@@ -111,4 +117,7 @@ class TestRelocationSpansFuzz:
         for address, width in spans:
             data = extract_bytes_at_va(info, address, width, trim_padding=False)
             assert data is not None
-            assert len(data) >= width
+            # Exactly the declared width: a span whose backing read
+            # returned the whole remaining section would still satisfy
+            # ``>= width`` while masking bytes past the fixup.
+            assert len(data) == width

@@ -464,17 +464,25 @@ class TestMeasurement:
         import sys
         import time
 
+        spawned: list[subprocess.Popen[bytes]] = []
+
         def handoff() -> int:
-            subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(0.05)"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            spawned.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(0.05)"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             )
             return 42
 
         with pytest.raises(RuntimeError, match="unwaited"):
             bench.measure(handoff, repeat=3)
-        time.sleep(0.3)
+        # Wait for the detached children instead of a fixed sleep: on a
+        # loaded host a 0.3s guess leaves them running into the waited
+        # measurement below, polluting its child-CPU samples.
+        for child in spawned:
+            child.wait(timeout=5)
 
         def waited() -> int:
             subprocess.run([sys.executable, "-c", "pass"], check=True)
