@@ -683,6 +683,30 @@ class TestGenGlobalsHeader:
         assert "mapconv 4.0" in out.read_text(encoding="utf-8")
 
 
+class TestDataListPagination:
+    def test_list_json_paginates_globals(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.data.cli import app
+
+        cfg = _cfg(tmp_path)
+        write_source(
+            cfg.reversed_dir / "g.c",
+            "int alpha;\nint beta;\nint gamma;\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("rebrew.data.cli.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["list", "--json", "--offset", "1", "--limit", "1"])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["count"] == 3
+        assert payload["summary"]["total"] == 3
+        assert payload["offset"] == 1
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert list(payload["globals"]) == ["beta"]
+
+
 class TestRenderers:
     def testrender_globals_empty(self) -> None:
         from io import StringIO

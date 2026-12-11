@@ -89,6 +89,38 @@ class TestOrphansList:
         res = CliRunner().invoke(app, ["list", "--json"])
         assert res.exit_code == 0, res.output
         payload = cli_payload(res)
+        assert payload["count"] == 1
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
+        assert payload["orphans"] == [
+            {
+                "module": "SERVER",
+                "va": "0x2000",
+                "store": "rebrew-functions.toml",
+                "status": "STUB",
+            }
+        ]
+
+    def test_json_paginates_orphans(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["SERVER.0x1000"]\nstatus = "STUB"\nsize = 16\n\n'
+            '["SERVER.0x2000"]\nstatus = "STUB"\nsize = 16\n\n'
+            '["SERVER.0x3000"]\nstatus = "STUB"\nsize = 16\n',
+            encoding="utf-8",
+        )
+        res = CliRunner().invoke(app, ["list", "--json", "--offset", "0", "--limit", "1"])
+        assert res.exit_code == 0, res.output
+        payload = cli_payload(res)
+        assert payload["count"] == 2
+        assert payload["offset"] == 0
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
         assert payload["orphans"] == [
             {
                 "module": "SERVER",

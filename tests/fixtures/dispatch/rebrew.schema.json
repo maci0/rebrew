@@ -5631,6 +5631,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "count": {
+            "type": "integer"
+          },
           "data_annotations": {
             "items": {
               "additionalProperties": false,
@@ -5797,6 +5800,19 @@
             },
             "type": "object"
           },
+          "limit": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
           "sections": {
             "oneOf": [
               {
@@ -5882,6 +5898,9 @@
             ],
             "type": "object"
           },
+          "truncated": {
+            "type": "boolean"
+          },
           "type_conflicts": {
             "items": {
               "additionalProperties": false,
@@ -5940,7 +5959,11 @@
           "type_conflicts",
           "summary",
           "sections",
-          "unread"
+          "unread",
+          "count",
+          "offset",
+          "limit",
+          "truncated"
         ],
         "type": "object"
       },

@@ -4064,9 +4064,14 @@ type-sized spans. When the binary's sections are not read, `--json` answers
 `missing` (no binary) or `scan-failed` (unparseable); globals then carry no
 section. `rebrew.data_list` answers this reply.
 
+`--offset` and `--limit` page the displayed and JSON `globals` after conflict
+filtering; `count` and `summary.total` stay the unpaged total. `--summary`
+skips paging (it emits section progress only).
+
 
 ```bash
 rebrew data list --json
+rebrew data list --offset 20 --limit 10 --json
 ```
 
 | Argument or option | Type | Default | Meaning |
@@ -4074,6 +4079,8 @@ rebrew data list --json
 | `--link-map` | path | none | MSVC link map for library data owners (default: raw_link's .map) |
 | `--conflicts` | flag | `False` | Show only globals with type conflicts |
 | `--summary` | flag | `False` | Show section-level summary only |
+| `--limit` | int | unlimited | Maximum globals to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many globals before listing |
 | `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 `--all-targets` reports each target independently in configured order with its
@@ -7423,13 +7430,20 @@ Use `rebrew orphans <operation> --help` for exact arguments and examples.
 
 List metadata entries without a source identity.
 
+`--offset` and `--limit` page the orphan rows; JSON keeps `count` as the
+unpaged total and adds `offset`, `limit`, and `truncated`. Support-file
+purposes stay unpaged beside the page.
+
 
 ```bash
 rebrew orphans list --json
+rebrew orphans list --offset 20 --limit 10 --json
 ```
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--limit` | int | unlimited | Maximum orphans to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many orphans before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew orphans prune`

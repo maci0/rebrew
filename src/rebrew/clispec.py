@@ -528,6 +528,28 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "size", "type": "integer"},
             {"name": "name", "type": "string"},
         ]
+    elif path == "data list":
+        # Paginated globals inventory: summary.total / count stay the unpaged
+        # size while globals / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "name", "type": "string"},
+            {"name": "va", "type": "string"},
+            {"name": "type", "type": "string"},
+            {"name": "section", "type": "string"},
+        ]
+    elif path == "orphans list":
+        # Paginated orphan rows: count stays the unpaged total while orphans /
+        # offset / limit / truncated describe the page (support_files stay full).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "module", "type": "string"},
+            {"name": "va", "type": "string"},
+            {"name": "store", "type": "string"},
+            {"name": "status", "type": "string"},
+        ]
     elif path in {"build check-text-placement", "build check-data-placement"}:
         # Paginated mismatch lists: the JSON payload carries offset/limit/
         # truncated and the text list is cut by --limit, so a script paging

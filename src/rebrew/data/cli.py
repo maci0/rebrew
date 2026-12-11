@@ -25,10 +25,12 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    page_truncated,
     parse_va,
     print_report,
     refusal_kind,
     require_config,
+    require_non_negative,
 )
 from rebrew.data.pair_cli import pair
 lazy from rebrew.binary.analysis import MISSING, SCAN_FAILED
@@ -345,6 +347,9 @@ def execute_data(
     rounds: int = 1,
     json_output: bool = False,
     target: str | None = None,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> None:
     """Scan reversed source files for global data declarations."""
     set_storage_kind = set_storage_kind or []
@@ -774,6 +779,18 @@ def execute_data(
                 "sections": section_summary(scan, sections),
                 "conflicts": len(scan.type_conflicts),
             }
+        else:
+            # Page the globals dict after filters; summary.total stays the unpaged count.
+            ordered = list(data["globals"].items())
+            total = len(ordered)
+            paged = ordered[offset:]
+            if limit is not None:
+                paged = paged[:limit]
+            data["globals"] = dict(paged)
+            data["count"] = total
+            data["offset"] = offset
+            data["limit"] = limit
+            data["truncated"] = page_truncated(total, offset, len(paged))
         json_print(data)
         return
 
@@ -782,7 +799,7 @@ def execute_data(
     if summary:
         render_summary(console, scan, sections)
     elif conflicts:
-        render_globals(console, scan, conflicts_only=True)
+        render_globals(console, scan, conflicts_only=True, offset=offset, limit=limit)
         if scan.type_conflicts:
             console.print()
             for c in scan.type_conflicts:
@@ -793,7 +810,7 @@ def execute_data(
                         f"{', '.join(untrusted_ident(f) for f in files)}"
                     )
     else:
-        render_globals(console, scan)
+        render_globals(console, scan, offset=offset, limit=limit)
         if scan.type_conflicts:
             console.print(
                 f"\n  [yellow]! {len(scan.type_conflicts)} type conflict(s) detected — run with --conflicts for details[/]"
@@ -836,6 +853,7 @@ def audit_literals_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew data list --json\n\n"
+        "  rebrew data list --offset 20 --limit 10 --json\n\n"
         "Read-only inventory of global declarations, storage owners, and metadata."
     ),
 )
@@ -845,12 +863,22 @@ def list_data(
         False, "--conflicts", help="Show only globals with type conflicts"
     ),
     summary: bool = typer.Option(False, "--summary", help="Show section-level summary only"),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum globals to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many globals before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
 ) -> None:
     """Inventory globals and report section summaries or conflicts."""
     all_targets = option_default(all_targets, False)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     if all_targets and link_map is not None:
         error_exit("--all-targets and --link-map are mutually exclusive", json_mode=json_output)
     if all_targets_run(
@@ -861,6 +889,8 @@ def list_data(
             link_map=None,
             conflicts=conflicts,
             summary=summary,
+            limit=limit_val,
+            offset=offset_val,
             json_output=json_output,
             target=name,
             all_targets=False,
@@ -873,6 +903,8 @@ def list_data(
         summary=summary,
         json_output=json_output,
         target=target,
+        offset=offset_val,
+        limit=limit_val,
     )
 
 

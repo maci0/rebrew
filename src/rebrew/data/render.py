@@ -143,8 +143,21 @@ def render_bss(console: Console, report: BssReport) -> None:
 # ---------------------------------------------------------------------------
 
 
-def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = False) -> None:
-    """Print a Rich table of globals."""
+def render_globals(
+    console: Console,
+    scan: ScanResult,
+    conflicts_only: bool = False,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
+) -> None:
+    """Print a Rich table of globals.
+
+    *offset* / *limit* page the sorted rows after conflict filtering. The table
+    title still names the unpaged count when a page truncates the list.
+    """
+    from rebrew.cli import page_truncated, truncated_notice
+
     entries = list(scan.globals.values())
     if conflicts_only:
         conflict_names = {c["name"] for c in scan.type_conflicts}
@@ -162,6 +175,22 @@ def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = Fa
             )
         return
 
+    ordered = sorted(entries, key=lambda e: (e.va if e.has_address else 0xFFFFFFFF, e.name))
+    total = len(ordered)
+    paged = ordered[offset:]
+    if limit is not None:
+        paged = paged[:limit]
+    if page_truncated(total, offset, len(paged)):
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset,
+                limit,
+                hint="increase --limit or omit it for all",
+            )
+        )
+
     tbl = TerminalTable(show_header=True, header_style="bold", border_style="dim")
     tbl.add_column("VA", style="cyan", no_wrap=True)
     tbl.add_column("Name")
@@ -177,7 +206,7 @@ def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = Fa
             shown += f" (+{len(names) - 3})"
         return shown or "—"
 
-    for entry in sorted(entries, key=lambda e: (e.va if e.has_address else 0xFFFFFFFF, e.name)):
+    for entry in paged:
         va_str = f"0x{entry.va:08x}" if entry.has_address else "—"
         type_literal = untrusted_literal(entry.type_str)
         type_cell = Syntax(type_literal, "c", theme="ansi_dark").highlight(type_literal)

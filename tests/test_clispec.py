@@ -204,6 +204,24 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
     assert extract_list["cardinality"] == "unbounded"
     assert extract_list["pagination"] == command["pagination"]
     assert {field["name"] for field in extract_list["output_fields"]} == {"va", "size", "name"}
+    data_list = _commands(schema_document)["data list"]
+    assert data_list["cardinality"] == "unbounded"
+    assert data_list["pagination"] == command["pagination"]
+    assert {field["name"] for field in data_list["output_fields"]} == {
+        "name",
+        "va",
+        "type",
+        "section",
+    }
+    orphans_list = _commands(schema_document)["orphans list"]
+    assert orphans_list["cardinality"] == "unbounded"
+    assert orphans_list["pagination"] == command["pagination"]
+    assert {field["name"] for field in orphans_list["output_fields"]} == {
+        "module",
+        "va",
+        "store",
+        "status",
+    }
 
 
 def test_schema_filters_a_command_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

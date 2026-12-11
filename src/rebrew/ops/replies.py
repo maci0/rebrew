@@ -1441,6 +1441,12 @@ class DataListReply(TypedDict):
     summary: DataSummary
     sections: dict[str, DataSection] | None
     unread: list[DataListUnreadSection]
+    # Pagination for the globals page: count is the unpaged total; limit is
+    # null when the CLI omitted --limit (full inventory).
+    count: int
+    offset: int
+    limit: int | None
+    truncated: bool
     skipped_records: NotRequired[SkippedRecords]
 
 

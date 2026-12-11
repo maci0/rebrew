@@ -22,7 +22,18 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import SOURCE_HELP, TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    SOURCE_HELP,
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
@@ -479,6 +490,9 @@ def manage_orphans(
     dry_run: bool = False,
     json_output: bool = False,
     target: str | None = None,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> None:
     """List orphaned metadata blocks (VA with no source binding); prune=True deletes them."""
     cfg = require_config(target=target, json_mode=json_output)
@@ -491,13 +505,37 @@ def manage_orphans(
 
     orphans = orphan_dicts(cfg, fn_orphans, data_orphans)
     if not prune:
+        paged = orphans[offset:]
+        if limit is not None:
+            paged = paged[:limit]
+        truncated = page_truncated(total, offset, len(paged))
         if json_output:
-            json_print({"orphans": orphans, "support_files": support, "pruned": 0})
+            json_print(
+                {
+                    "count": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "truncated": truncated,
+                    "orphans": paged,
+                    "support_files": support,
+                    "pruned": 0,
+                }
+            )
             return
         if total == 0 and not support:
             console.print("[green]No orphaned metadata blocks.[/green]")
             return
-        for o in orphans:
+        if truncated:
+            console.print(
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset,
+                    limit,
+                    hint="increase --limit or omit it for all",
+                )
+            )
+        for o in paged:
             flag = f" [red]{o['status']}[/red]" if o["status"] in EARNED_STATUSES else ""
             console.print(f"  [yellow]orphan[/yellow] {o['module']} {o['va']} ({o['store']}){flag}")
         for s in support:
@@ -581,15 +619,31 @@ def manage_orphans(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew orphans list --json\n\n"
+        "  rebrew orphans list --offset 20 --limit 10 --json\n\n"
         "Read-only inventory. Preview removals with rebrew orphans prune --dry-run."
     ),
 )
 def list_orphans(
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum orphans to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many orphans before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List metadata entries without a source identity."""
-    manage_orphans(json_output=json_output, target=target)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
+    manage_orphans(
+        json_output=json_output,
+        target=target,
+        offset=offset_val,
+        limit=limit_val,
+    )
 
 
 @app.command(

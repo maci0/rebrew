@@ -140,6 +140,10 @@ _EMPTY_DATA_LIST = {
     ),
     "sections": {},
     "unread": [],
+    "count": 0,
+    "offset": 0,
+    "limit": None,
+    "truncated": False,
 }
 
 # ---------------------------------------------------------------------------
