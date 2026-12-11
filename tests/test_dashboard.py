@@ -3960,6 +3960,10 @@ class TestHostValidation:
         assert targets != dashboard.response_etag("/api/functions?target=server_dll")
         # A query-less route has nothing to scope, so it keeps the bare tag.
         assert dashboard.response_etag("/api/bootstrap") == bare
+        # Fixed-size tag: the live stamp truncates like the portable and
+        # static stamps, so every dynamic response (and its 304
+        # revalidation) carries 16 stamp chars, not the full 64-char digest.
+        assert len(bare) == len('W/""') + 16
         # The bare tag covers EVERY document's stat, so a rebuild moves it.
         doc = dashboard.source / "coverage-server_dll.toml"
         st = doc.stat()

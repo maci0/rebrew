@@ -1192,7 +1192,7 @@ class Dashboard:
                     view = load_project_coverage(self.source)
                 except ProjectCoverageError as exc:
                     raise CoverageTomlError(str(exc)) from exc
-            stamp = hashlib.sha256(repr(view.versions).encode()).hexdigest()
+            stamp = hashlib.sha256(repr(view.versions).encode()).hexdigest()[:16]
         return f'W/"{stamp}{scope}"'
 
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
