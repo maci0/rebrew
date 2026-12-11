@@ -1122,6 +1122,10 @@ class TestCiPins:
             if str(step.get("uses", "")).startswith("actions/upload-artifact@")
         )
         assert upload["with"]["overwrite"] is True
+        # Stored, not re-compressed: wheel/sdist bytes are already
+        # compressed, and a level-6 pass makes the uploaded zip depend
+        # on the runner compressor instead of only on dist/ bytes.
+        assert upload["with"]["compression-level"] == 0
 
     def test_package_job_attests_build_provenance(self) -> None:
         """The package job signs dist/ wheel+sdist under SLSA build provenance.

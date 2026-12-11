@@ -1165,6 +1165,11 @@ jobs:
             dist/rebrew.buildinfo
             dist/rebrew.cdx.json
           if-no-files-found: error
+          # dist/ files are already compressed (wheel deflate, sdist gzip):
+          # level 0 stores them verbatim, so the uploaded zip adds no
+          # second compression pass whose bytes depend on the runner's
+          # compressor version and timing.
+          compression-level: 0
           # Same fixed-name collision as the coverage-timings upload:
           # re-running this failed job rebuilds dist/ and re-uploads
           # under rebrew-dist-<sha> in the same run, which v7 rejects
