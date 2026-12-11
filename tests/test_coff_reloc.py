@@ -821,6 +821,90 @@ def test_zero_dword_inference_lanes_match_scalar_on_every_lane() -> None:
     assert (matched, count, valid) == _scalar(obj_b, tgt_b)
 
 
+def test_equal_and_masked_count_forced_vector_and_fallback_match_scalar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced NumPy and no-numpy walks equal the scalar counts exactly.
+
+    ``_equal_byte_count`` and ``_masked_equal_count`` route through
+    ``numpy_module`` so tests can force each form; the random
+    ``smart_reloc_compare`` cases above run whichever lane the process
+    already selected, so a ``count_nonzero`` / mask-clip drift in the
+    unused lane stays silent. Seeding the probe forces each form on
+    random and edge buffers, mixed reloc widths, short last batches, and
+    empty input; under-counting by one is a planted fault the compare
+    must reject.
+    """
+    import random
+
+    import rebrew.utils as utils
+    from rebrew.compare.coff_reloc import _equal_byte_count, _masked_equal_count
+
+    rng = random.Random(41)
+
+    def _scalar_equal(left: bytes, right: bytes, n: int) -> int:
+        if n <= 0:
+            return 0
+        return sum(a == b for a, b in zip(left[:n], right[:n], strict=True))
+
+    def _scalar_masked(
+        obj: bytes, tgt: bytes, n: int, relocs: list[int], widths: dict[int, int]
+    ) -> int:
+        if n <= 0:
+            return 0
+        masked: set[int] = set()
+        for r in relocs:
+            if 0 <= r < n:
+                masked.update(range(r, min(r + widths.get(r, 4), n)))
+        return sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+
+    cases: list[tuple[bytes, bytes, int, list[int], dict[int, int]]] = [
+        (b"", b"", 0, [], {}),
+        (b"\x00", b"\xff", 1, [], {}),
+        (b"\x01\x02\x03\x04", b"\x01\x02\x03\x04", 4, [0], {}),
+        (b"\xaa" * 7, b"\xbb" * 7, 7, [0, 3, 5], {0: 2, 3: 1, 5: 8}),
+        (b"\x10\x20\x30", b"\x10\x21\x30", 3, [-1, 99], {}),
+    ]
+    for _ in range(40):
+        n = rng.randint(0, 96)
+        left = rng.randbytes(n)
+        right = bytearray(left)
+        for i in range(n):
+            if rng.random() < 0.25:
+                right[i] = rng.randrange(256)
+        extra = rng.randint(0, 8)
+        if extra:
+            right.extend(rng.randbytes(extra))
+        right_b = bytes(right)
+        take = rng.randint(0, min(len(left), len(right_b)))
+        relocs = [rng.randint(-2, take + 2) for _ in range(rng.randint(0, 5))]
+        widths = {
+            r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5
+        }
+        cases.append((left, right_b, take, relocs, widths))
+
+    monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+    monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+    for left, right, n, relocs, widths in cases:
+        assert _equal_byte_count(left, right, n) == _scalar_equal(left, right, n)
+        assert _masked_equal_count(left, right, n, relocs, widths) == _scalar_masked(
+            left, right, n, relocs, widths
+        )
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+    for left, right, n, relocs, widths in cases:
+        want_eq = _scalar_equal(left, right, n)
+        want_masked = _scalar_masked(left, right, n, relocs, widths)
+        assert _equal_byte_count(left, right, n) == want_eq
+        assert _masked_equal_count(left, right, n, relocs, widths) == want_masked
+        # Planted fault: under-counting by one must fail the exact compare.
+        if want_eq:
+            assert _equal_byte_count(left, right, n) != want_eq - 1
+        if want_masked:
+            assert _masked_equal_count(left, right, n, relocs, widths) != want_masked - 1
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_ambiguous_callee_blocks_only_its_own_operand(tmp_path: Path, strict: bool) -> None:
     """Independent same-symbol providers must not disable unrelated comparisons."""

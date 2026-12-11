@@ -289,6 +289,69 @@ class TestClassifyCompareResult:
             planted_count,
         )
 
+    def test_count_compare_mismatches_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy reloc masks equal the scalar mismatch count.
+
+        ``_count_compare_mismatches`` routes through ``numpy_module`` so
+        tests can force each form; the lane-for-lane classify cases above
+        run whichever probe the process already selected, so a slice-clip
+        or negative-index drift in the unused lane stays silent. Seeding
+        the probe forces each form on truncated sides, straddling relocs,
+        and empty buffers; under-counting mismatches by one is a planted
+        fault the compare must reject.
+        """
+        import rebrew.utils as utils
+        from rebrew.compiler.result import _count_compare_mismatches
+
+        rng = random.Random(47)
+
+        def _scalar(target: bytes, obj: bytes, relocs: list[int]) -> tuple[int, int]:
+            cmp_len = min(len(target), len(obj))
+            if cmp_len == 0:
+                return 0, 0
+            masked: set[int] = set()
+            for r in relocs:
+                if 0 <= r < cmp_len:
+                    masked.update(range(r, min(r + 4, cmp_len)))
+            mismatches = sum(
+                1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked
+            )
+            return mismatches, cmp_len
+
+        cases: list[tuple[bytes, bytes, list[int]]] = [
+            (b"", b"", []),
+            (b"\x01\x02\x03\x04\x05", b"\x01\x02\x09\x04\x05", [2]),
+            (b"\x01\x02\x03\x04", b"\x09\x02\x03\x09", [-1, 4, 3]),
+            (b"\x01\x02", b"\x01\x02\x03\x04", [1]),
+            (b"\xaa" * 6, b"\xbb" * 6, [0, 0, 5, -4, 99]),
+        ]
+        for _ in range(40):
+            n = rng.choice([0, 1, 2, 5, 17, 64])
+            m = max(0, n + rng.choice([-3, -1, 0, 0, 1, 5]))
+            target = bytes(rng.randrange(256) for _ in range(n))
+            obj = bytes(rng.randrange(256) for _ in range(m))
+            relocs = [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 5))]
+            cases.append((target, obj, relocs))
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for target, obj, relocs in cases:
+            assert _count_compare_mismatches(target, obj, relocs) == _scalar(
+                target, obj, relocs
+            )
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for target, obj, relocs in cases:
+            want = _scalar(target, obj, relocs)
+            got = _count_compare_mismatches(target, obj, relocs)
+            assert got == want
+            # Planted fault: under-counting mismatches by one must fail.
+            if want[0]:
+                assert got != (want[0] - 1, want[1])
+
     def test_reloc_slots_masked_in_percent(self) -> None:
         # Masking the differing byte at relocation offset 1 leaves a zero delta.
         r = classify_compare_result(
