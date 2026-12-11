@@ -381,8 +381,8 @@ class TestDescribeCli:
             assert set(entry.keys()) == {"to_va", "name", "kind"}
         for entry in data["strings"]:
             assert set(entry.keys()) == {"va", "text"}
-        for entry in data["globals"]:
-            assert set(entry.keys()) == {"va", "kind"}
+        # ``globals`` is pinned empty above, so its loop would be vacuous
+        # here; the populated shape is pinned in ``test_globals_section``.
         for entry in data["imports"]:
             assert set(entry.keys()) == {"slot", "name"}
 
@@ -477,7 +477,9 @@ class TestDescribeCli:
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
         assert data["name"] == "fcn_00401000"
-        assert {"va": dstart, "kind": "mov_mem"} in data["globals"]
+        # Exact populated shape: a globals row carrying extra keys (or a
+        # wrong kind) must fail here — ``in`` alone would pass with extras.
+        assert data["globals"] == [{"va": dstart, "kind": "mov_mem"}]
 
     def test_strings_paths_agree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """_compute_strings with the dossier's all_refs (single-scan path)

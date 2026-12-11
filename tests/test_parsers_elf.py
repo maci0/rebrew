@@ -172,16 +172,23 @@ class TestElfObjParsing:
     def test_symbol_bytes_extracted(self, tmp_path: Path) -> None:
         obj = _compile(tmp_path)
         code, relocs = parse_obj_symbol_bytes(str(obj), "helper")
+        caller_code, _ = parse_obj_symbol_bytes(str(obj), "caller")
         assert code is not None and len(code) > 0
+        # A parser returning caller's bytes for helper (symbol swap)
+        # passed the old ``len(code) > 0`` check.
+        assert code != caller_code
+        assert code[-1:] == b"\xc3"  # helper ends in ``ret``
         # helper makes no calls, so no relocations expected.
-        assert not relocs
+        assert relocs == {}
 
     def test_caller_has_call_reloc(self, tmp_path: Path) -> None:
         obj = _compile(tmp_path)
         code, relocs = parse_obj_symbol_bytes(str(obj), "caller")
+        helper_code, _ = parse_obj_symbol_bytes(str(obj), "helper")
         assert code is not None and len(code) > 0
-        # caller() calls helper() → at least one REL32 relocation.
-        assert relocs and any("helper" in sym for sym in relocs.values())
+        assert code != helper_code
+        # caller() calls helper() → exactly one relocation, to helper.
+        assert relocs is not None and set(relocs.values()) == {"helper"}
 
     def test_missing_symbol_returns_none(self, tmp_path: Path) -> None:
         obj = _compile(tmp_path)

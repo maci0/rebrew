@@ -53,8 +53,14 @@ class TestPresence:
         assert row["verdict"] == "present"
         assert row["va"] == "0x401010"
         assert row["object_offset"] == 0
-        assert row["object_text_size"] > 0
-        assert row["ratio"] >= 0.9
+        # COFF pads the 58-byte body to 60; the embedded image holds the
+        # 58 verbatim bytes, so exactly 58/60 fixed bytes match.
+        # ``>= 0.9`` would pass a locate_body that miscounted a few
+        # bytes (or dropped the anchor window).
+        assert row["object_text_size"] == 60
+        assert row["fixed_matched"] == len(_BODY)
+        assert row["fixed_total"] == 60
+        assert row["ratio"] == 0.9666
 
     def test_each_symbol_reports_its_own_body_size(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

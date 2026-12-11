@@ -824,7 +824,14 @@ class TestVariableInventory:
         per_function: dict[int, set[str]] = {}
         all_roles = find_variable_roles(source, function_uses=per_function)
         assert all_roles == find_variable_roles(source)
+        # Pin the exact split: an empty ``find_c_function_definitions``
+        # (or a per-function map that never fills) would skip the loop
+        # below and pass vacuously, and ``all_roles`` equality alone
+        # would pass if both calls mis-attributed the same names.
+        assert per_function == {3: {"first"}, 4: {"second"}}
+        assert find_c_function_definitions(source) == [("f", 3), ("g", 4)]
         global_uses = find_variable_roles(source, function_filter=lambda _: False)[2]
+        assert global_uses == {"shared"}
         for _, line in find_c_function_definitions(source):
             filtered = find_variable_roles(
                 source, function_filter=lambda n, wanted=line: n == wanted
