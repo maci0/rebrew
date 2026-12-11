@@ -130,6 +130,33 @@ class TestCheckpoint:
             raise AssertionError("expected ValueError")
 
 
+class TestCheckpointUnmeasuredFailsClosed:
+    def test_unmeasured_rows_are_a_mismatch_not_a_pass(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unmeasured stored row was counted but exited 0. Fail closed."""
+        import rebrew.metadata_cli as cli
+        import rebrew.verify.checkpoint as cp
+
+        monkeypatch.setattr(cli, "require_config", lambda **_k: SimpleNamespace(), raising=False)
+        monkeypatch.setattr(
+            cp,
+            "check_checkpoint",
+            lambda *_a, **_k: {
+                "base": "HEAD",
+                "items": [],
+                "total": 1,
+                "failed": 0,
+                "unmeasured": 1,
+            },
+        )
+        result = CliRunner().invoke(app, ["checkpoint", "--json"])
+        assert result.exit_code == 1, result.output
+        payload = json.loads(result.stdout)
+        assert payload["failed"] == 0
+        assert payload["unmeasured"] == 1
+
+
 class TestChildFailureDetail:
     """The verify child's JSON envelope message surfaces without its stderr noise."""
 

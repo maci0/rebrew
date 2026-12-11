@@ -402,6 +402,20 @@ def main(
         # with `source_ext = ".C"` must find the same file as a bare run.
         lowered = {fold_suffix(ext) for ext in exts}
         c_file_strs = [str(f) for f in files if fold_suffix(f.suffix) in lowered]
+        if len(c_file_strs) != len(files):
+            # An explicit file the extension filter dropped checked nothing
+            # and exited 0 ("Checked 0 files"), masking every issue in it —
+            # the §4 refused-run case: fewer results than cases. Refuse
+            # whole instead of passing a run that did no work.
+            dropped = [str(f) for f in files if fold_suffix(f.suffix) not in lowered]
+            error_exit(
+                "no source files to check: "
+                + ", ".join(dropped)
+                + " do not match the configured source extension(s) ("
+                + (", ".join(sorted(lowered)) or "none")
+                + "); refusing an empty lint verdict",
+                json_mode=json_output,
+            )
     elif reversed_dir:
         c_file_strs = iter_source_strs(reversed_dir, cfg)
     elif no_config:

@@ -2965,6 +2965,51 @@ class TestMultiExtensionFileFilter:
         assert "Checked 0 files" not in result.output
         assert "Checked 1 files" in result.output
 
+    def test_explicit_wrong_extension_file_refuses_empty_verdict(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`rebrew lint bad.txt` filtered to zero files exited 0, masking every
+        issue in the named file. Refuse whole (exit 2) instead."""
+        from typer.testing import CliRunner
+
+        from rebrew.lint import app
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "T"\n\n'
+            '[targets.T]\nbinary = "t.exe"\n',
+            encoding="utf-8",
+        )
+        f = tmp_path / "bad.txt"
+        f.write_text("int f(void) { return 0; }\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, [str(f)])
+        assert result.exit_code == 2, result.output
+        assert "bad.txt" in result.output
+        assert "refusing an empty lint verdict" in result.output
+
+    def test_explicit_mixed_extensions_refuse_rather_than_partially_pass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One good .c plus one dropped .txt: a partial pass hides the dropped
+        case, so the whole run refuses (fewer results than cases)."""
+        from typer.testing import CliRunner
+
+        from rebrew.lint import app
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "T"\n\n'
+            '[targets.T]\nbinary = "t.exe"\n',
+            encoding="utf-8",
+        )
+        good = tmp_path / "good.c"
+        good.write_text("int f(void) { return 0; }\n", encoding="utf-8")
+        bad = tmp_path / "bad.txt"
+        bad.write_text("int g(void) { return 0; }\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, [str(good), str(bad)])
+        assert result.exit_code == 2, result.output
+        assert "Checked 1 files" not in result.output
+
 
 class TestCommentInteriorIsNotCode:
     def test_commented_out_naked_body_is_not_code(self, tmp_path: Path) -> None:

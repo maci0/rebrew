@@ -449,6 +449,28 @@ class TestExportFallback:
         assert [r["status"] for r in rows] == ["MISPLACED", "MISSING", "OK"]
 
 
+class TestEmptyTextAuditRefused:
+    def test_zero_expected_functions_exit_2_not_pass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Zero bound functions reads as all-zero counts and exit 0. Refuse."""
+        from rebrew.app.main import app as root_app
+
+        _project(tmp_path, sources={"a.c": "int f(void) { return 0; }\n"})
+        built = tmp_path / "game.dll"
+        built.write_bytes(make_pe(b"\xc3" * 16))
+        monkeypatch.setattr(
+            "rebrew.text_audit.collect_actual_vas", lambda *_a: {}, raising=False
+        )
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(
+            root_app, ["build", "check-text-placement", "--json", "--built", str(built)]
+        )
+        assert result.exit_code == 2, result.output
+        flat = " ".join(result.output.split())
+        assert "0 functions checked" in flat
+
+
 class TestRoundingAudit:
     """Linked extents are compared with reference sizes rounded up to 16 bytes."""
 

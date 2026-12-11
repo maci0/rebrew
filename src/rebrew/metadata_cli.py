@@ -63,7 +63,12 @@ def checkpoint_cmd(
                 )
             )
         console.print(f"Checkpoint: {report['failed']} findings, {report['unmeasured']} unmeasured")
-    if report["failed"]:
+    if report["failed"] or report["unmeasured"]:
+        # Unmeasured stored rows were never compared: exiting 0 read them
+        # as a pass while their overclaim check could not run (§3/§4
+        # inconclusive-as-pass). _measure already refuses a child that
+        # checked nothing per target; a stored row outside every target's
+        # results is the remaining unmeasured shape. Fail closed.
         raise typer.Exit(EXIT_MISMATCH)
 
 

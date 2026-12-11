@@ -325,6 +325,15 @@ def main(
     # One binding walk serves both the VA audit and --rounding: the helpers
     # each re-walk the tree, so calling both would scan every source twice.
     extents = expected_text_function_extents(cfg)
+    if not extents:
+        # Zero expected functions is a run that did no work, not a pass:
+        # every count below reads 0 and the exit stays 0, so a broken
+        # binding walk (or wrong target) lints clean. Refuse it (§4).
+        error_exit(
+            "no text functions are bound for this target; "
+            "refusing an empty placement verdict (0 functions checked)",
+            json_mode=json_output,
+        )
     expected = {name: va for name, (va, _size) in extents.items()}
     rows, n_ok, n_bad, n_missing = audit_text(expected, actual)
     deviations_all = [r for r in rows if r["status"] != "OK"]
