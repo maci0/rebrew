@@ -892,8 +892,9 @@ def main(
                     ]
                     cache_dirty = True
             if misses & 1023 == 0 and clear_parse_caches_fn is not None:
-                # Each file is linted once; clearing per-thread tree-sitter memos
-                # every 1024 files keeps every intra-file hit while capping C-heap RSS.
+                # Each miss is linted once; clearing per-thread tree-sitter memos
+                # every 1024 misses keeps every intra-file hit while capping C-heap RSS.
+                # Cache hits do not increment `misses`, so this is not per-file.
                 clear_parse_caches_fn()
             _record_result(result)
         if w031_future is not None:

@@ -1,10 +1,10 @@
-# Decompilation Workflow Guide
+# Decompilation workflow guide
 
 Use after [setting up your first project](GETTING_STARTED.md). For MSVC 6
 instruction patterns and SEH helpers, see
 [MSVC 6 matching patterns](CODEGEN_PATTERNS.md).
 
-## Iteration Loop
+## Iteration loop
 
 ```mermaid
 flowchart LR
@@ -207,7 +207,7 @@ output. If only the postlink image matches, `fixers` shows which
 operations supplied the differing bytes. Verify against the raw image.
 See the [residue fields and baselines](CLI.md#rebrew-build-residue).
 
-## JSON Output for Scripting and CI
+## JSON output for scripting and CI
 
 Use `--json` on commands that declare it. Stdout and stderr behavior:
 [output and exit codes](CLI.md#exit-codes).
@@ -238,7 +238,7 @@ rebrew diff --json src/target_name/my_func.c | jq '.summary'
 rebrew binary asm show 0x10003da0 --size 160 --json | jq '.instructions[] | .mnemonic'
 ```
 
-## Working with Multiple Binaries
+## Working with multiple binaries
 
 Multiple executables/DLLs sharing code are **separate targets** in one project:
 each `[targets.<name>]` in `rebrew-project.toml` has its own binary path, source
@@ -298,12 +298,12 @@ For a portable progress graphic, feed
 function map, `data` data verification. Map mode also reads live project
 inventory beside the status snapshot.
 
-## File Naming Conventions
+## File naming conventions
 
 `intake` stubs use `fcn_<VA>.c`; `skeleton` reports its path. Files may
 hold several functions or be organized by subsystem.
 
-## Source Addresses and Metadata
+## Source addresses and metadata
 
 Function and data metadata use `MODULE.0xVA` keys. Source may carry an
 `ADDRESS: MODULE 0xVA` comment directly above the definition or variable

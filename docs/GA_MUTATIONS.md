@@ -6,7 +6,8 @@ a candidate, which the GA compiles with the configured backend and scores by
 function bytes against the target.
 
 Operators live in [`mutations/`](../src/rebrew/matcher/mutations/) (`basic`,
-`structural`, `logical`, `codegen`, `pragmas`), assembled into
+`structural`, `logical`, `codegen`, `pragmas`, plus `runtime` helpers and
+`queries`), assembled into
 `ALL_MUTATIONS` by [`matcher/mutator.py`](../src/rebrew/matcher/mutator.py).
 They use [tree-sitter](https://tree-sitter.github.io/) AST queries (new
 operators must be tree-sitter-only); a few older ops keep regex for
