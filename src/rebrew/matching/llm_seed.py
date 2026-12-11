@@ -415,9 +415,19 @@ def _clean_duration(value: float) -> float:
     ``time.monotonic`` differences are finite and non-negative on a real
     clock, but a patched or exotic clock must not put ``inf``/``nan``/a
     negative span into the spend summary, where ``:.1f`` would print it
-    verbatim and a merged total would stay poisoned.
+    verbatim and a merged total would stay poisoned. A non-numeric or
+    huge-int value (``math.isfinite`` coerces and raises ``OverflowError``
+    past float range) reads as unmeasured instead of crashing the summary.
     """
-    return value if not isinstance(value, bool) and math.isfinite(value) and value >= 0 else 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        if not math.isfinite(value) or value < 0:
+            return 0.0
+        duration = float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+    return duration if math.isfinite(duration) and duration >= 0 else 0.0
 
 
 def seed_usage_total() -> SeedUsage | None:

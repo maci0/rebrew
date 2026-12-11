@@ -2084,6 +2084,8 @@ class TestSeedUsage:
         from rebrew.matching.llm_seed import _clean_duration, _record_attempt
 
         assert _clean_duration(True) == 0.0  # bool is not a duration
+        assert _clean_duration(10**400) == 0.0  # huge int: isfinite overflows
+        assert _clean_duration(2) == 2.0
         _record_attempt("m", float("inf"), billed_ceiling=1)
         _record_attempt("m", float("nan"), billed_ceiling=1)
         usage = seed_usage_total()
