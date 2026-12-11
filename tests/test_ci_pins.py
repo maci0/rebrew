@@ -4134,6 +4134,17 @@ class TestCiPins:
         assert text.count(r"setuptools==\(") >= 2, (
             "setuptools pin must be extracted from pyproject in build + gate"
         )
+        # The buildinfo writer and the provenance gate must fail loud on
+        # an empty pin (a sed|head pipeline under dash masks sed's exit),
+        # or dist/rebrew.buildinfo ships `setuptools=` and verify-dist
+        # reports OK against a build that never recorded the pin.
+        assert '[ -n "$$st" ]' in text, "buildinfo writer must reject empty setuptools pin"
+        assert 'check setuptools "$$RECORDED" "$$pyproject_pin"' in text, (
+            "provenance gate must compare the setuptools pin unconditionally"
+        )
+        assert "if [ -n \"$$pyproject_pin\" ]" not in text, (
+            "provenance gate must not skip the setuptools check on empty pin"
+        )
         assert "python-version=" in text
         assert "source-commit=" in text
         assert "source-dirty=" in text
@@ -4296,6 +4307,9 @@ class TestCiPins:
         (tmp_path / "src").mkdir()
         (tmp_path / "dist").mkdir()
         (tmp_path / "Makefile").write_text(_makefile_text(), encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(
+            '[build-system]\nrequires = ["setuptools==0"]\n', encoding="utf-8"
+        )
         (tmp_path / "build-constraints.txt").write_text("setuptools==0\n", encoding="utf-8")
         (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
         wheel = tmp_path / "dist" / "rebrew-1.0-py3-none-any.whl"
@@ -7411,6 +7425,19 @@ unshare() {
         # shipped helper, or a __DATE__/__TIME__ slip compiles only there.
         link = recipe.split("cc -O0", 2)[2].split(" src/rebrew/compiler/unshare_runner.c", 1)[0]
         assert "-Wdate-time" in link, link
+        # Link smoke must carry the shipped hardening subset that applies
+        # without fortify at -O0 (stack protector, PIE, full RELRO,
+        # noexecstack, CET), or a hardening-flag break compiles only
+        # where CI does not run the edit loop.
+        for flag in (
+            "-fstack-protector-strong",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+        ):
+            assert flag in link, (flag, link)
 
     def test_c_compile_cost_records_per_source_cpu(self) -> None:
         """Per-source C compile cost must be recorded, not guessed.
