@@ -59,8 +59,12 @@ def _pak_extract_candidates() -> list[Path]:
     return candidates
 
 
+_load_failure: str | None = None
+
+
 def _load_pak_extract() -> tuple[Any, Any]:
     """Load ``parse_archive`` / ``quantum_decompress`` from the first present decoder."""
+    global _load_failure
     for path in _pak_extract_candidates():
         if not path.is_file():
             continue
@@ -72,8 +76,9 @@ def _load_pak_extract() -> tuple[Any, Any]:
         sys.modules[spec.name] = module
         try:
             spec.loader.exec_module(module)
-        except Exception:  # pragma: no cover — broken decoder is a skip, not a crash
+        except Exception as exc:  # broken decoder must name itself, not skip silently
             sys.modules.pop(spec.name, None)
+            _load_failure = f"{path}: {type(exc).__name__}: {exc}"
             continue
         parse = getattr(module, "parse_archive", None)
         decompress = getattr(module, "quantum_decompress", None)
@@ -90,7 +95,10 @@ def _load_pak_extract() -> tuple[Any, Any]:
 
 parse_archive, quantum_decompress = _load_pak_extract()
 
-_needs_decoder = pytest.mark.skipif(parse_archive is None, reason=_SKIP_REASON)
+_needs_decoder = pytest.mark.skipif(
+    parse_archive is None,
+    reason=_load_failure or _SKIP_REASON,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

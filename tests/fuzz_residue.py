@@ -52,7 +52,7 @@ def _assert_report(built: bytes, reference: bytes, report: dict[str, object]) ->
     text_pct = cast("float", report["text_percent"])
     functions = cast("list[dict[str, object]]", report["functions"])
     sections = cast("dict[str, dict[str, object]]", report["sections"])
-    assert 0 <= text_size <= min(len(built), len(reference)) or text_size >= 0
+    assert 0 <= text_size <= min(len(built), len(reference))
     assert 0 <= text_diff <= text_size
     assert 0.0 <= text_pct <= 100.0
     assert isinstance(report["text_differing"], int)
@@ -69,9 +69,7 @@ def _assert_report(built: bytes, reference: bytes, report: dict[str, object]) ->
         if section.get("status") == "missing-on-one-side":
             continue
         span = cast("int", section["span"])
-        assert 0 <= span <= min(
-            cast("int", section["ref_raw"]), cast("int", section["built_raw"])
-        ) or (span == 0)
+        assert 0 <= span <= min(cast("int", section["ref_raw"]), cast("int", section["built_raw"]))
         assert 0 <= cast("int", section["differing"]) <= span
     # Pair: identical inputs report identical residue (0 when equal).
     if built == reference:

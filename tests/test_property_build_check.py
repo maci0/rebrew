@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.buildsys.check import (
@@ -214,8 +214,18 @@ def test_cmake_file_api_reads_a_well_formed_reply(work_dir: Path) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=512))
+@example(
+    "CMakeFiles/server_dll.dir/src/a/one.c.obj: flags.make\n"
+    "\tcl /nologo /O2 /Gd /FoCMakeFiles/server_dll.dir/src/a/one.c.obj -c src/a/one.c\n"
+    "# Custom flags: CMakeFiles/server_dll.dir/src/a/one.c.obj_FLAGS = /O2 /Gd\n"
+)
 def test_text_parsers_survive_arbitrary_text(text: str) -> None:  # type: ignore[misc]
-    """``flags.make`` / ``build.make`` readers never raise on arbitrary text."""
+    """``flags.make`` / ``build.make`` readers never raise on arbitrary text.
+
+    The ``@example`` pins the non-vacuous arm: random text almost never
+    contains a ``cl`` compile line or a ``Custom flags`` record, so a
+    parser broken to always return empty passed every loop below.
+    """
     recorded = parse_recorded(text)
     for obj, tokens in recorded.items():
         assert obj.endswith(".obj")
@@ -228,6 +238,7 @@ def test_text_parsers_survive_arbitrary_text(text: str) -> None:  # type: ignore
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
+@example("\tcl /nologo /O2 /FoCMakeFiles/server_dll.dir/src/a/one.c.obj -c src/a/one.c\n")
 def test_text_parsers_idempotent_on_own_output(text: str) -> None:  # type: ignore[misc]
     """Re-feeding canonical compile lines reproduces the same objects."""
     once = parse_compile_lines(text)

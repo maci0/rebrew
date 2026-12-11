@@ -327,6 +327,7 @@ class TestStatusMarkContrast:
         # A status mark is body text in the report function table and the
         # dashboard rows/cards: on the white surface, on the sunken page
         # background, and on the hover tint.
+        assert STATUS_HEX, "no status marks to check"
         for status, color in STATUS_HEX.items():
             for surface in ("#ffffff", "#f5f5f5", "#f9f9f9"):
                 ratio = _contrast_ratio(color, surface)
@@ -336,6 +337,7 @@ class TestStatusMarkContrast:
         from rebrew.status_style import STATUS_HEX
 
         # Mermaid/DOT draw white type on the same value as a node fill.
+        assert STATUS_HEX, "no status marks to check"
         for status, color in STATUS_HEX.items():
             ratio = _contrast_ratio(color, "#ffffff")
             assert ratio >= 4.5, f"{status} fill {color} with white type: {ratio:.2f}"

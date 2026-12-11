@@ -1338,8 +1338,8 @@ class TestHandle:
         # No string literal's bytes change (the bun harness runs the wire copy
         # for the rest). A naive quote scan misreads the regex literal, so pin
         # the one regex-bearing line.
-        assert "/[&<>\"']/" not in body or "/[&<>\"']/" in APP_JS
-        assert "ESCAPE_RE=/[&<>\"']/" in body or "ESCAPE_RE =" in APP_JS
+        assert "/[&<>\"']/" in body
+        assert "ESCAPE_RE=/[&<>\"']/" in body
         assert '"No functions match this search."' in body
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
