@@ -1004,5 +1004,9 @@ class TestRuffSelectorList:
         assert isinstance(lint, dict)
         select = lint["select"]
         kept = [code for code in select if isinstance(code, str)]
-        duplicates = sorted({code for code in kept if kept.count(code) > 1})
+        # One Counter pass: kept.count(code) per distinct code is O(n^2) in
+        # the ~1200 selectors.
+        from collections import Counter
+
+        duplicates = sorted(code for code, count in Counter(kept).items() if count > 1)
         assert not duplicates, f"duplicate ruff selectors: {duplicates}"

@@ -521,7 +521,7 @@ class TestCiPins:
         range reads as a second source of truth and tells operators the wrong
         uv is accepted.  Keep the documented pin identical to pyproject.toml.
         """
-        threat = (ROOT / "docs" / "THREAT_MODEL.md").read_text(encoding="utf-8")
+        threat = _repo_text(ROOT / "docs" / "THREAT_MODEL.md")
         pin = f'required-version = "=={_makefile_uv_version()}"'
         assert pin in threat
         assert 'required-version = ">=0.11,<0.12"' not in threat
@@ -1277,7 +1277,7 @@ class TestCiPins:
         """Network flakes cloning resembl must retry (same posture as apt-get)."""
         helper = ROOT / "tools" / "ci_clone_resembl.sh"
         assert helper.is_file()
-        text = helper.read_text(encoding="utf-8")
+        text = _repo_text(helper)
         # The retry policy is named, not a bare `1 2 3` / `* 5` in the loop:
         # ci_apt_install.sh states the same two values and both docstrings
         # point at the other, so a change to one has to be visible in the other.
@@ -1865,7 +1865,7 @@ class TestCiPins:
         """
         helper = ROOT / "tools" / "ci_install_vnu.sh"
         assert helper.is_file()
-        text = helper.read_text(encoding="utf-8")
+        text = _repo_text(helper)
         digest = re.search(r'(?m)^VNU_SHA256="([0-9a-f]{64})"$', text)
         assert digest is not None, "VNU_SHA256 must be a 64-hex-char pin"
         version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', text)
@@ -1960,7 +1960,7 @@ class TestCiPins:
         must require the record and a matching jar digest, so such a
         tree is evicted and re-downloaded like any other mismatch.
         """
-        helper = (ROOT / "tools" / "ci_install_vnu.sh").read_text(encoding="utf-8")
+        helper = _repo_text(ROOT / "tools" / "ci_install_vnu.sh")
         version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
         assert version is not None
         dest = tmp_path / "vnu"
@@ -2016,7 +2016,7 @@ class TestCiPins:
         """
         helper = ROOT / "tools" / "ci_install_biome.sh"
         assert helper.is_file()
-        text = helper.read_text(encoding="utf-8")
+        text = _repo_text(helper)
         digest = re.search(r'(?m)^BIOME_SHA256="([0-9a-f]{64})"$', text)
         assert digest is not None, "BIOME_SHA256 must be a 64-hex-char pin"
         version = re.search(r'(?m)^BIOME_VERSION="(\d+\.\d+\.\d+)"$', text)
@@ -2114,7 +2114,7 @@ class TestCiPins:
             ("tools/ci_install_bun.sh", ".bun.incoming.XXXXXX"),
             ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
         ):
-            text = (ROOT / helper).read_text(encoding="utf-8")
+            text = _repo_text(ROOT / helper)
             assert f'mktemp -d -- "$(dirname -- "${{dest}}")/{marker}"' in text, helper
             code = "\n".join(
                 line for line in text.splitlines() if not line.lstrip().startswith("#")
@@ -2134,7 +2134,7 @@ class TestCiPins:
             "tools/ci_install_biome.sh",
             "tools/ci_install_bun.sh",
         ):
-            text = (ROOT / helper).read_text(encoding="utf-8")
+            text = _repo_text(ROOT / helper)
             assert "--speed-time 30" in text, helper
             assert "--speed-limit 10240" in text, helper
 
@@ -2148,7 +2148,7 @@ class TestCiPins:
         the extraction runs under the same PYTHON* scrub every Makefile
         artifact recipe applies.
         """
-        text = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "tools/ci_install_bun.sh")
         scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1"
         assert scrub in text
         assert text.index(scrub) < text.index('python3 - "${archive}"')
@@ -2167,7 +2167,7 @@ class TestCiPins:
             "tools/ci_install_bun.sh",
             "tools/ci_install_vnu.sh",
         ):
-            text = (ROOT / helper).read_text(encoding="utf-8")
+            text = _repo_text(ROOT / helper)
             assert fetch in text, helper
 
     def test_rust_installer_drops_ambient_cargo_knobs(self) -> None:
@@ -2178,7 +2178,7 @@ class TestCiPins:
         compiler the pin verdict names, the same leak
         ``tools/ci_uv_sync.sh`` already cuts before ``uv sync``.
         """
-        text = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "tools" / "ci_install_rust.sh")
         for pinned_empty in ("RUSTFLAGS=", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="):
             assert f"export {pinned_empty}" in text, pinned_empty
         unset_line = next(line for line in text.splitlines() if line.startswith("unset CARGO_"))
@@ -2832,7 +2832,7 @@ class TestCiPins:
         assert helper.index("unset LDFLAGS CXXFLAGS CCACHE_DISABLE") < helper.index(
             "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
         )
-        action = (ROOT / ".github/actions/uv-env/action.yml").read_text(encoding="utf-8")
+        action = _repo_text(ROOT / ".github/actions/uv-env/action.yml")
         assert "'tools/ci_uv_sync.sh'," in action
 
     def test_every_make_recipe_drops_ambient_pythonoptimize(self) -> None:
@@ -4632,7 +4632,7 @@ class TestCiPins:
         text = _makefile_text()
         m = re.search(r"(?m)^NASM_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "NASM_VERSION missing from Makefile"
-        apt = (ROOT / "tools/ci_apt_install.sh").read_text(encoding="utf-8")
+        apt = _repo_text(ROOT / "tools/ci_apt_install.sh")
         assert f"[nasm]={m.group(1)}-" in apt, (
             f"Makefile NASM_VERSION={m.group(1)} lacks apt pin in tools/ci_apt_install.sh"
         )
@@ -4676,7 +4676,7 @@ class TestCiPins:
         assert "warn-bun" in _makefile_prereqs("test-one")
         assert "command -v bun" in text
         assert "command -v node" in text
-        wrapper = (ROOT / "tests" / "test_dashboard.py").read_text(encoding="utf-8")
+        wrapper = _repo_text(ROOT / "tests" / "test_dashboard.py")
         assert 'shutil.which("node")' in wrapper, (
             "test_dashboard.py must fall back to node so hosts without bun still run the scripts"
         )
@@ -4711,7 +4711,7 @@ class TestCiPins:
         # neither digest, so a republished asset ran unchecked.
         m = re.search(r"(?m)^BUN_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BUN_VERSION missing from Makefile"
-        helper = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        helper = _repo_text(ROOT / "tools/ci_install_bun.sh")
         ci_bun = re.search(r"(?m)^BUN_VERSION=\"(\S+)\"$", helper)
         assert ci_bun is not None, "BUN_VERSION missing from tools/ci_install_bun.sh"
         assert m.group(1) == ci_bun.group(1), (
@@ -4758,13 +4758,13 @@ class TestCiPins:
         text = _makefile_text()
         m = re.search(r"(?m)^RUST_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "RUST_VERSION missing from Makefile"
-        helper = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
+        helper = _repo_text(ROOT / "tools" / "ci_install_rust.sh")
         ci_rust = re.search(r'(?m)^RUST_VERSION="(\S+)"$', helper)
         assert ci_rust is not None, "rust install missing from CI helper"
         assert m.group(1) == ci_rust.group(1), (
             f"Makefile RUST_VERSION={m.group(1)} != CI rust={ci_rust.group(1)}"
         )
-        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        toolchain = _repo_text(ROOT / "rust-toolchain.toml")
         channel = re.search(r'(?m)^channel = "(\S+)"$', toolchain)
         assert channel is not None, "rust-toolchain.toml channel missing"
         assert m.group(1) == channel.group(1), (
@@ -4836,9 +4836,9 @@ class TestCiPins:
         the fallback must meet the same bar, or a stale environment
         compiles through a wrapper the buildinfo never records.
         """
-        text = (ROOT / "src" / "rebrew" / "buildsys" / "cmake_tc.py").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "src" / "rebrew" / "buildsys" / "cmake_tc.py")
         assert "is not an existing absolute executable file" in text
-        shipped = (ROOT / "cmake" / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
+        shipped = _repo_text(ROOT / "cmake" / "toolchain-rebrew-msvc.cmake")
         assert "is not an existing absolute executable file" in shipped
         assert "REBREW_EXECUTABLE is not set and no rebrew was found on PATH" in shipped
 
@@ -4899,13 +4899,13 @@ class TestCiPins:
         text = _makefile_text()
         m = re.search(r"(?m)^BIOME_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BIOME_VERSION missing from Makefile"
-        helper = (ROOT / "tools" / "ci_install_biome.sh").read_text(encoding="utf-8")
+        helper = _repo_text(ROOT / "tools" / "ci_install_biome.sh")
         ci_biome = re.search(r'(?m)^BIOME_VERSION="(\d+\.\d+\.\d+)"$', helper)
         assert ci_biome is not None, "biome install missing from CI helper"
         assert m.group(1) == ci_biome.group(1), (
             f"Makefile BIOME_VERSION={m.group(1)} != CI biome={ci_biome.group(1)}"
         )
-        schema = (ROOT / "biome.json").read_text(encoding="utf-8")
+        schema = _repo_text(ROOT / "biome.json")
         schema_v = re.search(r"schemas/(\S+)/schema\.json", schema)
         assert schema_v is not None, "biome.json $schema pin missing"
         assert m.group(1) == schema_v.group(1), (
@@ -5556,7 +5556,7 @@ unshare() {
         only check, or a republished asset with a rewritten metadata digest
         passes on its own say-so and every host silently changes runner.
         """
-        wibo = (ROOT / "src/rebrew/wibo.py").read_text(encoding="utf-8")
+        wibo = _repo_text(ROOT / "src/rebrew/wibo.py")
         assert "releases/latest" not in wibo
         assert "_WIBO_VERSION" in wibo
         assert "_WIBO_SHA256" in wibo
@@ -5890,7 +5890,7 @@ unshare() {
     def test_types_preflights_the_similarity_group(self) -> None:
         """scoring.py imports rapidfuzz/resembl, both typed: silence would hide a real gap."""
         assert "ensure-extras" in _makefile_prereqs("types")
-        guard = (ROOT / "tools" / "require_extras.py").read_text(encoding="utf-8")
+        guard = _repo_text(ROOT / "tools" / "require_extras.py")
         assert '"rapidfuzz", "resembl"' in guard
         assert "--group similarity" in guard
         pyproject = _pyproject_text()
@@ -6551,7 +6551,7 @@ unshare() {
             "tools/normalize_sdist.py",
             "tools/listing_corpus.py",
         ):
-            text = (ROOT / rel).read_text(encoding="utf-8")
+            text = _repo_text(ROOT / rel)
             # Runnable spellings: a line starting with the command, or a
             # backticked command token (DEVELOPMENT embeds one mid-sentence).
             # The prose anti-pattern mention ("Bare `uv run --frozen pytest`
@@ -6581,7 +6581,7 @@ unshare() {
         inventory text described a fixed tree. The example checks out the
         inspected commit before scanning.
         """
-        text = (ROOT / "docs" / "FLIRT_SIGNATURES.md").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "docs" / "FLIRT_SIGNATURES.md")
         assert "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9" in text
         assert text.index("git clone https://github.com/Maktm/FLIRTDB.git") < text.index(
             "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9"
@@ -6801,7 +6801,7 @@ unshare() {
         # (it installs neither) and must name the lint job's C gates,
         # including compile-cost, so a reader cannot treat that job as
         # format-only.
-        docs = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
+        docs = _repo_text(ROOT / "docs" / "CI.md")
         pre_commit_docs = docs.split("The pre-commit job installs", 1)[1].split("\n\n", 1)[0]
         assert "shellcheck" in pre_commit_docs and "yamllint" in pre_commit_docs
         assert "Biome" in pre_commit_docs
@@ -7219,7 +7219,7 @@ unshare() {
             )
             == 2
         )
-        tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
+        tool = _repo_text(ROOT / "tools/c_compile_cost.py")
         assert "RUSAGE_CHILDREN" in tool
         assert "def growth_report" in tool
         assert '"-O0"' in tool and '"-O2"' in tool
@@ -7321,7 +7321,7 @@ unshare() {
         # (or added to the shipped build without reaching the gate)
         # would otherwise pass on -O2/fortify alone while no longer
         # exercising the shipped mode.
-        shipped_src = (ROOT / "src/rebrew/compiler/unshare.py").read_text(encoding="utf-8")
+        shipped_src = _repo_text(ROOT / "src/rebrew/compiler/unshare.py")
         # native_compiler_env pins TZ=UTC0; the helper must not reassign
         # TZ=UTC after that call or the shipped binary diverges from every
         # other native compile that shares the same rule.
@@ -7494,7 +7494,7 @@ unshare() {
         reproduces `splat create_config` output verbatim and cannot pass
         `truthy`; anything else in the list is an unreviewed hole.
         """
-        config = (ROOT / ".yamllint.yml").read_text(encoding="utf-8")
+        config = _repo_text(ROOT / ".yamllint.yml")
         block = re.search(r"(?m)^ignore: \|\n(?P<body>(?:  .*\n)+)", config)
         assert block is not None, "no `ignore:` block in .yamllint.yml"
         entries = [
@@ -7840,7 +7840,7 @@ class TestCiAptInstall:
         header = _repo_text(self.HELPER).split("\n\n", 1)[0]
         undocumented = sorted(pkg for pkg in installed if pkg not in header)
         assert undocumented == [], f"tools/ci_apt_install.sh header omits {undocumented}"
-        docs = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
+        docs = _repo_text(ROOT / "docs" / "CI.md")
         assert "tools/ci_apt_install.sh" in docs
         assert not [pkg for pkg in installed if pkg not in docs], (
             "docs/CI.md does not name every package the jobs install"
@@ -8284,7 +8284,7 @@ class TestCiUvSync:
             check=False,
         )
         assert result.returncode == 0, result.stderr
-        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        toolchain = _repo_text(ROOT / "rust-toolchain.toml")
         channel = re.search(r'(?m)^channel = "(\S+)"$', toolchain)
         assert channel is not None
         assert calls.read_text(encoding="utf-8").strip() == (f"toolchain={channel.group(1)} auto=0")
@@ -10415,7 +10415,7 @@ class TestBenchBuildModeGate:
         # each must refuse BUILD_MODE != standard and label its output.
         # The refusal lives once in bench_hotpaths (``refuse_optimized_mode``);
         # each runner calls it with its own BUILD_MODE.
-        hotpaths = (ROOT / "tools/bench_hotpaths.py").read_text(encoding="utf-8")
+        hotpaths = _repo_text(ROOT / "tools/bench_hotpaths.py")
         assert 'build_mode != "standard"' in hotpaths
         assert "refusing to benchmark under -O" in hotpaths
         for runner in sorted(ROOT.glob("tools/bench_*.py")):
