@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the bench build-mode gate fails a timed `cmake --preset debug` (and `dev`/`sanitize`/`asan`/`relwithdebinfo`, `=` form included) the same way it fails a timed `cmake --build` after a `CMAKE_BUILD_TYPE=Debug` configure, so a preset-named wrong-mode build cannot stand in for shipped Release. A split preset configure above a timed bare `--build`/`ninja` fails too; release/shipped-named presets and a later Release configure stay clean. Pinned in `tests/test_ci_pins.py::TestBenchBuildModeGate::test_offenders_catch_timed_cmake_preset_wrong_mode`.
 - **Fixed:** `make format-check` / `make lint` pass on a clean tree again (locked ruff's py315 except-tuple and compact-comprehension style across five drifted files).
 - **Fixed:** `make layering-check` allows `verify` to import `formats.binary_model` (`section_at_va` on the inventory-merge path), matching `verify/AGENTS.md`.
 - **Changed:** signature extraction blanks large bodies through `c_syntax.parser.top_level_body_ranges` (the shared brace/`#if` scan already used by `blank_top_level_bodies`) instead of a near-copy of that scanner in `signature_parser`.

@@ -8885,7 +8885,7 @@ class TestBenchBuildModeGate:
     _UNSET_PYOPT = re.compile(r"\bunset\s+PYTHONOPTIMIZE\b")
     _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
     _CMAKE_CMD = re.compile(
-        r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
+        r"\bcmake\b[^|;&]*(?:--build\b|--preset(?:=|\s)|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
     )
     # Generators that build a CMake tree without saying ``cmake --build``:
     # a timed ``ninja`` / ``samu`` / ``nmake`` / ``jom`` / ``make -C`` /
@@ -8909,6 +8909,21 @@ class TestBenchBuildModeGate:
     _C_EXT = re.compile(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)")
     _CMAKE_CONFIG = re.compile(r"--config(?:=|\s+)['\"]?([A-Za-z]+)")
     _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
+    # ``cmake --preset <name>`` (configure or ``--build --preset``):
+    # the preset name carries the build type the same way
+    # ``CMAKE_BUILD_TYPE`` does. A name component naming a non-Release
+    # type (``debug``/``dev``/``sanitize``/``asan``/``ubsan``/``relwithdebinfo``,
+    # Xcode ``Debug``, joined ``msvc-debug-docker``) prices a build
+    # nobody ships; ``release``/``rel``/``optimized``/``opt``/``ship``
+    # name the shipped mode. Unsuffixed names (``shipped``) stay
+    # unclassified, like a bare ``--build``.
+    _CMAKE_PRESET = re.compile(r"--preset(?:=|\s+)['\"]?([^\s'\"|;&]+)")
+    _CMAKE_PRESET_BAD_COMPONENT = re.compile(
+        r"(?:debug|dev|sanitize|sanitizer|asan|ubsan|relwithdebinfo)", re.IGNORECASE
+    )
+    _CMAKE_PRESET_GOOD_COMPONENT = re.compile(
+        r"(?:release|optimized|optimised|opt|rel|ship)", re.IGNORECASE
+    )
     _CMAKE_FLAGS = re.compile(
         r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)"""
     )
@@ -9054,6 +9069,22 @@ class TestBenchBuildModeGate:
                 _types_here = self._CMAKE_BUILD_TYPE.findall(line)
                 if _types_here:
                     cmake_build_type = _types_here[-1]
+                _presets_here = self._CMAKE_PRESET.findall(line)
+                if _presets_here:
+                    _preset = _presets_here[-1]
+                    _components = [_part for _part in re.split(r"[-_]", _preset) if _part]
+                    if any(
+                        self._CMAKE_PRESET_BAD_COMPONENT.fullmatch(_part) for _part in _components
+                    ) and not any(
+                        self._CMAKE_PRESET_GOOD_COMPONENT.fullmatch(_part) for _part in _components
+                    ):
+                        cmake_build_type = "Debug"
+                    elif any(
+                        self._CMAKE_PRESET_GOOD_COMPONENT.fullmatch(_part) for _part in _components
+                    ) and not any(
+                        self._CMAKE_PRESET_BAD_COMPONENT.fullmatch(_part) for _part in _components
+                    ):
+                        cmake_build_type = "Release"
                 _di_here = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
                 if _di_here is not None:
                     cmake_debug_info = _di_here
@@ -10213,6 +10244,45 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 7, offenders
+
+    def test_offenders_catch_timed_cmake_preset_wrong_mode(self, tmp_path: Path) -> None:
+        # ``cmake --preset <name>`` carries the build type in the preset
+        # name the way ``CMAKE_BUILD_TYPE`` does, but the timed-compile
+        # scan keyed only on ``--build``/``-DCMAKE_BUILD_TYPE``/flags:
+        # ``time cmake --preset debug --build build`` (and a split
+        # preset configure above a timed bare ``--build``/``ninja``)
+        # priced a Debug/sanitizer/RelWithDebInfo tree as shipped
+        # Release while reading clean. A release/shipped-named preset,
+        # a later release configure, ``--config Release`` on the timed
+        # line, prose, and an untimed preset recipe stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cmake --preset debug --build build\n"
+            "time cmake --preset debug -B build\n"
+            "time cmake --preset=dev --build build\n"
+            "time cmake --preset msvc-debug-docker --build build\n"
+            "time cmake --preset asan --build build\n"
+            "time cmake --preset relwithdebinfo --build build\n"
+            "hyperfine 'cmake --preset Debug --build build'\n"
+            "cmake --preset debug\n"
+            "time cmake --build build\n"
+            "cmake --preset sanitize\n"
+            "time ninja -C build\n"
+            "time cmake --preset release --build build\n"
+            "time cmake --preset shipped --build build\n"
+            "cmake --preset debug\n"
+            "cmake --preset release\n"
+            "time cmake --build build\n"
+            "cmake --preset debug\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release\n"
+            "time cmake --build build\n"
+            "cmake --preset debug --build build\n"
+            "time cmake --preset debug --build build --config Release\n"
+            "Run cmake --preset debug to configure a Debug tree.\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_offenders_catch_timed_generator_after_wrong_mode_configure(
         self, tmp_path: Path
