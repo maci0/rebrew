@@ -318,13 +318,7 @@ def compare_verdict(
         physical = sum(
             1
             for c, w in zip(cpu_samples, wall_samples, strict=True)
-            if isinstance(c, int | float)
-            and not isinstance(c, bool)
-            and isinstance(w, int | float)
-            and not isinstance(w, bool)
-            and math.isfinite(c)
-            and math.isfinite(w)
-            and 0 < c <= w * 1.01 + 0.001
+            if _cpu_within_wall_jitter(c, w)
         )
         return physical * 2 > len(cpu_samples)
 
@@ -606,6 +600,42 @@ def _child_cpu_ns() -> int:
     return round((children.ru_utime + children.ru_stime) * 1e9)
 
 
+def _cpu_within_wall_jitter(cpu: Any, wall: Any) -> bool:
+    """True when *cpu* fits *wall* within 1% plus 1ms of read-order jitter.
+
+    The CPU total is read after the wall start and the wall end after
+    the CPU end, so a genuine single-threaded pair can exceed wall by
+    microseconds (measured 60us on a 160ms child run). Absolute 1ms is
+    expressed in the sample's own unit: seconds (``0.001``, every
+    runner that divides by ``1e9``) or nanoseconds (``1_000_000``,
+    integer deltas as in ``bench_perf10_matcher``). A seconds-scale
+    ``+ 0.001`` floor left short nanosecond pairs refused
+    (``160_000`` vs ``100_000``), so ``validate_current`` / the wall
+    veto failed unchanged builds whose matcher samples carried
+    ordinary read-order jitter. Integer walls at us+ magnitude take
+    the nanosecond floor; float second-scale samples never do.
+    """
+    if not (
+        isinstance(cpu, int | float)
+        and not isinstance(cpu, bool)
+        and isinstance(wall, int | float)
+        and not isinstance(wall, bool)
+        and math.isfinite(cpu)
+        and math.isfinite(wall)
+        and cpu > 0
+        and wall > 0
+    ):
+        return False
+    if cpu <= wall * 1.01:
+        return True
+    overflow = cpu - wall
+    if overflow <= 0.001:
+        return True
+    if isinstance(wall, int) and not isinstance(wall, bool) and wall >= 1_000:
+        return overflow <= 1_000_000
+    return False
+
+
 def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     """True when every paired sample pair is physical: 0 < cpu <= wall (+jitter).
 
@@ -613,10 +643,8 @@ def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     single-thread budget, and no pair can be negative. A hand-edited
     or truncated report pairing a CPU sample with a smaller wall
     sample describes no run that happened; verdicts over it decide
-    nothing. Tolerance is read-order jitter only: the CPU total is
-    read after the wall start and the wall end after the CPU end, so
-    a genuine single-threaded pair can exceed wall by microseconds
-    (measured 60us on a 160ms child run). 1ms + 1% absorbs that and
+    nothing. Tolerance is read-order jitter only (see
+    :func:`_cpu_within_wall_jitter`): 1ms + 1% absorbs that and
     rusage quantization without admitting a paired sample whose wall
     is a different run's (those differ by far more than 1%).
     """
@@ -625,13 +653,7 @@ def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     if len(cpu_samples) != len(wall_samples):
         return False
     return all(
-        isinstance(c, int | float)
-        and not isinstance(c, bool)
-        and isinstance(w, int | float)
-        and not isinstance(w, bool)
-        and math.isfinite(c)
-        and math.isfinite(w)
-        and 0 < c <= w * 1.01 + 0.001
+        _cpu_within_wall_jitter(c, w)
         for c, w in zip(cpu_samples, wall_samples, strict=True)
     )
 

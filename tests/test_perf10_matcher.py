@@ -329,6 +329,21 @@ class TestMatcherBenchmarkWindow:
         assert state["inside"] == 0, "digest ran inside timed window"
         assert state["outside"] == 4  # first + 3 timed, after timing
 
+    def test_measure_refuses_too_few_samples(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A sub-floor sample count timed runs no verdict can read: it read
+        # inconclusive (exit 0) over a doubled median. Refuse before timing.
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        with pytest.raises(RuntimeError, match="too few timed samples"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": lambda: {"v": [1]},
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+
     def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Per-run verify must refuse a timed run returning an emptied result.
         calls = {"n": 0}
@@ -340,7 +355,9 @@ class TestMatcherBenchmarkWindow:
         def verify_work(result: Any) -> None:
             assert result["v"] == [1, 2, 3], "timed run did no work"
 
-        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        # Floor is MIN_COMPARE_SAMPLES (3): keep at the floor so this
+        # asserts the emptied-result check, not the sample-count refusal.
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
         with pytest.raises(AssertionError, match="did no work"):
@@ -368,11 +385,12 @@ class TestMatcherBenchmarkWindow:
 
     def test_canned_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A canned result matches the first run; pinning timed repeats to
-        # EXPECTED_DIGEST refuses it.
+        # EXPECTED_DIGEST refuses it. Sample count stays at the verdict
+        # floor so this asserts the pin, not the sample-count refusal.
         def run() -> Any:
             return {"v": [9, 9, 9]}
 
-        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(
             matcher_bench,
@@ -397,7 +415,7 @@ class TestMatcherBenchmarkWindow:
             calls["n"] += 1
             return {"v": calls["n"] if calls["n"] > 1 else 0}
 
-        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
         with pytest.raises(AssertionError, match="timed result digest"):

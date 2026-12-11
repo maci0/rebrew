@@ -45,8 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
-from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import (
+    MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
     _self_cpu_ns,
@@ -54,6 +54,7 @@ from tools.bench_hotpaths import (
     git_provenance,
     refuse_optimized_mode,
 )
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 
 SEED = 20260610
 SAMPLES = 9
@@ -96,7 +97,16 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
 
     Cyclic gc is frozen across the warm-up and timed samples (see
     ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
+
+    ``SAMPLES`` below ``MIN_COMPARE_SAMPLES`` is refused before timing:
+    a median over fewer samples carries no spread, so a compare could
+    only read inconclusive (exit 0) over a real regression.
     """
+    if SAMPLES < MIN_COMPARE_SAMPLES:
+        raise RuntimeError(
+            f"too few timed samples ({SAMPLES} < {MIN_COMPARE_SAMPLES});"
+            " refusing to report a rate a gate cannot verdict"
+        )
     with _GcFrozen():
         before()
         fn()

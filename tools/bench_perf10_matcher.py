@@ -43,8 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
-from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import (
+    MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
     _self_cpu_ns,
@@ -52,6 +52,7 @@ from tools.bench_hotpaths import (
     git_provenance,
     refuse_optimized_mode,
 )
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
@@ -321,6 +322,14 @@ WORKLOADS: tuple[Callable[[], dict[str, Any]], ...] = (
 
 def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     run: Callable[[], Any] = wl["run"]
+    # ``SAMPLES`` below ``MIN_COMPARE_SAMPLES`` is refused before timing:
+    # a median over fewer samples carries no spread, so a compare could
+    # only read inconclusive (exit 0) over a real regression.
+    if SAMPLES < MIN_COMPARE_SAMPLES:
+        raise RuntimeError(
+            f"too few timed samples ({SAMPLES} < {MIN_COMPARE_SAMPLES});"
+            " refusing to report a rate a gate cannot verdict"
+        )
     first = run()
     for _ in range(WARMUP_RUNS - 1):
         run()

@@ -15,6 +15,14 @@ from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_
 from tools import bench_perf10_metadata as bench
 
 
+def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A sub-floor sample count timed runs no verdict can read: it read
+    # inconclusive (exit 0) over a doubled median. Refuse before timing.
+    monkeypatch.setattr(bench, "SAMPLES", 2)
+    with pytest.raises(RuntimeError, match="too few timed samples"):
+        bench.measure(lambda: None, before=lambda: None)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

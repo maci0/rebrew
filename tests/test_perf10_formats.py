@@ -14,6 +14,14 @@ from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
 
 
+def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A sub-floor sample count timed runs no verdict can read: it read
+    # inconclusive (exit 0) over a doubled median. Refuse before timing.
+    monkeypatch.setattr(bench, "_SAMPLES", 2)
+    with pytest.raises(RuntimeError, match="too few timed samples"):
+        bench._measure(lambda: None, 1)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

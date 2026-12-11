@@ -118,6 +118,16 @@ class TestMeasurement:
         )
         assert bench._cpu_wall_paired([1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
         assert not bench._cpu_wall_paired([2.0, 2.0, 2.0], [1.0, 1.0, 1.0])
+        # 1ms absolute jitter is unit-aware: seconds (0.001) and integer
+        # nanosecond deltas (1e6, as bench_perf10_matcher stores). A
+        # seconds-only floor refused short ns pairs that describe the
+        # same physical read-order jitter, so validate_current failed
+        # unchanged matcher builds.
+        assert bench._cpu_within_wall_jitter(0.00016, 0.0001)
+        assert bench._cpu_within_wall_jitter(160_000, 100_000)
+        assert bench._cpu_within_wall_jitter(1_060_000, 1_000_000)
+        assert not bench._cpu_within_wall_jitter(2_000_000_000, 1_000_000_000)
+        assert bench._cpu_wall_paired([160_000, 1_060_000], [100_000, 1_000_000])
         # One misassigned pair (outlier on either clock) among physical
         # pairs does not fail the side closed: the verdict reaches the wall
         # veto instead of reading inconclusive (exit 0) over a doubled wall
