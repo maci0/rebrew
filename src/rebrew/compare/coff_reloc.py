@@ -1216,8 +1216,11 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
 
     Routes through :func:`rebrew.utils.numpy_module` so tests can force the
     scalar lane the same way as span merge / ``ne_compare``; when the probe
-    is empty the walk stays bit-identical to the NumPy count.
+    is empty the walk stays bit-identical to the NumPy count. ``n`` is capped
+    to both buffers so a short view never raises in the NumPy lane while the
+    scalar ``zip(..., strict=True)`` rejects unequal slices.
     """
+    n = min(n, len(left), len(right))
     if n <= 0:
         return 0
     np = numpy_module()
@@ -1232,14 +1235,22 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
 
 
 def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
-    """Aligned zero slots in *obj_bytes* whose target dword is nonzero."""
+    """Aligned zero slots in *obj_bytes* whose target dword is nonzero.
+
+    NumPy dword lanes and the scalar step walk stay bit-identical: ``min_len``
+    is capped to both buffers so a short view never raises in ``frombuffer``
+    while the scalar slice under-reads a shorter window.
+    """
     align = _RELOC_ALIGNMENT
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len < align:
         return []
     zero_slot = b"\x00" * align
     np = numpy_module() if align == 4 else None
     if np is not None:
         n_dwords = min_len // 4
+        if not n_dwords:
+            return []
         ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
         tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
         return (np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist()
@@ -1257,7 +1268,13 @@ def _masked_equal_count(
     valid_relocs: list[int],
     width_by_offset: dict[int, int],
 ) -> int:
-    """Count bytes that match or sit under a valid reloc mask."""
+    """Count bytes that match or sit under a valid reloc mask.
+
+    ``min_len`` is capped to both buffers so NumPy ``frombuffer`` and the
+    scalar index walk share the same window (a short view never raises in
+    one lane while the other under-reads).
+    """
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len <= 0:
         return 0
     np = numpy_module()
