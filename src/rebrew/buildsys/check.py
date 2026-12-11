@@ -205,15 +205,21 @@ _GROUPS_INDEX_CACHE_LOCK = threading.Lock()
 
 
 def _groups_exact_index(
-    build_dir: Path, artifact: Path | None, groups: dict[str, list[list[str]]], root: Path | None
+    build_dir: Path,
+    artifact: Path | None,
+    groups: dict[str, list[list[str]]],
+    root: Path | None,
+    identity: tuple[tuple[str, int, int, int], ...] | None,
 ) -> _SourceKeyIndex:
     """Exact-match index over *groups* keys, cached against the reply identity.
 
     ``per_file_pin`` runs per function; rebuilding the index would re-resolve
-    every source path on each call.
+    every source path on each call. *identity* must be the stamp that pairs
+    with *groups* (from :func:`_cmake_source_groups`): re-statting the reply
+    dir here would let a mid-flight reconfigure publish an index built from
+    older groups under the newer stamp.
     """
     key = (str(build_dir), "" if artifact is None else str(artifact))
-    identity = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
             hit = _GROUPS_INDEX_CACHE.get(key)
@@ -244,8 +250,16 @@ def _reply_identity(reply_dir: Path) -> tuple[tuple[str, int, int, int], ...] | 
 
 def _cmake_source_groups(
     build_dir: Path, artifact: Path | None = None
-) -> tuple[Path | None, dict[str, list[list[str]]]] | None:
+) -> tuple[
+    tuple[tuple[str, int, int, int], ...] | None,
+    tuple[Path | None, dict[str, list[list[str]]]] | None,
+]:
     """Read ordered compile groups per source, optionally scoped to a linked artifact.
+
+    Returns ``(identity, model)``. *identity* is the reply-dir stamp that
+    pairs with *model* when the parse is safe to memoize; ``None`` when the
+    reply tree moved mid-parse (caller still gets *model*, but must not
+    cache an index under a mismatched stamp).
 
     Memoized against the reply files' stat identity: a ``test``/``verify`` run
     resolves pins per function, and one configure's reply tree is parsed once.
@@ -253,17 +267,23 @@ def _cmake_source_groups(
     key = (str(build_dir), "" if artifact is None else str(artifact))
     identity = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
     if identity is None:
-        return None
+        return None, None
     with _GROUPS_CACHE_LOCK:
         hit = _GROUPS_CACHE.get(key)
     if hit is not None and hit[0] == identity:
-        return hit[1]
+        return identity, hit[1]
     model = _build_cmake_source_groups(build_dir, artifact)
+    # A reconfigure while the File API was read must not publish the new
+    # bytes under the pre-parse stamp (or the reverse): restoring the old
+    # reply tree would then replay the wrong groups.
+    after = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
+    if after is None or after != identity:
+        return None, model
     with _GROUPS_CACHE_LOCK:
         if key not in _GROUPS_CACHE and len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
             _GROUPS_CACHE.pop(next(iter(_GROUPS_CACHE)))
         _GROUPS_CACHE[key] = (identity, model)
-    return model
+    return identity, model
 
 
 def _build_cmake_source_groups(
@@ -378,7 +398,7 @@ def _build_cmake_source_groups(
 
 def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
     """Read source order and flag sets from a CMake File API codemodel-v2 reply."""
-    model = _cmake_source_groups(build_dir)
+    _identity, model = _cmake_source_groups(build_dir)
     if model is None:
         return None
     root, groups = model
@@ -396,7 +416,8 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     Memoized on the file's stat identity (see :func:`_cmake_source_groups`).
     Each call returns a copy: the cached entries are shared process-wide, so
     handing them out let one caller append a token that every later caller
-    (and a concurrent ``check``) read as recorded.
+    (and a concurrent ``check``) read as recorded. A rewrite during the parse
+    is not published under the pre-parse stamp.
     """
     cc_path = build_dir / "compile_commands.json"
     try:
@@ -410,6 +431,15 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     if hit is not None and hit[0] == identity:
         return _copy_cc_entries(hit[1])
     entries = _parse_compile_commands_uncached(cc_path)
+    try:
+        st_after = cc_path.stat()
+    except OSError:
+        return entries
+    after = (st_after.st_mtime_ns, st_after.st_size, st_after.st_ino, st_after.st_dev)
+    if after != identity:
+        # Bytes moved while reading: returning the parse is fine, caching it
+        # under the old stamp would replay it after a restore of those bytes.
+        return entries
     with _CC_CACHE_LOCK:
         if key not in _CC_CACHE and len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
             _CC_CACHE.pop(next(iter(_CC_CACHE)))
@@ -700,10 +730,15 @@ def per_file_pin(
     An absent pin is ``(None, "")``. An unreadable legacy build tree can
     raise ``OSError``.
     """
-    model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
+    identity, model = _cmake_source_groups(
+        build_dir, artifact.resolve() if artifact else None
+    )
     if model is not None and model[1]:
         root, groups = model
-        key = _exact_in_index(_groups_exact_index(build_dir, artifact, groups, root), source_path)
+        key = _exact_in_index(
+            _groups_exact_index(build_dir, artifact, groups, root, identity),
+            source_path,
+        )
         if key is not None:
             pins = {_extract_pin(_codegen_flags(tokens)) for tokens in groups[key]}
             if len(pins) == 1:

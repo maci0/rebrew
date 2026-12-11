@@ -17,6 +17,7 @@ from functools import lru_cache
 lazy import hashlib
 lazy import json
 lazy import os
+lazy import threading
 lazy import tomllib
 lazy import unicodedata
 lazy import warnings
@@ -1498,9 +1499,20 @@ def _blank_plain_function_bodies(source: str) -> str:
     return "".join(parts)
 
 
-@lru_cache(maxsize=2)
+#: Per-language compiled queries; bounded like the former ``lru_cache(maxsize=2)``.
+_STATE_TYPE_QUERIES: dict[Any, tuple[Any, Any, Any, Any]] = {}
+_STATE_TYPE_QUERIES_MAX = 2
+#: Guards first-use compilation: tree-sitter's ``Query`` constructor can
+#: release the GIL, so two threads missing the map would both compile and
+#: leave distinct handles (same hazard as :func:`rebrew.buildsys.gen_stubs._facts_query`).
+_STATE_TYPE_QUERIES_LOCK = threading.Lock()
+
+
 def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
     """Compiled tree-sitter queries for unsafe type checks, alias expansion, and pack extraction."""
+    cached = _STATE_TYPE_QUERIES.get(language)
+    if cached is not None:
+        return cached
     from tree_sitter import Query
 
     unsafe_q = Query(
@@ -1529,7 +1541,15 @@ def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
         "(field_declaration type: (type_identifier) @member_type)\n"
         "(preproc_call) @pack",
     )
-    return unsafe_q, expand_q, combined_q, combined_pack_q
+    compiled = (unsafe_q, expand_q, combined_q, combined_pack_q)
+    with _STATE_TYPE_QUERIES_LOCK:
+        cached = _STATE_TYPE_QUERIES.get(language)
+        if cached is not None:
+            return cached
+        if language not in _STATE_TYPE_QUERIES and len(_STATE_TYPE_QUERIES) >= _STATE_TYPE_QUERIES_MAX:
+            _STATE_TYPE_QUERIES.pop(next(iter(_STATE_TYPE_QUERIES)))
+        _STATE_TYPE_QUERIES[language] = compiled
+        return compiled
 
 
 def _collect_member_type_edits(
