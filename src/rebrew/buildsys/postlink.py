@@ -894,8 +894,13 @@ def run_fixers(
     if unknown:
         raise ValueError(f"unknown fixers: {', '.join(unknown)}")
     names = [n for n in FIXER_ORDER if n in names]  # dependency order
+    alignment_unmeasured = False
     if "data" in names or "pe-metadata" in names:
         check_text_alignment(bytes(built), meta, info_b)
+        # An empty map passes the gate vacuously (see check_text_alignment):
+        # named in the gated fixer's report so the pass does not read as a
+        # measured alignment. Mirrors residue's unmeasured note.
+        alignment_unmeasured = not meta.operands and not meta.calls
 
     reports: list[FixerReport] = []
     for name in names:
@@ -909,6 +914,11 @@ def run_fixers(
             info_b = binary_info_from_bytes(bytes(built), built_path)
         report = FIXERS[name](built, meta, info_b)
         report.changed = before != bytes(built)  # byte-diff is authoritative
+        if alignment_unmeasured and name in ("data", "pe-metadata"):
+            report.messages.append(
+                "layout package has no .text layout-map entries; "
+                "position alignment was not measured"
+            )
         reports.append(report)
     return bytes(built), reports
 
