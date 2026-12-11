@@ -719,6 +719,49 @@ class TestCfgSimilarity:
                 target_code, candidate_code, 0x1000
             )
 
+    def test_forced_vector_and_fallback_lanes_match_scalar_greedy(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the probe seeded, the vector lane at >16 blocks must equal scalar.
+
+        The oracle tests above run whichever lane the process already
+        selected after the import probe, so on a machine without numpy
+        they compare the scalar lane with itself and the vector cosine /
+        greedy availability code never runs. Seeding _NUMPY_MOD
+        forces each form on the same >16-block and mixed-size pairs (the
+        seam where the vector branch is taken); both directions and a
+        planted matched-block drop must fail the compare.
+        """
+        import rebrew.utils as utils
+
+        chunks = [
+            bytes.fromhex("85 c0 74 02 40 48"),
+            bytes.fromhex("b8 01 00 00 00 83 c0 01"),
+            bytes.fromhex("83 f8 01 74 07 b8 02 00 00 00"),
+        ]
+        big = b"".join(chunks[i % 3] for i in range(40)) + bytes([0xC3])
+        big2 = b"".join(chunks[(i + 1) % 3] for i in range(35)) + bytes([0xC3])
+        small = b"".join(chunks[i % 3] for i in range(5)) + bytes([0xC3])
+        big_blocks = len(build_cfg(big, 0x1000, capstone.CS_MODE_32)["blocks"])
+        big2_blocks = len(build_cfg(big2, 0x1000, capstone.CS_MODE_32)["blocks"])
+        small_blocks = len(build_cfg(small, 0x1000, capstone.CS_MODE_32)["blocks"])
+        assert big_blocks > 16 and big2_blocks > 16 and small_blocks <= 16
+
+        pairs = ((big, big2), (big2, big), (big, small), (small, big))
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = [cfg_similarity(t, c, 0x1000) for t, c in pairs]
+        for (t, c), want in zip(pairs, scalar, strict=True):
+            assert cfg_similarity(t, c, 0x1000) == want == _scalar(t, c, 0x1000)
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert utils.numpy_module() is np
+        for (t, c), want in zip(pairs, scalar, strict=True):
+            got = cfg_similarity(t, c, 0x1000)
+            assert got == want
+            assert {**got, "matched_blocks": got["matched_blocks"] - 1} != want
+
     def test_large_graph_peak_allocation(self) -> None:
         target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
         candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
