@@ -115,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -148,10 +148,21 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 _PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
+#: Schema v8 admitted any 64-character TEXT digest; readers treated non-hex
+#: as missing and re-hashed. Schema v9 requires lowercase hex so the CHECK
+#: matches :func:`_is_stored_sha256` and a hand-inserted decoy cannot sit in
+#: the column. ``GLOB '*[^0-9a-f]*'`` is case-sensitive, so uppercase hex
+#: fails the same way.
 _SHA256_TYPE_CHECK = (
+    "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND "
+    "length(content_sha256) = 64 AND content_sha256 NOT GLOB '*[^0-9a-f]*')"
+)
+#: Schema v8 CHECK: length 64 only (no hex alphabet). Kept for the v8→v9
+#: rebuild eligibility probe.
+_V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v8). ``content_sha256`` precedes
+#: The one DDL this store creates (schema v9). ``content_sha256`` precedes
 #: ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
@@ -160,6 +171,14 @@ _EXPECTED_DDL = (
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: DDL of schema v8 (inline ``content_sha256`` without lowercase-hex CHECK).
+_V8_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_V8_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
 #: DDL of schema v6/v7 (before inline ``content_sha256``).
@@ -271,6 +290,7 @@ _BACKUP_TABLES = frozenset(
         "metadata_documents_v4",
         "metadata_documents_v5",
         "metadata_documents_v7",
+        "metadata_documents_v8",
     }
 )
 
@@ -496,17 +516,35 @@ def _rebuild_metadata_schema(
     _reject_extra_schema_objects(connection, location, from_version)
     connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
     connection.execute(to_ddl)
-    connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
-        f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
-    )
-    drifted = connection.execute(
-        f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
-        "WHERE NOT EXISTS ("
-        "SELECT 1 FROM metadata_documents AS copied "
-        "WHERE copied.id = source.id AND copied.path = source.path "
-        "AND copied.revision = source.revision AND copied.content = source.content)"
-    ).fetchone()
+    # When both DDLs carry ``content_sha256``, copy it so a non-hex v8 digest
+    # fails the v9 CHECK and rolls back instead of being nulled and backfilled.
+    copy_sha256 = "content_sha256" in from_ddl and "content_sha256" in to_ddl
+    if copy_sha256:
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content_sha256, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            f"SELECT id, path, revision, content_sha256, content FROM {backup_table} "
+            "ORDER BY id"
+        )
+        drifted = connection.execute(
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            "WHERE NOT EXISTS ("
+            "SELECT 1 FROM metadata_documents AS copied "
+            "WHERE copied.id = source.id AND copied.path = source.path "
+            "AND copied.revision = source.revision AND copied.content = source.content "
+            "AND copied.content_sha256 IS source.content_sha256)"
+        ).fetchone()
+    else:
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
+        )
+        drifted = connection.execute(
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            "WHERE NOT EXISTS ("
+            "SELECT 1 FROM metadata_documents AS copied "
+            "WHERE copied.id = source.id AND copied.path = source.path "
+            "AND copied.revision = source.revision AND copied.content = source.content)"
+        ).fetchone()
     if drifted is not None:
         raise MetadataStorageError(
             f"{location}: v{from_version} metadata migration dropped {drifted[0]!r}"
@@ -524,7 +562,7 @@ def _rebuild_metadata_schema(
 
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
+    """Add the root-level partial index to a schema-v6 database, then upgrade to v9."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     allowed_v6 = _allowed_v6_objects()
@@ -538,7 +576,7 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v7 database under schema v8 with inline ``content_sha256``."""
+    """Rebuild a schema-v7 database under schema v9 with lowercase-hex ``content_sha256``."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
     allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
@@ -559,6 +597,32 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     _reject_extra_schema_objects(connection, location, 7)
 
 
+def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v8 database under schema v9 with a lowercase-hex digest CHECK.
+
+    Writer-produced digests already satisfy the new CHECK. A hand-inserted
+    non-hex 64-character value fails the copy INSERT and rolls the upgrade
+    back (reject, never drop), matching other CHECK upgrades.
+    """
+    if not _table_ddl_matches(connection, _V8_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 8")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=8,
+        from_ddl=_V8_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v8",
+    )
+    _backfill_content_sha256(connection)
+    _finalize_schema(connection)
+    _reject_extra_schema_objects(connection, location, 8)
+
+
 _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
     (3, _V3_DDL, _V4_DDL, False),
     (4, _V4_DDL, _V5_DDL, False),
@@ -567,7 +631,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v7 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v8 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -591,6 +655,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v6_schema(connection, location)
     elif version == 7:
         _upgrade_v7_schema(connection, location)
+    elif version == 8:
+        _upgrade_v8_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -649,19 +715,30 @@ def _is_upgradable_v5(location: Path) -> bool:
 
 
 def _is_upgradable_v6(location: Path) -> bool:
-    """Whether *location* is a schema-v6 database eligible for the v7->v8 upgrade."""
+    """Whether *location* is a schema-v6 database eligible for the v7->v9 upgrade."""
     return _has_upgradable_schema(
         location, 6, _V6_DDL, allowed=_allowed_v6_objects(), with_root=False
     )
 
 
 def _is_upgradable_v7(location: Path) -> bool:
-    """Whether *location* is a schema-v7 database eligible for the v8 rebuild."""
+    """Whether *location* is a schema-v7 database eligible for the v9 rebuild."""
     return _has_upgradable_schema(
         location,
         7,
         _V6_DDL,
         allowed=_allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)},
+        with_root=True,
+    )
+
+
+def _is_upgradable_v8(location: Path) -> bool:
+    """Whether *location* is a schema-v8 database eligible for the v9 rebuild."""
+    return _has_upgradable_schema(
+        location,
+        8,
+        _V8_DDL,
+        allowed=_allowed_schema_objects(),
         with_root=True,
     )
 
@@ -861,6 +938,7 @@ class SqliteStore:
                     or _is_upgradable_v5(self.location)
                     or _is_upgradable_v6(self.location)
                     or _is_upgradable_v7(self.location)
+                    or _is_upgradable_v8(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -913,8 +991,10 @@ class SqliteStore:
                     if meta is None:
                         return {}
                     rev, sha = meta
-                    if isinstance(rev, int) and isinstance(sha, str) and sha:
-                        cache_key = (str(self.location), self.key, rev, sha)
+                    # Only a lowercase-hex digest is a stable cache identity;
+                    # length-64 garbage (v8 CHECK) must re-hash ``content``.
+                    if isinstance(rev, int) and _is_stored_sha256(sha):
+                        cache_key = (str(self.location), self.key, rev, str(sha))
                         with _SQLITE_PARSED_LOCK:
                             hit = _SQLITE_PARSED_DOCS.get(cache_key)
                             if hit is not None:
@@ -1323,7 +1403,7 @@ class SqliteStore:
             # primary key. ``LIKE`` would fold ASCII case.
             under = (prefix + "/", prefix + "0")
             query: str
-            params: tuple[str, ...]
+            params: tuple[str | int, ...]
             if prefix == ".":
                 query = (
                     "SELECT path FROM metadata_documents ORDER BY path"
@@ -1347,7 +1427,9 @@ class SqliteStore:
                     "SELECT path FROM metadata_documents WHERE path >= ? AND path < ? "
                     "AND instr(substr(path, ?), '/') = 0 ORDER BY path"
                 )
-                params = (*under, str(len(prefix) + 2))
+                # Bind an integer start index: ``substr`` coerces a digit
+                # string, but the range predicate is clearer with INTEGER.
+                params = (*under, len(prefix) + 2)
             result = []
             resolved_root = self.root.resolve()
             # Maps relative dir -> (resolved_path, exists_on_disk). A missing
