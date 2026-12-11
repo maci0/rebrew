@@ -559,8 +559,8 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
 
     Raises :class:`ValueError` for an endpoint that is not an ``http(s)`` URL
     with a host, or that carries userinfo credentials, or that is plain
-    ``http://`` to a non-loopback host while :data:`ALLOW_HTTP_ENV` is unset
-    (``ConfigError`` when it is malformed).  When the opt-in lets such an
+    ``http://`` to a non-loopback host while :data:`ALLOW_HTTP_ENV` is unset.
+    When the opt-in lets such an
     endpoint through, one warning naming it is logged.
     """
     return _configure(endpoint, service, version, warn=True)

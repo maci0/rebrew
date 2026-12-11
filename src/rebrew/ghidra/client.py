@@ -126,7 +126,7 @@ class McpResponse(Protocol):
         ...
 
     def iter_bytes(self) -> Any:
-        """Stream body chunks for capped reads; absent on buffered stand-ins."""
+        """Stream body chunks for capped reads."""
         ...
 
 
@@ -173,7 +173,7 @@ class McpHttpClient(Protocol):
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
     ) -> Any:
-        """Stream a reply for capped reads; stand-ins may omit it."""
+        """Stream a reply for capped reads. Required for ``tools/call``."""
         ...
 
 

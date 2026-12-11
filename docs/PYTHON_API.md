@@ -184,16 +184,15 @@ and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,
 
 For the ReVa MCP transport in `rebrew.ghidra`, supply an `McpHttpClient`
 with `post(url, *, json=…, headers=…, timeout=…)`, `delete(url, *, headers=…,
-timeout=…)`, and `stream(method, url, *, json=…, headers=…, timeout=…)` for
-streamed replies. These methods receive the JSON-RPC body, session headers,
-or timeout as needed. The client uses `delete` to end the session; a stand-in
-without `stream` keeps working (the capped reader falls back to the buffered
-`post` reply). Its `McpResponse` must provide `status_code`, `headers`,
-`text`, `json()`, `raise_for_status()`, and `iter_bytes()`.
+timeout=…)`, and `stream(method, url, *, json=…, headers=…, timeout=…)`.
+`tools/call` reads only through `stream`, so a stand-in must implement it
+with a context manager yielding a reply. The client uses `delete` to end the
+session. Its `McpResponse` must provide `status_code`, `headers`, `text`,
+`json()`, `raise_for_status()`, and `iter_bytes()`.
 
-To adapt the `FakeService` example above, add `delete` (and optionally
-`stream`) to the client and `raise_for_status()` and `iter_bytes()` to its
-reply. MCP and remote compilation call `close()` only on replies that provide
+To adapt the `FakeService` example above, add `delete` and `stream` to the
+client and `raise_for_status()` and `iter_bytes()` to its reply. MCP and
+remote compilation call `close()` only on replies that provide
 it (`close_response` probes for it). The decomp.me reply protocol requires
 `close()`.
 
