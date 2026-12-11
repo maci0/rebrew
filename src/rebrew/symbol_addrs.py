@@ -61,6 +61,7 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
     parse_int_literal,
+    try_parse_int,
     untrusted_text,
 )
 
@@ -267,11 +268,18 @@ def function_symbol_rows(cfg: Any) -> tuple[list[SymbolRow], int, int]:
             if not name:
                 skipped += 1
                 continue
-            if int(a.va) < va_floor:
+            # try_parse_int: bare int(a.va) truncates 0x1000.9 and treats
+            # bool True as VA 1, both of which would keep a corrupt row.
+            va = try_parse_int(a.va)
+            if va is None or va < va_floor:
                 skipped_va += 1
                 continue
+            # Size 0 stays sizeless (same as the old ``a.size or None``).
+            size = try_parse_int(a.size) if a.size is not None else None
+            if size is not None and size <= 0:
+                size = None
             display = a.name if a.name and a.name != name else ""
-            rows.append(SymbolRow(va=a.va, name=name, size=a.size or None, display_name=display))
+            rows.append(SymbolRow(va=va, name=name, size=size, display_name=display))
     return rows, skipped, skipped_va
 
 

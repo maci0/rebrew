@@ -685,12 +685,19 @@ def caller_suffix(
 
 def caller_boost_for_count(callers: int) -> float:
     """Effort tie-break bonus for an already-resolved declaration count."""
-    if isinstance(callers, bool) or not isinstance(callers, int):
-        try:
-            callers_f = float(callers)
-        except OverflowError, TypeError, ValueError:
+    # Bool is an int subclass: ``True`` used to fall through ``float(True)``
+    # and grant a +5.0 boost. Non-integral floats (``2.5``) invented a
+    # fractional bonus; negatives (``-2.0``) subtracted from ROI. Coerce
+    # only integral values, then use the same bands as a real count.
+    if isinstance(callers, bool):
+        return 0.0
+    if not isinstance(callers, int):
+        from rebrew.utils import try_parse_int
+
+        parsed = try_parse_int(callers)
+        if parsed is None:
             return 0.0
-        return min(15.0, 5.0 * callers_f) if math.isfinite(callers_f) else 0.0
+        callers = parsed
     if callers <= 0:
         return 0.0
     return 15.0 if callers >= 3 else 5.0 * callers

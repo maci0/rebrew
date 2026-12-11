@@ -20,7 +20,7 @@ lazy from rebrew.compiler.cache import (
     get_compile_cache,
     mib_or_zero,
 )
-lazy from rebrew.utils import BYTES_PER_MIB
+lazy from rebrew.utils import BYTES_PER_MIB, try_parse_int
 
 #: Re-exported for callers rendering the CLI default (JSON exposes
 #: ``size_limit_mib``); mypy's implicit-reexport rule requires the name in
@@ -144,8 +144,10 @@ def stats(
             console.print(f"Size limit:      {info['size_limit_mib']} MiB")
             # Session counters are per-process; a shared or remote backend
             # omits them rather than count others' lookups (see CacheBackend).
-            hits = int(info.get("session_hits", 0))
-            misses = int(info.get("session_misses", 0))
+            # Integral counters only: int(2.9) would truncate a corrupt
+            # backend readout, and int(True) would invent a hit.
+            hits = max(try_parse_int(info.get("session_hits", 0)) or 0, 0)
+            misses = max(try_parse_int(info.get("session_misses", 0)) or 0, 0)
             if not store_open:
                 console.print(
                     "Session:         not attributable (store disabled; figures decide nothing)"

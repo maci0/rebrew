@@ -540,15 +540,18 @@ class OpsServer(ThreadingHTTPServer):
             self._request_count += 1
             if unmeasured:
                 self._unmeasured_latency_count += 1
+            # Integer counters: float ``count += 1`` stops advancing past
+            # 2**53 on a long-lived serve, so Prometheus/JSON under-count
+            # while the top-level int totals keep growing.
             entry = self._per_op.setdefault(
                 op,
                 {
-                    "count": 0.0,
-                    "server_errors": 0.0,
-                    "client_errors": 0.0,
+                    "count": 0,
+                    "server_errors": 0,
+                    "client_errors": 0,
                     "latency_ns": 0,
                     "latency_ms_max": 0.0,
-                    "slow_requests": 0.0,
+                    "slow_requests": 0,
                 },
             )
             entry["count"] += 1
@@ -1708,7 +1711,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
-                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0.0))}'
+                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0))}'
                     for op, entry in _sorted_per_op
                 ),
             ]

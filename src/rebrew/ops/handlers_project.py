@@ -75,6 +75,7 @@ lazy from rebrew.ops.staging import (
     address_va,
     binary_file,
     checked_coverage_input,
+    config_pointer_width,
     confined_snapshot_config,
     project_config,
     project_file,
@@ -1044,7 +1045,7 @@ def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> d
         if not code:
             raise no_decompilation(req.backend, va)
         verify_files()
-        pointer_width = int(getattr(cfg, "pointer_size", 4) or 4)
+        pointer_width = config_pointer_width(cfg)
         code = apply_known_names(code, definitions, pointer_width=pointer_width).code
         verify_files()
     return {

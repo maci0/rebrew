@@ -60,10 +60,26 @@ def sha256_hex(text: str) -> str:
 
 
 def address_va(va: int) -> int:
-    """Return *va* if non-negative, else refuse the request."""
-    if va < 0:
-        raise invalid_request(f"va must not be negative, got {va}")
+    """Return *va* if a non-negative int, else refuse the request."""
+    # Bool is an int subclass: ``True`` used to pass the ``< 0`` gate and
+    # resolve as VA 1. Non-ints (a float that skipped schema checks) must
+    # not silently truncate via later ``int(va)`` callers.
+    if isinstance(va, bool) or not isinstance(va, int) or va < 0:
+        raise invalid_request(f"va must be a non-negative integer, got {va!r}")
     return va
+
+
+def config_pointer_width(cfg: Any, default: int = 4) -> int:
+    """Positive pointer width from *cfg*, or *default* when missing/corrupt.
+
+    ``int(getattr(cfg, "pointer_size", 4) or 4)`` truncated ``4.9`` to 4 and
+    turned ``True`` into width 1, so named-decomp offset walks used the wrong
+    stride. Only an integral positive width is admitted.
+    """
+    from rebrew.utils import try_parse_int
+
+    parsed = try_parse_int(getattr(cfg, "pointer_size", default))
+    return parsed if parsed is not None and parsed > 0 else default
 
 
 def stored_file(config: WorkerConfig, key: str, sha256: str) -> Path:
