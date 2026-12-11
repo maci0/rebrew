@@ -128,7 +128,8 @@ def _make_suggestions(
         suggestions.append("Add type hints to functions and variables.")
     if for_loops > 10:
         suggestions.append(
-            "Many for-loops detected – review for vectorisation or parallel execution opportunities."
+            "Many for-loops detected – check whether order or shared state requires the"
+            " serial form before changing the loop shape; measure any lane or thread split."
         )
     if while_loops > 5:
         suggestions.append(
