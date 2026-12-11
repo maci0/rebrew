@@ -153,6 +153,9 @@ def findings(
     unknown_contexts = {
         name: {item["context"] for item in report["unknown"]} for name, report in reports.items()
     }
+    # Source units as sets once per target: the membership test below used
+    # to scan the full source_units list per changed file and target.
+    source_unit_sets = {name: set(report["source_units"]) for name, report in reports.items()}
     # Duplicate rows by source once: each changed file used to scan the full
     # header_duplicates list for ``row["source"] == file``.
     duplicates_by_source: dict[str, dict[str, list[tuple[Any, ...]]]] = {}
@@ -171,7 +174,7 @@ def findings(
     image_cache: dict[tuple[str, str, bool], Any] = {}
     for path, selected in lines.items():
         file = str(path)
-        targets = [cfg for cfg in configs if file in reports[cfg.target_name]["source_units"]]
+        targets = [cfg for cfg in configs if file in source_unit_sets[cfg.target_name]]
         if not targets:
             unavailable.append(
                 {

@@ -382,6 +382,7 @@ def _split_definitions(
         error_exit(problems[0], json_mode=json_output, kind="usage")
 
     out_parent = Path(output_dir).resolve() if output_dir else source_path.parent.resolve()
+    resolved_source = source_path.resolve()
     plans: list[dict[str, Any]] = []
     seen_paths: dict[Path, str] = {}
     claimed: dict[tuple[str, int], str] = {}
@@ -403,7 +404,7 @@ def _split_definitions(
         else:
             dest_dir = out_parent
         out_path = dest_dir / out_name
-        if out_path.resolve() == source_path.resolve():
+        if out_path.resolve() == resolved_source:
             error_exit(
                 f"Output path is the source file: {out_path}", json_mode=json_output, kind="usage"
             )
@@ -577,6 +578,13 @@ def _split_definitions(
                             )
                         backup = backups / path.name
                         shutil.copy2(path, backup, follow_symlinks=False)
+                    # Register a backup before publishing: a failed
+                    # publish still owns it, and rollback must not let
+                    # the finally cleanup delete the only previous copy.
+                    # A new file needs no registration until published:
+                    # a failed atomic write leaves its target untouched.
+                    if backup is not None:
+                        written[path] = backup
                     atomic_write_text(path, content, encoding=encoding)
                     written[path] = backup
                 if drop_source:
@@ -786,6 +794,9 @@ def _already_split_all(
         for label in row_labels(entry):
             by_label.setdefault(label, []).append((module, row_va, entry))
     files: list[dict[str, Any]] = []
+    # Output paths repeat when spans share a stem: read and lay out each
+    # distinct output once, not once per span naming it.
+    out_functions: dict[Path, frozenset[str] | None] = {}
     for span in functions:
         matched = by_label.get(span.name, [])
         if len(matched) != 1:
@@ -794,14 +805,20 @@ def _already_split_all(
         out_path = dest_dir / _build_output_name(span.name, row_va, ext)
         if not stored_file_matches(str(entry.get("file") or ""), identity_file(out_path, meta)):
             return None
-        if not out_path.is_file():
-            return None
-        try:
-            out_text, _enc = read_source_text(out_path)
-            _out_raw, out_spans = source_layout(out_text)
-        except OSError, ValueError, ImportError:
-            return None
-        if not any(s.kind == "function" and s.name == span.name for s in out_spans):
+        if out_path not in out_functions:
+            if not out_path.is_file():
+                out_functions[out_path] = None
+            else:
+                try:
+                    out_text, _enc = read_source_text(out_path)
+                    _out_raw, out_spans = source_layout(out_text)
+                    out_functions[out_path] = frozenset(
+                        s.name for s in out_spans if s.kind == "function"
+                    )
+                except OSError, ValueError, ImportError:
+                    out_functions[out_path] = None
+        defined = out_functions[out_path]
+        if defined is None or span.name not in defined:
             return None
         files.append(
             {
