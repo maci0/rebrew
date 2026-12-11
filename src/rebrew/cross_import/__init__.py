@@ -130,9 +130,17 @@ def cross_match(
     )
 
 
-def signature_for(cfg: ProjectConfig, code: bytes, va: int) -> dict[str, Any] | None:
+def signature_for(
+    cfg: ProjectConfig,
+    code: bytes,
+    va: int,
+    *,
+    binary_info: Any | None = None,
+) -> dict[str, Any] | None:
     """Structural signature excluding proven x86 alignment padding."""
-    return _matching.signature_for(cfg, code, va, disasm_signature_fn=disasm_signature)
+    return _matching.signature_for(
+        cfg, code, va, disasm_signature_fn=disasm_signature, binary_info=binary_info
+    )
 
 
 def verify_import(
@@ -522,16 +530,23 @@ def main(
             json_mode=json_output,
         )
 
-    dest_sigs = {
-        va: sig
-        for va, code in dest_bytes.items()
-        if (sig := signature_for(cfg, code, va)) is not None
-    }
-    src_sigs = {
-        va: sig
-        for va, code in src_bytes.items()
-        if (sig := signature_for(cfg_src, code, va)) is not None
-    }
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
+    def _sigs_for(cfg_for: ProjectConfig, codes: dict[int, bytes]) -> dict[int, dict[str, Any]]:
+        binary_info = None
+        if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+            try:
+                binary_info = load_binary(cfg_for.target_binary)
+            except (OSError, ValueError):
+                binary_info = None
+        return {
+            va: sig
+            for va, code in codes.items()
+            if (sig := signature_for(cfg_for, code, va, binary_info=binary_info)) is not None
+        }
+
+    dest_sigs = _sigs_for(cfg, dest_bytes)
+    src_sigs = _sigs_for(cfg_src, src_bytes)
     if bindiff_review:
         from itertools import chain
 

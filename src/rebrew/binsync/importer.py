@@ -262,16 +262,22 @@ def _global_fields_update(
     fields: dict[str, Any],
     *,
     origin: dict[str, str] | None = None,
+    entry: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Accepted BinSync global *fields* (and origins) as one batched store update.
 
     Returns ``None`` when the store already holds every accepted value.  The
     caller collects the updates so one pull performs one read-modify-write of
     ``rebrew-data.toml`` instead of one per global.
+
+    Pass *entry* when the caller already holds the store row (for example the
+    ``load_data_metadata`` snapshot used by the import loop) so each VA does
+    not re-enter :func:`~rebrew.metadata.data.get_data_entry`.
     """
     from rebrew.metadata.data import get_data_entry
 
-    entry = get_data_entry(metadata_dir, va, module)
+    if entry is None:
+        entry = get_data_entry(metadata_dir, va, module)
     writes = {k: v for k, v in fields.items() if entry.get(k) != v}
     if origin:
         origins = dict(entry.get("origins") or {})
@@ -708,6 +714,7 @@ def import_state(
     # the whole store (doc cache validates by content digest). It stays valid:
     # stub/note writes are queued until after the loop, and the one set_fields
     # write targets the VA just read.
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
@@ -1056,10 +1063,12 @@ def import_state(
             log.warning("skipping global for VA 0x%x: no module", va)
             skipped += 1
             continue
+        store_key = (nfc_module(mod), va)
+        store_entry = data_entries.get(store_key, {})
         if local is not None:
             record = before_sync.get(local_global_keys.get(va, ""), {})
         else:
-            record = dict(data_entries.get((nfc_module(mod), va), {}))
+            record = dict(store_entry)
         try:
             changes = _global_changes(record, bs_entry)
         except ValueError as exc:
@@ -1089,7 +1098,9 @@ def import_state(
                 )
                 continue
         try:
-            global_update = _global_fields_update(cfg.metadata_dir, va, mod, changes, origin=origin)
+            global_update = _global_fields_update(
+                cfg.metadata_dir, va, mod, changes, origin=origin, entry=store_entry
+            )
             if global_update is not None:
                 global_updates.append(global_update)
             applied_globals += 1

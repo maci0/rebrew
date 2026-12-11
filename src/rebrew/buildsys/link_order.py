@@ -90,7 +90,8 @@ def _base_key(name: str) -> str:
     """
     # NFC both sides: a decomposing volume hands back NFD names while the
     # --first-va key the operator typed is NFC (or vice versa); byte equality
-    # would never match, and the file silently fell to unknown-VA.
+    # would never match, and the file silently fell to unknown-VA. ASCII
+    # basenames are already NFC.
     base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     return base if base.isascii() else unicodedata.normalize("NFC", base)
 

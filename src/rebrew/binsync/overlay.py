@@ -281,10 +281,18 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     if sizeless:
         derived, _refused = disasm_sizes(cfg_src, sizeless)
         sizes.update(derived)
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
     codes = target_bytes_by_va(cfg_src, sizes)
+    binary_info = None
+    if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+        try:
+            binary_info = load_binary(cfg_src.target_binary)
+        except (OSError, ValueError):
+            binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
-        sig = signature_for(cfg_src, code, va)
+        sig = signature_for(cfg_src, code, va, binary_info=binary_info)
         if sig is not None:
             out[va] = sig
     return out
@@ -292,10 +300,18 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
 
 def _dest_signatures(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
     """Structural signatures for this target's not-yet-matched functions."""
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
     codes = unmatched_dest_bytes(cfg)
+    binary_info = None
+    if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+        try:
+            binary_info = load_binary(cfg.target_binary)
+        except (OSError, ValueError):
+            binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
-        sig = signature_for(cfg, code, va)
+        sig = signature_for(cfg, code, va, binary_info=binary_info)
         if sig is not None:
             out[va] = sig
     return out
@@ -434,6 +450,7 @@ def overlay_state(
     *comments_by_va* is an optional preloaded ``comments.toml`` map; when
     omitted and ``"comments"`` is in *fields*, the file is read once here.
     """
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import load_metadata, set_fields, set_fields_batch
 
     # One store snapshot for the loop (get_entry re-hashes the whole store per

@@ -141,15 +141,21 @@ def signature_for(
     *,
     disasm_signature_fn: Callable[[bytes, int, int | str, int | str], dict[str, Any] | None]
     | None = None,
+    binary_info: Any | None = None,
 ) -> dict[str, Any] | None:
-    """Structural signature excluding proven x86 alignment padding."""
+    """Structural signature excluding proven x86 alignment padding.
+
+    Pass *binary_info* (from :func:`~rebrew.formats.binary_loader.load_binary`)
+    when calling this for many VAs of one target so the padding strip does not
+    re-enter the binary loader on every row.
+    """
     from rebrew.formats.binary_loader import PADDING_BYTES, function_extent_from_bytes, load_binary
 
     if disasm_signature_fn is None:
         raise ValueError("disasm_signature_fn is required")
     if code and code[-1] in PADDING_BYTES:
         try:
-            info = load_binary(cfg.target_binary)
+            info = binary_info if binary_info is not None else load_binary(cfg.target_binary)
             if info.arch in ("x86_16", "x86_32", "x86_64"):
                 got = function_extent_from_bytes(info, code, va, with_kind=True)
                 if isinstance(got, tuple):
