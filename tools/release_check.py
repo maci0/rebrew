@@ -19,9 +19,9 @@ Exits 0 when ready to tag, else 1 listing every problem.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
-lazy import re
 lazy import subprocess
 
 CHANGELOG = Path("CHANGELOG.md")
@@ -34,6 +34,10 @@ RESEMBL_REMOTE = "https://github.com/maci0/resembl.git"
 _LS_REMOTE_TIMEOUT_SECONDS = 60
 
 _NO_TAG = "v0.0.0"
+
+_UNRELEASED_HEADING = re.compile(r"^## \[Unreleased\]$")
+_RESEMBL_REF_RE = re.compile(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$")
+_RESEMBL_SHA_RE = re.compile(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$")
 
 
 def _package_version() -> str:
@@ -118,7 +122,7 @@ def _problems(version: str, text: str) -> list[str]:
             " (date the [Unreleased] block)"
         )
 
-    unreleased = _section_body(text, re.compile(r"^## \[Unreleased\]$"))
+    unreleased = _section_body(text, _UNRELEASED_HEADING)
     if unreleased:
         problems.append(
             f"CHANGELOG.md [Unreleased] still has {len(unreleased)} entries;"
@@ -154,7 +158,7 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
     # still needs the minor bump.
     breaking += [
         line
-        for line in _section_body(text, re.compile(r"^## \[Unreleased\]$"))
+        for line in _section_body(text, _UNRELEASED_HEADING)
         if line.startswith("- **Breaking:**")
     ]
     if not breaking:
@@ -172,8 +176,8 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
 def _resembl_pin() -> tuple[str, str]:
     """``RESEMBL_REF`` and ``RESEMBL_SHA`` as the Makefile pins them."""
     text = MAKEFILE.read_text(encoding="utf-8")
-    ref = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
-    sha = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
+    ref = _RESEMBL_REF_RE.search(text)
+    sha = _RESEMBL_SHA_RE.search(text)
     if ref is None or sha is None:
         raise ValueError(f"{MAKEFILE} pins no RESEMBL_REF / RESEMBL_SHA")
     return ref.group(1), sha.group(1)

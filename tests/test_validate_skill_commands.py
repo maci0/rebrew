@@ -189,7 +189,6 @@ class TestDocumentationValidation:
         monkeypatch.setattr(vsc, "_REPO_ROOT", tmp_path)
         monkeypatch.setattr(vsc, "_SKILLS_DIR", skills)
         monkeypatch.setattr(vsc, "_current_docs", lambda: [guide])
-        monkeypatch.setattr(vsc, "_run_help", lambda sub: (True, "--target-bin"))
         app = typer.Typer()
 
         @app.callback()
@@ -215,7 +214,6 @@ class TestDocumentationValidation:
         monkeypatch.setattr(vsc, "_REPO_ROOT", tmp_path)
         monkeypatch.setattr(vsc, "_SKILLS_DIR", skills)
         monkeypatch.setattr(vsc, "_current_docs", lambda: [guide])
-        monkeypatch.setattr(vsc, "_run_help", lambda sub: (True, "--json --target"))
         assert not vsc.validate(quiet=True, docs=True)
 
     def test_prose_does_not_authorize_an_unregistered_option(
@@ -236,13 +234,10 @@ class TestDocumentationValidation:
         monkeypatch.setattr(vsc, "_SKILLS_DIR", skills)
         monkeypatch.setattr(vsc, "_current_docs", lambda: [guide])
         monkeypatch.setattr(vsc, "_command_tree", lambda: get_command(app))
-        monkeypatch.setattr(
-            vsc, "_run_help", lambda sub: (True, "Terminal only; no --json support")
-        )
         assert not vsc.validate(quiet=True, docs=True)
         assert "sync watch --json — flag not registered" in capsys.readouterr().out
 
-    def test_registered_option_is_checked_independently_of_help_prose(
+    def test_registered_option_is_checked_against_declared_params(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         skills = tmp_path / "skills"
@@ -251,7 +246,6 @@ class TestDocumentationValidation:
         monkeypatch.setattr(vsc, "_REPO_ROOT", tmp_path)
         monkeypatch.setattr(vsc, "_SKILLS_DIR", skills)
         monkeypatch.setattr(vsc, "_current_docs", lambda: [guide])
-        monkeypatch.setattr(vsc, "_run_help", lambda sub: (True, "status help"))
         assert vsc.validate(quiet=True, docs=True)
 
     def test_secondary_option_declarations_are_supported(
@@ -270,22 +264,21 @@ class TestDocumentationValidation:
         monkeypatch.setattr(vsc, "_command_tree", lambda: get_command(app))
         assert vsc._registered_flags("toggle") == {"--enabled", "--no-enabled"}
 
-    def test_failed_help_probe_keeps_its_diagnostic_without_option_lookup(
+    def test_missing_route_is_reported_without_help_render(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         skills = tmp_path / "skills"
         skills.mkdir()
-        guide = _md("`rebrew status --json`", tmp_path)
+        guide = _md("`rebrew no-such-command --json`", tmp_path)
 
-        def _unexpected(subcommand: str) -> set[str]:
-            pytest.fail("failed help probe triggered an option lookup")
+        def _refuse_help(subcommand: str) -> tuple[bool, str]:
+            pytest.fail(f"validate rendered help for {subcommand!r}")
 
         monkeypatch.setattr(vsc, "_REPO_ROOT", tmp_path)
         monkeypatch.setattr(vsc, "_SKILLS_DIR", skills)
         monkeypatch.setattr(vsc, "_current_docs", lambda: [guide])
-        monkeypatch.setattr(vsc, "_run_help", lambda sub: (False, "<timeout>"))
-        monkeypatch.setattr(vsc, "_registered_flags", _unexpected)
+        monkeypatch.setattr(vsc, "_run_help", _refuse_help)
         assert not vsc.validate(quiet=True, docs=True)
         output = capsys.readouterr().out
-        assert "probe timeout" in output
-        assert "not a skill defect" in output
+        assert "no-such-command" in output
+        assert "subcommand not found" in output

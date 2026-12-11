@@ -27,8 +27,9 @@ class TestValidateSkillCommands:
     def _validate_once(tmp_path_factory: pytest.TempPathFactory) -> bool:
         """Cache one validation run per session.
 
-        Check that the real ``_run_help`` returns the same text as the composed
-        help table for a representative route.
+        ``validate`` resolves routes via registered params (no help render).
+        Still check that ``_run_help`` matches the composed help table for a
+        representative route, so the helper stays aligned with ``route_help``.
         """
         from route_help import composed_route_help
 
@@ -49,10 +50,7 @@ class TestValidateSkillCommands:
 
         probe = min(route for route in pages if route)
         assert run_help(probe) == rendered_help(probe), probe
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(mod, "_run_help", rendered_help)
-            return bool(mod.validate(quiet=False, docs=True))
-
+        return bool(mod.validate(quiet=False, docs=True))
     def test_no_unknown_subcommands(self, _validate_once: bool) -> None:
         """Every referenced command and flag resolves against the composed CLI."""
         assert _validate_once is True

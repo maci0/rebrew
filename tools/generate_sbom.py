@@ -83,6 +83,8 @@ _LOCK_PATH_RE = re.compile(r'(?:directory|editable) = "([^"]+)"')
 _LOCK_URL_RE = re.compile(r'url = "([^"]+)"')
 _LOCK_DEP_RE = re.compile(r'\{\s*name = "([^"]+)"')
 _LOCK_HASH_RE = re.compile(r'hash = "(sha256:[0-9a-f]+)"')
+#: Strip version/extras/marker from a PEP 508 requirement string.
+_SPEC_NAME_RE = re.compile(r"[<>=!~;\[ ]")
 
 
 def _license_field(source_kind: str, name: str, version: str) -> dict[str, Any]:
@@ -355,7 +357,7 @@ def _runtime_closure(
         raise SystemExit("pyproject.toml [project].dependencies is missing or not a list")
     for spec in declared:
         # Strip version specifier, extras, and marker (PEP 508 string).
-        roots.add(canonicalize(re.split(r"[<>=!~;\[ ]", spec, maxsplit=1)[0]))
+        roots.add(canonicalize(_SPEC_NAME_RE.split(spec, maxsplit=1)[0]))
     seen: set[str] = set()
     pending = sorted(roots)
     while pending:

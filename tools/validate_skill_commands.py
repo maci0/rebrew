@@ -2,10 +2,10 @@
 
 Collects Rebrew invocations from Bash blocks, inline code, and Mermaid
 diagrams in each packaged ``SKILL.md`` and ``references/*.md``; in a table row
-naming one command, flags in other cells count too. Renders ``--help`` in
-process once per route on the composed command tree and checks each distinct
-command-and-flag pair against registered long options. ``--docs`` adds current
-guides and agent templates.
+naming one command, flags in other cells count too. Resolves each distinct
+route once on the composed command tree and checks flags against registered
+long options (no ``--help`` render). ``--docs`` adds current guides and agent
+templates.
 
 Exit codes:
     0 — all flags resolved
@@ -235,12 +235,18 @@ def _current_docs() -> list[Path]:
 
 
 def validate(*, quiet: bool = False, docs: bool = False) -> bool:
-    """Validate skill references, optionally including current guides and agent templates."""
+    """Validate skill references, optionally including current guides and agent templates.
+
+    Resolves each distinct route once against the composed command tree and
+    checks flags against declared long options. Does not render ``--help``:
+    Rich help formatting dominated wall time (~2s for ~200 routes) while
+    :func:`_registered_flags` already answers existence and option names.
+    """
     if not _SKILLS_DIR.is_dir():
         print(f"ERROR: agent-skills dir not found: {_SKILLS_DIR}", file=sys.stderr)
         return False
 
-    # Dedupe per skill; share help results per route.
+    # Dedupe per skill; share registered-flag lookups per route.
     combos: list[tuple[str, str, tuple[str, ...]]] = []
     for skill_dir in sorted(_SKILLS_DIR.iterdir()):
         if not skill_dir.is_dir():
@@ -268,25 +274,15 @@ def validate(*, quiet: bool = False, docs: bool = False) -> bool:
                 combos.append((str(path.relative_to(_REPO_ROOT)), subcommand, doc_flags))
 
     unique_subs = sorted({c[1] for c in combos})
-    help_cache = {sub: _run_help(sub) for sub in unique_subs}
-    registered_flags = {sub: _registered_flags(sub) for sub in unique_subs if help_cache[sub][0]}
+    registered_flags = {sub: _registered_flags(sub) for sub in unique_subs}
 
     errors: list[str] = []
     checked = 0
     for skill_name, subcommand, combo_flags in combos:
         checked += 1
-        ok, output = help_cache[subcommand]
-
-        if not ok:
-            err = _probe_failure_message(skill_name, subcommand, output)
-            errors.append(err)
-            if not quiet:
-                print(f"FAIL  {err}")
-            continue
-
         available_flags = registered_flags[subcommand]
         if available_flags is None:
-            err = f"{skill_name}: rebrew {subcommand} — command not registered"
+            err = f"{skill_name}: rebrew {subcommand} — subcommand not found"
             errors.append(err)
             if not quiet:
                 print(f"FAIL  {err}")
