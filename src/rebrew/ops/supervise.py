@@ -74,7 +74,7 @@ lazy from rebrew.ops.core import (
     request_id,
     trace_id,
 )
-lazy from rebrew.utils import remove_tree
+lazy from rebrew.utils import process_env_snapshot, remove_tree
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -928,7 +928,7 @@ def _child_main(
     """
     kept = {
         name: value
-        for name, value in os.environ.items()
+        for name, value in process_env_snapshot().items()
         if name in CHILD_ENVIRONMENT or name.startswith("LC_")
     }
     # Raising its own score needs no privilege; commands the child starts inherit it.  Best

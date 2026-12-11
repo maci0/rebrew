@@ -44,6 +44,7 @@ lazy import time
 lazy from collections.abc import Callable
 
 lazy from rebrew.config import XVFB_DISPLAY_ENV, check_env_display
+lazy from rebrew.utils import process_env_snapshot, publish_process_env
 
 log = logging.getLogger(__name__)
 
@@ -296,8 +297,7 @@ def _adopt(display: str, pid: int) -> bool:
                 return False
         except OSError:
             return False
-    os.environ["XAUTHORITY"] = str(cookie)
-    os.environ[XVFB_DISPLAY_ENV] = display
+    publish_process_env({"XAUTHORITY": str(cookie), XVFB_DISPLAY_ENV: display})
     return True
 
 
@@ -305,14 +305,18 @@ def environ_snapshot() -> dict[str, str]:
     """One-generation copy of ``os.environ`` for a child process.
 
     :func:`_adopt` and the spawn path publish ``XAUTHORITY`` and
-    ``REBREW_XVFB_DISPLAY`` as two writes under ``_XVFB_INIT_LOCK``; copying
-    the mapping unlocked can tear the pair (new display, previous cookie)
-    or raise ``RuntimeError: dictionary changed size during iteration``
-    when a peer publishes between items.  Callers that build one child env
-    from the process env take this snapshot instead.
+    ``REBREW_XVFB_DISPLAY`` as one locked publish; copying the mapping
+    unlocked can tear the pair (new display, previous cookie) or raise
+    ``RuntimeError: dictionary changed size during iteration`` when a peer
+    publishes between items.  Callers that build one child env from the
+    process env take this snapshot instead.
     """
+    # Both locks, fixed order (_XVFB_INIT_LOCK outer, process-env inner):
+    # the publish side holds the init lock while calling
+    # ``publish_process_env``, so a snapshot holding only the inner lock
+    # could still straddle the two-write window it exists to close.
     with _XVFB_INIT_LOCK:
-        return dict(os.environ)
+        return process_env_snapshot()
 
 
 def xvfb_cookie_for(display: str) -> str:
@@ -663,7 +667,7 @@ def _ensure_xvfb_locked() -> str | None:
         # processes, and it survives a SIGKILLed rebrew) never carries them.
         child_env = {
             k: v
-            for k, v in os.environ.items()
+            for k, v in process_env_snapshot().items()
             if k not in ("GH_TOKEN", "GITHUB_TOKEN")
             and not k.endswith(("_API_KEY", "_SECRET", "_TOKEN"))
         }
@@ -728,6 +732,5 @@ def _ensure_xvfb_locked() -> str | None:
                 "" if exit_code is None else f" (exited {exit_code})",
             )
             return None
-        os.environ["XAUTHORITY"] = str(cookie)
-        os.environ[XVFB_DISPLAY_ENV] = display
+        publish_process_env({"XAUTHORITY": str(cookie), XVFB_DISPLAY_ENV: display})
         return display

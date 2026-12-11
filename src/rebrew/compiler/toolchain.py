@@ -73,6 +73,7 @@ lazy from rebrew.utils import (
     container_runtime,
     find_install_tool,
     fold_ident,
+    process_env_snapshot,
     run_process_group,
 )
 
@@ -2091,7 +2092,7 @@ def _run_native_compiler(run: _ToolchainRun) -> RunResult:
     # executed directly.  No wine glue is involved.
     binary = _resolve_binary(spec)
     try:
-        env = native_compiler_env(os.environ, workdir=run.workdir)
+        env = native_compiler_env(process_env_snapshot(), workdir=run.workdir)
     except ConfigError as exc:
         raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
     try:

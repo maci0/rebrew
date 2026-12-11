@@ -93,6 +93,42 @@ logger = logging.getLogger(__name__)
 
 _NUMPY_CHECKED = False
 _NUMPY_MOD: Any = None
+#: Serializes reads and writes of ``os.environ`` made by rebrew itself.
+#: ``dict(os.environ)`` and ``os.environ.items()`` iterate the live mapping:
+#: a peer thread publishing a new key between items raises ``KeyError`` /
+#: ``RuntimeError: dictionary changed size during iteration`` in CPython and
+#: can tear a paired publish (``XAUTHORITY`` + display) read across two keys.
+#: Writers that mutate the process environment (the Xvfb display/cookie pair,
+#: the ops child's scrub) publish under this lock and readers that copy the
+#: whole mapping snapshot under it, so a copy is one generation. Single-key
+#: ``os.environ.get`` reads stay unlocked: they cannot tear or raise.
+_PROCESS_ENV_LOCK = threading.RLock()
+
+
+def process_env_snapshot() -> dict[str, str]:
+    """One-generation copy of ``os.environ`` for a child process.
+
+    Copying the live mapping unlocked raises when a peer publishes between
+    items and can tear a paired publish; snapshot under
+    :data:`_PROCESS_ENV_LOCK` instead. Writers in this process publish
+    through :func:`publish_process_env` (or hold the same lock), so the copy
+    cannot straddle a rebrew publish.
+    """
+    with _PROCESS_ENV_LOCK:
+        return dict(os.environ)
+
+
+def publish_process_env(updates: dict[str, str]) -> None:
+    """Publish *updates* into ``os.environ`` as one locked section.
+
+    Every write lands before the lock releases, so a concurrent
+    :func:`process_env_snapshot` sees either all of them or none — the
+    paired ``XAUTHORITY``/display publish cannot tear.
+    """
+    with _PROCESS_ENV_LOCK:
+        os.environ.update(updates)
+
+
 #: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair on every read and write:
 #: publishing the flag before the module (or racing two probes) would leave
 #: a peer on the pure-Python lane for the process life, and an unlocked

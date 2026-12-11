@@ -3800,3 +3800,54 @@ def test_lazy_console_honours_columns_under_dumb_term(
     console.print("", end="")
     assert console._real is not None
     assert console._real.width == 200
+
+
+class TestProcessEnvSnapshot:
+    """One-generation environ copies never straddle a locked publish."""
+
+    def test_snapshot_never_tears_paired_publish(self) -> None:
+        from rebrew.utils import process_env_snapshot, publish_process_env
+
+        # Pre-create the keys so the publish toggles values only; deleting
+        # keys here would race the readers' copies by construction.
+        publish_process_env({"REBREW_ENV_RACE_A": "0", "REBREW_ENV_RACE_B": "0"})
+        stop = threading.Event()
+        errors: list[str] = []
+
+        def publish() -> None:
+            generation = 0
+            while not stop.is_set():
+                generation += 1
+                publish_process_env(
+                    {
+                        "REBREW_ENV_RACE_A": str(generation),
+                        "REBREW_ENV_RACE_B": str(generation),
+                    }
+                )
+
+        def read() -> None:
+            while not stop.is_set():
+                try:
+                    env = process_env_snapshot()
+                except Exception as exc:
+                    errors.append(f"{type(exc).__name__}: {exc}")
+                    return
+                if env.get("REBREW_ENV_RACE_A") != env.get("REBREW_ENV_RACE_B"):
+                    errors.append(
+                        f"torn pair: {env.get('REBREW_ENV_RACE_A')} != "
+                        f"{env.get('REBREW_ENV_RACE_B')}"
+                    )
+                    return
+
+        threads = [threading.Thread(target=publish, daemon=True) for _ in range(2)] + [
+            threading.Thread(target=read, daemon=True) for _ in range(2)
+        ]
+        try:
+            for thread in threads:
+                thread.start()
+            time.sleep(0.3)
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(timeout=5)
+        assert not errors, errors

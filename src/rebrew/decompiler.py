@@ -50,6 +50,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     binary_fingerprint,
     console,
+    process_env_snapshot,
     run_process_group,
     sha256_file,
     truncate_text,
@@ -748,7 +749,7 @@ def fetch_kuna(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
         return None
     env = None
     if KUNA_SPECS_ENV in os.environ and _kuna_specs_override() is None:
-        env = {k: v for k, v in os.environ.items() if k != KUNA_SPECS_ENV}
+        env = {k: v for k, v in process_env_snapshot().items() if k != KUNA_SPECS_ENV}
     from rebrew.formats.binary_loader import is_ne
 
     if is_ne(binary):

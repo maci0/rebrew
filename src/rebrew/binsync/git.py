@@ -14,7 +14,7 @@ lazy import shlex
 lazy import subprocess
 lazy from pathlib import Path
 
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import process_env_snapshot, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ def _git_env() -> dict[str, str]:
     ``GIT_SSH`` (but not ``GIT_SSH_COMMAND``), so ``GIT_SSH`` rides as the
     equivalent ``GIT_SSH_COMMAND``.
     """
-    env = dict(os.environ)
+    env = process_env_snapshot()
     if env.get("GIT_SSH") and not env.get("GIT_SSH_COMMAND"):
         env["GIT_SSH_COMMAND"] = shlex.quote(env["GIT_SSH"])
     return env

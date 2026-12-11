@@ -24,7 +24,7 @@ lazy from rebrew.source.rewrite_gate import (
     rewrite_diff,
 )
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import process_env_snapshot, run_process_group
 lazy from rebrew.workspace.config import read_config, targets_table
 
 app = typer.Typer(
@@ -116,7 +116,9 @@ def _patch(root: Path, raw: bytes, strip: int) -> dict[Path, tuple[bytes, bytes]
     # Let Git interpret paths and hunks. Its only writable work directory is temporary.
     with tempfile.TemporaryDirectory(prefix="rebrew-fixes-") as directory:
         stage = Path(directory).resolve()
-        env = {key: val for key, val in os.environ.items() if not key.startswith("GIT_")}
+        env = {
+            key: val for key, val in process_env_snapshot().items() if not key.startswith("GIT_")
+        }
         env["GIT_CEILING_DIRECTORIES"] = str(stage.parent)
 
         def git_apply(*args: str) -> bytes:

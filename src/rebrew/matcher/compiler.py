@@ -45,6 +45,7 @@ lazy from rebrew.config import profile_flags_style
 lazy from rebrew.flags import Checkbox, Flags, FlagSet
 lazy from rebrew.utils import (
     interruptible_pool,
+    process_env_snapshot,
     read_source_text,
     resolved_path,
     run_process_group,
@@ -343,7 +344,7 @@ def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) 
     from rebrew.compiler.toolchain import native_compiler_env
 
     if env is None:
-        return native_compiler_env(os.environ, _WINE_ENV, workdir=workdir)
+        return native_compiler_env(process_env_snapshot(), _WINE_ENV, workdir=workdir)
     return native_compiler_env(env, (*_WINE_ENV, "INCLUDE", "LIB"), workdir=workdir)
 
 

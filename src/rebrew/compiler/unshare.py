@@ -43,6 +43,7 @@ lazy from rebrew.utils import (
     file_handle_lock,
     file_lock,
     kill_process_group,
+    process_env_snapshot,
     run_process_group,
     sha256_file,
 )
@@ -344,7 +345,7 @@ def _helper(root: Path) -> Path:
         # epoch already validated above via source_date_epoch().
         from rebrew.compiler.toolchain import native_compiler_env
 
-        build_env = native_compiler_env(os.environ, workdir=Path.cwd())
+        build_env = native_compiler_env(process_env_snapshot(), workdir=Path.cwd())
         # native_compiler_env already pins TZ=UTC0 and LC_ALL=C; only the
         # validated epoch must replace whatever the caller exported (or the
         # empty case when none was set). Overwriting TZ with UTC here used
@@ -1546,7 +1547,9 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             # The wrapped command compiles untrusted source in a sandbox; it
             # must not inherit the operator bearer token just because serve
             # ran inside the ops worker.
-            child_env = {k: v for k, v in os.environ.items() if not k.startswith("REBREW_OPS_")}
+            child_env = {
+                k: v for k, v in process_env_snapshot().items() if not k.startswith("REBREW_OPS_")
+            }
             child_env[SESSIONS_ENV] = address
             # Own session so the timeout paths below can kill the child's
             # whole group, not only its leader: a bare ``child.kill()``
