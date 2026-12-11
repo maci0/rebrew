@@ -80,10 +80,10 @@ Choose the tool by the unit you want to compare.
 
 | Question | Command or implementation | What it compares |
 | --- | --- | --- |
-| Which functions resemble this one? | `rebrew similarity function` | Mnemonic histogram, call and branch counts, and byte size for each candidate in the target. |
+| Which functions resemble this one? | `rebrew similarity function` | Mnemonic histogram, call and branch counts, and byte size for each candidate in the target (50/15/15/20 when both sizes are known; otherwise 60/20/20). |
 | Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the two instruction counts; a pair over 5,000 instructions on either side is refused. |
 | Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | Groups of functions in the target whose normalized instruction sequence is identical, largest first (skipped count reported past 4,000 candidates). |
-| How similar are two binaries? | `rebrew similarity binary` | For each function in the first binary, its best structural match in the second (mnemonic-histogram cosine plus call/branch agreement, 0–100); reports the byte-weighted mean and the lowest-scoring matches. |
+| How similar are two binaries? | `rebrew similarity binary` | For each function in the first binary, its best structural match in the second (size-less 60% histogram / 20% call / 20% branch scores, 0–100); reports the byte-weighted mean and the lowest-scoring matches. |
 | How similar are two control-flow graphs? | `binary/cfg_ged.py` (`cfg_similarity`) | Greedy block matching plus Jaccard edge similarity (0–100). |
 | How similar are these compiled buffers? | `matcher/scoring.py` (`code_similarity`) | Optional Resembl structural score (0–100) over normalized assembly tokens; byte-identical buffers score 100 without importing Resembl. `score_candidate` in the same module instead scores GA candidates with byte, relocation, mnemonic, and prologue metrics, without Resembl. |
 | Which libraries are candidate matches? | `library/identify.py`, `library/crt_match.py`, `library/flirt.py`, `library/match.py` | Compare functions with reference sources, signatures, or archive member bodies. |

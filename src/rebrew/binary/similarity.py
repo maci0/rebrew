@@ -8,10 +8,10 @@ of two binaries — the current project target vs another binary (a different
 game version, or a DLL+EXE pair sharing code).
 
 For each function in binary A, the best-matching function in binary B is
-found by the same structural signature ``rebrew similarity function`` and
-``rebrew source import-related`` use (mnemonic-histogram cosine + call/branch
-agreement, 0-100), then the
-per-function scores are aggregated:
+found from the same structural signatures ``rebrew similarity function`` and
+``rebrew source import-related`` build, scored with the size-less blend
+(60% mnemonic-histogram cosine, 20% call agreement, 20% branch agreement;
+0-100). Then the per-function scores are aggregated:
 
 - ``overall`` is the byte-weighted mean of A's best-match scores.
 - ``mean`` / ``median`` — unweighted per-function stats
@@ -721,7 +721,10 @@ app = typer.Typer(
         "  rebrew similarity binary other.exe --other-list functions.json\n\n"
         "  rebrew similarity binary --other-target CLIENT --json\n\n"
         "  rebrew similarity binary other.dll --other-list other.json --limit 20\n\n"
-        "[dim]Finds each function's best structural match by mnemonic histogram and call/branch counts. Reports byte-weighted similarity and the lowest-scoring matches. Requires the same architecture.[/dim]"
+        "[dim]Finds each function's best structural match with the size-less "
+        "60/20/20 blend (histogram cosine, call agreement, branch agreement). "
+        "Reports byte-weighted similarity and the lowest-scoring matches. "
+        "Requires the same architecture.[/dim]"
     ),
 )
 

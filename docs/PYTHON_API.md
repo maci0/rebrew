@@ -30,9 +30,10 @@ for name, spec in sorted(TOOLCHAINS.items()):
 
 `TOOLCHAINS` maps profile names to `ToolchainSpec` objects. A nonempty
 `spec.withdrawn` explains why a compile with that profile is refused
-before anything is sent: `compile_and_compare` returns it as
-`CompilerNotOffered` with `error_code="compiler_withdrawn"`, and the
-direct container runner raises it wrapped as a `ToolchainError`.
+before anything is sent: `compile_and_compare` leaves a
+`CompilerNotOffered` with `error_code="compiler_withdrawn"` on
+`CompareResult.error`, and the direct container runner raises a
+`ToolchainError` built from that refusal.
 
 `list_toolchains()` returns one dictionary per profile, including `origin`
 and `withdrawn` (`None` when offered, else the reason string).

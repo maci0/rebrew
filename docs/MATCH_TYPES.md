@@ -4,7 +4,7 @@ Accepted function verdicts live under `MODULE.0xVA` keys in managed metadata.
 Identity and writers: [metadata formats](METADATA_FORMAT.md); byte and function
 counts: [status accounting](CLI.md#rebrew-status).
 
-## Status Overview
+## Status overview
 
 Matched columns mean byte-match credit.
 
@@ -208,7 +208,7 @@ rebrew todo --json    # find parking candidates
 
 ---
 
-## How rebrew test Classifies Results
+## How rebrew test classifies results
 
 After compiling and extracting the candidate symbol, Rebrew compares it with
 the original function. An accepted match is `EXACT` without a relocation mask,
@@ -218,7 +218,7 @@ positions (accepted relocation bytes count as matching) divided by the target
 byte count of at least 60% gives `NEAR_MATCHING`, lower gives `STUB`.
 Instruction similarity is a separate diagnostic score.
 
-## Relocation Masking Details
+## Relocation masking details
 
 `test` and `verify` mask by the compiled object's relocation records
 (`smart_reloc_compare` in `src/rebrew/compare/coff_reloc.py`): a DIR32 slot is accepted
@@ -264,7 +264,7 @@ fields, not proof that only addresses differ (the GA heuristic masks any large
 
 ---
 
-## Observed NEAR_MATCHING Patterns
+## Observed NEAR_MATCHING patterns
 
 What blocked byte matching in the Guild project (MSVC 6, `/O2 /Gd`); sizes and
 counts apply to that project only.
