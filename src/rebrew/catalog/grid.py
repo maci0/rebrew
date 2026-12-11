@@ -434,11 +434,11 @@ def build_coverage_data(
             )
             data_entries = {}
         scope = target_scope(cfg)
+        text_section = _bin_info.sections.get(".text") if _bin_info else None
         for (module, va), fields in data_entries.items():
             if not module_visible_in_scope(module, scope):
                 continue
             extent = fields.get("size")
-            text_section = _bin_info.sections.get(".text") if _bin_info else None
             if (
                 text_section is not None
                 and fields.get("section") == ".text"
