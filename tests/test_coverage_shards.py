@@ -616,8 +616,27 @@ def test_junit_skip_counts_name_skipped_and_xfail_cases(tmp_path: Path) -> None:
         "junit-0.xml:pytest.skip": 1,
         "junit-0.xml:pytest.xfail": 1,
     }
-    # Verdict unchanged: the file still proves covered (say-more only).
+    # One executed case still proves the file covered; the skipped
+    # cases are named by the counts above, not hidden.
     assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
+
+
+def test_junit_problems_refuse_file_whose_every_case_skipped(tmp_path: Path) -> None:
+    # A file whose every case skipped (absent tool) leaves testcase nodes
+    # but executed nothing: junit_problems must fail it by name instead
+    # of proving it covered and letting the floor read green over tests
+    # that never ran.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
+        '<testcase classname="tests.test_alpha" name="test_skip" time="0"><skipped type="pytest.skip" message="no tool"/></testcase>'
+        '<testcase classname="tests.test_alpha" name="test_xfail" time="0"><skipped type="pytest.xfail" message="known"/></testcase>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
+    assert problems == ["no testcase ran from tests/test_alpha.py"], problems
 
 
 def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:

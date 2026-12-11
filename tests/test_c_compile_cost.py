@@ -166,6 +166,27 @@ def test_growth_report_surfaces_inconclusive_shift_on_stderr(
     assert "no verdict this round, not a within-budget pass" in err
 
 
+def test_growth_report_tight_spread_under_aa_floor_is_inconclusive(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Identical copies differ by under 4% (the documented A/A case), so a
+    # +3% shift with zero spread (6dp rounding can collapse every sample)
+    # carries no verdict: it must surface inconclusive, never block an
+    # unchanged build, and never read as a measured within-budget pass.
+    tight = {
+        "source": "src/x.c",
+        "mode": "-O2",
+        "baseline_cpu_seconds": 1.0,
+        "cpu_seconds": 1.03,
+        "baseline_cpu_samples_seconds": [1.0] * 5,
+        "cpu_samples_seconds": [1.03] * 5,
+    }
+    assert growth_report([tight]) == []
+    err = capsys.readouterr().err
+    assert "inconclusive: src/x.c @ -O2" in err
+    assert "A/A floor" in err
+
+
 def test_compiler_identity_warns_when_unreadable(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

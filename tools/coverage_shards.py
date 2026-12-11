@@ -540,7 +540,12 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     A shard exiting 0 can still leave a file with no testcase in any
     ``junit-*.xml`` (truncated record, nothing collected), and the merge
     would pass without it. Uncovered files, testcases repeated across shard
-    records, and unreadable records all fail the gate.
+    records, and unreadable records all fail the gate. A testcase carrying
+    a ``<skipped>`` child never executed its body, so it covers nothing:
+    a file whose every case skipped (absent tool) fails by name instead
+    of proving covered and letting the floor read green over tests that
+    never ran. A file with at least one executed case still proves
+    covered; its skipped cases are named by ``junit_skip_counts``.
     """
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
@@ -600,9 +605,9 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
                         f"{record.name}: testcase {classname}::{name} ran from"
                         f" {path.relative_to(root)}, which this run never handed out"
                     )
-                else:
+                elif case.find("skipped") is None:
                     covered.add(path)
-            elif path is not None:
+            elif path is not None and case.find("skipped") is None:
                 covered.add(path)
     for path in expected:
         if path not in covered:

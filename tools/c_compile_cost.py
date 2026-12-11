@@ -119,6 +119,13 @@ _ROUNDS = 5
 # timed this way differ by under 4%, and 100 small added functions read +39%
 # or more at -O0, so the budget sits between them.
 MAX_GROWTH = 0.25
+# A/A floor: identical copies differ by under 4% (see ``MAX_GROWTH``), so a
+# shift at or under this fraction decides nothing even when both sides'
+# sample spreads are tight (``measure`` rounds to 6dp, so a sub-microsecond
+# source can round every sample to one value and read zero spread over a
+# real run-to-run wobble). ``growth_report`` surfaces it as inconclusive,
+# never a block, exactly as a shift inside either spread.
+MIN_VERDICT_SHIFT = 0.04
 _MODES = ("-O0", "-O2")
 _ENV_STRIP = (
     "CPATH",
@@ -573,6 +580,20 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
         shift = (current - base) / base
         base_spread = _trimmed_spread(row["baseline_cpu_samples_seconds"], base)
         current_spread = _trimmed_spread(row["cpu_samples_seconds"], current)
+        if shift <= MIN_VERDICT_SHIFT:
+            # At or under the A/A floor the deciding mins carry no verdict
+            # this round even with tight spreads: identical copies differ
+            # by under 4% (see ``MIN_VERDICT_SHIFT``), so blocking here
+            # would fail an unchanged build. Named inconclusive on stderr
+            # like a shift inside either spread; ``main`` still exits 0.
+            pct = (current / base - 1) * 100
+            print(
+                f"c-compile-cost: inconclusive: {row['source']} @ {row['mode']}"
+                f" cpu {base:.3f}s -> {current:.3f}s (+{pct:.1f}% at or under"
+                " the A/A floor; no verdict this round, not a within-budget pass)",
+                file=sys.stderr,
+            )
+            continue
         if shift <= base_spread or shift <= current_spread:
             # Inside either span the deciding mins carry no verdict this
             # round: neither blocked nor within budget. Report it on
