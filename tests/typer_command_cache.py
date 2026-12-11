@@ -90,7 +90,11 @@ def fresh_runner() -> Any:
     tree whose subcommands ``VersionedGroup.get_command`` mutates in place
     with injected global options, leaking them into later read-only walks.
     Click's runner on a ``fresh_command`` tree pays one build per invoke
-    and mutates only that private tree.
+    and mutates only that private tree. A loop invoking many routes of one
+    app should clone one build per invoke via :func:`cached_command`
+    instead: that pays one build plus a shallow copy per invoke, while
+    ``fresh_command`` per invoke rebuilds the whole tree each time. The
+    clone keeps the isolation this helper exists for.
     """
     from click.testing import CliRunner
 

@@ -652,7 +652,7 @@ class TestGroupWithoutSubcommand:
         An explicit JSON request keeps the usage envelope instead:
         ``-o json <group>`` exits 2 with one ``usage`` object on stderr.
         """
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
@@ -663,10 +663,14 @@ class TestGroupWithoutSubcommand:
             app = getattr(importlib.import_module(comp.module), comp.attr or "app", None)
             if app is None or app.registered_callback is not None:
                 continue  # a group callback may run a default action
-            result = fresh_runner().invoke(fresh_command(umbrella), [comp.name])
+            # One cached build, cloned per invoke: fresh_command here
+            # rebuilt the 262-node umbrella twice per group (~90 ms each).
+            result = fresh_runner().invoke(cached_command(umbrella), [comp.name])
             if result.exit_code != 0 or "Usage:" not in result.stdout or result.stderr:
                 bad.append((comp.name, result.exit_code, result.stderr[:80]))
-            json_result = fresh_runner().invoke(fresh_command(umbrella), ["-o", "json", comp.name])
+            json_result = fresh_runner().invoke(
+                cached_command(umbrella), ["-o", "json", comp.name]
+            )
             if json_result.exit_code != 2 or json_result.stdout:
                 bad.append(
                     (f"{comp.name} (-o json)", json_result.exit_code, json_result.stdout[:80])
@@ -675,7 +679,7 @@ class TestGroupWithoutSubcommand:
 
     def test_invalid_root_output_rejected_beside_help(self) -> None:
         """``-o bogus --help`` is a usage error, never help for a bogus format."""
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
@@ -684,7 +688,7 @@ class TestGroupWithoutSubcommand:
             ["--output=bogus", "--help"],
             ["-o", "bogus", "status"],
         ):
-            result = fresh_runner().invoke(fresh_command(umbrella), list(args))
+            result = fresh_runner().invoke(cached_command(umbrella), list(args))
             assert result.exit_code == 2, args
             assert not result.stdout, args
 
@@ -695,12 +699,12 @@ class TestGroupWithoutSubcommand:
         the error claimed ``must be auto, text, or json`` for a flag that
         was never given one.
         """
-        from typer_command_cache import fresh_command, fresh_runner
+        from typer_command_cache import cached_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
         for args in (["-o"], ["--output"], ["-o", "json", "-o"]):
-            result = fresh_runner().invoke(fresh_command(umbrella), list(args))
+            result = fresh_runner().invoke(cached_command(umbrella), list(args))
             assert result.exit_code == 2, args
             assert "requires an argument" in result.output, args
             assert "must be auto, text, or json" not in result.output, args
