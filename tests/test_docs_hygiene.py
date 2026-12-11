@@ -30,7 +30,7 @@ from pathlib import Path
 
 from cli_json import cli_reference_text
 from stmt_walk import iter_statements
-from typer_command_cache import cached_command, fresh_command
+from typer_command_cache import cached_command
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS
 from rebrew.app.plugin import Panel
@@ -237,7 +237,9 @@ def test_every_cli_option_documented() -> None:
 
     from rebrew.app.main import app
 
-    root = fresh_command(app)
+    # Read-only walk: the cached copy suffices; a fresh get_command
+    # rebuilds the whole umbrella tree for no mutation this test performs.
+    root = cached_command(app)
     reference = _cli_md()
     headings = list(_CLI_HEADING_RE.finditer(reference))
     global_options = {"--help", "--version", "--verbose", "--quiet"}
@@ -355,12 +357,15 @@ _SKILL_OUT_OF_SCOPE = {"resource", "skills", "schema", "ops"}
 
 
 @cache
+def _agent_skills_files() -> tuple[Path, ...]:
+    """Bundled skill markdown paths; reference scans re-walk the same tree."""
+    return tuple(sorted((ROOT / "src" / "rebrew" / "agent-skills").rglob("*.md")))
+
+
+@cache
 def _agent_skills_text() -> str:
     """All bundled skill markdown; reuses the one read for every name check."""
-    skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
-    return "\n".join(
-        p.read_text(encoding="utf-8", errors="replace") for p in skills_dir.rglob("*.md")
-    )
+    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in _agent_skills_files())
 
 
 def test_every_cli_command_covered_by_agent_skills() -> None:
@@ -471,11 +476,15 @@ def test_skill_local_reference_paths_exist() -> None:
     """
     skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
     assert skills_dir.is_dir(), f"skills dir missing: {skills_dir}"
+    # Group the cached file walk by skill dir; no per-skill rglob repeat.
+    by_skill: dict[Path, list[Path]] = {}
+    for path in _agent_skills_files():
+        by_skill.setdefault(skills_dir / path.relative_to(skills_dir).parts[0], []).append(path)
     missing: list[str] = []
     checked = 0
-    for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
-        for md in skill_dir.rglob("*.md"):
-            text = md.read_text(encoding="utf-8")
+    for skill_dir in sorted(by_skill):
+        for md in by_skill[skill_dir]:
+            text = _repo_text(md)
             for match in _SKILL_REF_RE.finditer(text):
                 checked += 1
                 rel = match.group(1)
@@ -1167,6 +1176,14 @@ def test_rule_files_name_real_cli_commands() -> None:
         }
         for name, group in groups.items()
     }
+    # Subcommand sets are fixed for the test; build once instead of
+    # rescanning every registered command per ``rebrew ...`` match.
+    subs_by_group = {name: subs_of(group) for name, group in groups.items()}
+    subs_by_nested: dict[tuple[str, str], set[str]] = {
+        (name, sub_name): subs_of(nested)
+        for name, nested_groups in sub_groups.items()
+        for sub_name, nested in nested_groups.items()
+    }
     unknown: list[str] = []
     named = 0
     for doc in RULE_FILES:
@@ -1180,12 +1197,14 @@ def test_rule_files_name_real_cli_commands() -> None:
             if cmd not in top:
                 unknown.append(f"{where}: rebrew {cmd}")
             elif words and cmd in groups:
-                if words[0] not in subs_of(groups[cmd]):
+                if words[0] not in subs_by_group[cmd]:
                     unknown.append(f"{where}: rebrew {cmd} {words[0]}")
-                elif len(words) > 1 and words[0] in sub_groups.get(cmd, {}):
-                    nested = sub_groups[cmd][words[0]]
-                    if words[1] not in subs_of(nested):
-                        unknown.append(f"{where}: rebrew {cmd} {words[0]} {words[1]}")
+                elif (
+                    len(words) > 1
+                    and (cmd, words[0]) in subs_by_nested
+                    and words[1] not in subs_by_nested[(cmd, words[0])]
+                ):
+                    unknown.append(f"{where}: rebrew {cmd} {words[0]} {words[1]}")
 
     assert named, f"no rebrew command found in {len(RULE_FILES)} rule files; the regex is stale"
     assert not unknown, (

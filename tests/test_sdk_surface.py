@@ -922,14 +922,16 @@ class TestDocumentedLibrarySurface:
     #: docstring is checked like every ``rebrew.x`` beside it.
     _MODULE_RE = re.compile(r"`(rebrew(?:\.[a-z_][a-z_0-9]*)*)`")
 
-    def _doc_paths(self) -> list[Path]:
-        return [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+    def _doc_paths(self) -> tuple[Path, ...]:
+        return (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")))
 
     def test_documented_imports_resolve(self) -> None:
         missing: list[str] = []
         checked = 0
         for path in self._doc_paths():
-            text = path.read_text(encoding="utf-8")
+            # README body is cache-shared with the module-name check below;
+            # the rest are read once here.
+            text = _readme_text() if path.name == "README.md" else path.read_text(encoding="utf-8")
             pairs = list(self._IMPORT_RE.findall(text)) + list(self._PAREN_IMPORT_RE.findall(text))
             for mod_name, raw in pairs:
                 mod = importlib.import_module(mod_name)
