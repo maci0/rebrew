@@ -204,7 +204,7 @@ def span(
     """
     parent = current()
     inbound = _TRACEPARENT.match(traceparent or "")
-    if inbound is not None and valid_traceparent(traceparent):
+    if inbound is not None and inbound[1] != _ZERO_TRACE and inbound[2] != _ZERO_SPAN:
         trace_id, parent_id = inbound[1], inbound[2]
     elif parent is not None:
         trace_id, parent_id = parent.trace_id, parent.span_id

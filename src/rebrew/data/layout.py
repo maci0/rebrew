@@ -635,6 +635,37 @@ def _byte_to_char(text: str, raw: bytes, byte_offset: int) -> int:
     return len(raw[:byte_offset].decode("utf-8", errors="surrogateescape"))
 
 
+class _ByteCharMap:
+    """Byte-offset to char-index conversion for one ``(text, raw)`` pair.
+
+    Tree-sitter reports byte offsets; a non-ASCII TU makes their char
+    indices differ.  Decoding the prefix per declaration is quadratic in
+    file size, so callers that convert many offsets share one map: offsets
+    arrive in file order, and each step decodes only the bytes since the
+    previous offset.  An out-of-order offset falls back to a prefix decode.
+    """
+
+    __slots__ = ("_ascii", "_chars", "_prev_byte", "_raw")
+
+    def __init__(self, text: str, raw: bytes) -> None:
+        self._raw = raw
+        self._ascii = len(raw) == len(text)
+        self._prev_byte = 0
+        self._chars = 0
+
+    def char(self, byte_offset: int) -> int:
+        """Char index for *byte_offset*."""
+        if self._ascii:
+            return byte_offset
+        if byte_offset < self._prev_byte:
+            return len(self._raw[:byte_offset].decode("utf-8", errors="surrogateescape"))
+        self._chars += len(
+            self._raw[self._prev_byte : byte_offset].decode("utf-8", errors="surrogateescape")
+        )
+        self._prev_byte = byte_offset
+        return self._chars
+
+
 def _line_indent_start(text: str, char_start: int) -> int:
     """Walk back from *char_start* over leading spaces/tabs on the same line."""
     pos = char_start
@@ -757,6 +788,7 @@ def _find_matching_decl_span(
     """Find ``(start_char, end_char)`` of a file-scope non-initialized decl of *name*."""
     if name not in text:
         return None
+    converter: _ByteCharMap | None = None
     for decl_node, _child, (var_name, is_ptr_to_arr, own_brackets, _), raw in _iter_file_scope_vars(
         text, single=True, init=False
     ):
@@ -764,10 +796,58 @@ def _find_matching_decl_span(
             continue
         if (bool(own_brackets) or is_ptr_to_arr) != is_array:
             continue
-        start = _line_indent_start(text, _byte_to_char(text, raw, int(decl_node.start_byte)))
-        end = _byte_to_char(text, raw, int(decl_node.end_byte))
+        if converter is None:
+            converter = _ByteCharMap(text, raw)
+        start = _line_indent_start(text, converter.char(int(decl_node.start_byte)))
+        end = converter.char(int(decl_node.end_byte))
         return start, end
     return None
+
+
+def _insertion_spans(
+    text: str,
+) -> tuple[
+    dict[tuple[str, bool], tuple[int, int]],
+    dict[str, tuple[int, int, str, str]],
+    dict[tuple[str, bool], tuple[int, int]],
+]:
+    """One parse serving :func:`insert_definition`'s three span lookups.
+
+    Returns ``(extern_spans, definitions, plain_spans)`` keyed as the
+    separate ``_find_matching_decl_span`` / ``_definitions_in_text`` scans
+    keyed them (first declaration wins).  Replaces up to three tree-sitter
+    parses of the same TU per inserted definition.
+    """
+    extern_spans: dict[tuple[str, bool], tuple[int, int]] = {}
+    plain_spans: dict[tuple[str, bool], tuple[int, int]] = {}
+    definitions: dict[str, tuple[int, int, str, str]] = {}
+    converter: _ByteCharMap | None = None
+    for decl_node, child, (var_name, is_ptr_to_arr, own_brackets, _), raw in _iter_file_scope_vars(
+        text, single=True
+    ):
+        if converter is None:
+            converter = _ByteCharMap(text, raw)
+        start = _line_indent_start(text, converter.char(int(decl_node.start_byte)))
+        end = converter.char(int(decl_node.end_byte))
+        if child.type == "init_declarator":
+            if var_name not in definitions:
+                decl_inner = child.child_by_field_name("declarator")
+                type_end = (
+                    int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
+                )
+                typ = _WS_RE.sub(
+                    " ",
+                    raw[int(decl_node.start_byte) : type_end].decode(
+                        "utf-8", errors="surrogateescape"
+                    ),
+                ).strip()
+                definitions[var_name] = (start, end, typ, own_brackets)
+            continue
+        key = (var_name, bool(own_brackets) or is_ptr_to_arr)
+        spans = extern_spans if _decl_has_extern(decl_node, raw) else plain_spans
+        if key not in spans:
+            spans[key] = (start, end)
+    return extern_spans, definitions, plain_spans
 
 
 def _declared_base_types_map(text: str) -> dict[str, set[str]]:
@@ -835,20 +915,27 @@ def insert_definition(
             atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
         return True
 
-    extern_span = _find_matching_decl_span(text, name, is_array=is_array, extern=True)
+    if name not in text:
+        lines = split_source_lines(text)
+        lines.append(def_line)
+        if not dry_run:
+            atomic_write_text(f, join_source_lines(text, lines), encoding=encoding)
+        return True
+    extern_spans, definitions, plain_spans = _insertion_spans(text)
+    extern_span = extern_spans.get((name, is_array))
     if extern_span is not None:
         return _replace_span(extern_span)
 
     # Idempotent re-run: an existing definition (with initializer) must be
     # replaced in place; appending would leave two definitions of *name*.
-    found = _find_definition(text, name)
+    found = definitions.get(name)
     if found is not None:
         start, end, _typ, _sz = found
         return _replace_span((start, end))
 
     # No-init pads / tentative defs (``unsigned char _dpad_N[K];``) are not
     # matched by ``_find_definition`` (it requires ``=``); replace those too.
-    existing_span = _find_matching_decl_span(text, name, is_array=is_array, extern=False)
+    existing_span = plain_spans.get((name, is_array))
     if existing_span is not None:
         return _replace_span(existing_span)
 
@@ -1783,6 +1870,7 @@ def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
     the first definition of a name wins.
     """
     found: dict[str, tuple[int, int, str, str]] = {}
+    converter: _ByteCharMap | None = None
     for decl_node, child, (var_name, _, own_brackets, _), raw in _iter_file_scope_vars(
         text, single=True, init=True
     ):
@@ -1794,8 +1882,10 @@ def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
             " ",
             raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
         ).strip()
-        start = _line_indent_start(text, _byte_to_char(text, raw, int(decl_node.start_byte)))
-        end = _byte_to_char(text, raw, int(decl_node.end_byte))
+        if converter is None:
+            converter = _ByteCharMap(text, raw)
+        start = _line_indent_start(text, converter.char(int(decl_node.start_byte)))
+        end = converter.char(int(decl_node.end_byte))
         found[var_name] = (start, end, typ, own_brackets)
     return found
 
@@ -2189,10 +2279,11 @@ def _find_dlead_pad(text: str) -> tuple[int, int, str, int, str] | None:
         count = _declared_element_count(own_brackets)
         if count is None:
             continue
-        decl_char_start = _byte_to_char(text, raw, int(decl_node.start_byte))
+        converter = _ByteCharMap(text, raw)
+        decl_char_start = converter.char(int(decl_node.start_byte))
         start = _line_indent_start(text, decl_char_start)
         indent = text[start:decl_char_start]
-        end = _byte_to_char(text, raw, int(decl_node.end_byte))
+        end = converter.char(int(decl_node.end_byte))
         if end < len(text) and text[end] == "\n":
             end += 1
         return start, end, pad_name, count, indent
