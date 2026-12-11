@@ -792,6 +792,67 @@ class TestCachedFunctionList:
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         assert loaders_mod.cached_function_vas(cfg) == frozenset({0x1000})
 
+    def test_concurrent_inventory_readers_agree_and_stay_frozen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Pool workers sharing one inventory cache each get the one-thread answer.
+
+        ``cached_function_list`` and its VA derivations are read from
+        worker threads (coverage/verify pools copy context into threads);
+        every derivation must equal the sequential result, and no worker
+        may poison the shared rows another worker reads. Dropping the
+        read lock or handing out mutable rows breaks the compare.
+        """
+        import threading
+        from types import SimpleNamespace
+
+        from thread_util import join_all
+
+        from rebrew.catalog import loaders as loaders_mod
+        from rebrew.config import FUNCTION_STRUCTURE_JSON
+
+        monkeypatch.setattr(loaders_mod, "_function_list_cache", {})
+        monkeypatch.setattr(loaders_mod, "_function_vas_cache", {})
+        monkeypatch.setattr(loaders_mod, "_sorted_vas_cache", {})
+        monkeypatch.setattr(loaders_mod, "_function_by_va_cache", {})
+        monkeypatch.setattr(loaders_mod, "_structure_json_cache", {})
+        monkeypatch.setattr(loaders_mod, "_structure_json_chars", 0)
+        rows = [{"va": 0x1000 + i, "size": 8, "name": f"f{i}"} for i in range(200)]
+        (tmp_path / FUNCTION_STRUCTURE_JSON).write_text(json.dumps(rows), encoding="utf-8")
+        cfg = SimpleNamespace(reversed_dir=str(tmp_path))
+        want_list = tuple({"va": 0x1000 + i, "size": 8, "name": f"f{i}"} for i in range(200))
+        want_vas = frozenset(range(0x1000, 0x1000 + 200))
+        errors: list[BaseException] = []
+        errors_lock = threading.Lock()
+
+        def worker() -> None:
+            try:
+                for _ in range(25):
+                    got = loaders_mod.cached_function_list(cfg)
+                    assert tuple(dict(row) for row in got) == want_list
+                    assert loaders_mod.cached_function_vas(cfg) == want_vas
+                    assert loaders_mod.cached_sorted_function_vas(cfg) == tuple(
+                        range(0x1000, 0x1000 + 200)
+                    )
+                    by_va = loaders_mod.cached_function_by_va(cfg)
+                    assert len(by_va) == 200
+                    assert by_va[0x1000]["name"] == "f0"
+                    assert by_va[0x1000 + 199]["name"] == "f199"
+            except BaseException as exc:  # surfaced via errors below
+                with errors_lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert errors == []
+        # One worker's write attempt must not poison the shared slot.
+        with pytest.raises(TypeError):
+            loaders_mod.cached_function_list(cfg)[0]["name"] = "poisoned"  # ty: ignore[invalid-assignment] -- MappingProxyType row write is the TypeError under test
+        assert loaders_mod.cached_function_list(cfg)[0]["name"] == "f0"
+        assert loaders_mod.cached_function_by_va(cfg)[0x1000]["name"] == "f0"
+
 
 class TestGhidraLabelNumericLimits:
     @pytest.mark.parametrize("filename", ["ghidra_data_labels.json", "ghidra_switchdata.json"])
