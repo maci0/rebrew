@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 lazy import logging
+lazy import re
 lazy from bisect import bisect_left
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -238,87 +239,31 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
 # ---------------------------------------------------------------------------
 
 
-def _glob_parts(pattern: str) -> tuple[str, ...] | None:
-    """Lowercased literal parts of a ``*`` pattern, or ``None`` without one.
-
-    Every shipped pattern is a single trailing ``*`` (a prefix test); the
-    general multi-part form keeps the old glob meaning exactly, newline
-    included: a ``*`` spans any characters except ``\\n`` (regex ``.``).
-    """
-    parts = pattern.split("*")
-    if len(parts) == 1:
-        return None
-    return tuple(part.lower() for part in parts)
-
-
-#: ``(group, pattern, needle, glob_parts)`` per ``_NAME_PATTERNS`` entry, in
-#: order: a ``*`` pattern gets its literal parts for an anchored test,
-#: others a lowercased substring *needle*. Precomputed because name
-#: detection runs the table per import and per project function.
-_NAME_MATCHERS: tuple[tuple[str, str, str, tuple[str, ...] | None], ...] = tuple(
-    (group, pattern, pattern.lower(), _glob_parts(pattern)) for group, pattern in _NAME_PATTERNS
+#: ``(group, pattern, regex)`` per ``_NAME_PATTERNS`` entry, in order. A
+#: ``*`` pattern is an anchored glob (``*`` spans no ``\\n``, so a name
+#: containing one never matches a glob — the pre-``fnmatch`` meaning, kept);
+#: a pattern without one is a substring test (``.*`` either side, DOTALL).
+_NAME_MATCHERS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
+    (
+        group,
+        pattern,
+        re.compile(
+            "[^\\n]*".join(re.escape(part) for part in pattern.lower().split("*"))
+            if "*" in pattern
+            else ".*" + re.escape(pattern.lower()) + ".*",
+            re.DOTALL,
+        ),
+    )
+    for group, pattern in _NAME_PATTERNS
 )
-
-#: Matchers bucketed by required first letter of the lowered name. A glob
-#: matcher starting with ``*`` is a substring test in disguise — shipped
-#: patterns never do — so every glob here needs its prefix's first letter.
-#: Substring matchers can match at any offset, so they join every bucket
-#: plus a catch-all, preserving pattern order within each bucket: a name's
-#: first matching pattern is the same one a linear scan would return.
-#: First letters a glob prefix can start with, plus ``""`` (catch-all for
-#: names starting with any other letter, which only substring matchers hit).
-_MATCHER_KEYS: tuple[str, ...] = tuple(
-    dict.fromkeys(m[3][0][0] for m in _NAME_MATCHERS if m[3] is not None and m[3][0])
-) + ("",)
-
-
-def _bucket_matchers() -> dict[str, tuple[tuple[str, str, str, tuple[str, ...] | None], ...]]:
-    buckets: dict[str, list[tuple[str, str, str, tuple[str, ...] | None]]] = {
-        key: [] for key in _MATCHER_KEYS
-    }
-    for matcher in _NAME_MATCHERS:
-        glob_parts = matcher[3]
-        if glob_parts is None or not glob_parts[0]:
-            for key in _MATCHER_KEYS:
-                buckets[key].append(matcher)
-        else:
-            buckets[glob_parts[0][0]].append(matcher)
-    return {key: tuple(buckets[key]) for key in _MATCHER_KEYS}
-
-
-_MATCHERS_BY_FIRST = _bucket_matchers()
-del _bucket_matchers
-
-
-def _glob_matches(parts: tuple[str, ...], lowered: str) -> bool:
-    """Anchored ``*``-glob test: literal parts in order, ``\\n``-free gaps."""
-    prefix, suffix = parts[0], parts[-1]
-    if len(lowered) < len(prefix) + len(suffix):
-        return False
-    if not lowered.startswith(prefix) or not lowered.endswith(suffix):
-        return False
-    middle_end = len(lowered) - len(suffix) if suffix else len(lowered)
-    pos = len(prefix)
-    for part in parts[1:-1]:
-        at = lowered.find(part, pos, middle_end)
-        if at < 0 or "\n" in lowered[pos:at] or at + len(part) > middle_end:
-            return False
-        pos = at + len(part)
-    return "\n" not in lowered[pos:middle_end]
 
 
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
     lowered = name.lower()
-    for group, pattern, needle, glob_parts in _MATCHERS_BY_FIRST.get(
-        lowered[:1], _MATCHERS_BY_FIRST[""]
-    ):
-        if glob_parts is not None:
-            if not _glob_matches(glob_parts, lowered):
-                continue
-        elif needle not in lowered:
-            continue
-        return group, pattern
+    for group, pattern, regex in _NAME_MATCHERS:
+        if regex.fullmatch(lowered):
+            return group, pattern
     return None
 
 

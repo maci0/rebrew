@@ -565,3 +565,13 @@ def clear_store_parsed_members() -> None:
         f = getattr(m, "clear_parsed_members", None)
         if f is not None:
             f()
+
+
+def digest_sidecar_path(path: Path) -> Path:
+    """Digest sidecar beside *path*; delegates to the loaded TOML backend."""
+    import sys
+
+    module = sys.modules.get("rebrew.metadata.files")
+    if module is not None:
+        return module.digest_sidecar_file(path)  # type: ignore[no-any-return]
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"

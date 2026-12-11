@@ -23,7 +23,6 @@ lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 
-lazy from rebrew.metadata.files import digest_sidecar_file
 lazy from rebrew.metadata.pgsql import PgsqlStore
 lazy from rebrew.metadata.pgsql import reading as pgsql_reading
 lazy from rebrew.metadata.replication import RoutedStore
@@ -237,7 +236,9 @@ def pop_metadata_doc_cache(
     global _METADATA_DOC_PUBLISH_SEQ
     sidecar = _doc_cache_file(path)
     slim_sidecar = _slim_doc_cache_file(path)
-    digest_sidecar = digest_sidecar_file(path)
+    from rebrew.metadata.storage import digest_sidecar_path
+
+    digest_sidecar = digest_sidecar_path(path)
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
         _SLIM_DOC_CACHE.pop(path, None)
@@ -295,11 +296,13 @@ def clear_metadata_doc_cache(
         _SLIM_DOC_CACHE.clear()
         _METADATA_DOC_PUBLISH_SEQ += 1
         if cold:
+            from rebrew.metadata.storage import digest_sidecar_path
+
             for path in paths:
                 for sidecar in (
                     _doc_cache_file(path),
                     _slim_doc_cache_file(path),
-                    digest_sidecar_file(path),
+                    digest_sidecar_path(path),
                 ):
                     _WRITTEN_DOC_CACHES.pop(sidecar, None)
                     sidecars.append(sidecar)
