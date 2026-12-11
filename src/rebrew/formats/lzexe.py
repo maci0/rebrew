@@ -264,6 +264,7 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
     bits = 16
     out = bytearray()
     append = out.append
+    out_len = 0
 
     def getbit() -> int:
         # Consume one LSB-first control bit (refill on the 16th bit).
@@ -280,11 +281,12 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
 
     while True:
         if getbit():
-            if len(out) >= max_out:
+            if out_len >= max_out:
                 raise NotLzexeError(
                     f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes"
                 )
             append(data[si])  # literal
+            out_len += 1
             si += 1
             continue
         if getbit():
@@ -310,19 +312,20 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
             span = data[si] | 0xFF00
             si += 1
         dist = 0x10000 - span
-        if dist > len(out):
+        if dist > out_len:
             raise NotLzexeError(
                 f"corrupt LZEXE stream: match distance {dist} exceeds "
-                f"{len(out)} bytes of output at position {len(out)}"
+                f"{out_len} bytes of output at position {out_len}"
             )
-        if len(out) + length > max_out:
+        if out_len + length > max_out:
             raise NotLzexeError(f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes")
-        start = len(out) - dist
+        start = out_len - dist
         if dist >= length:
             out.extend(out[start : start + length])
         else:
             for k in range(length):
                 append(out[start + k])
+        out_len += length
     return bytes(out)
 
 
