@@ -48,7 +48,7 @@ def main(
     """Print the clispec 0.3 JSON document for this CLI."""
     from rebrew.app.main import app as root
     from rebrew.cli import error_exit, json_mode_active, json_print
-    from rebrew.clispec import build_schema
+    from rebrew.clispec import build_schema, command_names
 
     words = [word for arg in command or [] for word in arg.split()]
     joined = " ".join(words)
@@ -66,7 +66,7 @@ def main(
         # Fall back to several complete paths given as separate words
         # (`schema test verify`): segment the words into known commands,
         # longest first, so `schema binary functions` stays one path.
-        names = {entry["name"] for entry in build_schema(root)["commands"]}
+        names = command_names(root)
         wanted = _segment_schema_paths(words, names)
         if len(wanted) > 1:
             document = build_schema(root, paths=wanted)

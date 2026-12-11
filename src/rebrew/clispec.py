@@ -425,6 +425,17 @@ def build_schema(
     }
 
 
+def command_names(root: typer.Typer) -> set[str]:
+    """Every command path in *root*, without building any _command entry.
+
+    The multi-path fallback in rebrew.schema_cmd needs only the name
+    set to segment words; a full build_schema there paid a whole
+    tree reflection per unmatched multi-word call.
+    """
+    click_root = typer.main.get_command(root)
+    return {name for name, _cmd in _walk(click_root, "")}
+
+
 def _matches(name: str, path: str | None) -> bool:
     if not path:
         return True
