@@ -419,6 +419,87 @@ class TestScoreCandidate:
             if (target or cand) and want >= 3.0:
                 assert got.byte_score != want - 3.0
 
+    def test_full_score_forced_lanes_match_on_random_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and scalar lanes produce identical full Scores.
+
+        The forced test above pins only ``byte_score`` against a scalar
+        oracle, and the ``__debug__`` import check pins full ``Score``
+        equality on four fixed mask/no-reloc cases, so a drift confined
+        to the normalized-byte ``reloc_score`` lane or the reloc-masked
+        mnemonic path on random code stays silent in pytest (and is absent
+        entirely under ``-O``). Seed the shared probe to force each form
+        on random valid-ish and fuzz bytes, with and without reloc
+        offsets/widths, and compare every ``Score`` field bit for bit:
+        the GA and flag sweep gate on ``total`` derived from these fields,
+        so any lane reassociation that moves one field must fail here.
+        Bumping one field by one is a planted fault the compare must reject.
+        """
+        from dataclasses import replace
+
+        import rebrew.utils as utils
+
+        rng = random.Random(2027)
+        pool = [
+            b"\x55\x8b\xec",
+            b"\x83\xec\x10",
+            b"\x90",
+            b"\xb8\x01\x00\x00\x00",
+            b"\xc3",
+            b"\x31\xc0",
+            b"\x89\xd8",
+            b"\xe8\x00\x00\x00\x00",
+        ]
+        cases: list[tuple[bytes, bytes]] = [
+            (b"", b""),
+            (b"\x90", b"\x00"),
+            (b"\x55\x8b\xec\xc3", b"\x55\x8b\xec\xc2"),
+        ]
+        for _ in range(50):
+            target = b"".join(rng.choice(pool) for _ in range(rng.randint(1, 20)))
+            cand = bytearray(target)
+            for _ in range(rng.randint(0, 5)):
+                if cand:
+                    cand[rng.randrange(len(cand))] = rng.randrange(256)
+            if rng.random() < 0.3:
+                cand.extend(rng.choice(pool))
+            cases.append((target, bytes(cand)))
+        for _ in range(30):
+            n = rng.randint(0, 80)
+            target = bytes(rng.randrange(256) for _ in range(n))
+            cand = bytes(rng.randrange(256) for _ in range(rng.randint(0, max(1, n))))
+            cases.append((target, cand))
+
+        reloc_forms: list[list[int] | dict[int, str] | None] = [None, [0, 4], {2: "x"}]
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar_scores = [
+            score_candidate(target, cand, offsets)
+            for target, cand in cases
+            for offsets in reloc_forms
+        ]
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert utils.numpy_module() is np
+        vector_scores = [
+            score_candidate(target, cand, offsets)
+            for target, cand in cases
+            for offsets in reloc_forms
+        ]
+        assert len(vector_scores) == len(scalar_scores)
+        for want, got in zip(scalar_scores, vector_scores, strict=True):
+            assert got == want
+            # Planted fault: bumping any numeric field by one must fail.
+            # (The both-empty pair saturates byte_score at float max,
+            # where +1.0 is a no-op in float64.)
+            if got.byte_score != sys.float_info.max:
+                assert replace(got, byte_score=got.byte_score + 1.0) != want
+            if got.reloc_score:
+                assert replace(got, reloc_score=got.reloc_score + 1.0) != want
+
     def test_different_code(self) -> None:
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"
