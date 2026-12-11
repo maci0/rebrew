@@ -54,10 +54,10 @@ _MAKE_TARGET_LINE_RE = re.compile(r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<d
 _TARGET_VAR_ASSIGN_RE = re.compile(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=")
 _WRAPPED_FIGURE_RE = re.compile(r"(?:perf\s+(?:stat|record)|hyperfine)\b")
 _PROFILER_FIGURE_RE = re.compile(
-    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|perf\s+(?:stat|record)|hyperfine)\b"
+    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|austin|samply|perf\s+(?:stat|record)|hyperfine)\b"
 )
 _PROFILER_CMD_RE = re.compile(
-    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage\s+run)\b"
+    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|austin|samply|coverage\s+run)\b"
 )
 _XARGS_RE = re.compile(r"\bxargs\b")
 #: Recipe / workflow shapes scanned once per target or line, not recompiled.
@@ -109,7 +109,8 @@ _PROFILING_TIMED_RE = re.compile(
     r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
     r"|\bhyperfine\b[^`]*?(?:rebrew|python|pytest)"
     r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
-    r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind)\b[^`\n]*?(?:rebrew|python)"
+    r"|\bperf\s+(?:bench|trace|kmem|sched|lock)\b[^`\n]*?(?:rebrew|python)"
+    r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind|austin|samply)\b[^`\n]*?(?:rebrew|python)"
     r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
     r"|-m\s+slipcover\b"
     r"|-m\s+coverage\s+run\b|\bcoverage\s+run\b[^`\n]*?(?:rebrew|python|pytest|-m\b)"
@@ -9822,9 +9823,22 @@ class TestBenchBuildModeGate:
     _TIMED = re.compile(
         # ``sh -c 'time cc …'`` runs the timed command inside a nested
         # shell: a quote before the keyword opens that nested command.
-        r"(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
-        r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
-        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cc|gcc|clang)(?:\+\+)?\b"
+        # GNU time by path (``/bin/time``) is the same wrapper: only
+        # ``/usr/bin/time`` matched before, so ``/bin/time cc -O0``
+        # timed a wrong-mode compile clean.
+        r"(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|(?:\S*/)?time(?:\s+-p)?\s+)"
+        r"|\bperf\s+(?:stat|record|bench|trace|kmem|sched|lock)\b|\bhyperfine\b|-ftime-(?:report|trace)"
+        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cc|gcc|clang|icx|icpx|emcc|tcc|g\+\+)(?:\+\+)?(?:-\d+)?\b"
+        # Generic wrong-mode build spellings: a timed wrapper ahead
+        # of bazel ``-c dbg``/``fastbuild``, xcodebuild ``Debug``,
+        # dotnet ``-c Debug``, zig ``-Doptimize=Debug`` or swift
+        # ``build -c debug`` names its own mode, so it is a figure
+        # even though no C/Python/cargo token stands on the line.
+        r"|\b(?:bazel|buck2?)\b[^|;&]*?(?:-c\s+(?:dbg|fastbuild)\b|compilation_mode[= ]+(?:dbg|fastbuild)\b)"
+        r"|\bxcodebuild\b[^|;&]*?(?:-configuration\s+[\"']?Debug\b|CONFIGURATION\s*=\s*[\"']?Debug\b)"
+        r"|\bdotnet\b[^|;&]*?(?:-c\s+Debug\b|--configuration\s+Debug\b)"
+        r"|\bzig\s+build\b[^|;&]*?-Doptimize\s*=\s*(?:Debug|ReleaseSafe)\b"
+        r"|\bswift\s+build\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"']?release\b)"
     )
     _EXPORT_PYOPT = re.compile(
         r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
@@ -9863,6 +9877,18 @@ class TestBenchBuildModeGate:
         r"|\bcargo\s+bench\b[^|;&]*\bCARGO_PROFILE_DEV_\w+\s*="
         r"|\bCARGO_PROFILE_DEV_\w+\s*=[^|;&]*\bcargo\s+(?:bench|test)\b"
         r"|\bswift\s+test\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"']?release\b))"
+    )
+    # Generic timed wrong-mode spellings naming their own mode (bazel
+    # ``-c dbg``/``fastbuild``, xcodebuild ``Debug``, dotnet ``-c Debug``,
+    # zig ``-Doptimize=Debug``/``ReleaseSafe``, swift ``build -c debug``):
+    # ``swift test`` already fails via ``_CARGO_FIGURE``; these timed
+    # builds named no C/Python/cargo figure token and read clean.
+    _GENERIC_WRONG_MODE = re.compile(
+        r"\b(?:bazel|buck2?)\b[^|;&]*?(?:-c\s+(?:dbg|fastbuild)\b|compilation_mode[= ]+(?:dbg|fastbuild)\b)"
+        r"|\bxcodebuild\b[^|;&]*?(?:-configuration\s+[\"\']?Debug\b|CONFIGURATION\s*=\s*[\"\']?Debug\b)"
+        r"|\bdotnet\b[^|;&]*?(?:-c\s+Debug\b|--configuration\s+Debug\b)"
+        r"|\bzig\s+build\b[^|;&]*?-Doptimize\s*=\s*(?:Debug|ReleaseSafe)\b"
+        r"|\bswift\s+build\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"\']?release\b)"
     )
     # ``--profile <name>`` selection on a cargo figure command, for
     # deciding which ``CARGO_PROFILE_<PROFILE>_*`` env pins reprice it:
@@ -9967,12 +9993,14 @@ class TestBenchBuildModeGate:
         r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)"""
     )
     _CC_ANY = re.compile(
-        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)"
+        r"(?:\b(?:cc|gcc|clang|ccache|icx|icpx|emcc|tcc)(?:\+\+)?(?:-\d+)?\b|\bg\+\+(?:-\d+)?(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)"
     )
-    _CC_DRIVER = re.compile(r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b")
+    _CC_DRIVER = re.compile(
+        r"\b(?:cc|gcc|clang|ccache|icx|icpx|emcc|tcc|g\+\+)(?:\+\+)?(?:-\d+)?\b"
+    )
     _CC_VAR = re.compile(r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b")
     _UNSHARE_NAME = re.compile(r"\bunshare_runner\b")
-    _CC_SHORT = re.compile(r"\b(?:cc|gcc|clang)\b")
+    _CC_SHORT = re.compile(r"\b(?:cc|gcc|clang|icx|g\+\+)(?:\+\+)?(?:-\d+)?\b")
     _C_GATE = re.compile(r"\b(?:c-unoptimized-check|c-sanitizer-check|c-fast)\b")
     # MSVC optimization tokens: the last one on the command wins, and
     # whole-program optimization (``/GL``) or embedded debug info
@@ -10406,9 +10434,16 @@ class TestBenchBuildModeGate:
                     if _bad_generator:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
-                elif re.search(
-                    r"\b(?:make|env)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
-                    line,
+                elif (
+                    re.search(
+                        r"\b(?:make|env)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
+                        line,
+                    )
+                    or re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=[^|;&]*\bmake\b", line)
+                    or (
+                        re.search(r"\bmake\b", line)
+                        and re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=", line)
+                    )
                 ) and re.search(r"\bmake\b", line):
                     # Plain (non -C) timed make prices its tree through
                     # the command line / environment flags alone:
@@ -10417,7 +10452,13 @@ class TestBenchBuildModeGate:
                     # ``cmake``/``ninja``/``cc`` and read clean. A
                     # shipped -O2 value stays clean; ``make -C`` is
                     # owned by the generator branch above.
-                    if any(self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values()):
+                    _inline_last: dict[str, str] = dict(_C_FLAGS_ENV_RE.findall(line))
+                    _vals = list(_inline_last.values())
+                    if not _vals:
+                        # No assignment on this line: an earlier exported
+                        # value still reaches this make.
+                        _vals = list(env_c_flag_values.values())
+                    if any(self._c_flag_value_bad(_fval) for _fval in _vals):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
                 if _msvc_line:
@@ -10656,6 +10697,9 @@ class TestBenchBuildModeGate:
                         and self._STANDARD_PIN.search(_code) is None
                     )
                     _generic_timed_bad = _cargo_bad or _pyopt_bad or _inherited_bad
+            if _is_timed and self._GENERIC_WRONG_MODE.search(line) is not None:
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             # Literal pre-filter: every ``_FIGURE`` alternative contains
             # one of these literals, so a line naming none cannot match.
             # One alternation search replaces the full pattern's per-line
@@ -10699,7 +10743,11 @@ class TestBenchBuildModeGate:
                     # figure; a standard timed line stays unclassified.
                     # A wrong-profile cargo/swift figure names its own
                     # mode, so it fails here directly.
-                    if self._CARGO_FIGURE.search(line) is not None or _cargo_bad:
+                    if (
+                        self._CARGO_FIGURE.search(line) is not None
+                        or _cargo_bad
+                        or self._GENERIC_WRONG_MODE.search(line) is not None
+                    ):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                     figure = self._TIMED.search(line)
@@ -12165,6 +12213,57 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 11, offenders
+
+    def test_offenders_catch_path_time_versioned_drivers_and_generic_modes(
+        self, tmp_path: Path
+    ) -> None:
+        # Path-qualified GNU time (``/bin/time``), versioned/alternate
+        # drivers (``g++-14``, ``clang++-18``, ``icx``, ``emcc``, ``tcc``),
+        # a wrapper ahead of them (``timeout 60 g++-14 -O0``), inline
+        # ``CXXFLAGS=-O0`` ahead of timed ``make``, and generic
+        # wrong-mode timed builds (bazel/xcodebuild/dotnet/zig/swift)
+        # named no figure token the gate classified, so each timed a
+        # wrong-mode compile clean. Shipped spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "/bin/time cc -O0 foo.c\n"
+            "/bin/time -p cc -O0 foo.c\n"
+            "/usr/local/bin/time cc -O0 foo.c\n"
+            "time g++-14 -O0 foo.cpp\n"
+            "time clang++-18 -O0 foo.cpp\n"
+            "time gcc-14 -O0 foo.c\n"
+            "time icx -O0 foo.c\n"
+            "time emcc -O0 foo.c\n"
+            "time tcc -O0 foo.c\n"
+            "timeout 60 g++-14 -O0 foo.cpp\n"
+            "time CXXFLAGS=-O0 make all\n"
+            "CXXFLAGS=-O0 time make all\n"
+            "time CPPFLAGS=-O0 make all\n"
+            "time bazel build -c dbg //...\n"
+            "time bazel build --compilation_mode=dbg //...\n"
+            "time xcodebuild -configuration Debug\n"
+            "time xcodebuild CONFIGURATION=Debug\n"
+            "time dotnet test -c Debug\n"
+            "time swift build -c debug\n"
+            "time swift build\n"
+            "time zig build -Doptimize=Debug\n"
+            "perf bench run -- python -O x.py\n"
+            "perf trace -- python -O x.py\n"
+            "/bin/time cc -O2 foo.c\n"
+            "time g++-14 -O2 foo.cpp\n"
+            "timeout 60 g++-14 -O2 foo.cpp\n"
+            "time CXXFLAGS=-O2 make all\n"
+            "time bazel build -c opt //...\n"
+            "time xcodebuild -configuration Release\n"
+            "time dotnet test -c Release\n"
+            "time swift build -c release\n"
+            "time zig build -Doptimize=ReleaseFast\n"
+            "perf bench run -- python x.py\n"
+            "perf trace -- python x.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 23, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
