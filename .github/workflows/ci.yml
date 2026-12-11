@@ -506,32 +506,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Check every restored record, not just the first find hit:
-          # a testcase-less junit-0.xml beside a good junit-1.xml must
-          # fail here, not balance shards by the good file alone.
-          found_any=""
-          bad=""
-          while IFS= read -r record; do
-            [ -n "$record" ] || continue
-            found_any="$record"
-            if [ ! -s "$record" ] || ! grep -q '<testcase' "$record"; then
-              bad="$record"
-              break
-            fi
-          done <<EOF_RECORDS
-          $(find .scratch/coverage-timings \( -name 'junit-*.xml' \) -print 2>/dev/null || true)
-          EOF_RECORDS
-          if [ -n "$found_any" ]; then
-            if [ -n "$bad" ]; then
-              echo "ERROR: restored coverage timings $bad hold no testcase;" >&2
-              echo "an unreadable or empty record must not read as balanced shards." >&2
-              printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
-              exit 1
-            fi
+          # Parse every restored record (ElementTree), not a grepped
+          # `<testcase` substring: garbage that embeds the tag would
+          # otherwise look RESTORED while coverage_shards size-falls back
+          # (or, after the usable-times refusal, fails the job with a
+          # mismatched reason). A testcase-less or unreadable
+          # junit-0.xml beside a good junit-1.xml must fail here, not
+          # balance shards by the survivor alone.
+          verdict="$(
+            .venv/bin/python - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          root = Path(".scratch/coverage-timings")
+          records = sorted(root.glob("junit-*.xml")) if root.is_dir() else []
+          if not records:
+              print("NONE")
+              raise SystemExit(0)
+          for record in records:
+              try:
+                  tree = ET.parse(record)
+              except (OSError, ET.ParseError) as error:
+                  print(f"BAD:{record}:unreadable:{error}")
+                  raise SystemExit(0) from None
+              if sum(1 for _ in tree.iter("testcase")) == 0:
+                  print(f"BAD:{record}:hold no testcase")
+                  raise SystemExit(0)
+          print("OK")
+          PY
+          )"
+          if [ "$verdict" = "OK" ]; then
             echo "RESTORED-coverage-timings: previous per-test timings"
             echo "found; shards balanced by recorded durations"
             printf 'COVERAGE_TIMINGS_DIR=.scratch/coverage-timings\n' >> "$GITHUB_ENV"
-          else
+          elif [ "$verdict" = "NONE" ]; then
             echo "SKIPPED-coverage-timings: no previous per-test timings"
             echo "found; shards balanced by byte size alone"
             if [ "$RESTORE_OUTCOME" = "failure" ]; then
@@ -540,6 +548,16 @@ jobs:
               echo "(first run, or the upload was lost)"
             fi
             printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
+          else
+            # BAD:<path>:<reason> — keep the historical "hold no testcase"
+            # phrasing so log greps and pins still match empty records.
+            bad_path="${verdict#BAD:}"
+            bad_path="${bad_path%%:*}"
+            echo "ERROR: restored coverage timings $bad_path hold no testcase;" >&2
+            echo "an unreadable or empty record must not read as balanced shards." >&2
+            echo "($verdict)" >&2
+            printf 'COVERAGE_TIMINGS_DIR=\n' >> "$GITHUB_ENV"
+            exit 1
           fi
       - name: Run tests under the coverage floor
         # Same suite as `make test`, plus the COV_FLOOR fail-under gate

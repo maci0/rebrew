@@ -704,8 +704,10 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     # --timings-dir leaves restored records alone, but previous shard
     # records in --out-dir are still cleared: a stale junit-0.xml passed
     # as proof for a file no shard ran (the fake shard writes none, so only
-    # the stale file could cover test_alpha). The restored dir must hold a
-    # junit (an empty --timings-dir is refused as a broken restore).
+    # the stale file could cover test_alpha). The restored dir must hold
+    # usable times (empty/unusable --timings-dir is refused as a broken
+    # restore); omit a content timestamp so mtime ages the record as fresh
+    # and this case reaches the out-dir clear.
     import tools.coverage_shards as shards_mod
 
     root = tmp_path
@@ -714,7 +716,7 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     prev = root / "prev"
     prev.mkdir()
     (prev / "junit-0.xml").write_text(
-        '<testsuites><testsuite timestamp="2020-01-01T00:00:00+00:00">'
+        '<testsuites><testsuite>'
         '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",
@@ -831,6 +833,46 @@ def test_main_refuses_empty_explicit_timings_dir(
     err = capsys.readouterr().err
     assert "--timings-dir" in err
     assert "holds no junit records" in err
+
+
+def test_main_refuses_unusable_explicit_timings_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Records present but wholly unusable (unreadable / stale / no
+    # resolvable times) must refuse like an empty restore: size-balancing
+    # under an explicit --timings-dir would treat an unreadable key as a
+    # match that quietly fell back.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    (root / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    prev = root / "prev"
+    prev.mkdir()
+    (prev / "junit-0.xml").write_text("not xml but has <testcase> tag\n", encoding="utf-8")
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_shards.py",
+            "--fail-under",
+            "0",
+            "--shards",
+            "1",
+            "--out-dir",
+            str(out_dir),
+            "--timings-dir",
+            str(prev),
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        shards_mod.main()
+    assert excinfo.value.code != 0
+    err = capsys.readouterr().err
+    assert "--timings-dir" in err
+    assert "holds no usable per-test times" in err
 
 
 def test_shard_bound_stays_below_the_ci_job_timeout() -> None:

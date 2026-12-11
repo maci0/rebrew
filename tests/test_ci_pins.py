@@ -1138,9 +1138,9 @@ class TestCiPins:
         (99-159 s shards in the tool's own history): no previous run sits
         beside build/coverage to read, and the records died as a mere
         archive. The restore step downloads the fixed-name artifact into
-        a scratch dir before `make coverage`; the report step validates
-        every junit record and writes ``COVERAGE_TIMINGS_DIR`` to
-        ``GITHUB_ENV`` only when they hold testcases (empty/unreadable
+        a scratch dir before `make coverage`; the report step parses
+        every junit record (ElementTree) and writes ``COVERAGE_TIMINGS_DIR``
+        to ``GITHUB_ENV`` only when they hold testcases (empty/unreadable
         refuse; first-ever run writes empty and names the skip). A
         separate ``hashFiles`` existence check must not own that decision:
         it cannot see the testcase requirement this report already
@@ -1225,6 +1225,10 @@ class TestCiPins:
         assert "--timings-dir $(COVERAGE_TIMINGS_DIR)" in makefile
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
         assert '"--timings-dir"' in shards
+        # Explicit --timings-dir with only unreadable/stale/unresolvable
+        # records must refuse like an empty restore, not size-fallback
+        # under a key the caller believed matched.
+        assert "holds no usable per-test times" in shards
 
     def test_make_test_keeps_per_test_times_for_shard_balancing(self) -> None:
         """``make test`` must leave the junit record its shards balance by.
@@ -1329,13 +1333,15 @@ class TestCiPins:
         report = next(
             step for step in test_steps if step["name"] == "Report coverage timings restored"
         )
-        assert "<testcase" in report["run"]
         assert "hold no testcase" in report["run"]
-        # Every restored record must be checked, not just the first
-        # find hit: a testcase-less junit-0.xml beside a good
-        # junit-1.xml must fail, not balance shards by the survivor.
-        assert "while IFS= read -r record" in report["run"]
-        assert "print 2>/dev/null" in report["run"]
+        # Parse every restored record (ElementTree), not a grepped
+        # ``<testcase`` substring: garbage embedding the tag would look
+        # RESTORED while shards size-fall back. Every record must be
+        # checked, not just the first find hit.
+        assert "ElementTree" in report["run"]
+        assert "ET.parse" in report["run"]
+        assert "junit-*.xml" in report["run"]
+        assert "grep -q '<testcase'" not in report["run"]
         assert "-print -quit" not in report["run"]
 
     def test_cache_steps_name_hit_or_miss(self) -> None:

@@ -26,12 +26,13 @@ coverage JSON, kept even when the shard fails; CI uploads them (see
 cleared, so one run's timings balance the next; an unreadable record is named
 on stderr and ignored (size fallback), never a zero load. ``--timings-dir``
 reads balancing records from a separate directory, untouched (CI restores the
-last run's artifact there, since a fresh runner has none); a missing or empty
-explicit dir refuses rather than size-balancing under a broken restore.
-Without the flag, the previous records in ``--out-dir`` are read, then
-cleared. ``make test``'s whole-suite ``junit-test.xml`` beside them also
-balances (never proves a file ran, never cleared here), so pre-push durations
-feed the next local run.
+last run's artifact there, since a fresh runner has none); a missing, empty,
+or wholly unusable explicit dir (every record unreadable, stale, or
+yielding no resolvable times) refuses rather than size-balancing under a
+broken restore. Without the flag, the previous records in ``--out-dir`` are
+read, then cleared. ``make test``'s whole-suite ``junit-test.xml`` beside
+them also balances (never proves a file ran, never cleared here), so
+pre-push durations feed the next local run.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
@@ -450,6 +451,15 @@ def main() -> int:
                 "balance by byte size alone (omit the flag for a first/local run)"
             )
     weights = recorded_weights(root, timings_dir)
+    if args.timings_dir is not None and not weights:
+        # Records were present (checked above) but none usable: unreadable,
+        # stale, or every case dropped. Treat like an empty restore — never
+        # size-fallback under a key the caller believed matched.
+        parser.error(
+            f"--timings-dir {timings_dir} holds no usable per-test times "
+            "(unreadable, stale, or unresolvable); refusing to balance by "
+            "byte size alone (omit the flag for a first/local run)"
+        )
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
     # Always clear previous shard records from --out-dir, or ``junit_problems``
