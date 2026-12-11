@@ -1752,6 +1752,22 @@ def join_under(root: str, text: str) -> str:
     return os.path.normpath(os.path.join(root, text))  # ruff: ignore[os-path-join] -- keep os.path join for symlink-safe roots
 
 
+_LINK_OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
+_LINK_PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
+
+
+def link_command_template(command_text: str) -> str:
+    """CMake ``link.txt`` text with ``/out:`` and ``/pdb:`` bound to scratch names.
+
+    Shared by the BSS-calibration and link-sweep link finders so the two
+    rewrites cannot drift: both match case-insensitively and append the
+    ``{options}`` placeholder the caller substitutes with its probe flags.
+    """
+    text = _LINK_OUT_RE.sub("/out:{out}", command_text)
+    text = _LINK_PDB_RE.sub("/pdb:{out}.pdb", text)
+    return f"{text} {{options}}"
+
+
 def _host_absolute(text: str) -> bool:
     """True when *text* is absolute on this host, without building a ``Path``.
 

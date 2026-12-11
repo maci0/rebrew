@@ -166,11 +166,19 @@ def _mask_keep_regions(text: str) -> bytearray:
     def to_char(byte_offset: int) -> int:
         if is_ascii:
             return byte_offset
+        assert char_starts
         index = bisect_right(char_starts, min(byte_offset, len(raw))) - 1
         return max(index, 0)
 
+    # ``msvc_asm_spans(text)`` returns char offsets (its token scan works on
+    # the str); convert each char span to a byte span so both sources go
+    # through ``to_char`` uniformly, instead of mixing units in one loop.
+    asm_byte_spans = [
+        (char_starts[start] if char_starts else start, char_starts[end] if char_starts else end)
+        for start, end in msvc_asm_spans(text)
+    ]
     mask = bytearray(b"1" * len(text))
-    for start, end in (*protected_spans(raw), *msvc_asm_spans(text)):
+    for start, end in (*protected_spans(raw), *asm_byte_spans):
         cs, ce = to_char(start), to_char(end)
         if cs < ce:
             mask[cs:ce] = b"0" * (ce - cs)

@@ -27,7 +27,6 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass
-lazy import re
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
@@ -41,6 +40,7 @@ from rebrew.cli import TargetOption, console, error_exit, json_print, require_co
 lazy from rebrew.formats.pe_image import derive_link_options, parse_pe
 lazy from rebrew.utils import (
     TerminalTable,
+    link_command_template,
     run_process_group,
     safe_shlex_split,
     truncate_text,
@@ -61,9 +61,6 @@ app = typer.Typer(
     help="Sweep LINK options to reproduce the reference PE header.",
     epilog=_EPILOG,
 )
-
-_OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
-_PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
 
 
 def _read_fields(path: Path, data: bytes | None = None) -> dict[str, int]:
@@ -123,13 +120,7 @@ def _discover_link_cmd() -> tuple[Path, str] | None:
         hits = sorted(Path("build").glob("CMakeFiles/*/link.txt"))
     if not hits:
         return None
-    txt = hits[0].read_text(encoding="utf-8").strip()
-    # Redirect /out: and /pdb: to the candidate's scratch output paths.
-    # Both this parser and rebrew.data.calibrate_bss.find_link_cmd match
-    # /OUT: and /PDB: case-insensitively.
-    txt = _OUT_RE.sub("/out:{out}", txt)
-    txt = _PDB_RE.sub("/pdb:{out}.pdb", txt)
-    txt = f"{txt} {{options}}"
+    txt = link_command_template(hits[0].read_text(encoding="utf-8").strip())
     return Path("build"), txt
 
 

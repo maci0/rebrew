@@ -34,6 +34,7 @@ lazy from rebrew.errors import ConfigError
 lazy from rebrew.formats.pe_headers import find_section
 lazy from rebrew.utils import (
     atomic_write_text,
+    link_command_template,
     read_source_text,
     run_process_group,
     safe_shlex_split,
@@ -57,8 +58,6 @@ app = typer.Typer(
 )
 
 
-_OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
-_PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
 #: Header window for ``read_data_vs``; covers e_lfanew + optional header +
 #: section table for any stock-linked PE, with an EOF fallback (see there).
 _PE_HEADER_READ_BYTES = 64 * 1024
@@ -120,10 +119,7 @@ def find_link_cmd(
             link_txt = cmake_link_dir([hit.parent for hit in hits], wanted) / "link.txt"
         except (ConfigError, ValueError) as exc:
             error_exit(f"cannot pick the link to calibrate: {exc}", json_mode=json_mode)
-    txt = link_txt.read_text(encoding="utf-8").strip()
-    txt = _OUT_RE.sub("/out:{out}", txt)
-    txt = _PDB_RE.sub("/pdb:{out}.pdb", txt)
-    txt = f"{txt} {{options}}"
+    txt = link_command_template(link_txt.read_text(encoding="utf-8").strip())
     return root / "build", txt, link_txt.parent
 
 
