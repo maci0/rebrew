@@ -83,10 +83,9 @@ def main(
                 message += f". Did you mean {suggestion!r}?"
             return message
 
-        # A single unmatched token cannot be several paths: skip the full
-        # rebuild that existed only to feed the multi-path segmenter.
+        # A single unmatched token cannot be several paths: read names only.
         if len(words) < 2:
-            candidates = {entry["name"] for entry in build_schema(root)["commands"]}
+            candidates = command_names(root)
             error_exit(
                 _unknown_message(candidates),
                 json_mode=json_mode_active(),

@@ -175,21 +175,17 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
 
     end = start + size
     # call reg site -> the import slot its register holds on every path.
-    references = scan_references(info)
-    held = {
-        ref.from_va: ref.to_va
-        for ref in references
-        if ref.kind == "iat_call" and start <= ref.from_va < end
-    }
-    far_calls = (
-        {
-            ref.from_va: ref.to_va
-            for ref in references
-            if ref.kind == "call" and start <= ref.from_va < end
-        }
-        if info.format == "ne"
-        else {}
-    )
+    # One pass: far (NE-only) calls share the same scan.
+    held: dict[int, int] = {}
+    far_calls: dict[int, int] = {}
+    is_ne = info.format == "ne"
+    for ref in scan_references(info):
+        if not start <= ref.from_va < end:
+            continue
+        if ref.kind == "iat_call":
+            held[ref.from_va] = ref.to_va
+        elif is_ne and ref.kind == "call":
+            far_calls[ref.from_va] = ref.to_va
     counts: Counter[str] = Counter()
     sites: dict[str, list[int]] = {}
 
