@@ -193,6 +193,7 @@ def clear_parse_caches() -> None:
         "function_trees_memo",
         "comments_literals_mask_memo",
         "function_definitions_memo",
+        "function_definition_spans_memo",
         "extern_function_names_memo",
         "extern_definition_memo",
         "extern_variable_memo",
@@ -2244,7 +2245,18 @@ def _blank_top_level_bodies_inplace(source: str) -> str | None:
 
 
 def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
-    """Return name and byte extent of each unambiguous parsed C definition."""
+    """Return name and byte extent of each unambiguous parsed C definition.
+
+    Memoized per thread like :func:`find_c_function_definitions`: recommend's
+    twins lane and ``_definition_bodies`` re-read the same file, and lint /
+    match splice both walk extents after another extractor already paid for
+    the trees.
+    """
+    if not source or not source.strip():
+        return []
+    cached = recall_source_value("function_definition_spans_memo", source)
+    if cached is not None:
+        return list(cached)
     parse_input = _blank_top_level_bodies_inplace(source) if len(source) > 512 else None
     trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
@@ -2254,7 +2266,7 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
     ):
         trees = list(_function_trees(source))
         parse_input = None
-    spans = []
+    spans: list[tuple[str, int, int]] = []
     for tree, parsed, _regions in trees:
         for node in _iter_function_defs(tree.root_node):
             declarator = node.child_by_field_name("declarator")
@@ -2268,7 +2280,9 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
                 name = find_function_name_in_node(declarator, parsed) if declarator else None
                 if name:
                     spans.append((name, node.start_byte, node.end_byte))
-    return sorted(set(spans), key=lambda item: item[1])
+    found = sorted(set(spans), key=lambda item: item[1])
+    store_source_value("function_definition_spans_memo", source, tuple(found))
+    return found
 
 
 def find_extern_function_names(source: str) -> list[str]:
