@@ -1231,31 +1231,39 @@ def main(
 
     reversed_dir = cfg.reversed_dir
 
+    # One BinaryInfo when both --include-dispatch and --from-binary need the
+    # image; loading twice was N+1 disk/parse work for the same path.
+    binary_info = None
+    bin_path = None
+    if include_dispatch or from_binary:
+        bin_path = cfg.target_binary
+        if not bin_path.exists():
+            flag = "--include-dispatch" if include_dispatch else "--from-binary"
+            error_exit(
+                f"{flag} requires a target binary (target_binary not set or missing).",
+                json_mode=json_output,
+            )
+
     # Optionally load dispatch tables from the binary
     dispatch_tables = None
     if include_dispatch:
-        bin_path = cfg.target_binary
-        if not bin_path.exists():
-            error_exit(
-                "--include-dispatch requires a target binary (target_binary not set or missing).",
-                json_mode=json_output,
-            )
+        assert bin_path is not None  # gated with include_dispatch above
         try:
             from rebrew.data.scan import build_source_known_functions, find_dispatch_tables
             from rebrew.formats.binary_loader import load_binary, section_dict
 
-            info = load_binary(bin_path)
-            sec_dict = section_dict(info)
+            binary_info = load_binary(bin_path)
+            sec_dict = section_dict(binary_info)
 
             known_functions = build_source_known_functions(cfg, reversed_dir)
 
             dispatch_tables = find_dispatch_tables(
-                info.data,
+                binary_info.data,
                 sec_dict,
                 known_functions,
                 min_entries=min_table_len,
                 max_stride=max_pointer_stride,
-                info=info,
+                info=binary_info,
             )
         except (ImportError, OSError, ValueError) as exc:
             error_exit(f"Failed to load dispatch tables: {exc}", json_mode=json_output)
@@ -1268,17 +1276,12 @@ def main(
     # xrefs (the source graph is empty for stub-only projects like an
     # intake'd NE target).  Only edges between known function VAs are kept.
     if from_binary:
-        bin_path = cfg.target_binary
-        if not bin_path.exists():
-            error_exit(
-                "--from-binary requires a target binary (target_binary not set or missing).",
-                json_mode=json_output,
-            )
+        assert bin_path is not None  # gated with from_binary above
         try:
             from rebrew.formats.binary_loader import load_binary
             from rebrew.formats.ne_loader import enumerate_ne_functions
 
-            info = load_binary(bin_path)
+            info = binary_info if binary_info is not None else load_binary(bin_path)
             # Map a VA to its containing function name (call sites are inside
             # function bodies, not at the prolog).  For NE, the enumerated
             # functions are authoritative; otherwise use the node VAs.

@@ -163,7 +163,14 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
                 from rebrew.metadata.data import load_data_metadata
 
                 data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            meta = data_entries.get((unicodedata.normalize("NFC", entry.module), entry.va), {})
+            # ASCII module names are already NFC (same skip as nfc_module);
+            # get_globals walks every annotated global.
+            module_key = (
+                entry.module
+                if entry.module.isascii()
+                else unicodedata.normalize("NFC", entry.module)
+            )
+            meta = data_entries.get((module_key, entry.va), {})
         row = globals_dict.setdefault(
             entry.va,
             {

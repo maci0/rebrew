@@ -95,8 +95,18 @@ JSON_KEYS = (
 # ---------------------------------------------------------------------------
 
 
-def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
-    """Parse every function annotation under ``cfg.reversed_dir``."""
+def _collect_annotations(
+    cfg: ProjectConfig,
+    *,
+    function_entries: dict[tuple[str, int], Any] | None = None,
+    data_entries: dict[tuple[str, int], Any] | None = None,
+) -> list[SourceBinding]:
+    """Parse every function annotation under ``cfg.reversed_dir``.
+
+    Callers that also need the function store (``_build_lookup``) pass the
+    already-loaded *function_entries* / *data_entries* so the walk does not
+    fingerprint the same store a second time.
+    """
     annos: list[SourceBinding] = []
     metadata_dir = cfg.metadata_dir
     target = target_module(cfg)
@@ -104,12 +114,16 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
     # Load once read-only. Otherwise read_source_bindings fingerprints the same store per file.
     from rebrew.metadata.data import load_data_metadata
 
-    function_entries = (
-        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
-    )
-    data_entries = (
-        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
-    )
+    if function_entries is None:
+        function_entries = (
+            load_metadata(metadata_dir, deepcopy=False, slim=True)
+            if metadata_dir is not None
+            else None
+        )
+    if data_entries is None:
+        data_entries = (
+            load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        )
     for cfile in iter_sources(cfg.reversed_dir, cfg):
         try:
             annos.extend(
@@ -145,7 +159,32 @@ def _build_lookup(
     annotations: dict[int, SourceBinding] = {}
     names: dict[int, str] = {}
     ranges: list[tuple[int, int, str]] = []
-    for ann in _collect_annotations(cfg):
+    # One store read for the source walk and the metadata-only name fill;
+    # _collect_annotations used to load, then this path loaded again.
+    function_entries: dict[tuple[str, int], Any] | None = None
+    data_entries: dict[tuple[str, int], Any] | None = None
+    if cfg is not None:
+        from rebrew.metadata.data import load_data_metadata
+
+        metadata_dir = cfg.metadata_dir
+        function_entries = (
+            load_metadata(metadata_dir, deepcopy=False, slim=True)
+            if metadata_dir is not None
+            else None
+        )
+        data_entries = (
+            load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        )
+    # Positional-only when cfg is None: unit tests stub
+    # ``_collect_annotations`` as ``lambda cfg: []``.
+    collected = (
+        _collect_annotations(cfg)
+        if cfg is None
+        else _collect_annotations(
+            cfg, function_entries=function_entries, data_entries=data_entries
+        )
+    )
+    for ann in collected:
         annotations[ann.va] = ann
         # A missing C name uses the symbol. ``hook@@12`` is ``hook``,
         # ``@keeps@4`` is ``keeps``, and ``__foo`` is ``_foo``.
@@ -154,11 +193,9 @@ def _build_lookup(
             names[ann.va] = name
             if ann.size > 0:
                 ranges.append((ann.va, ann.va + ann.size, name))
-    if cfg is not None:
+    if cfg is not None and function_entries is not None:
         target_module_name = target_module(cfg)
-        for (module, va), entry in load_metadata(
-            cfg.metadata_dir, deepcopy=False, slim=True
-        ).items():
+        for (module, va), entry in function_entries.items():
             if module != target_module_name or va in annotations:
                 continue
             name = entry.get("name") or c_name_from_symbol(entry.get("symbol", ""))
