@@ -608,9 +608,12 @@ class TestNumpyStringScanLanes:
                             end = min(start + len(run), n)
                             raw[start:end] = run[: end - start]
                     buf = bytes(raw)
-                    assert self._numpy(buf, 0x1000, ".rdata", min_len) == self._scalar(
-                        buf, 0x1000, ".rdata", min_len
-                    ), (min_len, n)
+                    got = self._numpy(buf, 0x1000, ".rdata", min_len)
+                    want = self._scalar(buf, 0x1000, ".rdata", min_len)
+                    assert got == want, (min_len, n)
+                    # Planted fault: dropping the first entry must fail the compare.
+                    if len(want) > 1:
+                        assert got != want[1:]
 
     def test_iter_strings_numpy_path_matches_scalar(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -2561,7 +2561,11 @@ class TestClipSpan:
                 vas = [rng.randint(-100, 100_000) for _ in range(n)]
                 sizes = [rng.randint(0, 5_000) for _ in range(n)]
                 want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
-                assert clip_spans_batch(starts, vas, sizes) == want, n
+                got = clip_spans_batch(starts, vas, sizes)
+                assert got == want, n
+                # Planted fault: dropping the first lane must fail the compare.
+                if n > 1:
+                    assert got != want[1:]
         # Empty starts at threshold size: every size passes through.
         vas = [10] * (threshold + 1)
         assert clip_spans_batch([], vas, [7] * len(vas)) == [7] * len(vas)

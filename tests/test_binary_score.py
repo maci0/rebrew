@@ -102,7 +102,11 @@ def test_count_window_vector_path_matches_scalar(monkeypatch: pytest.MonkeyPatch
         built[i] ^= 0x5A
     scalar = bs._count_window(reference, bytes(built), 0, len(built))
     monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1)
-    assert bs._count_window(reference, bytes(built), 0, len(built)) == scalar
+    vector = bs._count_window(reference, bytes(built), 0, len(built))
+    assert vector == scalar
+    # Planted fault: flipping one more matching byte must fail the compare.
+    built[1] ^= 0xFF
+    assert bs._count_window(reference, bytes(built), 0, len(built)) != scalar
 
 
 def test_count_window_vector_path_matches_scalar_across_chunks(

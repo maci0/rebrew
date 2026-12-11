@@ -79,9 +79,12 @@ def test_data_shift_scores_vector_lanes_match_scalar() -> None:
         reference = bytes(rng.randrange(4) for _ in range(ref_len))
         built = bytes(rng.randrange(4) for _ in range(built_len))
         for step, shifts in ((1, 3), (4, 2), (7, 1)):
-            assert data_shift_scores(reference, built, step=step, shifts=shifts) == _scalar(
-                reference, built, step, shifts
-            ), (ref_len, built_len, step, shifts)
+            got = data_shift_scores(reference, built, step=step, shifts=shifts)
+            want = _scalar(reference, built, step, shifts)
+            assert got == want, (ref_len, built_len, step, shifts)
+            # Planted fault: dropping the first shift row must fail the compare.
+            if len(want) > 1:
+                assert got != want[1:]
 
 
 def _project(tmp_path: Path) -> Path:
