@@ -1237,6 +1237,87 @@ def main(
         raise typer.Exit(code=EXIT_MISMATCH)
 
 
+if __debug__:
+    # Helper-thread W031 fold-back self-check (same precedent as the numpy/
+    # scalar lane checks in matcher/scoring): ``main`` submits
+    # ``check_W031_metadata_store`` on a one-worker helper with private
+    # copies of ``raw_docs``/``store_lint_cache`` and folds them back after
+    # the join so ``check_W034_identity_paths`` reads the same docs the
+    # inline path would. A dropped fold-back re-reads the store uncached;
+    # a cache primed with ``([], [])`` silences a real W034 finding. Pin
+    # both: the memo dicts must equal the inline dicts, and W034 seeded
+    # from them must match the inline W034 exactly (finding present).
+    import shutil as _shutil
+    import tempfile as _tempfile
+    from types import SimpleNamespace as _SimpleNamespace
+
+    _w031_selfcheck_dir = _tempfile.mkdtemp(prefix="rebrew-lint-w031-")
+    _w031_selfcheck_root = Path(_w031_selfcheck_dir)
+    (_w031_selfcheck_root / "rebrew-functions.toml").write_text(
+        'format = 3\n["SERVER.0x1000"]\nfile = "/etc/passwd"\nstatus = "TYPO"\nsize = -1\n',
+        encoding="utf-8",
+    )
+    _w031_selfcheck_cfg: Any = _SimpleNamespace(
+        metadata_dir=_w031_selfcheck_root, root=_w031_selfcheck_root
+    )
+    _w031_inline_raw: dict[Path, Any] = {}
+    _w031_inline_cache: dict[Path, Any] = {}
+    _w031_inline = check_W031_metadata_store(
+        _w031_selfcheck_cfg, raw_docs=_w031_inline_raw, store_lint_cache=_w031_inline_cache
+    )
+    _w031_helper_raw: dict[Path, Any] = {}
+    _w031_helper_cache: dict[Path, Any] = {}
+    _w031_helper = check_W031_metadata_store(
+        _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
+    )
+
+    def _w031_warn_sig(results: Any) -> list[tuple[int, str, str]]:
+        return [(w[0], w[1], w[2]) for r in results for w in r.warnings]
+
+    _w031_inline_sig = _w031_warn_sig(_w031_inline)
+    _w031_helper_sig = _w031_warn_sig(_w031_helper)
+    assert _w031_inline_sig and _w031_helper_sig == _w031_inline_sig, (
+        f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
+    )
+    assert _w031_helper_raw == _w031_inline_raw and _w031_helper_cache == _w031_inline_cache, (
+        "W031 memo fold-back diverged: "
+        f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
+        f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
+    )
+    _w034_inline_sig = _w031_warn_sig(
+        check_W034_identity_paths(
+            _w031_selfcheck_cfg, raw_docs=_w031_inline_raw, store_lint_cache=_w031_inline_cache
+        )
+    )
+    _w034_helper_sig = _w031_warn_sig(
+        check_W034_identity_paths(
+            _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
+        )
+    )
+    assert _w034_inline_sig and _w034_helper_sig == _w034_inline_sig, (
+        f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
+    )
+    _shutil.rmtree(_w031_selfcheck_dir, ignore_errors=True)
+    del (
+        _shutil,
+        _tempfile,
+        _SimpleNamespace,
+        _w031_selfcheck_dir,
+        _w031_selfcheck_root,
+        _w031_selfcheck_cfg,
+        _w031_inline_raw,
+        _w031_inline_cache,
+        _w031_inline,
+        _w031_helper_raw,
+        _w031_helper_cache,
+        _w031_helper,
+        _w031_inline_sig,
+        _w031_helper_sig,
+        _w034_inline_sig,
+        _w034_helper_sig,
+    )
+
+
 def main_entry() -> None:
     """Run the Typer CLI application."""
     from rebrew.cli import run_standalone
