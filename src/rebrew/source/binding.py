@@ -7,6 +7,7 @@ lazy import hashlib
 lazy import json
 lazy import re
 lazy import shlex
+lazy import threading
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -148,6 +149,11 @@ _GENERATED_NAME = re.compile(r"(?:fcn|sub|FUN)_([0-9A-Fa-f]{6,16})")
 #: a miss only rescans.
 _CALL_TARGETS_CACHE_MAX = 4
 _call_targets_cache: dict[tuple[int, int, int, int], tuple[frozenset[int], int]] = {}
+#: Guards ``_call_targets_cache``: pool workers (coverage/verify) call
+#: ``_is_call_target`` concurrently, and the unlocked check-then-store plus
+#: eviction loop raced (two threads could evict the same key, KeyError,
+#: or grow past the bound). Held only for dict ops, never across the scan.
+_call_targets_cache_lock = threading.Lock()
 
 
 def _call_target_set(binary: Path) -> tuple[frozenset[int], int] | None:
@@ -162,7 +168,8 @@ def _call_target_set(binary: Path) -> tuple[frozenset[int], int] | None:
     except OSError:
         return _scan_call_targets(binary)
     identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-    cached = _call_targets_cache.get(identity)
+    with _call_targets_cache_lock:
+        cached = _call_targets_cache.get(identity)
     if cached is not None:
         return cached
     scanned = _scan_call_targets(binary)
@@ -174,9 +181,12 @@ def _call_target_set(binary: Path) -> tuple[frozenset[int], int] | None:
         return scanned
     if (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) != identity:
         return scanned
-    _call_targets_cache[identity] = scanned
-    while len(_call_targets_cache) > _CALL_TARGETS_CACHE_MAX:
-        _call_targets_cache.pop(next(iter(_call_targets_cache)))
+    with _call_targets_cache_lock:
+        # Re-check under the lock: a peer may have published this identity
+        # while we scanned; last write wins with the same value.
+        _call_targets_cache[identity] = scanned
+        while len(_call_targets_cache) > _CALL_TARGETS_CACHE_MAX:
+            _call_targets_cache.pop(next(iter(_call_targets_cache)), None)
     return scanned
 
 
