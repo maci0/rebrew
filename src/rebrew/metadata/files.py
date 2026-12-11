@@ -382,9 +382,11 @@ def _load_roundtrip(
     return _roundtrip_member(member, text, description, validate)
 
 
-def _member_text(member: Path, description: str) -> str:
+def _member_text(member: Path, description: str, raw: bytes | None = None) -> str:
+    """Decode *member* as TOML text; *raw* skips a second disk read when already buffered."""
     try:
-        return read_toml_text(member)
+        # utf-8-sig + no newline translation matches :func:`read_toml_text`.
+        return raw.decode("utf-8-sig") if raw is not None else read_toml_text(member)
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"refusing to overwrite unparseable {description} {member}: {exc}"
@@ -483,7 +485,9 @@ def write_metadata_collection(path: Path, doc: dict[str, Any], description: str)
     # members open for round-trip editing, large ones split at records and
     # re-dump only touched records.
     before = {member: member.read_bytes() for member in paths}
-    texts = {member: _member_text(member, description) for member in paths}
+    texts = {
+        member: _member_text(member, description, raw=payload) for member, payload in before.items()
+    }
     plain = {member: _plain_member(member, text, description) for member, text in texts.items()}
     owners: dict[tuple[str, ...], Path] = {}
     original_records: dict[tuple[str, ...], Any] = {}

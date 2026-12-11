@@ -2087,15 +2087,11 @@ def _write_backup_manifest(bundle: Path, files: list[tuple[str, bytes]]) -> None
     )
 
 
-def verify_backup_manifest(bundle: Path) -> list[str]:
+def _verify_backup_manifest(bundle: Path) -> tuple[list[str], list[Any]]:
     """Confirm every file the bundle manifest lists is present and intact.
 
-    Returns the manifest's relative paths on success.  A bundle with no
-    manifest (an older backup), a corrupt manifest, a missing file or a
-    size/sha256 mismatch raises ``MetadataStorageError`` — restore must
-    not trust a bundle it has not re-opened.  Extra files the manifest
-    does not list are allowed (the database backup carries the manifest
-    beside the ``.sqlite3`` file).
+    Returns ``(relative paths, files entries)`` so callers that also need the
+    raw ``files`` list (bundle reuse) do not re-read the same manifest.
     """
     import json as _json
 
@@ -2143,7 +2139,20 @@ def verify_backup_manifest(bundle: Path) -> list[str]:
         checked.append(rel)
     if not checked:
         raise MetadataStorageError(f"{manifest}: backup manifest lists no files")
-    return checked
+    return checked, entries
+
+
+def verify_backup_manifest(bundle: Path) -> list[str]:
+    """Confirm every file the bundle manifest lists is present and intact.
+
+    Returns the manifest's relative paths on success.  A bundle with no
+    manifest (an older backup), a corrupt manifest, a missing file or a
+    size/sha256 mismatch raises ``MetadataStorageError`` — restore must
+    not trust a bundle it has not re-opened.  Extra files the manifest
+    does not list are allowed (the database backup carries the manifest
+    beside the ``.sqlite3`` file).
+    """
+    return _verify_backup_manifest(bundle)[0]
 
 
 def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
@@ -2885,18 +2894,13 @@ def _bundle_matches(staged: Path, existing: Path) -> bool:
     the manifest itself by construction.
     """
     try:
-        staged_files = verify_backup_manifest(staged)
-        existing_files = verify_backup_manifest(existing)
+        staged_files, staged_entries = _verify_backup_manifest(staged)
+        existing_files, existing_entries = _verify_backup_manifest(existing)
     except MetadataStorageError, OSError:
         return False
     if set(staged_files) != set(existing_files):
         return False
-    import json as _json
-
-    def _entries(bundle: Path) -> Any:
-        return _json.loads((bundle / BACKUP_MANIFEST_FILENAME).read_bytes()).get("files")
-
-    if _entries(staged) != _entries(existing):
+    if staged_entries != existing_entries:
         return False
     # Manifests list payloads; extra files must not differ either (a lock or
     # stray file would let "reuse" bless a tree no fresh backup publishes).
