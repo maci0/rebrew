@@ -109,21 +109,18 @@ def _collect_strings(
     top_n: int,
     all_refs: list[Any] | None = None,
     *,
-    strings: list[Any] | None = None,
     inventory_out: list[Any] | None = None,
 ) -> dict[str, Any]:
     """String census: count + the most-referenced strings.
 
     *all_refs* is the dossier's already-computed ``scan_references`` result;
     passing it keeps this section from re-disassembling every code section.
-    *strings* reuses a caller's inventory; *inventory_out*, when given,
-    receives the scanned inventory so a later consumer (the per-function
-    drill) does not rescan the data sections.
+    *inventory_out*, when given, receives the scanned inventory so a later
+    consumer (the per-function drill) does not rescan the data sections.
     """
     from rebrew.binary.analysis import iter_strings, string_refs
 
-    if strings is None:
-        strings = iter_strings(info, min_len=min_len)
+    strings = iter_strings(info, min_len=min_len)
     if inventory_out is not None:
         inventory_out.extend(strings)
     if not strings:

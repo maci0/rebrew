@@ -192,21 +192,19 @@ def _dot_label(label: str) -> str:
 _EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
 
 
-def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
+def _extract_callees(c_path: Path) -> list[str]:
     """Extract function names from extern declarations in a .c file.
 
     Callees in :data:`_NOISE_CALLEES` (libc / compiler intrinsics) are
-    dropped to keep the graph readable.  When *text* is provided, the
-    file is not re-read from disk.
+    dropped to keep the graph readable.
     """
-    if text is None:
-        try:
-            text = read_source_text(c_path)[0]
-        except OSError as exc:
-            # No callee list means no edges, so the file reads as a leaf in
-            # the graph rather than as an unreadable one.
-            log.warning("no callee edges for unreadable source %s: %s", c_path, exc)
-            return []
+    try:
+        text = read_source_text(c_path)[0]
+    except OSError as exc:
+        # No callee list means no edges, so the file reads as a leaf in
+        # the graph rather than as an unreadable one.
+        log.warning("no callee edges for unreadable source %s: %s", c_path, exc)
+        return []
 
     if (
         "extern" not in text

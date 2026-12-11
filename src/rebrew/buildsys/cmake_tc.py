@@ -663,7 +663,6 @@ def _container_args(
 def _docker_run(
     spec: ToolchainSpec, mode: str, args: list[str], *, runtime: str | None = None
 ) -> int:
-    runtime_options: dict[str, Any] = {"runtime": runtime} if runtime else {}
     root = walk_up_to_root(Path.cwd())
     if root is None:
         error_exit(
@@ -681,7 +680,7 @@ def _docker_run(
     prefix = None
     if wine:
         prefix = _wineprefix(spec)
-        _ensure_wineprefix(prefix, spec, **runtime_options)
+        _ensure_wineprefix(prefix, spec, runtime=runtime)
         env.update(WINEPREFIX=str(prefix), XDG_CACHE_HOME=str(prefix / "xdg-cache"))
 
     name = f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}"

@@ -1974,13 +1974,12 @@ def _unsafe_type_names(source: str) -> set[str]:
 
 
 def _unsafe_names_for(
-    path: Path, unsafe_cache: dict[Path, set[str]] | None, *, source: str | None = None
+    path: Path, unsafe_cache: dict[Path, set[str]] | None
 ) -> set[str]:
     """Return (and cache, if *unsafe_cache* is provided) unsafe type names in *path*."""
     if unsafe_cache is not None and path in unsafe_cache:
         return unsafe_cache[path]
-    if source is None:
-        source, _ = read_source_text(path)
+    source, _ = read_source_text(path)
     unsafe = _unsafe_type_names(source)
     if unsafe_cache is not None:
         unsafe_cache[path] = unsafe

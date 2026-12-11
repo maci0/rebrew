@@ -753,8 +753,6 @@ def _record_declaration(
     externs: dict[str, dict[str, typing.Any]],
     deferred: dict[str, dict[str, typing.Any]],
     node_text: typing.Any,
-    seen_extern_decls: set[str] | None = None,
-    seen_deferred_decls: set[str] | None = None,
 ) -> None:
     has_extern = False
     has_skip = False
@@ -774,15 +772,6 @@ def _record_declaration(
     decl_text = node_text(node, raw).rstrip("; ").strip()
     if not decl_text:
         return
-    if has_extern:
-        if seen_extern_decls is not None:
-            if decl_text in seen_extern_decls:
-                return
-            seen_extern_decls.add(decl_text)
-    elif seen_deferred_decls is not None:
-        if decl_text in seen_deferred_decls:
-            return
-        seen_deferred_decls.add(decl_text)
     body_check = decl_text[:-1] if decl_text.endswith(";") else decl_text
     if ";" in body_check or "{" in body_check or "}" in body_check or "#" in body_check:
         return

@@ -1165,7 +1165,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         self, code: str, detail: str, status: int, headers: Mapping[str, str] | None = None
     ) -> None:
         if status == 401:
-            headers = {"WWW-Authenticate": 'Bearer realm="rebrew-ops"'}
+            headers = {**(headers or {}), "WWW-Authenticate": 'Bearer realm="rebrew-ops"'}
         self._send(status, self._request_error_body(code, detail, status), headers)
 
     def _check_host(self, server: OpsServer) -> bool:

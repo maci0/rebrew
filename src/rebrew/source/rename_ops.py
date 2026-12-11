@@ -712,11 +712,10 @@ def _append_role_change(
     old_name: str,
     new_name: str,
     roles: set[str] | frozenset[str],
-    parsed: Any = None,
 ) -> None:
     spans = [
         (o.start, o.end, o.line, o.column, o.role)
-        for o in occurrences(project.parsed(path) if parsed is None else parsed, old_name)
+        for o in occurrences(project.parsed(path), old_name)
         if o.role in roles
     ]
     change = _file_change(project, path, spans, new_name)

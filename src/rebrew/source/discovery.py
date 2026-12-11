@@ -196,7 +196,7 @@ def scan_files(directory: Path | str) -> list[Path]:
     """Every non-symlink file under *directory*, sorted, skipping :data:`EXCLUDE_DIRS`.
 
     The one traversal behind :func:`files_with_ext` and
-    :func:`_library_headers_under`.  Call it directly when a single command
+    :func:`iter_library_headers`.  Call it directly when a single command
     needs both halves of the same tree, then hand the result to the
     ``scanned=`` keyword of :func:`iter_sources` /
     :func:`iter_library_headers`: two filters over one walk instead of two
@@ -219,13 +219,6 @@ def scan_files(directory: Path | str) -> list[Path]:
     if os.name == "posix":
         return _sort_posix_paths(files)
     return sorted(Path(s) for s in files)
-
-
-def _library_headers_under(
-    directory: Path | str, *, scanned: Sequence[Path] | None = None
-) -> list[Path]:
-    """``library_*.h`` files under *directory*, skipping :data:`EXCLUDE_DIRS`."""
-    return [Path(s) for s in _library_header_strs_under(directory, scanned=scanned)]
 
 
 def _resolve_dir_and_cfg(
@@ -422,7 +415,7 @@ def _merge_sorted_strs(first: list[str], second: list[str]) -> list[str]:
 def _library_header_strs_under(
     directory: Path | str, *, scanned: Sequence[str | Path] | None = None
 ) -> list[str]:
-    """String-path equivalent of :func:`_library_headers_under`."""
+    """Library headers under *directory* as path strings, skipping :data:`EXCLUDE_DIRS`."""
     if scanned is not None:
         if not scanned:
             return []

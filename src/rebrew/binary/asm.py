@@ -1773,14 +1773,8 @@ def _assemble_nasm(source: str, tmp: Path) -> tuple[bytes | None, frozenset[int]
     return (bin_path.read_bytes() if bin_path.exists() else None), frozenset()
 
 
-def _run_nasm(source: str, *, tmpdir: Path | None = None) -> bytes | None:
-    """Run nasm on source text, return binary output or None.
-
-    When *tmpdir* is provided the caller owns the directory lifetime and
-    this function reuses it (avoids creating/destroying a temp dir per call).
-    """
-    if tmpdir is not None:
-        return _assemble_nasm(source, tmpdir)[0]
+def _run_nasm(source: str) -> bytes | None:
+    """Run nasm on *source* text in a fresh temp dir, return binary output or None."""
     with tempfile.TemporaryDirectory() as td:
         return _assemble_nasm(source, Path(td))[0]
 

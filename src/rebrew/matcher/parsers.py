@@ -75,46 +75,15 @@ def _extract_reloc_name(reloc: Any) -> str:
 
 
 def _collect_relocs(
-    relocations: Iterable[Any],
-    func_start: int,
-    func_end: int,
-    section_offset: int | None = None,
-    types: list[int] | None = None,
-    fmt: str = "coff-i386",
-) -> tuple[dict[int, str], list[CoffRelocRecord]]:
-    """Relocations inside a function's byte range, as offsets and as records.
-
-    With *section_offset* (the file offset of the function's section), a
-    record whose symbol is defined in that section carries ``local_offset``:
-    the symbol's offset from the function start. *types* replaces LIEF's
-    type for each relocation, in order; records carry *fmt*.
-
-    One walk builds both views from the same range filter and symbol names.
-    """
+    relocations: Iterable[Any], func_start: int, func_end: int
+) -> dict[int, str]:
+    """Relocation offsets inside a function's byte range, mapped to symbol names."""
     offsets: dict[int, str] = {}
-    records: list[CoffRelocRecord] = []
-    for index, reloc in enumerate(relocations):
+    for reloc in relocations:
         rva = reloc.address
-        if not func_start <= rva < func_end:
-            continue
-        name = _extract_reloc_name(reloc)
-        offsets[rva - func_start] = name or ""
-        local = None
-        symbol = getattr(reloc, "symbol", None)
-        if section_offset is not None and symbol is not None:
-            section = symbol.section
-            if section is not None and getattr(section, "offset", None) == section_offset:
-                local = symbol.value - func_start
-        records.append(
-            CoffRelocRecord(
-                offset=rva - func_start,
-                type=int(reloc.type) & 0xFFFF if types is None else types[index],
-                symbol=name,
-                format=fmt,
-                local_offset=local,
-            )
-        )
-    return offsets, records
+        if func_start <= rva < func_end:
+            offsets[rva - func_start] = _extract_reloc_name(reloc)
+    return offsets
 
 
 # ---------------------------------------------------------------------------
@@ -882,8 +851,7 @@ def _parse_macho_symbol_bytes(
         if records is not None:
             records.extend(ppc_records)
         return code, reloc_offsets
-    reloc_offsets, _records = _collect_relocs(section.relocations, func_start, func_end)
-    return code, reloc_offsets
+    return code, _collect_relocs(section.relocations, func_start, func_end)
 
 
 def _macho_ppc_relocs(

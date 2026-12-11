@@ -749,22 +749,18 @@ def _table_bytes(code: bytes, va: int, read_image: ImageReader | None, at: int, 
     return read_image(at, size)[:size]
 
 
-def _seal(
-    cur: list[Any], base_va: int, start_idx: int, *, render_text: bool = True
-) -> dict[str, Any]:
+def _seal(cur: list[Any], base_va: int, start_idx: int) -> dict[str, Any]:
     """Seal a block: start byte offset (into the code buffer), byte span,
     instruction count, mnemonic list, first/last instruction text, and the
-    start instruction index.  *render_text* is False on the similarity path,
-    which discards first/last: formatting them per block was pure overhead
-    there (512 blocks × 2 ``instruction_text`` calls per compared function)."""
+    start instruction index."""
     first, last = cur[0], cur[-1]
     return {
         "start": first.address - base_va,
         "byte_size": last.address + last.size - first.address,
         "insn_count": len(cur),
         "mnems": [insn.mnemonic for insn in cur],
-        "first": instruction_text(first) if render_text else "",
-        "last": instruction_text(last) if render_text else "",
+        "first": instruction_text(first),
+        "last": instruction_text(last),
         "start_idx": start_idx,
     }
 

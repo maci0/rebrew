@@ -1371,7 +1371,7 @@ def _write_skeleton_metadata(
 
 
 def _write_skeleton_metadata_batch(
-    cfg: ProjectConfig, rows: list[dict[str, Any]], *, overwrite_name: bool = False
+    cfg: ProjectConfig, rows: list[dict[str, Any]]
 ) -> None:
     """``_write_skeleton_metadata`` for a whole batch: one store rewrite, not one per file."""
     if not rows:
@@ -1386,9 +1386,7 @@ def _write_skeleton_metadata_batch(
             row["fields"] = {k: v for k, v in row["fields"].items() if k != "size"}
             if not row["fields"]:
                 row["fields"] = {}
-    record_function_rows(
-        cfg.metadata_dir, rows, overwrite_name=overwrite_name, updated_by="skeleton"
-    )
+    record_function_rows(cfg.metadata_dir, rows, updated_by="skeleton")
 
 
 def _run_append_mode(
