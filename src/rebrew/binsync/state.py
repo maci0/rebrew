@@ -44,6 +44,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     parse_int_literal,
     preset_module_key,
+    read_source_bytes_text,
     read_source_text,
     read_toml_text,
     strip_body,
@@ -2377,13 +2378,14 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] = {}
     for path in files:
         try:
-            code_bytes = path.read_bytes()
+            # read_source_bytes_text publishes the memo entry read_source_text
+            # would, so collect_struct_definitions reuses this read instead
+            # of a second open+decode per file (read_bytes bypasses the memo).
+            code_bytes, _text, _enc = read_source_bytes_text(path)
         except OSError:
             type_blocks[path] = ([], [], [])
             continue
         try:
-            # Reuse the bytes just read: extract_type_blocks would read the
-            # file a second time (read_bytes bypasses read_source_text's memo).
             type_blocks[path] = extract_type_blocks(path, code_bytes=code_bytes)
         except Exception:
             log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
