@@ -1211,7 +1211,10 @@ _dir_index_names = 0
 _DIR_INDEX_LOCK = threading.Lock()
 #: A listing taken while the directory's mtime is racily recent is not
 #: kept (see ``utils.is_racy_stat``): a child created in the same tick
-#: would not change the identity.
+#: would not change the identity.  A listing may still go stale when an
+#: edit restores the aged mtime (``utime``); the closure proof
+#: (``shadow_unchanged``) re-lists fresh rather than trusting this index,
+#: since identity alone cannot see the restore.
 
 
 def fold_name(name: str) -> str:
@@ -1248,6 +1251,11 @@ _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | 
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
     "_CALL_REALPATH_CACHE", default=None
 )
+#: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
+#: create+``utime``-restore (same directory identity, new children) is seen.
+#: A ContextVar, not a parameter, so the walk signature stays stable for
+#: callers that wrap ``_walk_include_path_checked``.
+_CALL_FRESH_LISTING: ContextVar[bool] = ContextVar("_CALL_FRESH_LISTING", default=False)
 #: Guards the in-scope maps :data:`_CALL_DIR_CACHE` / :data:`_CALL_REALPATH_CACHE`
 #: hold. ``contextvars.copy_context().run`` (and any worker that inherits the
 #: binding) shares the same dict objects; concurrent include walks
@@ -1265,10 +1273,15 @@ def _folded_children(
     """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
     *st* is the caller's ``os.stat(directory)`` when it already took one.
+    Under :data:`_CALL_FRESH_LISTING` both caches are bypassed and the
+    directory re-lists (republishing under the usual racy gate): the
+    closure proof sets it, because a create+``utime``-restore keeps the
+    cached identity while changing the children.
     """
     global _dir_index_names
+    fresh = _CALL_FRESH_LISTING.get()
     call_cache = _CALL_DIR_CACHE.get()
-    if call_cache is not None:
+    if call_cache is not None and not fresh:
         with _CALL_WALK_CACHE_LOCK:
             hit = call_cache.get(directory)
         if hit is not None:
@@ -1286,8 +1299,14 @@ def _folded_children(
     # An entry is trusted only while the directory's mtime has aged
     # out: inside the window a child created in the same tick leaves
     # the identity unchanged.  A rename that restores mtime is caught
-    # by the closure proof above this index, not here.
-    if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
+    # by the closure proof above this index (which re-lists fresh),
+    # not here.
+    if (
+        not fresh
+        and cached is not None
+        and cached[0] == identity
+        and not is_racy_stat(st.st_mtime_ns)
+    ):
         if call_cache is not None:
             with _CALL_WALK_CACHE_LOCK:
                 call_cache[directory] = cached[1]
@@ -1343,7 +1362,7 @@ def _walk_include_path_checked(
             cached_listing = candidate in call_cache
     else:
         cached_listing = False
-    if cached_listing:
+    if cached_listing and not _CALL_FRESH_LISTING.get():
         st = None
     else:
         try:
@@ -1766,6 +1785,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     the winning spelling and can also search its canonical parent.
     """
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    fresh_token = _CALL_FRESH_LISTING.set(True)
     try:
         # Reuse Path roots for a shared search-dir tuple across distinct probes.
         roots_for: dict[tuple[str, ...], list[Path]] = {}
@@ -1805,6 +1825,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
                 return False
         return True
     finally:
+        _CALL_FRESH_LISTING.reset(fresh_token)
         if token is not None:
             _CALL_DIR_CACHE.reset(token)
 
@@ -2201,6 +2222,14 @@ def _scan_include_closure_impl(
     source_path = _include_path(source_dir) if source_dir else None
     include_paths = [_include_path(d) for d in include_dirs]
     search_dirs = include_paths if source_path is None else [source_path, *include_paths]
+    # Deduped once per scan, not per quote-include: ``_scan_specs`` probes this
+    # list for every directive, so rebuilding it paid an O(dirs) hash alloc
+    # per include line.
+    deduped_search_dirs = list(dict.fromkeys(search_dirs))
+    # ``resolved_path(directory)`` per ``#include_next`` probe, cached per dir
+    # for the scan: the next-root lookup re-resolved every search dir per
+    # include-next directive.
+    resolved_search_dirs: dict[Path, Path] = {}
     # Angle includes (and #include_next) never see the including file's own
     # directory, matching the compiler: pinning the source-dir copy of a
     # header the compiler ignores tracks the wrong file, so an edit to the
@@ -2260,7 +2289,7 @@ def _scan_include_closure_impl(
                     dirs = list(dict.fromkeys((base_dir, *parents, *include_paths)))
                 else:
                     dirs = (
-                        list(dict.fromkeys(search_dirs))
+                        deduped_search_dirs
                         if base_dir == source_path
                         else list(dict.fromkeys((base_dir, *search_dirs)))
                     )
@@ -2275,14 +2304,17 @@ def _scan_include_closure_impl(
             next_found = False
             current_root = -1
             if kind == "next" and current is not None:
-                current_root = next(
-                    (
-                        i
-                        for i, directory in enumerate(dirs)
-                        if current.is_relative_to(resolved_path(directory))
-                    ),
-                    -1,
-                )
+                # ``resolved_path`` is lstat-memoized, but still a dict probe +
+                # Path alloc per directory per include-next; cache the resolved
+                # spelling for this scan (dirs repeat across directives).
+                for i, directory in enumerate(dirs):
+                    resolved = resolved_search_dirs.get(directory)
+                    if resolved is None:
+                        resolved = resolved_path(directory)
+                        resolved_search_dirs[directory] = resolved
+                    if current.is_relative_to(resolved):
+                        current_root = i
+                        break
             path = _include_path(name)
             for index, dirs in enumerate(searches):
                 escaped = False

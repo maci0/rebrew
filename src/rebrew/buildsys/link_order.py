@@ -108,11 +108,18 @@ def _first_va_path_match(path: Path, by_suffix: dict[str, int]) -> str | None:
         return None
     posix = path.as_posix()
     text = posix if posix.isascii() else unicodedata.normalize("NFC", posix)
-    best: str | None = None
-    for key in by_suffix:
-        if (text == key or text.endswith(f"/{key}")) and (best is None or len(key) > len(best)):
-            best = key
-    return best
+    # Probe each trailing ``/``-suffix longest-first: dict lookup per segment
+    # instead of an ``endswith`` scan over every key per file.  Suffixes are
+    # generated longest-first, so the first hit is the longest match.
+    start = 0
+    while True:
+        candidate = text[start:]
+        if candidate in by_suffix:
+            return candidate
+        slash = text.find("/", start)
+        if slash < 0:
+            return None
+        start = slash + 1
 
 
 def order_sources(

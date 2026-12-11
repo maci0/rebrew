@@ -50,11 +50,12 @@ class SequenceMatcherWithPins:
         self.a = list(a)
         self.b = list(b)
         pinned_list = list(pinned_lines)
+        # Hoisted bounds: ``len`` + ``range`` construction per pin was pure
+        # alloc on a per-pin loop (pins scale with matched-line count).
+        len_a, len_b = len(self.a), len(self.b)
         for ai, bi in pinned_list:
-            if ai not in range(len(self.a)) or bi not in range(len(self.b)):
-                raise ValueError(
-                    f"Pin ({ai}, {bi}) is out of range for a={len(self.a)} b={len(self.b)} lines"
-                )
+            if not (0 <= ai < len_a) or not (0 <= bi < len_b):
+                raise ValueError(f"Pin ({ai}, {bi}) is out of range for a={len_a} b={len_b} lines")
         valid_pins = iter(pinned_list)
         # Anchor the stream ends so pairwise() covers every island.
         pins = list(itertools.chain([(0, 0)], valid_pins, [(len(self.a), len(self.b))]))
