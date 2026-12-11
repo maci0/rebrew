@@ -291,11 +291,77 @@ def unpaired(baseline_dir: Path) -> list[str]:
     return new + removed
 
 
+def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str) -> float:
+    """Return the deciding min after refusing truncated or unrecomputable samples.
+
+    ``compare`` stores every round's child-CPU sample beside the min. A
+    shorter kept list (or a min that does not recompute from those
+    samples) would let ``growth_report`` verdict a stored figure while
+    later rounds were silently dropped. Refuse whole, as a missing
+    sample list is refused: both sides must carry exactly ``_ROUNDS``
+    positive finite samples whose minimum equals the stored figure.
+    """
+    source = row.get("source")
+    mode = row.get("mode")
+    label = f"{source} @ {mode}"
+    samples = row.get(samples_key)
+    if (
+        not isinstance(samples, list)
+        or len(samples) != _ROUNDS
+        or any(
+            not isinstance(s, int | float)
+            or isinstance(s, bool)
+            or not math.isfinite(s)
+            or s <= 0
+            for s in samples
+        )
+    ):
+        count = len(samples) if isinstance(samples, list) else 0
+        raise ValueError(
+            f"{label}: carries {count} {samples_key} samples, not the recorded {_ROUNDS};"
+            " refusing to verdict a truncated row"
+        )
+    stored_raw = row.get(median_key)
+    if (
+        not isinstance(stored_raw, int | float)
+        or isinstance(stored_raw, bool)
+        or not math.isfinite(stored_raw)
+        or stored_raw <= 0
+    ):
+        raise ValueError(
+            f"{label}: carries no usable {median_key} ({stored_raw!r});"
+            " refusing to verdict an unverifiable row"
+        )
+    recomputed = min(float(s) for s in samples)
+    stored = float(stored_raw)
+    if stored != recomputed:
+        raise ValueError(
+            f"{label}: {samples_key} do not recompute {median_key}"
+            f" ({stored!r} != min {recomputed!r});"
+            " refusing to verdict an unverifiable row"
+        )
+    return stored
+
+
 def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH) -> list[str]:
-    """One ``growth:`` line per row whose figure exceeds its baseline copy's by the budget."""
+    """One ``growth:`` line per row whose figure exceeds its baseline copy's by the budget.
+
+    Every row must carry full ``_ROUNDS`` sample lists that recompute both
+    sides' deciding mins before the budget is applied: a truncated or
+    hand-edited sample list cannot hide growth behind a stale min.
+    """
     problems: list[str] = []
     for row in rows:
-        base, current = float(row["baseline_cpu_seconds"]), float(row["cpu_seconds"])
+        base = _check_cpu_samples(
+            row,
+            median_key="baseline_cpu_seconds",
+            samples_key="baseline_cpu_samples_seconds",
+        )
+        current = _check_cpu_samples(
+            row,
+            median_key="cpu_seconds",
+            samples_key="cpu_samples_seconds",
+        )
         if current > base * (1 + max_growth):
             pct = (current / base - 1) * 100
             problems.append(
@@ -362,7 +428,13 @@ def main() -> int:
             f"{row['source']} {row['mode']} cpu {row['baseline_cpu_seconds']:.3f}s (baseline copy)"
             f" -> {row['cpu_seconds']:.3f}s"
         )
-    blocked = growth_report(rows, max_growth=args.max_growth)
+    try:
+        blocked = growth_report(rows, max_growth=args.max_growth)
+    except ValueError as exc:
+        # Truncated or unrecomputable samples decide nothing: refuse the
+        # run instead of reading a stale min as within budget.
+        print(f"c-compile-cost: {exc}", file=sys.stderr)
+        return 2
     if blocked:
         for line in blocked:
             print(line, file=sys.stderr)

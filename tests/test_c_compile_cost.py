@@ -159,18 +159,47 @@ def test_compare_interleaves_both_sides_after_an_untimed_compile(
     assert growth_report(rows) == []
 
 
-def test_growth_report_blocks_only_past_the_budget() -> None:
-    def row(base: float, current: float) -> dict[str, object]:
-        return {
-            "source": "src/x.c",
-            "mode": "-O2",
-            "baseline_cpu_seconds": base,
-            "cpu_seconds": current,
-        }
+def _sampled_row(base: float, current: float) -> dict[str, object]:
+    """Row whose sample lists recompute both deciding mins at ``_ROUNDS`` length."""
+    rounds = c_compile_cost._ROUNDS
+    return {
+        "source": "src/x.c",
+        "mode": "-O2",
+        "baseline_cpu_seconds": base,
+        "cpu_seconds": current,
+        "baseline_cpu_samples_seconds": [base] * rounds,
+        "cpu_samples_seconds": [current] * rounds,
+    }
 
-    assert growth_report([row(1.0, 1.25)]) == []
-    assert growth_report([row(1.0, 1.3)]) == ["growth: src/x.c @ -O2 cpu 1.000s -> 1.300s (+30.0%)"]
-    assert growth_report([row(1.0, 1.3)], max_growth=0.5) == []
+
+def test_growth_report_blocks_only_past_the_budget() -> None:
+    assert growth_report([_sampled_row(1.0, 1.25)]) == []
+    assert growth_report([_sampled_row(1.0, 1.3)]) == [
+        "growth: src/x.c @ -O2 cpu 1.000s -> 1.300s (+30.0%)"
+    ]
+    assert growth_report([_sampled_row(1.0, 1.3)], max_growth=0.5) == []
+
+
+def test_truncated_samples_refuse() -> None:
+    # Kept samples shorter than ``_ROUNDS`` on either side: later rounds
+    # silently dropped, so the stored min decides unchecked. Refuse whole.
+    truncated = _sampled_row(0.237, 0.3)
+    truncated["baseline_cpu_samples_seconds"] = [0.237] * 3
+    with pytest.raises(ValueError, match="not the recorded"):
+        growth_report([truncated])
+    missing_current = _sampled_row(0.237, 0.3)
+    del missing_current["cpu_samples_seconds"]
+    with pytest.raises(ValueError, match="not the recorded"):
+        growth_report([missing_current])
+
+
+def test_tampered_min_refuses() -> None:
+    # Stored min below every kept sample: the deciding figure no longer
+    # recomputes from the round list, so growth would verdict unchecked.
+    tampered = _sampled_row(0.3, 0.1)
+    tampered["baseline_cpu_samples_seconds"] = [0.237] * c_compile_cost._ROUNDS
+    with pytest.raises(ValueError, match="do not recompute"):
+        growth_report([tampered])
 
 
 def test_unpaired_lists_new_and_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,12 +241,7 @@ class TestMain:
         return c_compile_cost.main()
 
     def _row(self, current: float) -> dict[str, object]:
-        return {
-            "source": "src/x.c",
-            "mode": "-O2",
-            "baseline_cpu_seconds": 1.0,
-            "cpu_seconds": current,
-        }
+        return _sampled_row(1.0, current)
 
     def test_growth_exits_1(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -238,6 +262,16 @@ class TestMain:
         assert "nothing to verdict" in capsys.readouterr().err
         assert self._run(monkeypatch, tmp_path / "missing", [self._row(1.0)]) == 2
         assert "is missing" in capsys.readouterr().err
+
+    def test_truncated_samples_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A truncated round list through ``main`` must refuse (exit 2), not
+        # read the stale min as within budget (exit 0).
+        truncated = self._row(1.0)
+        truncated["cpu_samples_seconds"] = [1.0] * 3
+        assert self._run(monkeypatch, tmp_path, [truncated]) == 2
+        assert "not the recorded" in capsys.readouterr().err
 
 
 def _has_c_toolchain() -> bool:

@@ -2064,9 +2064,9 @@ def validate_current_rows(
     for name, row in results.items():
         # Every timed row must carry output proof, pinned or not: a row
         # without ``output_sha256`` compared ``None`` against a baseline
-        # that also lacked one and read as the same work (both formats
-        # and metadata runners validate with ``outputs=None``, checking
-        # equality only in their post-timing compare), so a workload
+        # that also lacked one and read as the same work (runners that
+        # pass ``outputs=`` also pin the digest; runners that pass
+        # ``outputs=None`` still owe the field here), so a workload
         # that stopped proving its output on both sides still verdicted.
         # Timing-free fingerprint doubles carry no timing figures but do
         # carry the field in this repo's tests; require it regardless,
