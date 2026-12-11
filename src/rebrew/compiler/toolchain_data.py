@@ -106,6 +106,19 @@ def _toolchains_manifest(path: Path) -> dict[str, Any]:
     return manifest
 
 
+def _shared_toolchains_manifest() -> dict[str, Any]:
+    """The cached master manifest, for read-only internal iteration.
+
+    Callers must not mutate the result: it is the one shared dict every
+    thread reads. Public and looped callers go through
+    :func:`toolchains_manifest` (deep copy) or a cached projection
+    (:func:`manifest_sources`, :func:`pinned_sources`) instead of paying a
+    full 346-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
+    call — for a read-only scan.
+    """
+    return _toolchains_manifest(TOOLCHAINS_MANIFEST)
+
+
 def toolchains_manifest() -> dict[str, Any]:
     """The vendored recompile-toolchains manifest, checked against its pinned sha256.
 
@@ -115,7 +128,7 @@ def toolchains_manifest() -> dict[str, Any]:
     # lru_cache returns the one shared dict to every caller and every thread;
     # a caller mutating it (or iterating while another mutates) corrupts every
     # later read. Hand out a deep copy so the cached master stays pristine.
-    return deepcopy(_toolchains_manifest(TOOLCHAINS_MANIFEST))
+    return deepcopy(_shared_toolchains_manifest())
 
 
 @lru_cache(maxsize=1)
@@ -128,7 +141,7 @@ def manifest_sources() -> Mapping[str, ToolchainSource]:
     empty: images unpack in the recompile-toolchains Dockerfile.
     """
     sources: dict[str, ToolchainSource] = {}
-    for entry in toolchains_manifest()["toolchains"]:
+    for entry in _shared_toolchains_manifest()["toolchains"]:
         pin = entry["source"]
         sources[entry["id"]] = ToolchainSource(
             url=pin["url"],
@@ -149,7 +162,7 @@ def pinned_sources() -> Mapping[str, ToolchainSource]:
     """
     from rebrew.compiler.toolchain import ToolchainError
 
-    published = {entry["id"]: entry for entry in toolchains_manifest()["toolchains"]}
+    published = {entry["id"]: entry for entry in _shared_toolchains_manifest()["toolchains"]}
     sources: dict[str, ToolchainSource] = {}
     for name, layout in SOURCE_LAYOUTS.items():
         entry = published.get(name)

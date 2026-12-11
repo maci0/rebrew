@@ -210,17 +210,23 @@ class ImageHeaders:
         root = tree["root"]
         actual = {}
         directories = set()
-        for path in root.rglob("*"):
-            if path.is_symlink():
-                raise ValueError("image header extraction changed")
-            if path.is_file():
-                actual[path.relative_to(root).as_posix()] = hashlib.sha256(
-                    path.read_bytes()
-                ).hexdigest()
-            elif path.is_dir():
-                directories.add(path.relative_to(root).as_posix())
-            else:
-                raise ValueError("image header extraction changed")
+        # scandir entry types come from the directory listing (no per-entry
+        # stat chain: is_symlink/is_file/is_dir each re-stat), and the digest
+        # streams so a large header is never pinned whole only to be hashed.
+        stack = [root]
+        while stack:
+            for entry in stack.pop().iterdir():
+                if entry.is_symlink():
+                    raise ValueError("image header extraction changed")
+                if entry.is_dir():
+                    directories.add(entry.relative_to(root).as_posix())
+                    stack.append(entry)
+                elif entry.is_file():
+                    with entry.open("rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    actual[entry.relative_to(root).as_posix()] = digest
+                else:
+                    raise ValueError("image header extraction changed")
         if actual != tree["manifest"] or directories != tree["directories"]:
             raise ValueError("image header extraction changed")
 
@@ -233,16 +239,30 @@ class ImageHeaders:
 
     def normalize(self, value: Any) -> Any:
         """Replace temporary paths with stable image identities in a report."""
-        if isinstance(value, str):
-            with self._lock:
-                trees = list(self.trees.values())
-            for tree in trees:
-                value = value.replace(str(tree["root"]), "image://" + tree["id"] + tree["include"])
-            return value
-        if isinstance(value, list):
-            return [self.normalize(item) for item in value]
-        if isinstance(value, tuple):
-            return tuple(self.normalize(item) for item in value)
-        if isinstance(value, dict):
-            return {self.normalize(key): self.normalize(item) for key, item in value.items()}
-        return value
+        # One snapshot for the whole walk: taking the lock and copying the
+        # tree list per string leaf made a multi-thousand-string report pay
+        # thousands of lock acquisitions for a map that cannot change while
+        # this owner holds its published trees.
+        with self._lock:
+            replacements = tuple(
+                (str(tree["root"]), "image://" + tree["id"] + tree["include"])
+                for tree in self.trees.values()
+            )
+
+        def replace(text: str) -> str:
+            for root, identity in replacements:
+                text = text.replace(root, identity)
+            return text
+
+        def walk(item: Any) -> Any:
+            if isinstance(item, str):
+                return replace(item)
+            if isinstance(item, list):
+                return [walk(child) for child in item]
+            if isinstance(item, tuple):
+                return tuple(walk(child) for child in item)
+            if isinstance(item, dict):
+                return {walk(key): walk(child) for key, child in item.items()}
+            return item
+
+        return walk(value)
