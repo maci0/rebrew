@@ -1355,31 +1355,11 @@ def _fast_data_status_json(target: str | None) -> bool:
         rows = data_mod.load_data_metadata(cfg.metadata_dir, deepcopy=False)
     except Exception:
         return False
-    scope = data_mod.target_scope(cfg)
-    module_visible_in_scope = data_mod.module_visible_in_scope
-    is_placeholder = _load_cmd_main("rebrew.workspace", "is_placeholder_name")
-    is_addr_name = _load_cmd_main("rebrew.workspace", "is_data_address_name")
     floor_pct = _load_cmd_main("rebrew.utils", "floor_pct")
-    visible_cache: dict[str, bool] = {}
-    visible_get = visible_cache.get
-    meaningful = generated = unnamed = 0
-    for (module, _va), fields in rows.items():
-        visible = visible_get(module)
-        if visible is None:
-            visible = module_visible_in_scope(module, scope)
-            visible_cache[module] = visible
-        if not visible:
-            continue
-        name = fields.get("name", "")
-        if type(name) is not str and not isinstance(name, str):
-            return False
-        name = name.strip()
-        if not name:
-            unnamed += 1
-        elif is_placeholder(name) or is_addr_name(name):
-            generated += 1
-        else:
-            meaningful += 1
+    try:
+        meaningful, generated, unnamed = data_mod.data_name_counts(rows, data_mod.target_scope(cfg))
+    except ValueError:
+        return False
     total = meaningful + generated + unnamed
     percent = floor_pct(meaningful, total)
     payload = {

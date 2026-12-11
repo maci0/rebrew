@@ -274,7 +274,7 @@ def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) ->
         )
         state = "unknown"
     functions = cell_get("functions")
-    if (type(functions) is not list and not isinstance(functions, list)) or not functions:
+    if not isinstance(functions, list) or not functions:
         funcs_json = "[]"
     elif len(functions) == 1 and type(functions[0]) is int:
         funcs_json = f"[{functions[0]}]"

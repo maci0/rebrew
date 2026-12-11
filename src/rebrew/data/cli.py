@@ -45,11 +45,10 @@ lazy from rebrew.data.scan import (
     scan_globals,
     verify_bss_layout,
 )
-lazy from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
+lazy from rebrew.metadata.data import data_name_counts, load_data_metadata, target_scope
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
 lazy from rebrew.utils import TerminalTable, atomic_write_text, floor_pct, untrusted_ident
-lazy from rebrew.workspace import is_data_address_name, is_placeholder_name
 
 #: ``char gap_XXXXXXXX[N];`` rows in a generated padding file.
 _GAP_DECL_RE = re.compile(r"char gap_([0-9a-fA-F]{8})\[(\d+)\];")
@@ -942,29 +941,10 @@ def data_status(
         rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    scope = target_scope(cfg)
-    visible_cache: dict[str, bool] = {}
-    visible_get = visible_cache.get
-    is_placeholder = is_placeholder_name
-    is_addr_name = is_data_address_name
-    meaningful = generated = unnamed = 0
-    for (module, va), fields in rows.items():
-        visible = visible_get(module)
-        if visible is None:
-            visible = module_visible_in_scope(module, scope)
-            visible_cache[module] = visible
-        if not visible:
-            continue
-        name = fields.get("name", "")
-        if type(name) is not str and not isinstance(name, str):
-            error_exit(f"{module}.{va:#x}: data name must be a string", json_mode=json_output)
-        name = name.strip()
-        if not name:
-            unnamed += 1
-        elif is_placeholder(name) or is_addr_name(name):
-            generated += 1
-        else:
-            meaningful += 1
+    try:
+        meaningful, generated, unnamed = data_name_counts(rows, target_scope(cfg))
+    except ValueError as exc:
+        error_exit(str(exc), json_mode=json_output)
     total = meaningful + generated + unnamed
     # floor_pct: rounding reads 2809/2810 as 100.0%.
     percent = floor_pct(meaningful, total)

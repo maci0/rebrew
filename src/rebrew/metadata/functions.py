@@ -464,21 +464,17 @@ _METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_F
 def validate_provenance_table(key: str, value: Any) -> Any:
     """Validate durable evidence or per-field external origins at the write boundary."""
     global _ALL_VERIF_STATUSES
-    if type(value) is not dict and not isinstance(value, dict):
+    if not isinstance(value, dict):
         raise ValueError(f"{key} must be a table")
     if key == "origins":
         rule_tables = tuple(SYNC_FIELD_RULES.values())
         for field, origin in value.items():
-            if (type(field) is not str and not isinstance(field, str)) or not any(
-                field in rules for rules in rule_tables
-            ):
+            if not isinstance(field, str) or not any(field in rules for rules in rule_tables):
                 raise ValueError(f"unknown origin field {field!r}")
-            if type(origin) is not dict and not isinstance(origin, dict):
+            if not isinstance(origin, dict):
                 raise ValueError(f"origin for {field!r} must contain string facts")
             for k, v in origin.items():
-                if not (type(k) is str and type(v) is str) and (
-                    not isinstance(k, str) or not isinstance(v, str)
-                ):
+                if not isinstance(k, str) or not isinstance(v, str):
                     raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
         get = value.get
@@ -487,8 +483,6 @@ def validate_provenance_table(key: str, value: Any) -> Any:
         writer = get("writer", missing)
         input_hash = get("input_hash", missing)
         if not (
-            type(raw_status) is str and type(writer) is str and type(input_hash) is str
-        ) and not (
             isinstance(raw_status, str) and isinstance(writer, str) and isinstance(input_hash, str)
         ):
             raise ValueError("verification requires string status, writer and input_hash")
@@ -523,11 +517,9 @@ def validate_provenance_table(key: str, value: Any) -> Any:
                 if k == "similarity":
                     if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 100.0):
                         validate_metadata_field("similarity", v)
-                elif not (type(v) is int and v >= 0) and (
-                    isinstance(v, bool) or not isinstance(v, int) or v < 0
-                ):
+                elif isinstance(v, bool) or not isinstance(v, int) or v < 0:
                     raise ValueError(f"verification {k} must be a non-negative int")
-            elif type(v) is str or isinstance(v, str):
+            elif isinstance(v, str):
                 if k == "linked_image":
                     if not portable_path_parts(v):
                         raise ValueError(
@@ -1917,27 +1909,23 @@ def apply_metadata_entry(
     missing = _MISSING
     if include_evidence:
         origins = get("origins")
-        if origins is not None and (type(origins) is dict or isinstance(origins, dict)):
+        if origins is not None and isinstance(origins, dict):
             ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
         verification = get("verification")
-        if verification is not None and (
-            type(verification) is dict or isinstance(verification, dict)
-        ):
+        if verification is not None and isinstance(verification, dict):
             ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
         raw_locals = get("locals")
-        if raw_locals is not None and (type(raw_locals) is dict or isinstance(raw_locals, dict)):
+        if raw_locals is not None and isinstance(raw_locals, dict):
             ann.locals = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
             }
         raw_comments = get("comments")
-        if raw_comments is not None and (
-            type(raw_comments) is dict or isinstance(raw_comments, dict)
-        ):
+        if raw_comments is not None and isinstance(raw_comments, dict):
             ann.comments = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
             }
         raw_pc = get("prove_constraints")
-        if raw_pc is not None and (type(raw_pc) is dict or isinstance(raw_pc, dict)):
+        if raw_pc is not None and isinstance(raw_pc, dict):
             ann.prove_constraints = clone_plain(raw_pc)
 
     raw_size = get("size", missing)

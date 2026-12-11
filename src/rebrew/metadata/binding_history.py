@@ -65,19 +65,15 @@ _UTC_ISO_FAST_MATCH = _UTC_ISO_FAST_RE.match
 
 
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
-    if not (type(event) is dict or isinstance(event, dict)) or event.keys() != _EVENT_KEYS:
+    if not isinstance(event, dict) or event.keys() != _EVENT_KEYS:
         raise ValueError("invalid source binding history event")
     if event["action"] not in _EVENT_ACTIONS:
         raise ValueError("invalid source binding history action")
     reason = event["reason"]
-    if (
-        not (type(reason) is str or isinstance(reason, str))
-        or not reason.strip()
-        or not within_char_limit(reason, 2000)
-    ):
+    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
         raise ValueError("binding reason must contain 1–2000 characters")
     changed_at = event["changed_at"]
-    if not (type(changed_at) is str or isinstance(changed_at, str)):
+    if not isinstance(changed_at, str):
         raise ValueError("binding history changed_at requires a timezone")
     if _UTC_ISO_FAST_MATCH(changed_at) is None:
         stamp = parse_stamp(changed_at, field="binding history changed_at")
@@ -87,20 +83,16 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
         if normalize:
             event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
     previous, replacement = event["previous"], event["replacement"]
-    if not (type(previous) is dict or isinstance(previous, dict)) or not (
-        previous.keys() <= _PREVIOUS_FIELDS
-    ):
+    if not isinstance(previous, dict) or not (previous.keys() <= _PREVIOUS_FIELDS):
         raise ValueError("invalid previous binding claim")
     if "verification" in previous:
         validate_provenance_table("verification", previous["verification"])
-    if not (type(replacement) is dict or isinstance(replacement, dict)) or not (
-        replacement.keys() <= _REPLACEMENT_FIELDS
-    ):
+    if not isinstance(replacement, dict) or not (replacement.keys() <= _REPLACEMENT_FIELDS):
         raise ValueError("invalid replacement binding claim")
     for claim in (previous, replacement):
         for key in FUNCTION_IDENTITY_FIELDS:
             val = claim.get(key)
-            if val is not None and not (type(val) is str or isinstance(val, str)):
+            if val is not None and not isinstance(val, str):
                 raise ValueError(f"binding history {key} must be a string")
             if val is None and key in claim:
                 raise ValueError(f"binding history {key} must be a string")

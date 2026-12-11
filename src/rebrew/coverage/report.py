@@ -89,6 +89,8 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
+
+# Unaliased: tests patch this seam to cap the write pool.
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,

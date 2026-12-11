@@ -1559,7 +1559,7 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     if arch != "x86_32":
         return 0
     type_str = fields.get("type")
-    if not type_str or (type(type_str) is not str and not isinstance(type_str, str)):
+    if not type_str or not isinstance(type_str, str):
         return 0
     return _infer_x86_32_type_size(type_str)
 

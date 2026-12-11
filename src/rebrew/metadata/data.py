@@ -528,6 +528,38 @@ def target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
     return _target_scope(cfg)
 
 
+def data_name_counts(
+    rows: dict[tuple[str, int], dict[str, Any]], scope: tuple[str, frozenset[str]]
+) -> tuple[int, int, int]:
+    """Count ``(meaningful, generated, unnamed)`` names in *rows* visible under *scope*.
+
+    Raises ``ValueError`` naming the row when a stored ``name`` is not a string.
+    """
+    from rebrew.workspace.names import is_data_address_name, is_placeholder_name
+
+    visible_cache: dict[str, bool] = {}
+    visible_get = visible_cache.get
+    meaningful = generated = unnamed = 0
+    for (module, va), fields in rows.items():
+        visible = visible_get(module)
+        if visible is None:
+            visible = module_visible_in_scope(module, scope)
+            visible_cache[module] = visible
+        if not visible:
+            continue
+        name = fields.get("name", "")
+        if not isinstance(name, str):
+            raise ValueError(f"{module}.{va:#x}: data name must be a string")
+        name = name.strip()
+        if not name:
+            unnamed += 1
+        elif is_placeholder_name(name) or is_data_address_name(name):
+            generated += 1
+        else:
+            meaningful += 1
+    return meaningful, generated, unnamed
+
+
 def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> list[dict[str, Any]]:
     """Report declared allocation candidates without treating aliases as objects."""
     if width < 1:

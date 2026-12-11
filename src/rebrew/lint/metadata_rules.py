@@ -617,7 +617,7 @@ def _w034_problems_for_doc(doc: dict[str, Any]) -> list[str]:
     seen_valid_files: set[str] = set()
     problems: list[str] = []
     for key, entry in doc.items():
-        if type(entry) is not dict and not isinstance(entry, dict):
+        if not isinstance(entry, dict):
             continue
         raw_file = entry.get("file")
         if not raw_file:
