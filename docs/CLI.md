@@ -411,7 +411,7 @@ graph TD
     Classify -->|EXACT / RELOC| Pass[pass · byte match]
     Classify -->|NEAR_MATCHING| NM[near-match · byte verdict]
     Classify -->|STUB / SIZE_MISMATCH| Fail[fail · byte verdict]
-    Classify -->|COMPILE_ERROR / EXTRACT_ERROR / NOT_RUN| Error[tooling error · earned STATUS kept]
+    Classify -->|COMPILE_ERROR / EXTRACT_ERROR / NOT_RUN| Error[infrastructure outcome · earned STATUS kept]
     Pass --> Report[aggregate report<br/>--json · --output file (baseline beside the selected verify cache)]
     NM --> Report
     Fail --> Report

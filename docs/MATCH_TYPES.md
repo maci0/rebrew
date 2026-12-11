@@ -19,10 +19,11 @@ Matched columns mean byte-match credit.
 | `SKIP` | N/A | Parked in managed metadata | No byte-match credit |
 
 Reports can also contain `SIZE_MISMATCH`, `COMPILE_ERROR`, `EXTRACT_ERROR`,
-`MISSING_SIZE`, `MISSING_FILE`, `INVALID_VA`, or `INTERNAL_ERROR`. The metadata
-writer applies [verdict protection](METADATA.md#who-owns-which-fact) before
-persisting a result. If a remote compile gives no verdict or the compiler is
-unavailable for selection, Rebrew reports `NOT_RUN` and keeps the stored verdict.
+`MISSING_SIZE`, `MISSING_FILE`, `INVALID_VA`, `INTERNAL_ERROR`, or `NOT_RUN`.
+The metadata writer applies [verdict protection](METADATA.md#who-owns-which-fact)
+before persisting a result. `NOT_RUN` means no compiler verdict (remote outage,
+withdrawn or missing compiler, local toolchain that never ran); it is not stored
+and keeps the prior STATUS.
 
 ---
 

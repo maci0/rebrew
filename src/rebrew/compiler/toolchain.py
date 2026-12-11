@@ -2124,8 +2124,10 @@ def run_toolchain(
             in a warm sandbox (:func:`rebrew.compiler.unshare.run_unshare`).
 
     Raises:
-        ToolchainError: no docker daemon/image for a docker toolchain, or no
-            native binary for a native-runtime toolchain.
+        ToolchainError: withdrawn profile (``kind="validation"``), bad
+            ``project_cwd``/``session`` pairing, no docker daemon/image for a
+            docker toolchain, or no native binary for a native-runtime
+            toolchain.
     """
     refused = withdrawn_refusal(spec)
     if refused is not None:

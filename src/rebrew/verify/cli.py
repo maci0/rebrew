@@ -516,7 +516,7 @@ app = typer.Typer(
         "  # Promote RELOC to EXACT where the raw link is byte-identical\n"
         "  rebrew verify --text --raw-link\n\n"
         "[bold]How it works:[/bold]\n\n"
-        "  For each .c file in reversed_dir, compiles it, extracts the symbol, and compares the output bytes against the target binary. Reports EXACT, RELOC (match after relocation masking), NEAR_MATCHING, STUB, or COMPILE_ERROR. A RELOC function whose bytes in the raw link equal the reference is EXACT (recorded by --text --raw-link, kept until the inputs or the image change).\n\n"
+        "  For each .c file in reversed_dir, compiles it, extracts the symbol, and compares the output bytes against the target binary. Reports EXACT, RELOC (match after relocation masking), NEAR_MATCHING, STUB, SIZE_MISMATCH, COMPILE_ERROR, EXTRACT_ERROR, or NOT_RUN. A RELOC function whose bytes in the raw link equal the reference is EXACT (recorded by --text --raw-link, kept until the inputs or the image change).\n\n"
         "Exit codes: 0 all checks passed; 1 failures or regressions; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
         "[dim]Requires rebrew-project.toml with valid compiler and target binary paths.[/dim]"
     ),

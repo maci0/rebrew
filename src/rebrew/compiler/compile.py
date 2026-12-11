@@ -1437,10 +1437,11 @@ def _not_run(
 ) -> tuple[None, str]:
     """A compile that never reached the toolchain's verdict on the source.
 
-    Records a :class:`ToolchainError` in *backend_errors*, so the
-    :class:`CompareResult` carries ``error`` and its ``COMPILE_ERROR`` is a
-    tooling failure; a ``COMPILE_ERROR`` without one is the toolchain
-    rejecting the source.
+    Records a :class:`ToolchainError` in *backend_errors* so
+    :func:`~rebrew.compiler.result.classify_compare_result` attaches it and
+    classifies the outcome as ``NOT_RUN`` (no compiler verdict). A
+    ``COMPILE_ERROR`` without a structured ``error`` is the compiler rejecting
+    the source.
     """
     if backend_errors is not None:
         backend_errors.append(ToolchainError(message, kind=kind, name=name, retryable=retryable))

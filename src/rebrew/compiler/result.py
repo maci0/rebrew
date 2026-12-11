@@ -408,7 +408,15 @@ def classify_compare_result(
     full_target_size: int | None = None,
     error: RebrewError | None = None,
 ) -> CompareResult:
-    """Classify a raw compile-and-compare outcome into a :class:`CompareResult`."""
+    """Classify a raw compile-and-compare outcome into a :class:`CompareResult`.
+
+    A structured *error* decides the infrastructure branch first: a
+    :class:`~rebrew.compiler.toolchain.CompilerNotOffered` or other unavailable
+    compile, and any :class:`~rebrew.compiler.toolchain.ToolchainError`, become
+    ``NOT_RUN`` (no compiler verdict on the source). ``COMPILE_ERROR`` in *msg*
+    without that structured error is the compiler rejecting the source.
+    Matched and near-match byte paths follow when those do not apply.
+    """
     inv = inv_reloc_offsets or []
     relocs = reloc_offsets or []
 

@@ -184,14 +184,14 @@ MATCHED_STATUSES: tuple[str, ...] = ("EXACT", "RELOC")
 # ``("EXACT", "RELOC", "PROVEN")``.
 EARNED_STATUSES: tuple[str, ...] = (*MATCHED_STATUSES, "PROVEN")
 
-# Transient tool failures (compile/extract error, missing source, unaddressable VA) establish no
-# byte regression. Never overwrite :data:`EARNED_STATUSES`: a missing compiler cannot invalidate
-# a match. Report failures over STUB, NEAR_MATCHING, or empty status.
+# Infrastructure outcomes establish no byte regression. Never overwrite
+# :data:`EARNED_STATUSES`: a missing compiler or a rejected compile cannot
+# invalidate a match. Report these over STUB, NEAR_MATCHING, or empty status.
 #
-# Treat cached INTERNAL_ERROR the same way. It records a tooling crash in verify results but
-# verify never persists it as function status. Report NOT_RUN when service unavailability
-# exhausts retries or the deadline leaves no time to run a remote compile. Persist nothing for
-# NOT_RUN.
+# ``INTERNAL_ERROR`` records a tooling crash in verify results; verify never
+# persists it as function status. ``NOT_RUN`` is a compile that never reached a
+# compiler verdict (remote outage, withdrawn/missing compiler, local runtime
+# that never ran); persist nothing for it.
 INFRASTRUCTURE_STATUSES: tuple[str, ...] = (
     "COMPILE_ERROR",
     "EXTRACT_ERROR",
