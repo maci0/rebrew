@@ -116,17 +116,13 @@ LISTING_RENDERER = "1"
 _GCC_NAKED_FAMILIES = frozenset({"gcc", "clang", "mingw"})
 
 # Per-instruction hint patterns (_hint_for runs for every disassembled insn).
+# The esp forms below are literal prefixes/substrings, so they test with
+# ``in``/``startswith`` (C-speed, no regex engine) instead of ``re.search``;
+# only the genuinely patterned forms keep a compiled regex.
 _ESP_HINT_OPS = frozenset({"lea", "cmp", "add", "sub", "mov", "push", "and", "or", "xor", "test"})
-_ESP_REF_RE = re.compile(r"\[esp")
 _IAT_ABS_RE = re.compile(r"dword ptr \[0x[0-9a-fA-F]+\]")
 # `mov reg, [esp+X]`: the load half of the IAT-forwarder push pair.
 _ESP_LOAD_RE = re.compile(r"^[a-z0-9]+, dword ptr \[esp")
-# `push dword ptr [esp+X]`, the compact forwarding form: the argument is
-# pushed straight from the incoming stack slot, no register load needed.
-_ESP_PUSH_RE = re.compile(r"^dword ptr \[esp")
-# `push [esp+X]` without an explicit size: capstone renders the bare form
-# for some encodings of the same stack-slot push.
-_BARE_ESP_PUSH_RE = re.compile(r"^\[esp")
 
 #: Backward window (instructions) scanned for an IAT call's stack-slot
 #: pushes, shared so the per-instruction hint and function-level tag agree.
@@ -167,7 +163,9 @@ def _count_forwarded_pushes(run: list[tuple[str, str]]) -> int:
     for mn, op in run:
         if mn == "push":
             arg = op.strip()
-            if arg in loaded or _ESP_PUSH_RE.search(arg) or _BARE_ESP_PUSH_RE.search(arg):
+            # `push dword ptr [esp+X]` (compact form) and `push [esp+X]`
+            # (bare form, no explicit size) both push a stack slot.
+            if arg in loaded or arg.startswith(("dword ptr [esp", "[esp")):
                 pushes += 1
         elif _ESP_LOAD_RE.search(op):
             loaded.add(op.split(",")[0].strip())
@@ -331,7 +329,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     # into short/disp8 encodings that do NOT match MSVC's `8d 44 24 XX`
     # disp8 forms; force the bytes with _emit (a recurring naked-asm
     # mismatch in the mspaint corpus).
-    if m in _ESP_HINT_OPS and _ESP_REF_RE.search(ops):
+    if m in _ESP_HINT_OPS and "[esp" in ops:
         return (
             "esp-relative disp8 in naked asm — MASM folds to a short form; "
             "force the exact encoding with _emit if the bytes differ"

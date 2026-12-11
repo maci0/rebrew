@@ -1056,8 +1056,25 @@ def _default_scan_sections(info: BinaryInfo) -> list[str]:
 
 
 def _ne_segment_of(info: BinaryInfo, va: int) -> int | None:
-    """Segment index (1-based) containing a synthetic VA, or None."""
-    for seg in info.ne_segments:
+    """Segment index (1-based) containing a synthetic VA, or None.
+
+    NE segments are appended in table order with ``index == i + 1`` and
+    ``base_va == (index - 1) << 16`` (see ``ne_loader``), so the containing
+    segment is a direct index, not a scan: this runs per instruction in
+    :func:`_classify_insn`, and the linear walk cost one comparison per
+    preceding segment on every NE instruction. The direct slot is verified
+    against the segment's own range, and only a mismatch (a hand-built
+    ``BinaryInfo`` whose segments are not in table order) falls back to
+    the scan, so the result is identical either way.
+    """
+    segments = info.ne_segments
+    if va >= 0:
+        slot = va >> 16
+        if slot < len(segments):
+            seg = segments[slot]
+            if seg.index == slot + 1 and seg.base_va <= va < seg.base_va + seg.length:
+                return int(seg.index)
+    for seg in segments:
         if seg.base_va <= va < seg.base_va + seg.length:
             return int(seg.index)
     return None
