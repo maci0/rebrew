@@ -64,6 +64,10 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
         env = kwargs.get("env") or {}
         captured["env"] = env
         captured["cmd"] = cmd
+        # Write the -o path so measure sees a real object (exit 0 alone is
+        # not proof the compile reached disk).
+        if "-o" in cmd:
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"\0")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setenv("CCACHE_DISABLE", "0")
@@ -84,6 +88,24 @@ def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
     tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
     assert '"CCACHE_DISABLE": "1"' in tool
     assert '"SCCACHE_DISABLE": "1"' in tool
+
+
+def test_measure_refuses_exit_zero_without_object(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A stub compiler that exits 0 without writing ``-o`` would let the
+    # child-CPU sample price a no-op as the compile this gate times.
+    source = tmp_path / "x.c"
+    source.write_text("int x;\n", encoding="utf-8")
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(c_compile_cost, "pinned_cc", lambda: "/usr/bin/gcc")
+    monkeypatch.setattr(c_compile_cost, "child_cpu_s", lambda: 1.0)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    with pytest.raises(SystemExit, match="wrote no object"):
+        c_compile_cost.measure(source, "-O0", tmp_path)
 
 
 def test_measured_flags_match_shipped_warning_set() -> None:

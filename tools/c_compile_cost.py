@@ -267,6 +267,15 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
     cpu_s = child_cpu_s() - cpu0
     if result.returncode != 0:
         raise SystemExit(f"c_compile_cost: {mode} compile failed for {source}:\n{result.stderr}")
+    # Exit 0 with no object (or an empty one) never did the compile this
+    # gate times: a stub or cache wrapper could return success while the
+    # child-CPU sample prices a no-op, and growth over a real baseline
+    # would then look like a speedup. Refuse before recording a rate.
+    if not obj.is_file() or obj.stat().st_size <= 0:
+        raise SystemExit(
+            f"c_compile_cost: {mode} compile of {source} wrote no object at {obj};"
+            " refusing to time a run that never reached the compared work"
+        )
     if cpu_s <= 0:
         raise SystemExit(f"c_compile_cost: {mode} compile of {source} recorded no CPU time")
     return round(cpu_s, 6)

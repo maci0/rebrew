@@ -121,27 +121,31 @@ def bench_depgraph_build() -> dict[str, Any]:
         root = Path(d)
         funcs, _ = _make_dep_tree(root, rng)
 
-        sink: list[tuple[tuple[int, int], Any]] = []
+        # (counts, nodes, edges): sort+digest only after the clocks — an
+        # earlier draft sorted inside ``run`` and still charged harness
+        # sort to every sample while the comment claimed only hashing
+        # had moved out.
+        sink: list[tuple[tuple[int, int], Any, Any]] = []
 
         def run() -> tuple[int, int]:
             nodes, edges, dispatch = build_graph(root)
             assert not dispatch
             got = (len(nodes), len(edges))
-            # Sink raw graph only: content digest computed after timing
-            # (see struct_extract_recover). Hashing sorted nodes/edges
-            # inside the window charged harness sort+json+sha256 to
-            # every sample, so a build_graph regression sank under
-            # digest speed. Pinned per run below.
-            sink.append((got, (sorted(nodes), sorted(map(list, edges)))))
+            # Sink the fresh graph containers only. Each ``build_graph``
+            # call allocates new ``nodes``/``edges``; sorting them for the
+            # pin happens in ``_digest_of`` after timing so a build_graph
+            # regression cannot hide under harness sort cost.
+            sink.append((got, nodes, edges))
             return got
 
-        def _digest_of(entry: tuple[tuple[int, int], Any]) -> str:
-            return _output_sha256(list(entry[1]))
+        def _digest_of(entry: tuple[tuple[int, int], Any, Any]) -> str:
+            _got, nodes, edges = entry
+            return _output_sha256([sorted(nodes), sorted(map(list, edges))])
 
         got = run()
         expected = EXPECTED["depgraph_build"]
         assert got == tuple(expected), (got, expected)
-        assert _digest_of(sink[-1]) == EXPECTED_DIGEST["depgraph_build"], sink[-1][1]
+        assert _digest_of(sink[-1]) == EXPECTED_DIGEST["depgraph_build"], sink[-1][1:]
 
         def reset() -> None:
             # Cold per sample via the shared full clear: parse memos alone
@@ -168,7 +172,7 @@ def bench_depgraph_build() -> dict[str, Any]:
         # after a memo shortcut.
         assert len(sink) == REPEAT + 2, "every timed run must reach build_graph"
         assert all(
-            g == (tuple(expected), g[1]) and _digest_of(g) == EXPECTED_DIGEST["depgraph_build"]
+            g[0] == tuple(expected) and _digest_of(g) == EXPECTED_DIGEST["depgraph_build"]
             for g in sink
         )
         out["output_sha256"] = EXPECTED_DIGEST["depgraph_build"]
