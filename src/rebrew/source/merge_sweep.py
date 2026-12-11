@@ -23,7 +23,6 @@ JSON audit log.
 from __future__ import annotations
 
 lazy import json
-lazy import logging
 lazy import tempfile
 lazy from collections.abc import Callable
 lazy from itertools import pairwise
@@ -493,12 +492,11 @@ class _PartitionScorer:
                 try:
                     text = read_compile_source(path)
                 except OSError as exc:
-                    # The merged TU would silently lose this member's blocks,
-                    # and the partial merge is scored like any other candidate.
-                    logging.getLogger(__name__).warning(
-                        "merge-sweep: skipping unreadable source %s: %s", path, exc
-                    )
-                    continue
+                    # A dropped member scores the partial TU as complete:
+                    # a merge hiding the unreadable member reads like a
+                    # converged partition. Refuse; the run decided nothing
+                    # for this cluster.
+                    raise ValueError(f"merge-sweep: unreadable source {path}: {exc}") from exc
                 raw, spans = source_layout(text)
                 selected_names = names_by_filepath.get(str(ann.filepath), empty_names)
                 selected = [
@@ -722,12 +720,9 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
                 preloaded_data_rows=data_rows_for_path(metadata_dir, src, index=data_index),
             )
         except (OSError, ValueError) as exc:
-            # Skipped, this file's annotations miss the fallback map, its functions
-            # enter no partition, and the sweep reports a clean but incomplete run.
-            logging.getLogger(__name__).warning(
-                "merge-sweep: skipping unparseable source %s: %s", src, exc
-            )
-            continue
+            # Skipping drops this file's VAs from every partition while the
+            # payload still reads as a complete sweep. Refuse the run.
+            raise ValueError(f"merge-sweep: unparseable source {src}: {exc}") from exc
         for ann in anns:
             out.setdefault(ann.va, ann)
     return out

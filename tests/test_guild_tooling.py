@@ -145,6 +145,40 @@ class TestSymbolRewrites:
         )
         assert counts["f"]["variable"] == 1
 
+    def test_native_bindings_refuse_missing_or_duplicate_rows(self, tmp_path: Path) -> None:
+        """Fewer result lines than cases, or two rows for one symbol,
+        collapsed into one dict entry and read as complete evidence."""
+        import json as _json
+        import subprocess
+        from types import SimpleNamespace
+
+        cfg = SimpleNamespace(target_name="game", root=tmp_path)
+        unit = tmp_path / "unit.c"
+
+        def run_with(stdout: str) -> Any:
+            return lambda *a, **k: subprocess.CompletedProcess([], 0, stdout, "")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(
+                rewrite_audit,
+                "run_process_group",
+                run_with(_json.dumps({"results": []})),
+            )
+            with pytest.raises(ValueError, match="no result rows"):
+                rewrite_audit._native_bindings(cfg, unit)
+        dup = _json.dumps(
+            {
+                "results": [
+                    {"symbol": "_f", "relocation_bindings": []},
+                    {"symbol": "_f", "relocation_bindings": []},
+                ]
+            }
+        )
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(rewrite_audit, "run_process_group", run_with(dup))
+            with pytest.raises(ValueError, match="duplicate rows"):
+                rewrite_audit._native_bindings(cfg, unit)
+
     def test_function_addresses_and_import_calls_respect_ast_and_shadowing(self) -> None:
         source = (
             "int f(void) { call(0x401000); return (*(Fn*)0x402000)(1); }\n"
