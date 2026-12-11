@@ -1509,9 +1509,6 @@ def scan_globals(
     # Compare type shapes; preserve the source spellings in each report.
     int_bits = 16 if arch_pointer_size(getattr(cfg, "arch", "x86_32")) == 2 else 32
 
-    def _header_only(files: list[str]) -> bool:
-        return all(path in header_files for path in files)
-
     for name, types in type_by_name.items():
         # A header is a redeclaration. It must not invent a conflict against
         # the .c definition, and it must not replace that definition's type.
@@ -1526,7 +1523,11 @@ def scan_globals(
                 entry.type_str = marked[0]
             compared = {type_str: types.get(type_str, []) for type_str in marked}
         else:
-            c_types = {t: files for t, files in types.items() if not _header_only(files)}
+            c_types = {
+                t: files
+                for t, files in types.items()
+                if not all(path in header_files for path in files)
+            }
             compared = c_types or types
             if c_types:
                 for entry in entries_by_name.get(name, ()):

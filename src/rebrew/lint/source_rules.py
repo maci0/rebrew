@@ -93,8 +93,6 @@ __all__ = [
     "function_containing_va",
     "lazy_metadata_entries",
     "lint_file",
-    "lint_file_deferred",
-    "replay_cross_file_checks",
     "retired_leftover",
     "source_headers",
     "staleness_fix",
@@ -1245,105 +1243,6 @@ def source_headers(lines: list[str]) -> list[tuple[dict[str, str], dict[str, boo
     ]
 
 
-_DEFERRED_TLS = threading.local()
-
-
-def _restore_keys[K, V](seen: dict[K, V], prior: dict[K, V | None]) -> None:
-    """Put back each key's prior value; None means the key was absent (no map stores None)."""
-    for key, value in prior.items():
-        if value is None:
-            seen.pop(key, None)
-        else:
-            seen[key] = value
-
-
-def lint_file_deferred(filepath: Path, **kwargs: Any) -> tuple[LintResult, dict[str, Any]]:
-    """Run :func:`lint_file` with cross-file E013/W021 checks deferred for parallel batches."""
-    bucket: dict[str, Any] = {"e013": [], "w021": None}
-    _DEFERRED_TLS.bucket = bucket
-    try:
-        result = lint_file(filepath, **kwargs)
-    finally:
-        _DEFERRED_TLS.bucket = None
-    return result, bucket
-
-
-def replay_cross_file_checks(
-    result: LintResult,
-    filepath: Path,
-    bucket: dict[str, Any],
-    seen_vas: dict[Any, str],
-    seen_va_defines: dict[Any, bool],
-    seen_globals: dict[str, tuple[str, int, bool]],
-) -> bool:
-    """Replay deferred E013/W021 checks in deterministic file order.
-
-    Returns True if a collision emitted a diagnostic onto a file that already
-    had other errors/warnings so the caller can re-lint that single file to
-    preserve exact intra-file diagnostic ordering. On True the three maps are
-    back as they stood before this file, so the re-lint does not meet the
-    file's own keys and report a false E013.
-    """
-    had_existing = bool(result.errors or result.warnings)
-    e013_keys = [
-        (mod, va_int) if mod else va_int
-        for va_int, _, mod, *_ in bucket["e013"]
-        if va_int is not None
-    ]
-    prior_vas = {key: seen_vas.get(key) for key in e013_keys}
-    prior_defines = {key: seen_va_defines.get(key) for key in e013_keys}
-    global_keys = (
-        [f"{binding.module}:{binding.name}" for binding in bucket["w021"][0]]
-        if bucket["w021"] is not None
-        else []
-    )
-    prior_globals = {key: seen_globals.get(key) for key in global_keys}
-    emitted = False
-    saved_line = result.binding_line
-    saved_prefix = result.context_prefix
-    for va_int, va_str, mod, kind, binding_line, context_prefix in bucket["e013"]:
-        before = len(result.errors)
-        result.binding_line = binding_line
-        result.context_prefix = context_prefix
-        check_E013_duplicate_va(
-            result,
-            va_int,
-            va_str,
-            filepath,
-            seen_vas,
-            module=mod,
-            kind=kind,
-            lines=result.lines,
-            binding_line=binding_line,
-            seen_va_defines=seen_va_defines,
-        )
-        if len(result.errors) > before:
-            emitted = True
-    result.binding_line = saved_line
-    result.context_prefix = saved_prefix
-    w021 = bucket["w021"]
-    if w021 is not None:
-        bindings, extern_vars, text = w021
-        before_e, before_w = len(result.errors), len(result.warnings)
-        check_W021_duplicate_globals(
-            result,
-            result.lines,
-            filepath,
-            seen_globals,
-            bindings,
-            text,
-            extern_variables=extern_vars,
-        )
-        if len(result.errors) > before_e or len(result.warnings) > before_w:
-            emitted = True
-    if not (had_existing and emitted):
-        return False
-    _restore_keys(seen_vas, prior_vas)
-    _restore_keys(seen_va_defines, prior_defines)
-    _restore_keys(seen_globals, prior_globals)
-    return True
-
-
 def lint_file(
     filepath: Path,
     cfg: ProjectConfig | None = None,
@@ -1417,7 +1316,6 @@ def lint_file(
 
     """
     result = LintResult(filepath)
-    deferred: dict[str, Any] | None = getattr(_DEFERRED_TLS, "bucket", None)
 
     # A caller may pass a shared seen_vas dict for cross-file duplicate
     # detection; with None (single-file lint) duplicate VAs WITHIN this file
@@ -1814,11 +1712,7 @@ def lint_file(
         # DATA/GLOBAL also pass the binding kind + body so the check can
         # tell a second definition (real collision) from an extern/bare
         # claim beside the single definition (progressive ownership).
-        if deferred is not None:
-            deferred["e013"].append(
-                (va_int, va_str, mod, kind, result.binding_line, result.context_prefix)
-            )
-        elif va_int is not None:
+        if va_int is not None:
             if _e013_display is None:
                 _e013_display = (
                     relative if (resolved_dir_is_cwd and _rel_child) else rel_display_path(filepath)
@@ -2009,11 +1903,7 @@ def lint_file(
         )
     _extern_vars: list[Any] | None = None
     has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)
-    if deferred is not None:
-        if has_data_binding:
-            _extern_vars = find_extern_variables(text, include_definitions=True)
-            deferred["w021"] = (bindings, _extern_vars, text)
-    elif seen_globals is not None and has_data_binding:
+    if seen_globals is not None and has_data_binding:
         _extern_vars = find_extern_variables(text, include_definitions=True)
         check_W021_duplicate_globals(
             result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars

@@ -913,11 +913,6 @@ def _mermaid_class_defs() -> list[str]:
     ]
 
 
-def _status_style(status: str) -> str:
-    """Return a mermaid node style class for the given status."""
-    return _MERMAID_CLASS.get(status) or _MERMAID_SHARED_CLASS.get(status, "unknown")
-
-
 def render_mermaid(
     nodes: dict[str, NodeInfo],
     edges: list[tuple[str, str]],
@@ -945,7 +940,10 @@ def render_mermaid(
         label = info.get("symbol", "") or name
         if status not in ("UNKNOWN", ""):
             label = f"{label} [{status}]"
-        lines.append(f'    {nid}["{_mermaid_label(label)}"]:::{_status_style(status)}')
+        lines.append(
+            f'    {nid}["{_mermaid_label(label)}"]:::'
+            f'{_MERMAID_CLASS.get(status) or _MERMAID_SHARED_CLASS.get(status, "unknown")}'
+        )
 
     lines.append("")
 

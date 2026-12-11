@@ -101,10 +101,6 @@ def _fold_preserving_case(value: str) -> str:
     return ascii_fold_preserve_case(value.replace("ß", "ss").replace("ẞ", "SS"))
 
 
-def _blocker_delta_text(delta: int | None) -> str:
-    return str(delta) if delta is not None else ""
-
-
 def avoid_windows_reserved(name: str) -> str:
     """Append ``_`` when *name* is a Windows reserved device basename.
 
@@ -383,7 +379,7 @@ def load_data(
             "module": entry.module or "",
             "kind": entry.kind or "",
             "blocker": entry.blocker or "",
-            "blocker_delta": _blocker_delta_text(entry.blocker_delta),
+            "blocker_delta": str(entry.blocker_delta) if entry.blocker_delta is not None else "",
             "symbol": entry.symbol,
             "source": entry.source or "",
         }

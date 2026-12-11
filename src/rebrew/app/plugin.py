@@ -594,11 +594,6 @@ def _app_help(app: typer.Typer, fallback: str) -> str:
     return help_text or fallback
 
 
-def _app_epilog(app: typer.Typer) -> str | None:
-    epilog = getattr(app.info, "epilog", None)
-    return epilog if isinstance(epilog, str) else None
-
-
 @dataclass(frozen=True, slots=True)
 class CliComponent(Component):
     """One CLI tool, mounted as a Typer command or group.
@@ -699,7 +694,8 @@ class CliComponent(Component):
                 )
                 return
             help_text = _app_help(module_app, self.help)
-            epilog = _app_epilog(module_app)
+            _epilog = getattr(module_app.info, "epilog", None)
+            epilog = _epilog if isinstance(_epilog, str) else None
         if not callable(command):
             self._mount_unavailable(
                 app,
