@@ -2938,6 +2938,17 @@ class TestImportSize:
         assert not score_gap_at_least(9.99983, 4.99984, 5.0)
         assert not score_gap_at_least(9.99983, 4.99983, 5.000001)
 
+    def test_score_gap_rejects_non_finite(self) -> None:
+        # ``--min-gap nan`` (and a corrupt NaN/inf score) used to raise
+        # ``decimal.InvalidOperation`` out of ranking; treat as no gap.
+        from rebrew.cross_import.matching import score_gap_at_least
+
+        assert not score_gap_at_least(float("nan"), 1.0, 5.0)
+        assert not score_gap_at_least(100.0, float("nan"), 5.0)
+        assert not score_gap_at_least(100.0, 95.0, float("nan"))
+        assert not score_gap_at_least(float("inf"), 1.0, 5.0)
+        assert not score_gap_at_least(100.0, 95.0, True)
+
 
 #: MSVC inline asm tree-sitter cannot parse: no ``function_definition`` node,
 #: so no name from the syntax tree.

@@ -213,7 +213,11 @@ def main(
         # ``round(-2675 / 1000, 2)`` is -2.67), drifting mean and sort key from
         # the counts. Integer hundredths also keep a hand-edited VA past float
         # range (0x + 400 hex digits) exact until the final conversion, which
-        # saturates at float max instead of aborting.
+        # saturates at float max instead of aborting. A non-positive count
+        # (corrupt per-object row) must not divide by zero or reverse the
+        # mean's sign via a negative divisor.
+        if type(misplaced) is not int or misplaced <= 0:
+            return 0.0
         try:
             return (100 * delta_sum) // misplaced / 100
         except OverflowError:

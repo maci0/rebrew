@@ -83,11 +83,24 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
 
     Scores are floored 6dp decimals; float subtraction can fall just short of
     an exact gap (9.99983 - 4.99983 == 4.999999999999999), flipping matched to
-    ambiguous.
+    ambiguous. Non-finite or non-numeric operands (``--min-gap nan``, a
+    corrupt score row) cannot confirm a gap: ``Decimal(repr(nan))`` raises
+    ``InvalidOperation`` and would abort ranking mid-import.
     """
+    import math
     from decimal import Decimal
 
-    return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
+    def _finite_number(value: object) -> bool:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return not isinstance(value, float) or math.isfinite(value)
+
+    if not (_finite_number(top) and _finite_number(other) and _finite_number(gap)):
+        return False
+    try:
+        return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
+    except (OverflowError, ValueError, ArithmeticError):
+        return False
 
 
 def rank_source_candidates(
