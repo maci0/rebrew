@@ -788,7 +788,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v8 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v11 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
