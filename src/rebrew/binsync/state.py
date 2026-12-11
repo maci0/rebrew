@@ -136,7 +136,14 @@ def _fold_provenance_comments(
         text = str(comment.get("comment") or "")
         raw_func = comment.get("func_addr")
         if raw_func is None:
-            func_addr = int(addr) - 1
+            # Notes sit at va+1, ghidra at va+2; addr-1 alone would fold a
+            # missing-owner ghidra comment onto va+1 (or a trap function there).
+            if text.startswith(_NOTE_PREFIX):
+                func_addr = int(addr) - 1
+            elif text.startswith(_GHIDRA_PREFIX):
+                func_addr = int(addr) - 2
+            else:
+                continue
         else:
             # try_parse_int: bare int() truncates a corrupt float owner (12.9 -> 12).
             parsed_func = try_parse_int(raw_func)
@@ -427,12 +434,13 @@ def result_count(result: dict[str, object], key: str, default: int = 0) -> int:
     """Read a counter out of an export/import result, narrowing the ``object`` value.
 
     A result that reaches a CLI printer may have been through a JSON round-trip,
-    so the value is checked rather than asserted.
+    so the value is checked rather than asserted. ``bool`` is an ``int``
+    subclass; ``True`` must not count as one applied row.
     """
     value = result.get(key, default)
     if value is None:
         return default
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"result field {key!r} is not an int: {value!r}")
     return value
 
@@ -857,7 +865,8 @@ def remote_sync_records(
         if text.startswith((_NOTE_PREFIX, _GHIDRA_PREFIX)):
             continue
         owner = comment.get("func_addr")
-        if not isinstance(owner, int):
+        # bool is an int subclass; True must not attach a comment at VA 1.
+        if isinstance(owner, bool) or not isinstance(owner, int):
             continue
         for fields in function_records.get(f"0x{owner:x}", []):
             fields.setdefault("comments", {})[f"0x{addr:08x}"] = {

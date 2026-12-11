@@ -491,7 +491,8 @@ def overlay_state(
         if text.startswith("[rebrew:"):
             continue
         owner = comment.get("func_addr")
-        if isinstance(owner, int):
+        # bool is an int subclass; True must not group comments under VA 1.
+        if isinstance(owner, int) and not isinstance(owner, bool):
             src_comments_by_func.setdefault(owner, {})[addr] = {"comment": text, "func_addr": owner}
 
     roots = source_roots(cfg)

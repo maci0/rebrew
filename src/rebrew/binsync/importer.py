@@ -1467,7 +1467,12 @@ def _route_comments(
             owner = containing_va(ranges, addr)
         if owner is None:
             candidate = comment.get("func_addr")
-            if not isinstance(candidate, int) or candidate not in local_by_va:
+            # bool is an int subclass; True must not claim ownership of VA 1.
+            if (
+                isinstance(candidate, bool)
+                or not isinstance(candidate, int)
+                or candidate not in local_by_va
+            ):
                 continue
             owner = candidate
         ann = local_by_va.get(owner)

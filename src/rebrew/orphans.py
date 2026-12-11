@@ -38,7 +38,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 #: Pruning holds back :data:`EARNED_STATUSES` blocks (a byte match or a
@@ -219,10 +219,12 @@ def find_orphans(
             ) from exc
     export_vas: set[int] = set()
     for va in getattr(cfg, "dll_exports", {}) or {}:
-        try:
-            export_vas.add(int(va))
-        except TypeError, ValueError:
-            continue
+        # try_parse_int: bare int() truncates 12.9 -> 12 into known_vas (hiding
+        # a real orphan or shielding the wrong address), accepts True as 1,
+        # and raises OverflowError on inf outside the TypeError/ValueError catch.
+        parsed = try_parse_int(va)
+        if parsed is not None:
+            export_vas.add(parsed)
     known_vas |= export_vas
 
     target_module_name = target_module(cfg)
