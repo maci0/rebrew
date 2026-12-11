@@ -214,7 +214,7 @@ def _target_bytes_for(cfg: Any, va: int, size: int) -> bytes:
         try:
             stamp = Path(binary).stat()
             file_key = (stamp.st_mtime_ns, stamp.st_size)
-        except (OSError, TypeError, ValueError):
+        except OSError, TypeError, ValueError:
             file_key = None
     key: tuple[Any, Any, int, int] = (binary, file_key, va, size)
     with _target_bytes_cache_lock:

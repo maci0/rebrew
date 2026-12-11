@@ -604,7 +604,7 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
                         raise ValueError("Rich-header entry is not integral")
                     rich_entries.append((((entry_id & 0xFFFF) << 16) | (build_id & 0xFFFF), count))
                 rich_hash = rich_header_hash_from_parts(rich_key, rich_entries)
-            except (TypeError, AttributeError, ValueError):
+            except TypeError, AttributeError, ValueError:
                 # LIEF exposed a Rich header it cannot spell as uint32
                 # fields: unhashable, like the absent-header case below.
                 rich_hash = None

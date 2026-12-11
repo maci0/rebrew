@@ -254,7 +254,7 @@ def _inputs(
     if "\ufffd" not in source:
         try:
             source_hash = hashlib.sha256(source.encode(encoding, errors="strict")).hexdigest()
-        except (UnicodeEncodeError, LookupError):
+        except UnicodeEncodeError, LookupError:
             source_hash = None
     if source_hash is None:
         source_hash = sha256_file(file)
