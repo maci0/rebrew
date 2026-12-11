@@ -573,9 +573,29 @@ class _PartitionScorer:
         from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
         from rebrew.utils import safe_shlex_split
 
+        # Every cluster VA must be scored: a member with no annotation or a
+        # non-positive size scored 0 silently, so a partition hiding it read
+        # as complete (cf. the unreadable-source refusal in _cluster_text).
+        # Clusters come from _initial_partition_for_annotated, so an
+        # unannotated VA here means the caller built an incomplete partition.
+        unscored = [
+            va
+            for va in cluster
+            if (ann := self._annotations.get(va)) is None or not ann.size or ann.size <= 0
+        ]
+        if unscored:
+            raise ValueError(
+                "merge-sweep: cluster member(s) "
+                + ", ".join(f"0x{va:x}" for va in unscored)
+                + " have no annotation or a non-positive size; refusing to score the rest"
+            )
         text = self._cluster_text(cluster)
         if text is None:
-            return 0, 0
+            raise ValueError(
+                "merge-sweep: no source spans for cluster member(s) "
+                + ", ".join(f"0x{va:x}" for va in cluster)
+                + "; refusing to score the cluster as 0"
+            )
         tu_path = workdir / f"tu_{cluster[0]:08x}.c"
         # Atomic publish: a direct write truncates the TU first, so a
         # concurrent compile (or a crash) would read a torn file. The
@@ -584,8 +604,6 @@ class _PartitionScorer:
         members = [
             va for va in cluster if (ann := self._annotations.get(va)) is not None and ann.size > 0
         ]
-        if not members:
-            return 0, 0
         toolchain, cflags = self._cluster_overrides(cluster)
         obj_path, _err = compile_to_obj(
             self._cfg,
@@ -601,10 +619,14 @@ class _PartitionScorer:
         for va in members:
             ann = self._annotations[va]
             symbol = _member_symbol(ann)
-            if symbol:
-                scored.append((va, ann, symbol))
+            if not symbol:
+                raise ValueError(
+                    f"merge-sweep: cluster member 0x{va:x} has no symbol to extract; "
+                    "refusing to score the rest of the cluster"
+                )
+            scored.append((va, ann, symbol))
         if not scored:
-            return 0, 1
+            raise ValueError("merge-sweep: cluster scored no members; refusing the run")
         # One binary load for the cluster when extract_raw_bytes is the real
         # loader helper. Unit tests patch that name on this module, so keep
         # the per-VA call when replaced (same discipline as skeleton listing).
@@ -619,12 +641,23 @@ class _PartitionScorer:
         else:
             target_blobs = [extract_fn(self._cfg.target_binary, va, size) for va, size in requests]
         total = 0
-        for (va, _ann, symbol), target_bytes in zip(scored, target_blobs, strict=True):
+        for (va, ann, symbol), target_bytes in zip(scored, target_blobs, strict=True):
             if not target_bytes:
-                continue
+                raise ValueError(
+                    f"merge-sweep: no target bytes for 0x{va:x} ({symbol}); "
+                    "refusing to score the rest of the cluster"
+                )
+            if len(target_bytes) != ann.size:
+                raise ValueError(
+                    f"merge-sweep: target bytes for 0x{va:x} ({symbol}) are "
+                    f"{len(target_bytes)} of {ann.size} bytes; refusing a short read"
+                )
             obj_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, symbol)
             if obj_bytes is None:
-                continue
+                raise ValueError(
+                    f"merge-sweep: compiled object has no {symbol} at 0x{va:x}; "
+                    "refusing to score the rest of the cluster"
+                )
             coff_relocs = full_relocs if full_relocs else reloc_dict
             size_mismatch = len(obj_bytes) != len(target_bytes)
             # Bytes the compile adds or lacks are unmatched: without this a
