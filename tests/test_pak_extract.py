@@ -78,6 +78,11 @@ def _load_pak_extract() -> tuple[Any, Any]:
         parse = getattr(module, "parse_archive", None)
         decompress = getattr(module, "quantum_decompress", None)
         if callable(parse) and callable(decompress):
+            # Unregister: leaving the half-loaded name in sys.modules for the
+            # xdist worker's lifetime pollutes later imports and lets a later
+            # failed reload fall back to this stale module. The extracted
+            # callables close over the module globals and keep working.
+            sys.modules.pop(spec.name, None)
             return parse, decompress
         sys.modules.pop(spec.name, None)
     return None, None
@@ -278,6 +283,7 @@ class TestPakExtractLoader:
         toolchain_paths._sibling_toolchains_repo.cache_clear()
         parse, decompress = _load_pak_extract()
         assert parse is not None and decompress is not None
+        assert "rebrew_pak_extract" not in sys.modules
         header, files, _off = parse(b"")
         assert files[0]["name"] == "X"
         assert decompress(b"", [0], 10) == b""
