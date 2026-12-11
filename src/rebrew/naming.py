@@ -407,7 +407,8 @@ def load_data(
         return rel_display_path(path, src_dir)
 
     from rebrew.metadata.bindings import DATA_KINDS
-    from rebrew.metadata.functions import KNOWN_STATUSES, as_metadata_int, canonical_status
+    from rebrew.metadata.functions import as_metadata_int
+    from rebrew.workspace.status import stored_status_str
 
     def _row_from_raw(filename: str, module: str, entry: dict[str, Any]) -> dict[str, str]:
         get = entry.get
@@ -421,13 +422,7 @@ def load_data(
                 size_str = str(as_metadata_int(raw_size))
             except ValueError, TypeError:
                 size_str = "0"
-        raw_status = get("status")
-        if raw_status is None:
-            status_str = ""
-        elif type(raw_status) is str and raw_status in KNOWN_STATUSES:
-            status_str = raw_status
-        else:
-            status_str = canonical_status(str(raw_status))
+        status_str = stored_status_str(get("status"))
         kind = get("kind", "FUNCTION")
         kind_str = kind if type(kind) is str else str(kind)
         blocker = get("blocker", "")

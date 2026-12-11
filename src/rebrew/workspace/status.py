@@ -196,6 +196,20 @@ KNOWN_STATUSES: frozenset[str] = frozenset(
 #: Database-era name kept: three modules import it.
 COVERAGE_DB_STATUSES: frozenset[str] = frozenset({*KNOWN_STATUSES, "UNKNOWN"})
 
+
+def stored_status_str(raw: Any) -> str:
+    """Canonical spelling of a persisted status value, empty when absent.
+
+    Exact str already in KNOWN_STATUSES passes through; any other value
+    folds via canonical_status on its str() spelling.
+    """
+    if raw is None:
+        return ""
+    if type(raw) is str and raw in KNOWN_STATUSES:
+        return raw
+    return canonical_status(str(raw))
+
+
 # Statuses whose compiled bytes equal the target (RELOC after relocation
 # masking), in display order. PROVEN (semantic equivalence, differing bytes)
 # is absent.

@@ -16,41 +16,10 @@ from rebrew.cli import TargetOption, console, error_exit, json_print, require_co
 lazy from rebrew.data.pair import pair_data_operands, plan_pairs
 
 
-def _data_predicate(info: Any) -> Any:
+def _data_spans(info: Any) -> Any:
     from bisect import bisect_right
 
     # Sorted once: each operand VA used to walk every data section linearly.
-    spans = sorted(
-        (
-            (int(s.va), int(s.va) + int(s.size))
-            for s in info.sections.values()
-            if not s.is_code_section and int(s.size) > 0
-        ),
-        key=lambda item: item[0],
-    )
-    starts = [lo for lo, _hi in spans]
-
-    def pred(
-        va: int, *, _starts: list[int] = starts, _spans: list[tuple[int, int]] = spans
-    ) -> bool:
-        if not _spans:
-            return False
-        idx = bisect_right(_starts, va) - 1
-        while idx >= 0:
-            lo, hi = _spans[idx]
-            if lo <= va < hi:
-                return True
-            if idx == 0 or _spans[idx - 1][1] <= va:
-                break
-            idx -= 1
-        return False
-
-    return pred
-
-
-def _section_name(info: Any) -> Any:
-    from bisect import bisect_right
-
     spans = sorted(
         (
             (int(s.va), int(s.va) + int(s.size), str(s.name))
@@ -61,23 +30,38 @@ def _section_name(info: Any) -> Any:
     )
     starts = [lo for lo, _hi, _name in spans]
 
-    def name(
+    def lookup(
         va: int,
         *,
         _starts: list[int] = starts,
         _spans: list[tuple[int, int, str]] = spans,
-    ) -> str | None:
+    ) -> int | None:
         if not _spans:
             return None
         idx = bisect_right(_starts, va) - 1
         while idx >= 0:
-            lo, hi, sec_name = _spans[idx]
+            lo, hi, _sec_name = _spans[idx]
             if lo <= va < hi:
-                return sec_name
+                return idx
             if idx == 0 or _spans[idx - 1][1] <= va:
                 break
             idx -= 1
         return None
+
+    return lookup, spans
+
+
+def _data_predicate(info: Any) -> Any:
+    lookup, _spans = _data_spans(info)
+    return lambda va: lookup(va) is not None
+
+
+def _section_name(info: Any) -> Any:
+    lookup, spans = _data_spans(info)
+
+    def name(va: int) -> str | None:
+        idx = lookup(va)
+        return spans[idx][2] if idx is not None else None
 
     return name
 

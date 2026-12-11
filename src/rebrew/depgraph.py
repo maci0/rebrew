@@ -317,7 +317,7 @@ def build_graph(
         iter_source_bindings,
         min_valid_va_for,
     )
-    from rebrew.metadata.functions import KNOWN_STATUSES, as_metadata_int, canonical_status
+    from rebrew.metadata.functions import as_metadata_int
     from rebrew.source.discovery import is_library_header_name, iter_library_headers, scan_files
     from rebrew.todo.models import (
         begin_extern_cache,
@@ -334,6 +334,7 @@ def build_graph(
         rel_display_path,
         resolved_path,
     )
+    from rebrew.workspace.status import stored_status_str
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.
@@ -364,13 +365,7 @@ def build_graph(
 
     def _raw_to_fn_row(va: int, entry: dict[str, Any]) -> _FnRow:
         get = entry.get
-        raw_status = get("status")
-        if raw_status is None:
-            status_str = ""
-        elif type(raw_status) is str and raw_status in KNOWN_STATUSES:
-            status_str = raw_status
-        else:
-            status_str = canonical_status(str(raw_status))
+        status_str = stored_status_str(get("status"))
         raw_size = get("size")
         if type(raw_size) is int:
             size_val = raw_size
