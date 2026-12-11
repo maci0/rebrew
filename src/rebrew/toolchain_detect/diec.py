@@ -43,7 +43,9 @@ def diec_env(diec: Path) -> dict[str, str]:
     executable's directory — so no variable is set rather than a dead
     ``LD_LIBRARY_PATH``.
     """
-    env = {**os.environ}
+    from rebrew.utils import process_env_snapshot
+
+    env = process_env_snapshot()
     libdir = diec.parent / "lib"
     if libdir.is_dir():
         import sys

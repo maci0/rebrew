@@ -111,7 +111,13 @@ lazy from rebrew.ops.staging import (
     stage_retained_files,
     target_config,
 )
-lazy from rebrew.utils import holding_signal_exit, read_json_text, resolved_path, sha256_file
+lazy from rebrew.utils import (
+    holding_signal_exit,
+    process_env_snapshot,
+    read_json_text,
+    resolved_path,
+    sha256_file,
+)
 
 _GENERATED_REPORT_RE = re.compile(r"reports/generated/[0-9a-f]{32}")
 
@@ -1076,7 +1082,7 @@ def run_rebrew_child(
                     # The child exports its own spans (the remote compile's client span)
                     # under this one.
                     env={
-                        **os.environ,
+                        **process_env_snapshot(),
                         **(environment or {}),
                         **telemetry.child_environment(),
                         CALL_DEADLINE_ENV: repr(child_deadline),

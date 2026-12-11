@@ -690,8 +690,11 @@ def _answer_in_child(
     sink = PROGRESS_VAR.get()
     compiling = name in COMPILING_OPS
     remote = current_remote_compiles() if compiling else None
+    # One locked snapshot: per-key live reads could straddle a peer publish,
+    # handing the child a torn generation.
+    snapshot = process_env_snapshot()
     environment = (
-        {key: os.environ[key] for key in COMPILE_ENVIRONMENT if key in os.environ}
+        {key: snapshot[key] for key in COMPILE_ENVIRONMENT if key in snapshot}
         if compiling
         else {}
     )
@@ -702,8 +705,8 @@ def _answer_in_child(
     # A decomp.me upload goes to the worker's instance: the scrub would leave the child
     # the public decomp.me default.
     for knob in (OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV, DECOMPME_API_ENV):
-        if knob in os.environ:
-            environment[knob] = os.environ[knob]
+        if knob in snapshot:
+            environment[knob] = snapshot[knob]
     environment.update(telemetry.child_environment())
     context = _context()
     receiver, sender = context.Pipe(duplex=False)

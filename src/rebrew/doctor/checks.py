@@ -21,7 +21,7 @@ from rebrew.config import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.utils import resolved_path, try_parse_int
+lazy from rebrew.utils import process_env_snapshot, resolved_path, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -496,7 +496,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
 
                 smoke_cmd, smoke_env = maybe_headless_wine(
                     [runner_token, str(cl_path)],
-                    {**os.environ, "WINEDEBUG": "-all"},
+                    {**process_env_snapshot(), "WINEDEBUG": "-all"},
                 )
                 smoke = run_process_group(
                     smoke_cmd,

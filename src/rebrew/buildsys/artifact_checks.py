@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-lazy import os
 lazy import re
 lazy import shutil
 lazy import subprocess
@@ -16,7 +15,7 @@ lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
 lazy from rebrew.data.ownership import decode_link_map, parse_link_map
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 lazy from rebrew.formats.coff import load_coff
-lazy from rebrew.utils import console, run_process_group
+lazy from rebrew.utils import console, process_env_snapshot, run_process_group
 
 
 def coff_object_view(path: Path) -> dict[str, Any]:
@@ -250,7 +249,7 @@ def wine_load(
             )
             if build.returncode:
                 raise ValueError(f"loader build failed: {build.stderr.strip()}")
-            env = {**os.environ, "WINEDEBUG": "-all"}
+            env = {**process_env_snapshot(), "WINEDEBUG": "-all"}
             env.setdefault("WINEPREFIX", str(root / "wineprefix"))
             run = run_process_group(
                 ["wine", "./load.exe", *exports],

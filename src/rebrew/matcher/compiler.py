@@ -15,7 +15,6 @@ lazy import contextlib
 lazy import copy
 lazy import itertools
 lazy import math
-lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
@@ -318,7 +317,9 @@ def _ensure_wine_env(env: dict[str, str] | None, cmd: list[str]) -> dict[str, st
         if cmd_head in {"wine", "wibo"} and "WINEDEBUG" not in env:
             env = {**env, "WINEDEBUG": "-all"}
         return env
-    env = {**os.environ}
+    # Locked snapshot: ``{**os.environ}`` iterates the live mapping and can
+    # tear a paired publish (HEAD's process_env_snapshot contract).
+    env = process_env_snapshot()
     cmd_head = pe_runner_name(cmd[0]) if cmd else ""
     if cmd_head in {"wine", "wibo"}:
         env["WINEDEBUG"] = "-all"
