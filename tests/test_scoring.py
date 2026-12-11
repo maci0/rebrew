@@ -1294,4 +1294,10 @@ class TestDiffRegisterAwareWithRelocs:
             print_diff_summary(payload, write=lines.append)
         assert buf.getvalue() == ""
         assert lines[0] == "\nTarget (10B) vs Candidate (10B)"
-        assert lines[-1].startswith("Summary: ")
+        # ``startswith("Summary: ")`` also passes a summary that dropped
+        # structural/exact counts or swapped the two structural immediates
+        # for register diffs.
+        assert lines[-1] == (
+            "Summary: 2 structural diff(s), 0 register diff(s), 0 reloc "
+            "diff(s), 0 invalid reloc(s), 3 exact match(es)"
+        )

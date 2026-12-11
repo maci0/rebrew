@@ -281,17 +281,31 @@ class TestAnalyzeVerdict:
     def test_register_verdict_mentions_register(self) -> None:
         # Register-dominant WITH structural churn → REGISTER verdict (the
         # register-only case is the EFFECTIVE verdict, tested separately).
+        # ``"REGISTER" in verdict`` also passes EFFECTIVE / ENCODING labels
+        # that merely mention registers in the parenthetical.
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_ECX + XOR_EAX_EAX + RET, None, 0x1000)
-        assert "REGISTER" in result["verdict"]
-        assert "register" in result["suggestion"].lower()
+        assert result["verdict"] == "REGISTER (50% of delta)"
+        assert result["categories"]["register"]["bytes"] == 2
+        assert result["categories"]["structural"]["bytes"] == 2
+        assert "Register allocation differs" in result["suggestion"]
+        assert "Also: control flow / block layout differs." in result["suggestion"]
 
     def test_register_only_is_effective(self) -> None:
         """Name the register-allocation delta and suggest register mutations."""
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_ECX + RET, None, 0x1000)
-        assert result["verdict"].startswith("EFFECTIVE")
-        assert "register-allocation" in result["suggestion"].lower()
-        assert "'rebrew prove'" in result["suggestion"]
-        assert "mut_reorder_register_vars" in result["mutations"]
+        # ``startswith("EFFECTIVE")`` also passes a truncated label that
+        # dropped the register-allocation clause, or an EFFECTIVE wrapper
+        # around a structural share.
+        assert result["verdict"] == "EFFECTIVE (matches modulo register allocation)"
+        assert result["categories"]["register"]["bytes"] == 2
+        assert result["categories"]["match"]["bytes"] == 1
+        assert result["categories"]["structural"]["bytes"] == 0
+        assert result["suggestion"] == (
+            "Register-allocation differences remain. Run 'rebrew prove' for "
+            "PROVEN, or try reordering expressions or swapping loop counters "
+            "for byte identity."
+        )
+        assert result["mutations"] == nd.mutation_suggestions("register")
 
     def test_register_dominant_mixed_is_not_effective(self) -> None:
         """Register-dominant with structural churn is a REGISTER verdict, not
@@ -301,8 +315,15 @@ class TestAnalyzeVerdict:
         assert result["verdict"] == "REGISTER (50% of delta)"
         assert result["categories"]["register"]["bytes"] == 2
         assert result["categories"]["structural"]["bytes"] == 2
-        assert (
-            "Control flow" in result["suggestion"] or "control flow" in result["suggestion"].lower()
+        assert result["suggestion"] == (
+            "Register allocation differs — try reordering expressions, swapping "
+            "loop counters, or splitting/merging statements.  Register gaps are "
+            "usually PROVEN-able: run 'rebrew prove' to establish semantic "
+            "equivalence without byte changes. Also: control flow / block layout "
+            "differs."
+        )
+        assert result["mutations"] == (
+            nd.mutation_suggestions("register") + nd.mutation_suggestions("structural")
         )
 
     def test_equivalent_only_is_not_effective(self) -> None:
@@ -321,11 +342,14 @@ class TestAnalyzeVerdict:
         mutation fixes it (compiler-version artifact), so the mutation list
         is empty."""
         result = nd.analyze(MOV_ESI_EAX_89 + RET, MOV_ESI_EAX_8B + RET, None, 0x1000)
-        assert result["verdict"].startswith("ENCODING-ONLY")
-        assert not result["verdict"].startswith("EFFECTIVE")
+        # ``startswith("ENCODING-ONLY")`` also passes a label that kept the
+        # name but dropped the empty-mutation / 100% encoding share.
+        assert result["verdict"] == "ENCODING-ONLY (same instructions, different opcode bytes)"
         assert "different opcode" in result["suggestion"].lower()
         assert "not byte-identical" in result["suggestion"].lower()
         assert result["categories"]["encoding"]["bytes"] == 2
+        assert result["categories"]["register"]["bytes"] == 0
+        assert result["categories"]["structural"]["bytes"] == 0
         assert result["mutations"] == []
 
     def test_encoding_with_register_is_effective(self) -> None:
@@ -336,10 +360,12 @@ class TestAnalyzeVerdict:
         target = MOV_ESI_EAX_89 + ADD_EAX_EDX_01 + RET
         compiled = b"\x8b\xf8" + ADD_EAX_EDX_03 + RET  # mov edi,eax; add eax,edx; ret
         result = nd.analyze(target, compiled, None, 0x1000)
-        assert result["verdict"].startswith("EFFECTIVE")
+        assert result["verdict"] == "EFFECTIVE (matches modulo register allocation)"
         assert result["categories"]["encoding"]["bytes"] == 2
         assert result["categories"]["register"]["bytes"] == 2
         assert result["categories"]["match"]["bytes"] == 1
+        assert result["categories"]["structural"]["bytes"] == 0
+        assert result["mutations"] == nd.mutation_suggestions("register")
 
     def test_json_shape(self) -> None:
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_EBX + RET, None, 0x1000)
@@ -408,7 +434,7 @@ class TestAnalyzeDegenerate:
         assert result["compiled_insns"] == 1
         assert result["bytes"] == 1
         assert result["categories"]["structural"]["bytes"] == 1
-        assert result["verdict"].startswith("STRUCTURAL")
+        assert result["verdict"] == "STRUCTURAL (100% of delta)"
 
 
 class TestSecondarySuggestion:
@@ -424,18 +450,25 @@ class TestSecondarySuggestion:
             None,
             0x1000,
         )
-        assert "REGISTER" in result["verdict"]
+        # ``"REGISTER" in verdict`` also passes when the secondary structural
+        # byte tips the label to STRUCTURAL while the suggestion still omits
+        # "Also:" — pin the share and the absent secondary clause.
+        assert result["verdict"] == "REGISTER (80% of delta)"
+        assert result["categories"]["register"]["bytes"] == 4
+        assert result["categories"]["structural"]["bytes"] == 1
         assert "Also:" not in result["suggestion"]
 
     def test_dominant_only_no_secondary(self) -> None:
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_EBX + b"\x90" + RET, None, 0x1000)
         # structural (extra instruction) dominates; register share < 25% → no hint.
-        assert "structural" in result["verdict"].lower()
+        assert result["verdict"] == "STRUCTURAL (100% of delta)"
+        assert result["categories"]["structural"]["bytes"] == 1
+        assert result["categories"]["register"]["bytes"] == 0
         assert "Also:" not in result["suggestion"]
 
     def test_counts_only_dominant_and_match(self) -> None:
         label, suggestion = nd._verdict({"match": 10, "structural": 5}, 15)
-        assert "STRUCTURAL" in label
+        assert label == "STRUCTURAL (100% of delta)"
         assert "Also:" not in suggestion
 
     def test_share_floors_not_rounds_to_100(self) -> None:
@@ -681,8 +714,11 @@ class TestFixBlocker:
         text = blocker_text(
             {"verdict": "REGISTER (90% of delta)", "suggestion": "Register allocation differs."}
         )
-        assert text.startswith("NEAR_MATCHING — REGISTER")
-        assert "Register allocation" in text
+        # ``startswith("NEAR_MATCHING — REGISTER")`` also passes when the
+        # percent share or suggestion body is dropped from the stored line.
+        assert text == (
+            "NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs."
+        )
 
     def testblocker_text_short(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
@@ -699,8 +735,13 @@ class TestFixBlocker:
                 "mutations": ["mut_swap_register_keywords", "mut_add_register_keyword"],
             }
         )
-        assert "try: mut_swap_register_keywords, mut_add_register_keyword" in text
-        assert "Register allocation" in text
+        # ``"try: …" in text`` also passes when the suggestion or share is
+        # dropped; pin the full stored BLOCKER line.
+        assert text == (
+            "NEAR_MATCHING — REGISTER (75% of delta) — try: "
+            "mut_swap_register_keywords, mut_add_register_keyword: "
+            "Register allocation differs."
+        )
         assert len(text) <= 200
 
     def testblocker_text_truncation_keeps_grapheme_whole(self) -> None:
@@ -744,7 +785,9 @@ class TestFixBlocker:
         args = writes[0]
         assert args[1] == 0x1000  # va
         assert args[2] == "blocker"
-        assert "NEAR_MATCHING — REGISTER" in args[3]
+        assert args[3] == (
+            "NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs."
+        )
 
 
 class TestAllBatch:
@@ -953,7 +996,12 @@ class TestAllBatch:
         clear_metadata_cache()
         entry = load_metadata(tmp_path, deepcopy=False)[("S", 0x1000)]
         assert entry["status"] == "NEAR_MATCHING"
-        assert entry["blocker"].startswith("NEAR_MATCHING — REGISTER")
+        # Batch analyze stub includes one mutation; the stored BLOCKER must
+        # keep that try-list, not only the NEAR_MATCHING — REGISTER prefix.
+        assert entry["blocker"] == (
+            "NEAR_MATCHING — REGISTER (90% of delta) — try: "
+            "mut_swap_register_keywords: Register allocation differs."
+        )
 
     def test_batch_no_candidates(self, monkeypatch, tmp_path: Path) -> None:
         # Only a STUB annotation — nothing NEAR_MATCHING to diagnose.
@@ -1020,7 +1068,9 @@ class TestAllBatch:
         assert payload["classified"] == 1
         assert payload["failed"] == 1
         assert payload["results"][0]["error"] is not None
-        assert payload["results"][1]["verdict"].startswith("REGISTER")
+        # The batch fixture stubs analyze to this exact label; ``startswith``
+        # also passes when the stub loses its percent share.
+        assert payload["results"][1]["verdict"] == "REGISTER (90% of delta)"
 
 
 class TestValidatedRelocMasking:

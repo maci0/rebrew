@@ -2410,9 +2410,17 @@ class TestGaCeiling:
             0.42,
             100,
         )
-        assert text is not None and text.startswith("GA_CEILING: register-only")
+        # ``startswith("GA_CEILING: register-only")`` also passes when the
+        # prove hint, generation count, or score are dropped from the store.
+        expected = (
+            "GA_CEILING: register-only byte delta (effective match), not "
+            "byte-reproducible from portable C (compiler register allocation); "
+            "GA exhausted 100 generations at best score 0.42; run `rebrew "
+            "prove` for PROVEN"
+        )
+        assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
-        assert (entry or {}).get("blocker", "").startswith("GA_CEILING:")
+        assert (entry or {}).get("blocker") == expected
 
     def test_document_writes_blocker_when_encoding_only(
         self, tmp_path: Path, monkeypatch: Any
@@ -2435,10 +2443,16 @@ class TestGaCeiling:
             0.42,
             100,
         )
-        assert text is not None and text.startswith("GA_CEILING: encoding-only")
-        assert "rebrew match toolchains" in text
+        expected = (
+            "GA_CEILING: encoding-only byte delta (same instructions, different "
+            "opcode bytes), so byte identity needs the original compiler build's "
+            "encodings, not a C change; GA exhausted 100 generations at best "
+            "score 0.42; try `rebrew match toolchains`, or `rebrew prove` for "
+            "PROVEN"
+        )
+        assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
-        assert (entry or {}).get("blocker", "").startswith("GA_CEILING:")
+        assert (entry or {}).get("blocker") == expected
 
     def test_injected_now_stamps_the_blocker(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A replayed run's ceiling blocker carries the injected instant, not
@@ -2463,8 +2477,15 @@ class TestGaCeiling:
             100,
             now=lambda: instant,
         )
-        assert text is not None and text.startswith("GA_CEILING: register-only")
+        expected = (
+            "GA_CEILING: register-only byte delta (effective match), not "
+            "byte-reproducible from portable C (compiler register allocation); "
+            "GA exhausted 100 generations at best score 0.42; run `rebrew "
+            "prove` for PROVEN"
+        )
+        assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
+        assert (entry or {}).get("blocker") == expected
         assert (entry or {}).get("updated_at") == instant.isoformat()
 
     def test_document_never_clobbers_existing_blocker(

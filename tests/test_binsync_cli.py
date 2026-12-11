@@ -79,10 +79,12 @@ class TestBinsyncUmbrella:
         result = _invoke(tmp_path, monkeypatch, "push", str(state), "--json")
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
-        assert payload["functions"] >= 1
+        # Fixture ships one function; ``>= 1`` also passes a push that
+        # double-counted or invented extra rows.
+        assert payload["functions"] == 1
         assert (state / "functions").is_dir()
         log = _git(state, "log", "--oneline").stdout.splitlines()
-        assert len(log) >= 2  # root commit + push commit
+        assert len(log) == 2  # root commit + push commit
 
     def test_push_then_pull_round_trips(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
@@ -107,7 +109,7 @@ class TestBinsyncUmbrella:
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
         assert "push" in payload and "pull" in payload
-        assert payload["push"]["functions"] >= 1
+        assert payload["push"]["functions"] == 1
         after = _git(state, "status", "--porcelain").stdout
         assert before == after
 
