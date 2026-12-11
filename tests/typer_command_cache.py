@@ -11,11 +11,15 @@ from __future__ import annotations
 import importlib.abc
 import importlib.util
 import sys
+import threading
 import weakref
 from typing import Any, override
 
 _BUILT: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], Any]] = weakref.WeakKeyDictionary()
 _INSTALLED = False
+#: ``WeakKeyDictionary`` is not safe for concurrent get/set; CliRunner.invoke
+#: can run from worker threads (report pools, ops serve) in the same process.
+_CACHE_LOCK = threading.Lock()
 
 
 def _registrations(app: Any) -> tuple[Any, ...]:
@@ -39,29 +43,39 @@ def _cached_command(app: Any) -> Any:
     import typer.main
 
     registrations = _registrations(app)
-    hit = _BUILT.get(app)
-    if hit is not None and hit[0] == registrations:
-        return hit[1]
+    with _CACHE_LOCK:
+        hit = _BUILT.get(app)
+        if hit is not None and hit[0] == registrations:
+            return hit[1]
+    # Build outside the lock: get_command only reads the app, and two threads
+    # racing a miss just each pay one build; the store still serializes.
     command = typer.main.get_command(app)
-    _BUILT[app] = (registrations, command)
+    with _CACHE_LOCK:
+        hit = _BUILT.get(app)
+        if hit is not None and hit[0] == registrations:
+            return hit[1]
+        _BUILT[app] = (registrations, command)
     return command
 
 
 def _patch_typer_testing(testing_mod: Any) -> None:
     global _INSTALLED
-    if _INSTALLED:
-        return
-    _INSTALLED = True
     import typer.main
 
     # typer.testing's private module global is what CliRunner.invoke calls.
-    testing_globals = vars(testing_mod)
-    if testing_globals.get("_get_command") is not typer.main.get_command:
-        raise RuntimeError(
-            "typer.testing no longer builds commands through typer.main.get_command;"
-            " update tests/typer_command_cache.py"
-        )
-    testing_globals["_get_command"] = _cached_command
+    # Install under the cache lock so a concurrent first import cannot observe
+    # ``_INSTALLED`` before ``_get_command`` is swapped.
+    with _CACHE_LOCK:
+        if _INSTALLED:
+            return
+        testing_globals = vars(testing_mod)
+        if testing_globals.get("_get_command") is not typer.main.get_command:
+            raise RuntimeError(
+                "typer.testing no longer builds commands through typer.main.get_command;"
+                " update tests/typer_command_cache.py"
+            )
+        testing_globals["_get_command"] = _cached_command
+        _INSTALLED = True
 
 
 def _install_typer_hook() -> None:

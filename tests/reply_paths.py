@@ -15,6 +15,7 @@ import importlib.abc
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any, override
 lazy from collections.abc import Iterator, Mapping
@@ -28,6 +29,11 @@ _ROOTS: list[str] = []
 _CACHED_BASE: Path | None = None
 _FOUND: list[str] = []
 _WRAPPED = False
+#: Ops serve handlers call ``run_parsed`` from worker threads; the fixture
+#: clears and drains ``_FOUND`` / ``_ROOTS`` on the main thread. Without this
+#: lock a late handler can extend after ``list(_FOUND)`` and lose findings to
+#: the drain, or seed the next test's list after ``clear``.
+_STATE_LOCK = threading.Lock()
 
 
 def _schema() -> dict[str, Any]:
@@ -50,17 +56,15 @@ def _member(schema: Any, name: str) -> Any:
     return additional if isinstance(additional, dict) else None
 
 
-def _host_paths(value: Any, schema: Any, where: str) -> Iterator[str]:
+def _host_paths(value: Any, schema: Any, where: str, roots: list[str]) -> Iterator[str]:
     if isinstance(value, dict):
         for name, item in value.items():
-            yield from _host_paths(item, _member(schema, name), f"{where}.{name}")
+            yield from _host_paths(item, _member(schema, name), f"{where}.{name}", roots)
     elif isinstance(value, list):
         items = schema.get("items") if isinstance(schema, dict) else None
         for index, item in enumerate(value):
-            yield from _host_paths(item, items, f"{where}[{index}]")
-    elif (
-        isinstance(value, str) and not _is_handle(schema) and any(root in value for root in _ROOTS)
-    ):
+            yield from _host_paths(item, items, f"{where}[{index}]", roots)
+    elif isinstance(value, str) and not _is_handle(schema) and any(root in value for root in roots):
         yield where
 
 
@@ -74,7 +78,15 @@ def _wrap_ops_module(ops: Any) -> None:
     def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]:
         reply = run_parsed(config, name, op, request)
         response = _schema()["ops"].get(name, {}).get("response")
-        _FOUND.extend(f"{name} {where}" for where in _host_paths(reply, response, "$"))
+        # Snapshot roots under the lock so a fixture refresh cannot tear the
+        # list mid-walk; record findings under the same lock so teardown's
+        # drain cannot drop a concurrent extend.
+        with _STATE_LOCK:
+            roots = list(_ROOTS)
+        hits = [f"{name} {where}" for where in _host_paths(reply, response, "$", roots)]
+        if hits:
+            with _STATE_LOCK:
+                _FOUND.extend(hits)
         return reply
 
     ops.__dict__["run_parsed"] = _checked
@@ -121,11 +133,13 @@ _install_ops_hook()
 def _no_host_path_in_replies(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     global _CACHED_BASE
     base = tmp_path_factory.getbasetemp()
-    if base != _CACHED_BASE:
-        _ROOTS[:] = sorted({str(base), str(base.resolve())})
-        _CACHED_BASE = base
-    _FOUND.clear()
+    with _STATE_LOCK:
+        if base != _CACHED_BASE:
+            _ROOTS[:] = sorted({str(base), str(base.resolve())})
+            _CACHED_BASE = base
+        _FOUND.clear()
     yield
-    if _FOUND:
+    with _STATE_LOCK:
         found, _FOUND[:] = list(_FOUND), []
+    if found:
         assert not found, f"replies name a path of the engine's host: {found}"

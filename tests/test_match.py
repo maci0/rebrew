@@ -2854,11 +2854,12 @@ class TestBatchWriteLock:
                 with lock_mod.metadata_write_lock(tmp_path, name):
                     total += 1
 
+        from thread_util import join_all
+
         threads = [threading.Thread(target=_work) for _ in range(8)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(60)
+        join_all(threads, timeout=60)
         assert total == 200
         # Reentrant: the GA batch holds the lock across update_stub_to_matched,
         # whose STATUS promotion locks the same file again.  The entry is

@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import shutil
+import threading
 from typing import Any, TextIO
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
@@ -25,6 +26,21 @@ except ImportError:  # Windows: no fcntl; msvcrt locking below takes over.
     fcntl = None  # type: ignore[assignment]
 
 _DONE = "session-cache.json"
+
+#: Same-process waiters per cache name; Windows ``msvcrt.locking`` fails
+#: instead of waiting for another thread in this process, so callers pair the
+#: file lock with one of these. Distinct names stay independent.
+_NAME_LOCKS: dict[str, threading.Lock] = {}
+_NAME_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock_for(name: str) -> threading.Lock:
+    with _NAME_LOCKS_GUARD:
+        lock = _NAME_LOCKS.get(name)
+        if lock is None:
+            lock = threading.Lock()
+            _NAME_LOCKS[name] = lock
+        return lock
 
 
 @contextlib.contextmanager
@@ -39,6 +55,13 @@ def _exclusive_lock(lock_fh: TextIO) -> Generator[None]:
         return
     import msvcrt
 
+    # ``msvcrt.locking`` locks a byte range; an empty file (fresh ``open("a")``)
+    # has no byte 0, so the lock fails. Pad once, then lock that byte. Never
+    # open the lock path with ``"w"``: truncate under a holder drops the range.
+    lock_fh.seek(0, os.SEEK_END)
+    if lock_fh.tell() < 1:
+        lock_fh.write("\0")
+        lock_fh.flush()
     lock_fh.seek(0)
     msvcrt.locking(lock_fh.fileno(), msvcrt.LK_LOCK, 1)
     try:
@@ -104,7 +127,13 @@ def build_once(
     root = shared_root(tmp_path_factory)
     directory = root / name
     done = root / f"{name}.{_DONE}"
-    with (root / f"{name}.lock").open("w") as lock, _exclusive_lock(lock):
+    # ``"a+"`` matches production ``file_lock``: create if missing, never
+    # truncate a lock file another process already holds.
+    with (
+        _thread_lock_for(name),
+        (root / f"{name}.lock").open("a+", encoding="utf-8") as lock,
+        _exclusive_lock(lock),
+    ):
         if done.is_file():
             value = _load_done(done)
             if value is not None:

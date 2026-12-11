@@ -72,3 +72,55 @@ def test_build_once_removes_directory_when_build_raises(
         build_once(tmp_path_factory, name, build)
     assert not directory.exists()
     assert not (shared_root(tmp_path_factory) / f"{name}.{_DONE_SUFFIX}").exists()
+
+
+def test_build_once_serializes_concurrent_first_callers(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Threads racing an empty cache must build once and all see that result.
+
+    The file lock covers cross-process xdist workers; the thread lock covers
+    same-process waiters (Windows ``msvcrt.locking`` fails instead of waiting).
+    Without both, concurrent first callers each mkdir/build and the later
+    ``os.replace`` of the done marker can leave a peer holding a torn tree.
+    """
+    import threading
+
+    from thread_util import join_all
+
+    name = "concurrent-first"
+    builds = 0
+    builds_lock = threading.Lock()
+    barrier = threading.Barrier(8)
+
+    def build(directory: Path) -> dict[str, Any]:
+        nonlocal builds
+        with builds_lock:
+            builds += 1
+        (directory / "artifact").write_text("once", encoding="utf-8")
+        return {"builds": 1}
+
+    results: list[tuple[Path, dict[str, Any]]] = []
+    results_lock = threading.Lock()
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            barrier.wait(timeout=30)
+            directory, value = build_once(tmp_path_factory, name, build)
+            with results_lock:
+                results.append((directory, value))
+        except BaseException as exc:
+            with results_lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=_worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    join_all(threads)
+    assert errors == []
+    assert builds == 1
+    assert len(results) == 8
+    assert {value["builds"] for _directory, value in results} == {1}
+    assert len({directory for directory, _value in results}) == 1
+    assert (results[0][0] / "artifact").read_text(encoding="utf-8") == "once"

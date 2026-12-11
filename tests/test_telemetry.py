@@ -269,12 +269,12 @@ def test_concurrent_close_closes_pooled_client_once(
     deadline = time.monotonic() + 2
     while getattr(exporter, "_client", None) is None and time.monotonic() < deadline:
         time.sleep(0.01)
+    from thread_util import join_all
+
     threads = [threading.Thread(target=stop) for _ in range(4)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-    assert not any(thread.is_alive() for thread in threads)
+    join_all(threads, timeout=10)
     assert closes == 1
     assert not exporter._thread.is_alive()
 
