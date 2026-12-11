@@ -73,7 +73,6 @@ __all__ = [
     "unclaimed",
 ]
 
-
 #: What the code-account percentage counts. Status, todo, and catalog print this.
 CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
 
@@ -413,7 +412,6 @@ class StatusReport:
 # Data collection
 # ---------------------------------------------------------------------------
 
-
 #: Cap one ``frombuffer`` / XOR chunk so a multi-hundred-MiB image never
 #: materializes two full uint8 views or one giant int (same bound spirit as
 #: ``binary.ne_compare._MATCH_CHUNK``; status keeps 4 MiB for cache locality).
@@ -595,9 +593,6 @@ def attach_file_similarity(
     if info is not None:
         # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
         # full copy of each raw section for the XOR/NumPy count.
-        # try_parse_int: bare file_offset/raw_size can be a corrupt
-        # bool/float on a hand-built BinaryInfo; True would invent a
-        # 1-byte window and shift every later section's cursor.
         ref_view, produced_view = memoryview(reference), memoryview(produced)
         windows: list[tuple[int, int, str]] = []
         for sec in info.sections.values():
@@ -683,11 +678,6 @@ def load_verify_info(
         # counted as failed.
         if not entry_data.get("status"):
             continue
-        # try_parse_int: bare int(str(va), 16) re-reads a decimal int VA as
-        # hex digits (4198400 -> 0x4198400), and a missing ``va`` field left
-        # library rows uncounted even when the entry key is the hex VA.
-        # Key fallback uses canonical_va_key (same as load_verify_details) so
-        # a bare decimal key like "4097" is not invented as 0x4097.
         _va = try_parse_int(entry_data.get("va"), base=16)
         if _va is None:
             parsed_key = canonical_va_key(va_key)
@@ -984,8 +974,6 @@ def _text_gap_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
-        # try_parse_int: a corrupt bool/float offset or size must not invent
-        # a 1-byte code window (True) or a truncated slice (12.9 -> 12).
         off = try_parse_int(sec.file_offset)
         size = try_parse_int(sec.size) or 0
         raw = try_parse_int(sec.raw_size) or 0
@@ -1036,8 +1024,6 @@ def _matching_embedded_bytes(
     section = built.sections.get(".text")
     if section is None:
         return 0
-    # try_parse_int: a corrupt bool/float .text bound must not invent a
-    # 1-byte window that credits embedded data outside the real section.
     sec_va = try_parse_int(section.va) or 0
     size = try_parse_int(section.size) or 0
     raw = try_parse_int(section.raw_size) or 0
@@ -1083,8 +1069,6 @@ def _split_tail_fill(
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for tail fill split: %s", cfg.target_binary, exc)
         return 0, list(ranges)
-    # try_parse_int: a corrupt bool/float .text window must not invent a
-    # 1-byte slice that reclassifies every native tail as non-fill.
     off = try_parse_int(sec.file_offset)
     size = try_parse_int(sec.size) or 0
     raw = try_parse_int(sec.raw_size) or 0
@@ -1257,8 +1241,6 @@ def pe_data_directory(info: BinaryInfo, kind: str) -> tuple[int, int]:
     """
     for directory in info.data_directories:
         if directory.kind == kind:
-            # try_parse_int: a corrupt bool/float directory entry must not
-            # invent a 1-byte cut (True) at VA 1 for postlink accounting.
             va = try_parse_int(directory.va) or 0
             size = try_parse_int(directory.size) or 0
             return va, size
@@ -1323,9 +1305,6 @@ def initialized_data_ranges(
         sec = info.sections.get(name)
         if sec is None:
             continue
-        # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
-        # invents 1 from bool True; a corrupt section extent must not move
-        # initialized-data accounting.
         size = try_parse_int(sec.size) or 0
         raw_size = try_parse_int(sec.raw_size) or 0
         extent = min(size, raw_size)
@@ -1362,8 +1341,6 @@ def postlink_copied_ranges(
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
-    # try_parse_int: a corrupt bool/float directory size must not invent a
-    # 1-byte cut (True) or a truncated extent (12.9 -> 12).
     iat_va = try_parse_int(iat_va) or 0
     iat_size = try_parse_int(iat_size) or 0
     imp_va = try_parse_int(imp_va) or 0
@@ -1567,8 +1544,6 @@ def collect_status(
     next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     inventory_starts = sorted(size_by_va) if text_section is not None else []
 
-    # try_parse_int: bare section.size can be a corrupt float/bool on a
-    # hand-built BinaryInfo; .data/.rdata already sanitize the same way.
     if text_section is not None:
         text_lo = try_parse_int(text_section.va) or 0
         _text_size = try_parse_int(text_section.size) or 0

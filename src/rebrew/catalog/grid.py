@@ -93,8 +93,6 @@ def _walk_extent(
 
     Raises ``ValueError`` for a zero-fill extent past that limit.
     """
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12)
-    # and invents 1 from a bool.
     size = try_parse_int(sec_data.get("size"))
     if size is None or size < 0:
         size = 0
@@ -214,10 +212,6 @@ def covered_bytes(
                 continue
             e0 = vas[0]
             e0_size = e0["size"] if type(e0) is dict else e0.size
-        # try_parse_int: a bool True is truthy and ``True < 0`` is false, so
-        # ``va + True`` would claim one invented byte; a non-integral float
-        # (12.9) would mix into the span math. Corrupt/missing registry sizes
-        # fall back to the annotation size, same as a zero entry.
         parsed = try_parse_int(sizes_get(va))
         if parsed is None or parsed <= 0:
             parsed = try_parse_int(e0_size)
@@ -594,9 +588,6 @@ def build_coverage_data(
             e_updated_at = e.updated_at
 
         reg = reg_get(va) if reg_get is not None else None
-        # try_parse_int: bool True is truthy and ``True <= 0`` is false, so a
-        # corrupt size would keep a 1-byte cell; a non-integral float would
-        # enter the span/hash arithmetic. Reject both at each candidate.
         canonical_size = try_parse_int(reg.get("canonical_size", 0) if reg is not None else 0)
         parsed_e_size = try_parse_int(e_size)
         if canonical_size is None or canonical_size <= 0:
@@ -709,7 +700,6 @@ def build_coverage_data(
                 # off` never advances the segment loop, spinning forever.
                 # Store the converted int so a numeric string cannot pass the
                 # guard into the cell arithmetic.
-                # try_parse_int: bare int() truncates 12.9->12 and OverflowErrors on inf.
                 size = try_parse_int(gdata.get("size", 4)) or 0
                 if size <= 0:
                     continue
@@ -912,10 +902,6 @@ def build_coverage_data(
                         gap_state = "thunk"
                         gap_label = thunk_offsets[sec_va + off] or None
                         # Extend to thunk's canonical size from registry.
-                        # try_parse_int: a hand-built/corrupt registry float
-                        # (12.9) or bool True would mix into gap_end and invent
-                        # a 1-byte thunk cell; reject both like the function
-                        # size path above.
                         raw_thunk = (
                             registry[sec_va + off].get("canonical_size", 0)
                             if registry and (sec_va + off) in registry

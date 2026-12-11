@@ -47,7 +47,6 @@ _EPILOG = (
     "  rebrew build check-text-placement --rounding\n"
 )
 
-
 app = typer.Typer(
     help="Compare .text function VAs of the current build against metadata addresses.",
     rich_markup_mode="rich",
@@ -78,8 +77,6 @@ def exported_symbol_vas(binary: Path) -> dict[str, int]:
         return {}
     from rebrew.utils import try_parse_int
 
-    # try_parse_int: bare int() truncates a float imagebase/RVA and reads True
-    # as 1, so every export would land at the wrong VA.
     try:
         image_base = try_parse_int(pe.optional_header.imagebase) or 0
     except AttributeError:

@@ -218,9 +218,6 @@ def find_orphans(
             ) from exc
     export_vas: set[int] = set()
     for va in getattr(cfg, "dll_exports", {}) or {}:
-        # try_parse_int: bare int() truncates 12.9 -> 12 into known_vas (hiding
-        # a real orphan or shielding the wrong address), accepts True as 1,
-        # and raises OverflowError on inf outside the TypeError/ValueError catch.
         parsed = try_parse_int(va)
         if parsed is not None:
             export_vas.add(parsed)

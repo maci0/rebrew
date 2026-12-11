@@ -90,7 +90,6 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-
 #: Overlayable fields, in report order. ``global`` is not in the default
 #: ``--fields`` set: it needs both binaries, not just function catalogs.
 _VALID_FIELDS: tuple[str, ...] = (
@@ -125,7 +124,6 @@ _JSON_KEYS: tuple[str, ...] = (
     "conflicts",
     "proposed",
 )
-
 
 # ---------------------------------------------------------------------------
 # Pure helpers
@@ -273,7 +271,6 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     sizes: dict[int, int] = {}
     for va in vas:
         entry = entries.get(va)
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         size = (try_parse_int(entry.get("canonical_size") or 0) or 0) if entry is not None else 0
         if size > 0:
             sizes[va] = size
@@ -396,8 +393,6 @@ def _apply_global_entry(
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
-    # try_parse_int: parse_int_literal(str(16.0)) rejects the integral float
-    # TOML/JSON sometimes carries ("16.0"), and bare int() truncates 12.9 -> 12.
     parsed_size = try_parse_int(entry.get("size") or 0) or 0
     if parsed_size:
         fields["size"] = parsed_size
@@ -691,7 +686,6 @@ def overlay_state(
         # addrs inside the source function's range.
         source_comments = src_comments_by_func.get(src_va)
         if source_comments:
-            # try_parse_int: int(str(12.9)) raised; bare int() truncated it.
             src_size = try_parse_int(remote.get("size") or 0) or 0
             shifted: dict[str, dict[str, Any]] = {}
             for addr, info in source_comments.items():
@@ -759,7 +753,6 @@ def overlay_state(
             # Search each source blob only in the same-named destination section.
             by_section: dict[str, dict[int, bytes]] = {}
             for src_va, entry in sorted(globals_by_va.items()):
-                # try_parse_int: bare int() truncates a remote float size (12.9 -> 12).
                 size = try_parse_int(entry.get("size") or 0) or 0
                 if size <= 0:
                     skipped += 1
@@ -910,7 +903,6 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-
 
 app = typer.Typer(
     help="Overlay a related target's BinSync names onto this target.",

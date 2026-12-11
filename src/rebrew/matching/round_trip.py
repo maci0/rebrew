@@ -86,7 +86,6 @@ _EPILOG = (
     "Supports PE and ELF binaries. Header fixups apply to PE."
 )
 
-
 app = typer.Typer(
     help="Splice every matched function back into the target PE and verify byte equality.",
     rich_markup_mode="rich",
@@ -214,8 +213,6 @@ def _collect_splice_set(
             fn = _SpliceFn(
                 symbol=resolve_symbol(ann, path),
                 va=ann.va,
-                # try_parse_int: bare int() truncates a hand-edited float
-                # size in md (12.9 -> 12); annotation size wins when valid.
                 size=try_parse_int(getattr(ann, "size", 0) or 0)
                 or try_parse_int(md.get("size", 0) or 0)
                 or 0,
@@ -424,8 +421,6 @@ def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) ->
         if not sec_name.startswith((".rodata", ".data", ".sdata")):
             continue
         sec_data = bytes(sec.content)
-        # try_parse_int: bare int() truncates a float VA/value and reads True
-        # as 1, which would index the wrong string bytes from .rodata.
         sec_va = try_parse_int(getattr(sec, "virtual_address", 0)) or 0
         raw_val = try_parse_int(getattr(sym, "value", 0)) or 0
         start = raw_val - sec_va if sec_va and raw_val >= sec_va else raw_val

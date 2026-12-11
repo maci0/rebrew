@@ -247,7 +247,6 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     jobs = option_default(jobs, None)
     if jobs is None:
-        # try_parse_int: bare int() truncates 4.9 to 4 and reads True as 1.
         parsed_jobs = try_parse_int(getattr(cfg, "default_jobs", 4))
         jobs = parsed_jobs if parsed_jobs is not None and parsed_jobs > 0 else 4
     path, sel, va_int = select_annotation(cfg, source, va, json_mode=json_output)

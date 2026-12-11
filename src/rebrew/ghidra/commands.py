@@ -245,10 +245,6 @@ def pull_data(
         else:
             entries: list[tuple[int, int, str]] = []
             for section in sections:
-                # try_parse_int: bare int() truncates a corrupt float extent
-                # (12.9 -> 12) and turns True into VA/size 1. ``or 0`` keeps a
-                # negative size (truthy); clamp so a corrupt extent cannot
-                # build a back-facing section range.
                 sec_va = try_parse_int(getattr(section, "va", 0)) or 0
                 parsed_size = try_parse_int(getattr(section, "size", 0))
                 parsed_raw = try_parse_int(getattr(section, "raw_size", 0))
@@ -573,9 +569,6 @@ def pull_data(
             name_owner[symbol_name] = va
 
             length_raw = data_info.get("length", 0)
-            # try_parse_int: bare int() truncates 16.7→16; bool True→1; a
-            # JSON string ``"16"`` from get-data must still size the array
-            # (the old isinstance ladder treated every str as length 0).
             parsed_length = try_parse_int(length_raw)
             length = max(parsed_length, 0) if parsed_length is not None else 0
             data_type = str(data_info.get("dataType") or "")

@@ -867,8 +867,6 @@ def main(
             definitions = existing_structs(sources)
         except ValueError as exc:
             error_exit(str(exc), json_mode=json_output)
-        # try_parse_int: bare int() truncates 4.9 to 4 and reads True as 1,
-        # so named-decomp offset walks used the wrong stride.
         parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 4))
         pointer_width = parsed_ptr if parsed_ptr is not None and parsed_ptr > 0 else 4
         result = apply_known_names(code, definitions, pointer_width=pointer_width)

@@ -78,8 +78,6 @@ def walk_import_slots(binary: Any) -> Iterator[tuple[str, str | None, int | None
             if slots > _MAX_IMPORT_SLOTS:
                 raise ValueError("PE import slot limit exceeded")
             if entry.is_ordinal:
-                # try_parse_int: bare int() truncates a float ordinal and
-                # invents ordinal 1 from True before the 16-bit mask.
                 ordinal = _lief_int(getattr(entry, "ordinal", None))
                 if ordinal is None:
                     yield dll, None, None, entry
@@ -119,8 +117,6 @@ def parse_pe(
         raise ValueError("PE section table disagrees with its parse")
     sections: list[_Section] = []
     for raw, s in zip(table, binary.sections, strict=True):
-        # try_parse_int: bare int() truncates float VA/size fields and
-        # invents extents from bools; drop a section rather than invent it.
         va = _lief_int(s.virtual_address)
         vs = _lief_int(s.virtual_size)
         raw_size = _lief_int(s.sizeof_raw_data)

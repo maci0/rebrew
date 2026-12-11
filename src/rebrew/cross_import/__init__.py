@@ -107,7 +107,6 @@ __all__ = [
     "verify_import",
 ]
 
-
 # ---------------------------------------------------------------------------
 # Wrappers injecting command-layer dependencies into the library submodules
 # ---------------------------------------------------------------------------
@@ -238,7 +237,6 @@ def import_function(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-
 
 app = typer.Typer(
     help="Import matched functions from another target (same code, different VAs).",
@@ -680,7 +678,6 @@ def main(
         src_va, score = matches[dst_va]
         src_status, src_file = statuses_src.get(src_va, ("", ""))
         dst_status, dst_file = statuses.get(dst_va, ("", ""))
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         dst_size = (
             (try_parse_int(entries[dst_va].get("canonical_size") or 0) or 0)
             if dst_va in entries

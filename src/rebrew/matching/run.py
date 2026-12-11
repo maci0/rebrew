@@ -865,8 +865,6 @@ def _classify_ga_ceiling(
         if diag.get("verdict") == "MATCH":
             return None
         cats = diag.get("categories", {}) or {}
-        # try_parse_int: bare int() truncates a float byte count and reads
-        # True as 1, which would mark a register/encoding ceiling wrongly.
         reg = try_parse_int((cats.get("register") or {}).get("bytes", 0)) or 0
         enc = try_parse_int((cats.get("encoding") or {}).get("bytes", 0)) or 0
         struct = try_parse_int((cats.get("structural") or {}).get("bytes", 0)) or 0

@@ -661,8 +661,6 @@ class BinaryMatchingGA:
             # so best.c never updates (concrete: best_score=float("nan")).
             self.best_score = _saturate_fitness(resume_from.best_score)
             self.applied_mutations = set(resume_from.applied_mutations)
-            # try_parse_int: bare int() truncates floats and reads True as 1,
-            # which would resume with invented restart/stagnation counters.
             self.restarts = try_parse_int(resume_from.restarts) or 0
             self.stagnant_gens = try_parse_int(resume_from.stagnant_gens) or 0
             if resume_from.rng_state:

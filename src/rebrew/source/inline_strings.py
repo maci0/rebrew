@@ -87,7 +87,6 @@ _WORD_TOKEN_RE = re.compile(r"\b\w+\b")
 _WORD_TOKEN_BYTES_RE = re.compile(rb"\b\w+\b")
 _BYTES_WORD_RE = re.compile(rb"\w+")
 
-
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Preview the globals, write nothing\n"
@@ -99,7 +98,6 @@ _EPILOG = (
     "  # Inline a.c's own char s_x[] pool\n"
     "  rebrew source inline-strings --named --files src/a.c\n"
 )
-
 
 app = typer.Typer(
     help=(
@@ -1122,7 +1120,6 @@ def inline_raw_addresses(
     # size of 0 must stay empty: ``row.get("size") or 1`` invented a 1-byte
     # claim and hid strings that start at that VA. Negative/non-integral
     # sizes claim nothing (corrupt row), not a forged one-byte span.
-    # try_parse_int: bare int() truncates a hand-edited float (12.9 -> 12).
     owned_ranges: list[tuple[int, int]] = []
     for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if not module_visible_to_target(module, cfg) or row.get("storage_kind") == "span":

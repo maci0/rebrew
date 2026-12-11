@@ -222,8 +222,6 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     magic = binary.optional_header.magic
     if magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
         raise ValueError("unsupported PE optional-header magic")
-    # try_parse_int: bare arithmetic on a float ImageBase truncates the
-    # whole section map (12.9 -> 12) and ±inf aborts the PE loader.
     image_base = try_parse_int(getattr(binary.optional_header, "imagebase", None))
     if image_base is None or image_base < 0:
         raise ValueError("PE image base is not an integral address")
@@ -338,9 +336,6 @@ def _sections_from_exec_segments(load_segments: Any) -> list[SectionInfo]:
     """
     found: list[SectionInfo] = []
     for index, segment in enumerate(load_segments):
-        # try_parse_int: bare int() truncates a float flags/size/VA
-        # (12.9 -> 12) and OverflowError on ±inf skipped the remaining
-        # executable segments.
         seg_flags = try_parse_int(getattr(segment, "flags", None))
         if seg_flags is None or not (seg_flags & _ELF_SEGMENT_FLAG_EXEC):
             continue
@@ -386,8 +381,6 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
 
     # Image base: lowest PT_LOAD segment virtual address
     load_segments = [seg for seg in binary.segments if seg.type == lief.ELF.Segment.TYPE.LOAD]
-    # try_parse_int: a float/±inf segment VA must not become the image base
-    # via bare min() + later int() truncation.
     load_vas = [
         va
         for seg in load_segments
@@ -410,8 +403,6 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
         if not raw_name:
             continue
         name: str = decode_binary_name(raw_name)
-        # try_parse_int: bare int() truncates float VA/size/flags and
-        # OverflowError on ±inf aborted the ELF loader mid-section table.
         va = try_parse_int(getattr(section, "virtual_address", None))
         vsize = try_parse_int(getattr(section, "size", None))
         raw_offset = try_parse_int(getattr(section, "offset", None))
@@ -525,8 +516,6 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
     image_base = 0
     for seg in binary.segments:
         if seg.name == "__TEXT":
-            # try_parse_int: bare assignment of a float VA truncates the
-            # Mach-O image base; ±inf aborts before sections are read.
             text_base = try_parse_int(getattr(seg, "virtual_address", None))
             if text_base is not None and text_base >= 0:
                 image_base = text_base
@@ -561,8 +550,6 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         sec_name = decode_binary_name(raw_sec_name)
 
         name = f"{seg_name}.{sec_name}" if seg_name else sec_name
-        # try_parse_int: bare int() truncates float VA/size/flags onto the
-        # wrong Mach-O section extent.
         va = try_parse_int(getattr(section, "virtual_address", None))
         vsize = try_parse_int(getattr(section, "size", None))
         sec_offset = try_parse_int(getattr(section, "offset", None))
@@ -610,7 +597,6 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-
 
 _load_binary_cache: OrderedDict[tuple[str, str], BinaryInfo] = OrderedDict()
 _load_binary_cache_bytes = 0
@@ -1608,8 +1594,6 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
             )
             frozen = frozenset()
         else:
-            # try_parse_int: bare int(... or 0) truncates a float ImageBase
-            # or IAT RVA (12.9 -> 12) and invents base/slot 1 from True.
             image_base = try_parse_int(getattr(pe, "imagebase", None))
             if image_base is None or image_base < 0:
                 image_base = 0

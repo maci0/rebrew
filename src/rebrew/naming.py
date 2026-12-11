@@ -258,7 +258,6 @@ def parse_byte_delta(blocker: str) -> int | None:
 
     return None
 
-
 # ---------------------------------------------------------------------------
 # Difficulty estimation
 # ---------------------------------------------------------------------------
@@ -302,7 +301,6 @@ def estimate_difficulty(
     if size < 400:
         return 4, "large function, complex control flow"
     return 5, "very large function, expect significant effort"
-
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -750,8 +748,6 @@ def load_data(
             # starts and treat a corrupt entry as a padding candidate there.
             starts = {f.va for f in ghidra_funcs if type(f.va) is int} | existing.keys()
             protected = existing.keys() | set(getattr(cfg, "dll_exports", {}) or {})
-            # try_parse_int: bare text_va/text_size can be a corrupt
-            # bool/float; True would invent a 1-byte .text window.
             text_va = try_parse_int(info.text_va) or 0
             text_size = try_parse_int(info.text_size) or 0
             text_hi = text_va + text_size
@@ -829,9 +825,6 @@ def inside_annotated_vas(
         for va, info in existing.items():
             if va > hi_p:
                 continue
-            # try_parse_int: ``isdecimal`` admits non-ASCII digits ``int()``
-            # accepts as a silent wrong extent (e.g. Arabic-Indic ``١٢`` -> 12),
-            # and bare int() truncates a hand-edited float size (12.9 -> 12).
             size = try_parse_int(info.get("size"))
             if size is None or size <= 0:
                 continue
@@ -929,7 +922,6 @@ def external_vas(
             if mkey in modules:
                 out_add(va)
     return out
-
 
 # ---------------------------------------------------------------------------
 # Naming conventions (from skeleton.py)

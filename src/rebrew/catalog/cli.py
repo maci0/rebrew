@@ -188,9 +188,6 @@ def run_catalog(
             reg = registry.get(e["va"])
             if reg is None:
                 continue
-            # try_parse_int: a corrupt float/bool canonical_size must not
-            # reach grow_function_extent (persisted SIZE) — ``12.9 > 12``
-            # would grow metadata to a float, and True invents SIZE 1.
             canonical = try_parse_int(reg["canonical_size"])
             ann_size = try_parse_int(e["size"])
             if (

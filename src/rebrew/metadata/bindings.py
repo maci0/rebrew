@@ -622,7 +622,6 @@ class SourceBinding:
 # Parsers
 # ---------------------------------------------------------------------------
 
-
 _STDCALL_TYPE_SIZES: dict[str, int] = {
     "double": 8,
     "__int64": 8,
@@ -2369,7 +2368,6 @@ def grow_function_extent(
     module = module or module_for_va(filepath, target_va, directory)
     if not module:
         return False
-    # try_parse_int: bare int() truncates a hand-edited float size (12.9->12).
     old_size = try_parse_int(get_entry(directory, target_va, module=module).get("size", 0)) or 0
     if new_size <= old_size:
         return False

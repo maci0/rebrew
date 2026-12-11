@@ -212,10 +212,6 @@ def _export_hash_from_pe(pe: Any) -> str | None:
         return None
     pairs: list[tuple[int, str]] = []
     for entry in entries:
-        # try_parse_int: bare int() truncates a float ordinal (12.9 -> 12)
-        # and invents ordinal 1 from True. A missing ordinal still hashes
-        # as 0 (the prior ``int(... or 0)`` contract); only a present but
-        # non-integral value is dropped.
         raw_ordinal = getattr(entry, "ordinal", None)
         if raw_ordinal is None:
             ordinal = 0
@@ -401,8 +397,6 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     """Per-section entropy directly from an already-parsed LIEF PE."""
     from rebrew.formats.binary_loader import decode_binary_name
 
-    # try_parse_int: bare int() truncates a float ImageBase/VA/size and would
-    # invent wrong section layout in the fingerprint bundle.
     image_base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
     if image_base is None or image_base < 0:
         return []

@@ -110,8 +110,6 @@ def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
     for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
         if comment.addr is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12)
-        # into the wrong comment slot, and raises OverflowError on inf.
         addr = try_parse_int(comment.addr)
         if addr is None:
             continue
@@ -145,7 +143,6 @@ def _fold_provenance_comments(
             else:
                 continue
         else:
-            # try_parse_int: bare int() truncates a corrupt float owner (12.9 -> 12).
             parsed_func = try_parse_int(raw_func)
             if parsed_func is None:
                 continue
@@ -199,7 +196,6 @@ def load_binsync_state(
                     addr = int(toml_path.stem, 16)
                 except ValueError:
                     continue
-            # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
             parsed_addr = try_parse_int(addr)
             if parsed_addr is None:
                 continue
@@ -213,7 +209,6 @@ def load_binsync_state(
                 entry["size"] = str(func.size)
             stack_vars: dict[str, dict[str, Any]] = {}
             for offset, var in (func.stack_vars or {}).items():
-                # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
                 stack_vars[str(offset)] = {
                     "name": var.name or "",
                     "type": var.type or "",
@@ -228,7 +223,6 @@ def load_binsync_state(
         addr = gvar.addr
         if addr is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
         parsed_addr = try_parse_int(addr)
         if parsed_addr is None:
             continue
@@ -306,7 +300,6 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
                 log.warning("skipping struct %s member at offset %s: bad name", name, offset)
                 continue
             member_type = member.type or "int"
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             fields[member.name] = {
                 "type": member_type,
                 "offset": offset,
@@ -317,7 +310,6 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
         structs[name.strip()] = {
             "definition": definition,
             "fields": fields,
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             "size": try_parse_int(struct.size or 0) or 0,
         }
     return structs
@@ -336,9 +328,6 @@ def load_binsync_enums(state_dir: Path) -> dict[str, dict[str, object]]:
         name = enum.name
         if not isinstance(name, str) or not name.strip():
             continue
-        # try_parse_int: bare int() truncates 12.9->12, accepts True as 1, and
-        # raises OverflowError on inf — a corrupt remote enum value must not
-        # rewrite the synthesised typedef with a wrong constant.
         raw_members: dict[str, int] = {}
         for key, value in (enum.members or {}).items():
             parsed = try_parse_int(value)
@@ -409,7 +398,6 @@ def index_local_and_catalog(cfg: ProjectConfig) -> tuple[dict[int, object], dict
                 continue
             if reg_entry.get("is_thunk"):
                 continue
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
@@ -688,9 +676,6 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "size":
         return as_metadata_int(value) if value not in (None, "") else 0
     if field == "stack_vars":
-        # try_parse_int: bare ``v.get("size") or 0`` left string ``"4"`` and
-        # float ``12.9`` alone, so sync compared them unequal to int ``4`` /
-        # refused a truncated size (same rule as normalize_stack_vars).
         return {
             str(parse_int_literal(str(k))): {
                 "name": v.get("name") or "",
@@ -765,7 +750,6 @@ def local_sync_records(
         address = getattr(entry, "va", None)
         if address is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float VA (12.9 -> 12).
         parsed_va = try_parse_int(address)
         if parsed_va is None:
             continue
@@ -2299,8 +2283,6 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         members = {}
         next_offset = 0
         for field in fields:
-            # try_parse_int: a non-integral layout value must not truncate
-            # into a wrong offset/size or raise OverflowError on inf.
             size = (
                 try_parse_int(field.get("size") or 0)
                 or try_parse_int(type_size(str(field["type"])) or 0)

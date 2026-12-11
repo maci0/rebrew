@@ -203,7 +203,6 @@ def _statements(
 # scoring
 # ---------------------------------------------------------------------------
 
-
 #: MSVC stdcall decoration (`foo@8`); never appears in C source.
 _AT_DECORATION_RE = re.compile(r"@\d+$")
 
@@ -355,8 +354,6 @@ def _score_aligned(
     if result.full_obj_bytes is not None:
         obj_bytes = result.full_obj_bytes
     metrics = align_texts(target_texts, instruction_texts(cfg, obj_bytes, section_va))
-    # try_parse_int: bare int() truncates a float pair/hunk count and reads
-    # True as 1, which would rank a climb candidate on invented metrics.
     pairs = try_parse_int(metrics["aligned_pairs"])
     hunks = try_parse_int(metrics["hunks"])
     if pairs is None or hunks is None or pairs < 0 or hunks < 0:

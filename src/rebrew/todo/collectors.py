@@ -325,8 +325,6 @@ def collect_active_functions(
         calc_delta = v_delta
         if calc_delta is None and status in FUZZY_STATUSES and not unmeasured:
             raw_bd = info.get("blocker_delta", "")
-            # try_parse_int: bare int() truncates 12.9, raises OverflowError
-            # (uncaught) on inf, and reads True as 1.
             parsed_bd = try_parse_int(raw_bd) if raw_bd else None
             calc_delta = parsed_bd if parsed_bd is not None else parse_byte_delta(blocker)
 
@@ -994,7 +992,6 @@ def zero_fill_tail_checker(
         address = fields.get("va") if va is None else va
         if address is None:
             return False
-        # try_parse_int: bare int() truncates 0x1000.9 and raises on inf.
         parsed_addr = try_parse_int(address)
         if parsed_addr is None:
             return False

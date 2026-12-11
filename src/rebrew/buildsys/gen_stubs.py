@@ -83,7 +83,6 @@ _EPILOG = (
     '  rebrew build symbol-stubs --build-cmd "build.bat"\n'
 )
 
-
 app = typer.Typer(
     help="Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019, TLINK32).",
     rich_markup_mode="rich",
@@ -97,7 +96,6 @@ _CMAKE_BACKUP_SUFFIX = ".gen-stubs.orig"
 _EXCLUDED_SUFFIX = ".c.off"
 
 # Symbol name helpers ----------------------------------------------------------
-
 
 _DEMANGLE_RE = re.compile(r"@\d+$")
 #: ``__imp__Name`` and ``__imp__Name@N`` are import-library slots, not game code.
@@ -1452,7 +1450,6 @@ _C_PRIMITIVES = {
     "const",
 }
 
-
 _DECLSPEC_RE = re.compile(r"\b(?:__declspec|_declspec|spec)\s*\([^()]*\)")
 _WS_RUN_RE = re.compile(r"\s+")
 _UINT_RE = re.compile(r"\buint\b")
@@ -1610,7 +1607,6 @@ def make_return_value(ret_type: str) -> str | None:
 
 # --- generation ---------------------------------------------------------------
 
-
 _GUESS_FUNCTION_RE = re.compile(
     r"(func_|FUN_|sub_|cleanup_|check_|compute_|create_|find_|free_|get_|"
     r"search_|setup_|locked_|rand_|crt_|debug_|log_|assert_|game_|stream_|"
@@ -1708,9 +1704,6 @@ def generate_stubs(
     const_set: set[str] = set(const_symbols or ())
     special_entries: dict[str, dict[str, typing.Any]] = specials.get("specials", {})
     bss_arrays: list[list[typing.Any]] = specials.get("bss_arrays", [])
-    # try_parse_int: bare int() turns True into a 1-byte tail and truncates
-    # 12.9 to 12 when generate_stubs is called with a raw mapping (file loads
-    # already reject those via _load_specials).
     parsed_tail = try_parse_int(specials.get("bss_tail_size", 0) or 0)
     bss_tail = parsed_tail if parsed_tail is not None and parsed_tail >= 0 else 0
 
@@ -1849,9 +1842,6 @@ def generate_stubs(
         for name, size in bss_arrays:
             if not is_safe_c_ident(name):
                 continue
-            # try_parse_int: bare int() truncates a raw-mapping float size
-            # (12.9 -> 12) and invents 1 from bool True; file loads already
-            # reject those via _is_count.
             parsed_size = try_parse_int(size)
             if parsed_size is None or parsed_size < 0:
                 continue

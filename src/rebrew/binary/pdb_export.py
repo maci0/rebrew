@@ -225,8 +225,6 @@ def read_debug_identity(pe: Any, image: bytes) -> DebugIdentity:
             continue
         signature = entry.cv_signature
         if signature == lief.PE.CodeView.SIGNATURES.PDB_70:
-            # try_parse_int: bare int() truncates a float stamp/age and
-            # OverflowError on ±inf would abort the whole export.
             stamp = try_parse_int(getattr(pe.header, "time_date_stamps", None))
             age = try_parse_int(getattr(entry, "age", None))
             if stamp is None or age is None or stamp < 0 or age < 0:
@@ -762,8 +760,6 @@ def _load_target(binary: Path) -> tuple[Any, bytes]:
 def _sections(pe: Any) -> list[Section]:
     sections: list[Section] = []
     for s in pe.sections:
-        # try_parse_int: bare int() truncates a float VA/size from a corrupt
-        # binding and would invent a wrong section contribution in the PDB.
         va = try_parse_int(getattr(s, "virtual_address", None))
         vsize = try_parse_int(getattr(s, "virtual_size", None))
         raw_size = try_parse_int(getattr(s, "sizeof_raw_data", None))

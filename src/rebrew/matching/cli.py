@@ -63,7 +63,6 @@ lazy from rebrew.utils import interruptible_pool, preset_module_key, untrusted_i
 
 log = logging.getLogger(__name__)
 
-
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -230,7 +229,6 @@ def execute_search(
         return
 
     if jobs is None:
-        # try_parse_int: bare int() truncates 4.9 to 4 and reads True as 1.
         from rebrew.utils import try_parse_int
 
         parsed_jobs = try_parse_int(getattr(cfg, "default_jobs", 4))
@@ -579,6 +577,8 @@ def execute_search(
         "Searches compile with the configured toolchain. --seed-llm --dry-run previews the seed request."
     ),
 )
+
+
 def run(
     seed_c: str | None = typer.Argument(..., metavar="source", help=SOURCE_HELP),
     cl: str | None = ClOption,
@@ -697,6 +697,8 @@ def run(
         "--dry-run lists selected functions without compiling or writing."
     ),
 )
+
+
 def batch(
     algorithm: Literal["ga", "flags", "flags-then-ga"] = typer.Option(
         "ga", "--algorithm", help="Search: ga, flags, flags-then-ga", metavar="ALGORITHM"
@@ -852,6 +854,8 @@ def batch(
         "Compares compiler flag combinations using object bytes."
     ),
 )
+
+
 def flags(
     seed_c: str | None = typer.Argument(..., metavar="source", help=SOURCE_HELP),
     cl: str | None = ClOption,
@@ -894,6 +898,8 @@ def flags(
         "Compares object bytes for each profile; --flags also searches compiler options."
     ),
 )
+
+
 def toolchains(
     seed_c: str | None = typer.Argument(..., metavar="source", help=SOURCE_HELP),
     cflags: str | None = CflagsOption,
@@ -962,6 +968,8 @@ def toolchains(
         "Reads saved GA results without compiling."
     ),
 )
+
+
 def history(
     json_output: bool = JsonOption,
     target: str | None = TargetOption,

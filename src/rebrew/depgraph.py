@@ -1312,11 +1312,6 @@ def main(
                         # Size the range from the annotated function size:
                         # a 1-byte span would never contain the call sites
                         # inside the body, so every edge resolved to None.
-                        # try_parse_int: entry.size is metadata-backed, so a
-                        # hand-edited float/bool size must read as unknown
-                        # (1-byte span), not truncated (12.9 -> 12) or crash
-                        # with OverflowError on inf, which the except below
-                        # does not catch.
                         size = max(try_parse_int(n.get("size") or 0) or 0, 1)
                         ranges.append((va, va + size, name))
             edges.extend(binary_call_edges(info, ranges))

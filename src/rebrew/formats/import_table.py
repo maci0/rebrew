@@ -186,8 +186,6 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     if opt.magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
         log.warning("PE import parse of %s: unsupported optional-header magic", binary_path)
         return None
-    # try_parse_int: bare int() truncates a float ImageBase (12.9 -> 12)
-    # and OverflowError on ±inf aborted the whole PE import table.
     imagebase = try_parse_int(getattr(opt, "imagebase", None))
     if imagebase is None or imagebase < 0:
         log.warning("PE image base unreadable for %s", binary_path)
@@ -200,8 +198,6 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 # entry; ``ordinal_<N>`` keeps the IAT slot visible, and
                 # ``ordinal`` lets callers re-derive the linker's
                 # ``__imp_<dll>_ord<N>``. 0 means a named import.
-                # try_parse_int: bare int(... or 0) truncated 12.9 -> 12 and
-                # turned True into ordinal 1.
                 raw_ordinal = getattr(fn, "ordinal", None)
                 if raw_ordinal is None:
                     ordinal = 0
@@ -329,8 +325,6 @@ def _elf_import_slots(elf: Any) -> dict[str, int]:
         name = str(relocation.symbol.name or "")
         if not name:
             continue
-        # try_parse_int: bare int() truncates a float reloc address onto
-        # the wrong GOT/PLT slot and invents slot 1 from True.
         address = try_parse_int(getattr(relocation, "address", None))
         if address is None or address < 0:
             continue
@@ -458,10 +452,7 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
         return None
     for entry in list(getattr(elf, "dynamic_entries", None) or []):
         if entry.tag == lief.ELF.DynamicEntry.TAG.MIPS_GP_VALUE:
-            # try_parse_int: bare int() truncates a float $gp and aborts
-            # on ±inf before the .got fallback can run.
-            value = try_parse_int(getattr(entry, "value", None))
-            return value if value is not None else None
+            return try_parse_int(getattr(entry, "value", None))
     got_sec = info.sections.get(".got")
     if got_sec is not None:
         got_va = try_parse_int(getattr(got_sec, "va", None))
@@ -666,8 +657,6 @@ def _find_elf_import_stub_slots(
     if elf is None:
         return stubs
 
-    # try_parse_int: bare int(r.address) truncated a float GOT slot
-    # onto a neighbouring entry and treated True as slot 1.
     pltgot: list[Any] = []
     for r in getattr(elf, "pltgot_relocations", None) or []:
         if not getattr(r, "has_symbol", False):

@@ -77,7 +77,6 @@ app = typer.Typer(
     ),
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -448,7 +447,6 @@ def export_state(
         # spans too: heuristic discovery emits switch arms (`case.0x1000ad61.*`)
         # and split bodies there, which `sync pull` would read back and propose
         # as new functions inside EXACT/RELOC code.
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         annotated_spans = sorted(
             (e.va, e.va + size)
             for e in func_entries
@@ -462,7 +460,6 @@ def export_state(
             # Skip IAT thunks; they are not user functions
             if reg_entry.get("is_thunk"):
                 continue
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue

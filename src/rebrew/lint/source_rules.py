@@ -127,7 +127,6 @@ _DATA_SECTION_NAMES_MAX = 4
 # set is built outside it.
 _DATA_SECTION_NAMES_LOCK = threading.Lock()
 
-
 # ---------------------------------------------------------------------------
 # Function index and VA staleness / ordering checks
 # ---------------------------------------------------------------------------
@@ -178,8 +177,6 @@ def build_function_index(cfg: ProjectConfig) -> tuple[set[int], list[tuple[int, 
     spans: list[tuple[int, int, str]] = []
     min_va = min_valid_va_for(cfg)
     for f in funcs:
-        # try_parse_int: bare int() truncates a hand-edited float VA/size
-        # (12.9 -> 12) and raises on inf/NaN/str/None; corrupt rows skip.
         va = try_parse_int(f.get("va"))
         if va is None:
             continue
@@ -294,8 +291,6 @@ def check_W028_stale_annotation(
     # an annotated function whose SIZE ends at or before this binding, so the
     # two annotations tile the host's range and discovery joined them.
     if host is not None and metadata is not None:
-        # try_parse_int: bare int() truncates a hand-edited float size
-        # (12.9 -> 12) and its except missed OverflowError on inf.
         host_size = try_parse_int(metadata.get((module, host[0]), {}).get("size") or 0) or 0
         if host_size and host[0] + host_size <= va_int:
             return

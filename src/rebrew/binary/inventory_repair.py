@@ -107,8 +107,6 @@ def main(
         from rebrew.utils import try_parse_int
 
         for merged in report.get("merges", []):
-            # try_parse_int: bare int() truncates a float new_size and
-            # invents extents from bool; a non-hex VA must not crash sync.
             va = try_parse_int(merged.get("va"), base=16)
             new_size = try_parse_int(merged.get("new_size"))
             if va is None or new_size is None or new_size < 0:

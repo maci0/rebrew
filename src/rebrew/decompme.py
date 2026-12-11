@@ -103,7 +103,6 @@ _EPILOG = (
     "  rebrew export decompme f.c --no-context  # Omit the C context block\n"
 )
 
-
 app = typer.Typer(
     help="Upload a function to decomp.me as a collaborative scratch.",
     rich_markup_mode="rich",
@@ -355,7 +354,6 @@ class DecompmeError(RebrewError, RuntimeError):
 # can follow a create the service already committed, so re-POSTing it leaves
 # an orphaned public scratch nobody can claim.  Only connect-stage failures
 # (``never_sent``) are safe to re-send.
-
 
 #: HTTP statuses that prove the create never ran: the service rejected the
 #: request before committing a scratch (queue-full / rate-limit / backpressure),
@@ -1002,11 +1000,6 @@ def _resolve_annotation(
                 break
         else:
             raise ValueError(f"no annotation for VA 0x{va:08x} in {source.name}")
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
-    # ``is not None``, not truthiness: ``--size 0`` must not fall through to the
-    # annotation (``0 or ann_size`` would silently keep a positive SIZE).
-    # An in-process float/bool override (Typer normally coerces ``--size``)
-    # must refuse, not truncate or invent SIZE 1 from True.
     if size_override is not None:
         size = try_parse_int(size_override)
         if size is None:
@@ -1275,7 +1268,6 @@ def main_entry() -> None:
 
 if __name__ == "__main__":
     main_entry()
-
 
 __all__ = [
     "DecompmeError",

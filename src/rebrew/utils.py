@@ -4404,14 +4404,14 @@ def parse_decimal_int(text: str) -> int:
 def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     """Parse *value* as an int, or ``None`` when it is not a valid integer.
 
-    Ints and integral floats pass through; bools and non-integral floats
-    yield ``None``; strings go through :func:`parse_int_literal`.  Callers
-    that want a fallback use this instead of a ``try``/``except`` around
-    ``int()``.
+    Ints and integral floats pass through. Bools (``int(True)`` is 1) and
+    non-integral floats (``int(12.9)`` truncates; ``±inf``/NaN raise or fail)
+    yield ``None``. Strings go through :func:`parse_int_literal`. Prefer this
+    over a bare ``int()`` or ``try``/``except`` around ``int()`` at call sites.
     """
     kind = type(value)
     if kind is int:
-        return int(value)
+        return value
     if value is None or kind is bool:
         return None
     if kind is str:

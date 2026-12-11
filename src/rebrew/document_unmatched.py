@@ -135,10 +135,6 @@ def main(
             module = info.get("module") or cfg.module
             entry = metadata.get((nfc_module(module), va)) or {}
             if info.get("status") == "STUB" and not entry.get("blocker"):
-                # try_parse_int: bare int() truncates 12.9->12 / True->1 and
-                # raises OverflowError on inf; a corrupt size is unknown.
-                # ``or 0`` keeps a negative (truthy) size; clamp so a
-                # corrupt catalog row does not seed a negative SIZE write.
                 parsed_size = try_parse_int(info.get("size"))
                 size = max(parsed_size, 0) if parsed_size is not None else 0
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}

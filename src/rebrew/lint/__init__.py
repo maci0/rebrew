@@ -157,8 +157,6 @@ def _file_lint_env_hash(
         ),
         "arch": str(getattr(cfg, "arch", "") or ""),
         "fmt": str(getattr(cfg, "binary_format", "") or ""),
-        # try_parse_int: bare int() truncates a float base/VA and reads True
-        # as 1, so a corrupt config reused another target's lint cache.
         "img_base": try_parse_int(getattr(cfg, "image_base", 0)) or 0,
         "text_va": try_parse_int(getattr(cfg, "text_va", 0)) or 0,
         "sec_res": bool(has_section_resolver),

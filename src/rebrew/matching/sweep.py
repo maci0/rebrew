@@ -327,8 +327,6 @@ def resolve_build_params(
             # ``meta["SIZE"]`` is the FIRST annotation only.  A VA- or
             # ``--symbol``-selected sibling with size 0 must not borrow that
             # span (wrong byte extract → false EXACT/NEAR_MATCHING).
-            # try_parse_int: bare int() truncates a float SIZE (12.9 -> 12)
-            # onto a shorter extract; bool True invents size 1.
             target_size = try_parse_int(meta["SIZE"])
             if target_size is None or target_size <= 0:
                 error_exit(f"Invalid SIZE metadata: {meta['SIZE']!r}", json_mode=json_output)

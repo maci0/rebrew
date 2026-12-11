@@ -24,7 +24,6 @@ def global_ranges(cfg: Any) -> dict[int, tuple[str, int]]:
     for (owner, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if preset_module_key(owner) != module or not row.get("name"):
             continue
-        # try_parse_int: bare int() truncates 12.9 -> 12 and reads True as 1.
         parsed = try_parse_int(row.get("size"))
         size = parsed if parsed is not None and parsed > 0 else 1
         out[va] = (row["name"], size)

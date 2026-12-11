@@ -72,6 +72,8 @@ app = typer.Typer(
     "headers",
     epilog="[bold]Examples:[/bold]\n\n  rebrew library headers src/library_runtime.h --dry-run",
 )
+
+
 def headers_cmd(
     files: list[Path] = typer.Argument(..., help="Project-local inventory headers to refresh"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
@@ -169,6 +171,8 @@ def headers_cmd(
         "  rebrew library bind-source 0x401000 refs/adler.c --symbol _adler32\n"
     ),
 )
+
+
 def bind_source_cmd(
     va: str = typer.Argument(..., help="Reference virtual address of a library function"),
     source: Path = typer.Argument(..., help="Project source file compiled for this function"),
@@ -384,6 +388,8 @@ def bind_source_cmd(
     "review-native",
     epilog="[bold]Examples:[/bold]\n\n  rebrew library review-native 0x401000 f.obj --symbol _f --reason proof",
 )
+
+
 def review_native_cmd(
     va: str = typer.Argument(..., help="Native library function address"),
     obj: Path = typer.Argument(..., help="Compiled i386 COFF object with the complete function"),
@@ -429,6 +435,8 @@ def _resolve_root(dir_arg: str | None) -> Path:
         "Overrides are resolved per function, nearest library configuration, then project defaults."
     ),
 )
+
+
 def show_cmd(
     directory: str = typer.Argument(".", help="Library directory (walk-up from here)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -472,6 +480,8 @@ def show_cmd(
         "Overrides are resolved per function, nearest library configuration, then project defaults."
     ),
 )
+
+
 def list_cmd(
     root: str = typer.Argument(".", help="Project root (recursively finds rebrew-libraries.toml)"),
     limit: int | None = typer.Option(None, "--limit", help="Maximum libraries to list"),
@@ -552,6 +562,8 @@ def _library_payload(
         "Overrides are resolved per function, nearest library configuration, then project defaults."
     ),
 )
+
+
 def set_cmd(
     directory: str = typer.Argument(
         ".", help="Library directory (writes rebrew-libraries.toml here)"
@@ -646,6 +658,8 @@ def set_cmd(
         "Overrides are resolved per function, nearest library configuration, then project defaults."
     ),
 )
+
+
 def rm_cmd(
     directory: str = typer.Argument(
         ".", help="Library directory (removes rebrew-libraries.toml here)"
@@ -714,6 +728,8 @@ def _library_family(object_label: str) -> str | None:
         '  rebrew library adopt 0x401000 --reason "unique LIBC body" --dry-run'
     ),
 )
+
+
 def adopt_cmd(
     va: str = typer.Argument(
         ...,
@@ -782,8 +798,6 @@ def adopt_cmd(
         error_exit(str(exc), json_mode=json_output)
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
     inventory_digest = input_digest(inventory) if inventory.is_file() else None
-    # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12),
-    # which then hid the stored-size conflict check below.
     size = native_sizes(cfg).get(address, 0) or try_parse_int(row.get("size") or 0) or 0
     if (input_digest(inventory) if inventory.is_file() else None) != inventory_digest:
         error_exit(

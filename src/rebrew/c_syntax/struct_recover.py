@@ -185,7 +185,6 @@ TYPE_WIDTHS: dict[str, int] = {
     "long int": 4,
 }
 
-
 #: Words that make a multi-word spelling a primitive (``long long``,
 #: ``unsigned int``) rather than a struct name.
 _PRIMITIVE_WORDS = frozenset(
@@ -744,7 +743,6 @@ def parse_decomp_for_structs(
 # Synthesis + merge
 # ---------------------------------------------------------------------------
 
-
 _FIELD_TYPE_FOR: dict[int, str] = {1: "char", 2: "short", 4: "int", 8: "double"}
 
 
@@ -780,8 +778,6 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     """
     from rebrew.utils import try_parse_int
 
-    # try_parse_int: bare int() truncated 1.5 -> 1 and merged distinct
-    # offsets onto one field (concrete: {1.5: {4: 1}, 4: {4: 1}}).
     coerced: dict[int, dict[int, int]] = {}
     for raw_off, slots in offsets.items():
         offset = try_parse_int(raw_off)

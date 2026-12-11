@@ -1205,8 +1205,6 @@ def main(
 
         size = native_sizes(cfg).get(va_int, 0)
         if not size:
-            # try_parse_int: bare int() truncates a hand-edited float size
-            # (12.9 -> 12) and invents size 1 from bool True.
             from rebrew.utils import try_parse_int
 
             size = (

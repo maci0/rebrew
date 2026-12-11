@@ -93,7 +93,6 @@ _EPILOG = (
     "  rebrew binary functions mini.exe --json --fields va,name\n"
 )
 
-
 app = typer.Typer(
     help="Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated.",
     rich_markup_mode="rich",
@@ -204,7 +203,6 @@ _EH_PE_APPLICATION_MASK = 0x70
 _EH_PE_OMIT = 0xFF
 #: A record length of this value means a 64-bit length follows.
 _EH_EXTENDED_LENGTH = 0xFFFFFFFF
-
 
 #: A 64-bit ULEB128 is at most 10 bytes (7 payload bits each). A longer
 #: continuation is not a length this parser can place, and an unterminated
@@ -364,9 +362,6 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             if not raw_name:
                 continue
             name = decode_binary_name(raw_name)
-            # try_parse_int: bare int() truncates a float flags/size/VA
-            # (12.9 -> 12) and OverflowError on ±inf aborted the whole
-            # discoverer before symbols were read.
             flags = try_parse_int(getattr(section, "flags", None))
             if name.startswith(".plt") or flags is None or not (flags & exec_flag):
                 continue
@@ -384,9 +379,6 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
                 seg_flags = try_parse_int(getattr(segment, "flags", None))
                 if seg_flags is None or not (seg_flags & pf_x):
                     continue
-                # try_parse_int: same float/±inf contract as section sizes
-                # above; ``or 0`` also treated a legitimate zero extent as
-                # missing and fell through to a truncated virtual_size.
                 size = try_parse_int(getattr(segment, "physical_size", None))
                 if size is None or size <= 0:
                     continue
@@ -402,9 +394,6 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
         containing = _ranges_containing(code_ranges)
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
-            # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
-            # would keep a signed-negative st_size (LIEF surfacing a high-bit
-            # unsigned extent) as a "function" that extends backward from VA.
             va = try_parse_int(getattr(symbol, "value", None))
             size = try_parse_int(getattr(symbol, "size", None))
             if va is None or size is None or size < 0:
@@ -445,8 +434,6 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
         return []
     if pe is None:
         return []
-    # try_parse_int: bare int()/arithmetic truncates a float ImageBase or
-    # RVA (12.9 -> 12) and OverflowError on ±inf aborted the discoverer.
     base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
     if base is None or base < 0:
         return []
