@@ -20,7 +20,13 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import clip_span as clip_span
-lazy from rebrew.utils import floor_pct, last_change_ns, merged_span_bytes, try_parse_int
+lazy from rebrew.utils import (
+    floor_pct,
+    last_change_ns,
+    merged_span_bytes,
+    numpy_module,
+    try_parse_int,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
 log = logging.getLogger(__name__)
@@ -408,6 +414,15 @@ class StatusReport:
 # ---------------------------------------------------------------------------
 
 
+#: Cap one ``frombuffer`` / XOR chunk so a multi-hundred-MiB image never
+#: materializes two full uint8 views or one giant int (same bound spirit as
+#: ``binary.ne_compare._MATCH_CHUNK``; status keeps 4 MiB for cache locality).
+_COMPARE_FILE_CHUNK = 4 * 1024 * 1024
+#: Below this shared size a single big-int XOR beats NumPy import/setup; at
+#: and above it, prefer the shared probe with a chunked XOR fallback.
+_COMPARE_FILE_NP_THRESHOLD = 65536
+
+
 def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview) -> tuple[int, int]:
     """Same-offset match count and span.
 
@@ -415,21 +430,36 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
     unmatched, so a truncated image cannot score as the whole reference.
     Accepts ``memoryview`` so callers can score section windows without
     copying each slice into a new ``bytes`` object.
+
+    Exact integer equality, bit for bit with a scalar per-byte walk. Routes
+    through :func:`rebrew.utils.numpy_module` so tests can force each lane the
+    same way as ``ne_compare`` / ``merged_span_bytes``; when the probe is empty
+    the chunked big-int XOR fallback keeps the same count.
     """
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
     size = min(len(reference), len(built))
-    if size >= 65536:
-        import numpy as np
-
-        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
-        built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
-        chunk = 4 * 1024 * 1024
+    if size >= _COMPARE_FILE_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
+            ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
+            built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
+            matches = 0
+            for off in range(0, size, _COMPARE_FILE_CHUNK):
+                end = min(off + _COMPARE_FILE_CHUNK, size)
+                matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+            return matches, span
+        # No numpy: chunked big-int XOR so a huge image never materializes one
+        # giant int + bytes copy (same contract as ne_compare / fingerprints).
         matches = 0
-        for off in range(0, size, chunk):
-            end = min(off + chunk, size)
-            matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+        for off in range(0, size, _COMPARE_FILE_CHUNK):
+            end = min(off + _COMPARE_FILE_CHUNK, size)
+            width = end - off
+            xor = int.from_bytes(reference[off:end], "little") ^ int.from_bytes(
+                built[off:end], "little"
+            )
+            matches += xor.to_bytes(width, "little").count(0)
         return matches, span
     # A byte matches where the XOR of the two images is zero: the big-integer XOR and
     # bytes.count run over whole words in C instead of one Python comparison per byte.
@@ -1031,46 +1061,54 @@ def compute_text_size(cfg: ProjectConfig) -> int:
         return 0
 
 
+#: Match ``utils.merged_span_bytes``: at this many claims prefer the shared
+#: NumPy probe; below it the pure-Python merge wins on setup cost.
+_MERGE_CLAIMED_NP_THRESHOLD = 4096
+
+
 def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Sort half-open intervals and union the ones that overlap or touch.
 
     Subtraction needs only the union, and a merged list is disjoint, so
     :func:`unclaimed` can bisect to the first overlapping claim instead of
     walking every earlier function in the section.
-    """
-    import sys
 
+    Exact half-open unions, bit for bit with the scalar merge below. Routes
+    through :func:`rebrew.utils.numpy_module` so tests can force each lane the
+    same way as ``merged_span_bytes`` / ``ne_compare``; when the probe is empty
+    the scalar merge keeps the same intervals.
+    """
     n = len(claimed)
-    if n >= 4096 and ("numpy" in sys.modules or n >= 100_000):
-        try:
+    if n >= _MERGE_CLAIMED_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
             import itertools
 
-            import numpy as np
-
-            arr = np.fromiter(
-                itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
-            ).reshape(-1, 2)
-            starts = arr[:, 0]
-            ends = arr[:, 1]
-            valid = ends > starts
-            if not np.any(valid):
-                return []
-            starts = starts[valid]
-            ends = ends[valid]
-            order = np.argsort(starts, kind="quicksort")
-            starts = starts[order]
-            max_ends = np.maximum.accumulate(ends[order])
-            gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
-            out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
-            out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
-            out_starts[0] = starts[0]
-            out_ends[-1] = max_ends[-1]
-            if gap_idx.size:
-                out_starts[1:] = starts[gap_idx + 1]
-                out_ends[:-1] = max_ends[gap_idx]
-            return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
-        except ImportError, OverflowError, ValueError:
-            pass
+            try:
+                arr = np.fromiter(
+                    itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
+                ).reshape(-1, 2)
+                starts = arr[:, 0]
+                ends = arr[:, 1]
+                valid = ends > starts
+                if not np.any(valid):
+                    return []
+                starts = starts[valid]
+                ends = ends[valid]
+                order = np.argsort(starts, kind="quicksort")
+                starts = starts[order]
+                max_ends = np.maximum.accumulate(ends[order])
+                gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+                out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
+                out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
+                out_starts[0] = starts[0]
+                out_ends[-1] = max_ends[-1]
+                if gap_idx.size:
+                    out_starts[1:] = starts[gap_idx + 1]
+                    out_ends[:-1] = max_ends[gap_idx]
+                return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
+            except OverflowError, ValueError:
+                pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
         if hi <= lo:
