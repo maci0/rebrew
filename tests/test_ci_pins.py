@@ -240,11 +240,21 @@ def _tools_ci_sh_files() -> tuple[Path, ...]:
 
 
 @cache
+def _makefile_target_deps() -> dict[str, set[str]]:
+    """First-rule deps for every Makefile target; pin checks reuse the map."""
+    deps: dict[str, set[str]] = {}
+    for match in re.finditer(
+        r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)$", _makefile_text()
+    ):
+        deps.setdefault(match.group("name"), set(match.group("deps").split()))
+    return deps
+
+
 def _makefile_prereqs(target: str) -> set[str]:
     """Prerequisites of a Makefile target (order-independent, no recipe lines)."""
-    match = re.search(rf"(?m)^{re.escape(target)}:(?P<deps>[^\n]*)$", _makefile_text())
-    assert match is not None, f"no {target} target in the Makefile"
-    return set(match.group("deps").split())
+    deps = _makefile_target_deps().get(target)
+    assert deps is not None, f"no {target} target in the Makefile"
+    return deps
 
 
 # Prereqs that transitively reach ensure-uv.  setup/build/sbom/add-dep pin

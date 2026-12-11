@@ -45,6 +45,34 @@ def _changelog_text() -> str:
 
 
 @cache
+def _merged_v_tags() -> tuple[str, ...]:
+    """``v*`` tags merged into HEAD; tag↔changelog gates share one ``git tag``."""
+    proc = subprocess.run(
+        # Only tags on this history: a maintenance branch carries its own
+        # release line, not another branch's later tags.
+        ["git", "tag", "--merged", "HEAD", "-l", "v*"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail(f"git tag failed in CI: {proc.stderr.strip()}")
+        pytest.skip("not a git checkout (source archive)")
+    tags = tuple(line.strip() for line in proc.stdout.splitlines() if line.strip())
+    if not tags:
+        # CI's test job sets fetch-tags: true so this runs on every PR;
+        # skip only shallow local clones without tags.
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
+        pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
+    return tags
+
+
+@cache
 def _uv_lock_text() -> str:
     """``uv.lock`` body; floor, NOTICE, and SBOM checks re-parse the same lock."""
     return (ROOT / "uv.lock").read_text(encoding="utf-8")
@@ -337,30 +365,7 @@ class TestPackagingMetadata:
         next release body; this pins the tag→section contract so it cannot
         happen again without a failing packaging test.
         """
-        import subprocess
-
-        proc = subprocess.run(
-            # Only tags on this history: a maintenance branch carries its own
-            # release line, not another branch's later tags.
-            ["git", "tag", "--merged", "HEAD", "-l", "v*"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if proc.returncode != 0:
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail(f"git tag failed in CI: {proc.stderr.strip()}")
-            pytest.skip("not a git checkout (source archive)")
-        tags = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-        if not tags:
-            # CI's test job sets fetch-tags: true so this runs on every PR;
-            # skip only shallow local clones without tags.
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
-            pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
+        tags = _merged_v_tags()
         text = _changelog_text()
         missing = [t for t in tags if f"## [{t.lstrip('v')}]" not in text]
         assert missing == [], f"CHANGELOG.md missing sections for tags: {missing}"
@@ -376,26 +381,7 @@ class TestPackagingMetadata:
         (push it) or notes for a release that never happened (drop the
         section, or fold its entries into the next tagged release).
         """
-        import subprocess
-
-        proc = subprocess.run(
-            ["git", "tag", "--merged", "HEAD", "-l", "v*"],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if proc.returncode != 0:
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail("git tag failed in CI: {proc.stderr.strip()}")
-            pytest.skip("not a git checkout (source archive)")
-        tags = {line.strip().lstrip("v") for line in proc.stdout.splitlines() if line.strip()}
-        if not tags:
-            if os.environ.get("GITHUB_ACTIONS"):
-                pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
-            pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
+        tags = {t.lstrip("v") for t in _merged_v_tags()}
         text = _changelog_text()
         sections = set(re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M))
         # Historical cuts whose tags were never pushed stay readable (and
