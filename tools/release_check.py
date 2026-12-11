@@ -77,10 +77,16 @@ def _is_bumped_past(version: str, last: str) -> bool:
     """True when ``version`` sorts strictly after the last tag's version.
 
     Compares tuples of leading numeric segments (0.10.0 > 0.9.0), stopping
-    at the first nonnumeric segment.
+    at the first nonnumeric segment. Trailing zero segments are dropped
+    first: ``1.2.0`` and ``1.2`` are the same numeric version, so comparing
+    raw tuples would call the longer spelling a bump past the shorter.
     """
     last_parts = _release_segments(last.removeprefix("v"))
     new_parts = _release_segments(version)
+    while last_parts and last_parts[-1] == 0:
+        last_parts.pop()
+    while new_parts and new_parts[-1] == 0:
+        new_parts.pop()
     return tuple(new_parts) > tuple(last_parts)
 
 
@@ -92,7 +98,7 @@ def _release_segments(version: str) -> list[int]:
     """
     segments: list[int] = []
     for part in version.split("."):
-        if not part.isascii() or not part.isdigit():
+        if not part.isascii() or not part.isdigit() or len(part) > 18:
             break
         segments.append(int(part))
     return segments

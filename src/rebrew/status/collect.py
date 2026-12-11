@@ -51,6 +51,25 @@ def _nonneg_int(value: Any) -> int | None:
     return parsed if parsed is not None and parsed >= 0 else None
 
 
+#: Digit bound for a hand-edited size string: no real extent exceeds
+#: 2**63 bytes (mirrors ``naming._bounded_int``), and checking the digit
+#: count first keeps ``int()`` off an unbounded string — a 4000-digit
+#: spelling parses under the interpreter digit limit into an absurd size
+#: that leaks into byte totals and JSON instead of reading as absent.
+_MAX_SIZE_DIGITS = len(str(2**63 - 1))
+
+
+def _size_from_string(digits: str) -> int:
+    """Annotated size from an ASCII digit string, or 0 when past 2**63-1."""
+    if len(digits) > _MAX_SIZE_DIGITS:
+        return 0
+    try:
+        value = int(digits)
+    except ValueError:
+        return 0
+    return value if value <= 2**63 - 1 else 0
+
+
 __all__ = [
     "CODE_ACCOUNT_CAPTION",
     "DATA_SECTION_ORDER",
@@ -1678,10 +1697,7 @@ def collect_status(
         # unknown instead of moving matched_bytes the wrong way.
         raw_size = info.get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            try:
-                annotated = int(raw_size)
-            except ValueError:
-                annotated = 0
+            annotated = _size_from_string(raw_size)
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory = size_by_va.get(va, 0)
@@ -1806,10 +1822,7 @@ def collect_status(
 
         raw_size = info_get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            try:
-                annotated = int(raw_size)
-            except ValueError:
-                annotated = 0
+            annotated = _size_from_string(raw_size)
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory_size = size_by_va_get(va, 0)
