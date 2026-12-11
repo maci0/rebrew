@@ -209,9 +209,7 @@ def test_every_fuzz_harness_has_a_collected_driver() -> None:
         if not remaining:
             break
         driven.update(
-            stem
-            for stem in remaining
-            if f'"{stem}"' in text or f"from {stem} import" in text
+            stem for stem in remaining if f'"{stem}"' in text or f"from {stem} import" in text
         )
     missing = sorted(harnesses - driven)
     assert not missing, f"fuzz harnesses no collected test drives: {missing}"

@@ -13,6 +13,7 @@ points at ``original/mini_pe.exe`` (the fixture PE) with one STUB function.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 from pathlib import Path
@@ -182,6 +183,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 )
 def test_json_stdout_is_pure_json(project: Path, argv: str, exit_codes: set[int]) -> None:
     """stdout is exactly one JSON document: json.loads succeeds on it."""
+    # ``binsync export`` gates on the optional ``binsync`` extra (declib)
+    # before it can emit the success payload this file pins; without the
+    # extra a bare ``uv sync`` venv exits 2 naming the fix instead. The
+    # sibling import/diff cases already expect 2 for a missing state dir,
+    # so they still pin the JSON error envelope. Skip only the export-success
+    # row when declib is absent, matching the declib-gated binsync test files.
+    if argv.startswith("binsync export") and importlib.util.find_spec("declib") is None:
+        pytest.skip("binsync extra (declib) not installed; run 'make setup'")
     if argv == "match partitions --json":
         source = project / "src" / "SERVER" / "fcn.c"
         write_source(
