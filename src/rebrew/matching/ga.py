@@ -934,9 +934,11 @@ class BinaryMatchingGA:
         obj_bytes = snapshot_obj
 
         # Size-ratio floor: reject far-too-small candidates so the GA cannot
-        # "optimize" by deleting large code blocks.
+        # "optimize" by deleting large code blocks. Compare in integers
+        # (``2 * len < target``): ``target * 0.5`` is a float, and past 2**53
+        # the half no longer lands on a whole byte.
         target_len = len(self.target_bytes)
-        if target_len > 0 and len(obj_bytes) < target_len * 0.5:
+        if target_len > 0 and len(obj_bytes) * 2 < target_len:
             _log(f"[{src_hash[:8]}] Too small: {len(obj_bytes)}B < 50% of target {target_len}B")
             return 5000000.0
 

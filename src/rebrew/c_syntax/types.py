@@ -83,6 +83,10 @@ def _known_struct_size(name: str, known_structs: dict[str, StructDef] | None) ->
 
 
 def _checked_array_size(bounds: tuple[Any, ...], elem_size: int) -> int | None:
+    # Zero/negative element size is not an object; dividing the address-space
+    # cap by it raises, and a 0-byte stride would mark any count "complete".
+    if elem_size <= 0:
+        return None
     count = 1
     limit = _MAX_OBJECT_BYTES // elem_size
     for bound in bounds:
@@ -542,23 +546,31 @@ def _field_align(
     *,
     pointer_width: int = 4,
 ) -> int:
-    """Natural alignment: arrays align by element, scalars by size (cap 4).
+    """Natural alignment: arrays align by element, scalars by size.
 
-    ``double``, ``long double``, ``long long``, and ``__int64`` align to 8
-    on 32-bit MSVC.
+    Cap is 4 on the 32-bit model (``pointer_width`` 4) and 8 when pointers
+    are 8 bytes — matching MSVC x64. ``double``, ``long double``,
+    ``long long``, and ``__int64`` align to 8 even on 32-bit MSVC. Plain
+    pointers align to ``pointer_width`` (``char c; void *p`` at width 8
+    must put ``p`` at offset 8, not 4).
     """
     text = " ".join(spelling.split())
     while text.startswith(("const ", "volatile ")):
         text = text.split(None, 1)[1].strip()
+    # Same pointer spelling type_size sizes: ``int *`` ends with ``*``.
+    # Without this, width-8 pointers fell through to the scalar cap of 4
+    # and ``char c; int *p`` laid ``p`` at offset 4 (size 12) instead of 8.
+    if text.endswith("*"):
+        return pointer_width if pointer_width > 0 else 1
     if "(" in text and "[" in text and "*" in text:
         # A pointer to an array aligns as a pointer. The ``]`` is the pointee.
         if _is_pointer_to_array(text):
-            return pointer_width
+            return pointer_width if pointer_width > 0 else 1
         # The elements of ``T (*[N])`` and ``T (*[N])[M]`` align as pointers.
         from rebrew.c_syntax.parser import abstract_pointer_array_dimensions
 
         if abstract_pointer_array_dimensions(text):
-            return pointer_width
+            return pointer_width if pointer_width > 0 else 1
     if text.endswith("]"):
         base, _, _count = text[:-1].rpartition("[")
         base = base.strip()
@@ -566,7 +578,7 @@ def _field_align(
         if base_size is None:
             return 1
         # An array aligns by its element: ``double arr[2]`` is 8-aligned, not
-        # capped at 4 like a scalar 8-byte type would be.
+        # capped like a scalar would be under the 32-bit size-4 rule.
         return _field_align(base, base_size, known, pointer_width=pointer_width)
     canon = text.removeprefix("unsigned ").removeprefix("signed ")
     aggregate = canon.removeprefix("struct ")
@@ -575,8 +587,10 @@ def _field_align(
     if canon in _EIGHT_BYTE_ALIGNED:
         return 8
     # size <= 0 (flexible ``T[0]``, or a caller that slipped past type_size)
-    # must not yield a negative align for ``_align_up``.
-    return min(size, 4) if size > 0 else 1
+    # must not yield a negative align for ``_align_up``. Scalar cap follows
+    # the pointer model: 4 on x86-32, 8 when pointers are 8 bytes.
+    align_cap = 8 if pointer_width >= 8 else 4
+    return min(size, align_cap) if size > 0 else 1
 
 
 def check_struct(
