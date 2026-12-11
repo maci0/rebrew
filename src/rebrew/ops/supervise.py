@@ -694,9 +694,7 @@ def _answer_in_child(
     # handing the child a torn generation.
     snapshot = process_env_snapshot()
     environment = (
-        {key: snapshot[key] for key in COMPILE_ENVIRONMENT if key in snapshot}
-        if compiling
-        else {}
+        {key: snapshot[key] for key in COMPILE_ENVIRONMENT if key in snapshot} if compiling else {}
     )
     # The child's own spans (a compiling child's recompile client span) export
     # under the call's trace: the endpoint rides the scrubbed environment and
