@@ -1521,6 +1521,7 @@ def _known_type_size(ctype: str, pointer_width: int | None = None) -> int | None
     return _TYPE_SIZES["int"] if bare_signed else None
 
 
+@functools.lru_cache(maxsize=_TYPE_SIZE_CACHE_ENTRIES)
 def _is_pointer_type(ctype: str) -> bool:
     """A ``T *`` declaration or a Windows pointer typedef (``HANDLE``, ``LPSTR``)."""
     return "*" in ctype or any(w in _POINTER_TYPEDEFS for w in _C_IDENT_RE.findall(ctype))

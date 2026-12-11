@@ -169,6 +169,8 @@ def _annotate_candidate_relocations(
     # bisects instead of probing every byte of the span (relocs are sparse:
     # a handful per function against thousands of instruction bytes).
     sorted_offsets = sorted(by_offset)
+    n_offsets = len(sorted_offsets)
+    bisect_left = bisect.bisect_left
     offset = 0
     for row in summary.get("instructions", []):
         candidate = row.get("candidate") or {}
@@ -181,9 +183,9 @@ def _annotate_candidate_relocations(
         if len(raw_hex) % 2:
             raise ValueError(f"candidate instruction bytes are not whole bytes: {raw_hex!r}")
         byte_count = len(raw_hex) // 2
-        lo = bisect.bisect_left(sorted_offsets, offset)
-        if lo < len(sorted_offsets) and sorted_offsets[lo] < offset + byte_count:
-            hi = bisect.bisect_left(sorted_offsets, offset + byte_count, lo=lo)
+        lo = bisect_left(sorted_offsets, offset)
+        if lo < n_offsets and sorted_offsets[lo] < offset + byte_count:
+            hi = bisect_left(sorted_offsets, offset + byte_count, lo=lo)
             candidate["relocations"] = [
                 {
                     "offset": rel_offset,
