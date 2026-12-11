@@ -72,6 +72,7 @@ __all__ = [
     "Function",
     "Global",
     "Section",
+    "clear_all_coverage_cache",
     "coverage_document",
     "load_all_coverage_from",
     "load_coverage_from",
@@ -1384,6 +1385,23 @@ _ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(
 _ALL_INFLIGHT: dict[_CoverageKey, threading.Event] = {}
 #: Bound per wait before rechecking; a waiter re-waits while the claim stays registered.
 _ALL_WAIT_TIMEOUT_S = 30.0
+
+
+def clear_all_coverage_cache() -> None:
+    """Drop every retained coverage directory scan and wake in-flight waiters.
+
+    Callers that need an empty cache (tests, forced refresh) must go through
+    this helper: an unlocked ``_ALL_CACHE.clear()`` / ``_ALL_INFLIGHT.clear()``
+    races the singleflight claim under :data:`_ALL_CACHE_LOCK` (``KeyError``,
+    or a torn dict under free-threading). In-flight leaders' events are set so
+    waiters are not parked on a removed claim.
+    """
+    with _ALL_CACHE_LOCK:
+        _ALL_CACHE.clear()
+        pending = list(_ALL_INFLIGHT.values())
+        _ALL_INFLIGHT.clear()
+    for event in pending:
+        event.set()
 
 
 def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], ...]:
