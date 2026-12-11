@@ -2382,6 +2382,72 @@ class TestCompareExitCode:
         # ``SystemExit(main())``); a regression verdict must make it 1.
         assert bench.main() == 1
 
+    def test_same_build_both_sides_exits_zero_through_main(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # A/A noise floor, end to end: the same build on both sides with
+        # tight identical samples must exit 0 (inconclusive, never a
+        # regression a rerun-until-green loop would chase). The planted
+        # slowdown above proves the same path exits 1 when doubled.
+        import platform as _platform
+        import statistics as _st
+
+        tight = [0.9, 1.0, 1.1]
+
+        def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+            fn()
+            for _ in range(repeat):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+            cpu_samples = [tight[i % 3] for i in range(repeat)]
+            return {
+                "cpu_seconds": _st.median(cpu_samples),
+                "wall_seconds": _st.median(cpu_samples),
+                "cpu_samples": cpu_samples,
+                "wall_samples": cpu_samples,
+                "child_cpu_samples": [0.0] * len(cpu_samples),
+                "child_cpu_seconds": 0.0,
+            }
+
+        monkeypatch.setattr(bench, "measure", fake_measure)
+        target = "source_purposes"
+        monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
+        row = bench._BENCHES[target]()
+        workloads = {
+            target: {
+                "ops": row["ops"],
+                "output_sha256": row["output_sha256"],
+                "cpu_seconds": 1.0,
+                "wall_seconds": 1.0,
+                "cpu_samples": tight,
+                "wall_samples": tight,
+                "child_cpu_samples": [0.0] * len(tight),
+            }
+        }
+        before = {
+            "schema": 1,
+            "clock": bench.CLOCK,
+            "benchmark_sha256": bench._runner_fingerprint(),
+            "environment": {
+                "python": sys.version,
+                "build_mode": bench.BUILD_MODE,
+                "platform": _platform.platform(),
+                "revision": "test",
+                "diff_sha256": "0" * 64,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
+                "child_cpu_counted": bench._child_cpu_counted(),
+            },
+            "benchmarks": workloads,
+        }
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)])
+        assert bench.main() == 0
+
 
 class TestDelegatedRunnerFingerprints:
     # perf10 runners delegate the timed region and verdict to

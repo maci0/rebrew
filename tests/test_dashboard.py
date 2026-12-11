@@ -357,6 +357,11 @@ def empty_dashboard(tmp_path: Path) -> Dashboard:
     return Dashboard(tmp_path / "db", snapshots=True)
 
 
+def _history_page_reads_within_budget(reads: int) -> bool:
+    """True when a 3-row history page read its rows and no more than them."""
+    return 0 < reads <= 3
+
+
 class TestQueryLayer:
     def test_function_pages_reuse_snapshot_order(self, tmp_path: Path) -> None:
         scans = 0
@@ -745,7 +750,15 @@ size = 64
         page = dashboard.history("t", offset=70, limit=3)
         assert [int(row[0], 16) for row in page["history"]] == [29, 28, 27]
         assert page["total"] == 100
-        assert reads <= 3
+        assert _history_page_reads_within_budget(reads)
+
+    def test_planted_full_history_scan_and_empty_page_fail_the_budget(self) -> None:
+        # Planted slowdown: reading every row to serve a 3-row page, and
+        # zero reads (the page never reached the history), must both fail
+        # the same comparison the live gate uses.
+        assert _history_page_reads_within_budget(3)
+        assert not _history_page_reads_within_budget(100)
+        assert not _history_page_reads_within_budget(0)
 
     def test_history_rows_carry_function_name(self, tmp_path: Path) -> None:
         """History rows name the current function and ship newest-first.

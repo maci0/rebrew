@@ -161,6 +161,11 @@ def _measured_preamble(
     return name_to_va, parses, scans
 
 
+def _metadata_dir_reads_within_budget(reads: int) -> bool:
+    """True when the batch resolved its metadata directory, few times only."""
+    return 0 < reads <= 6
+
+
 class TestSingleFileNameMap:
     def test_cold_map_resolves_metadata_directory_once_per_batch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -182,7 +187,17 @@ class TestSingleFileNameMap:
         mapping = build_name_to_va(cfg)
         assert mapping["helper"] == _HELPER_VA
         assert "only_other" not in mapping
-        assert reads <= 6
+        assert _metadata_dir_reads_within_budget(reads)
+
+    def test_planted_per_file_metadata_reads_and_empty_batch_fail_the_budget(
+        self,
+    ) -> None:
+        # Planted slowdown: resolving the metadata directory per file
+        # (40 fillers) and zero reads (the batch never resolved it) must
+        # both fail the same comparison the live gate uses.
+        assert _metadata_dir_reads_within_budget(6)
+        assert not _metadata_dir_reads_within_budget(41)
+        assert not _metadata_dir_reads_within_budget(0)
 
     def test_large_tree_parse_budget_and_one_edited_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -120,6 +120,11 @@ def _make_cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**defaults)
 
 
+def _todo_detail_reads_within_budget(reads: int) -> bool:
+    """True when details were read for the one listed row and no skipped row."""
+    return 0 < reads <= 3
+
+
 # ---------------------------------------------------------------------------
 # Scoring tests
 # ---------------------------------------------------------------------------
@@ -955,7 +960,15 @@ class TestCollectors:
         }
         items = _collect_active_functions(existing, {}, {}, {})
         assert [item.category for item in items] == [CAT_EXACT_ONLY]
-        assert detail_reads <= 3
+        assert _todo_detail_reads_within_budget(detail_reads)
+
+    def test_planted_per_row_detail_reads_and_empty_scan_fail_the_budget(self) -> None:
+        # Planted slowdown: reading size/symbol/filename for every one of
+        # the 201 rows, and zero reads (the listed row never ranked), must
+        # both fail the same comparison the live gate uses.
+        assert _todo_detail_reads_within_budget(3)
+        assert not _todo_detail_reads_within_budget(3 * 201)
+        assert not _todo_detail_reads_within_budget(0)
 
     @pytest.mark.parametrize("has_angr", [True, False])
     def test_proven_is_improve_match_work(

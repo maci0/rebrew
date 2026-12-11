@@ -490,7 +490,26 @@ class TestJumpTables:
         code = b"\xff\x24\x85\x00\x00\x50\x00" * count
         view = build_cfg_view(code, 0x401000)
         assert view["block_total"] == count
-        assert reads[0] <= 16 * count
+        assert _dispatch_reads_within_budget(reads[0], count)
+
+    def test_planted_dispatch_scan_and_empty_decode_fail_the_budget(self) -> None:
+        # Planted slowdown: the old per-dispatch whole-range scan read
+        # N x N instructions, and zero reads means the decode never ran.
+        # Both must fail the same comparison the live gate uses.
+        count = 512
+        assert _dispatch_reads_within_budget(16 * count, count)
+        assert not _dispatch_reads_within_budget(count * count, count)
+        assert not _dispatch_reads_within_budget(0, count)
+
+
+def _dispatch_reads_within_budget(reads: int, count: int) -> bool:
+    """True when the decode was read at least once and at most ~once per dispatch."""
+    return 0 < reads <= 16 * count
+
+
+def _scalar_reads_within_budget(reads: int) -> bool:
+    """True when the scalar greedy lane read at least once and stays bounded."""
+    return 0 < reads <= 65
 
 
 class TestCfgSimilarity:
@@ -581,7 +600,15 @@ class TestCfgSimilarity:
             "edge_sim": 100.0,
             "overall": 87.5,
         }
-        assert scalar_reads <= 65
+        assert _scalar_reads_within_budget(scalar_reads)
+
+    def test_planted_per_pair_scalar_scan_and_empty_lane_fail_the_budget(self) -> None:
+        # Planted slowdown: a per-pair scalar scan reads 64 x 64 scores,
+        # and zero reads means the greedy lane never ran. Both must fail
+        # the same comparison the live gate uses.
+        assert _scalar_reads_within_budget(65)
+        assert not _scalar_reads_within_budget(64 * 64)
+        assert not _scalar_reads_within_budget(0)
 
     def test_vector_lanes_match_scalar_greedy_on_every_case(self) -> None:
         """The numpy cosine/greedy lanes must not drift from the scalar form.
