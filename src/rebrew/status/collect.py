@@ -772,8 +772,12 @@ def _gap_fill(chunk: bytes, fill_bytes: bytes) -> tuple[int, int]:
     Recognize fill at the edges; zero operands inside unknown code are not
     alignment. ``bytes.strip`` scans in C.
     """
-    fill = len(chunk) - len(chunk.strip(fill_bytes))
-    lead = len(chunk) - len(chunk.lstrip(fill_bytes))
+    lead_stripped = chunk.lstrip(fill_bytes)
+    lead = len(chunk) - len(lead_stripped)
+    # Trailing fill sits after the leading run, so stripping the already
+    # left-stripped bytes gives the same interior as a full strip, without
+    # rescanning the leading fill.
+    fill = len(chunk) - len(lead_stripped.rstrip(fill_bytes))
     return fill, lead
 
 
@@ -962,7 +966,7 @@ def _matching_embedded_bytes(
     """Credit embedded data reproduced at its reference VA in the configured raw link. Each
     item (its pieces outside function claims) counts whole when every byte is equal, else not
     at all, as a function does; a byte shared by overlapping items counts once."""
-    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+    from rebrew.formats.binary_loader import load_binary
 
     raw_link = getattr(cfg, "raw_link", None)
     if not any(items) or raw_link is None:
@@ -988,13 +992,40 @@ def _matching_embedded_bytes(
     if section is None:
         return 0
     end = section.va + min(section.size, section.raw_size)
+    # Invariants for the piece loop: the built .text bounds/offset and the
+    # reference's .text offset are fixed. Slicing by offset is the verbatim
+    # body of extract_bytes_at_va(trim_padding=False) for a piece inside
+    # .text (which the bounds check already bounds to the raw extent), so
+    # no per-piece section search runs; expected length is checked before
+    # comparing, as before.
+    ref_section = reference.sections.get(".text")
+    if ref_section is None:
+        return 0
+    built_off = section.file_offset - section.va
+    ref_off = ref_section.file_offset - ref_section.va
+    built_data = built.data
+    ref_data = reference.data
+    sec_va = section.va
+    built_len = len(built_data)
+    ref_len = len(ref_data)
 
     def reproduced(lo: int, hi: int) -> bool:
-        if not section.va <= lo < hi <= end:
+        if not sec_va <= lo < hi <= end:
             return False
-        expected = extract_bytes_at_va(reference, lo, hi - lo, trim_padding=False)
-        actual = extract_bytes_at_va(built, lo, hi - lo, trim_padding=False)
-        return expected is not None and len(expected) == hi - lo and actual == expected
+        # Same extent check extract_bytes_at_va makes for the reference:
+        # a piece past its .text raw extent reads short, hence no credit.
+        if not ref_section.va <= lo < hi <= ref_section.va + min(
+            ref_section.size, ref_section.raw_size
+        ):
+            return False
+        size = hi - lo
+        b_start = built_off + lo
+        if b_start < 0 or b_start + size > built_len:
+            return False
+        r_start = ref_off + lo
+        if r_start < 0 or r_start + size > ref_len:
+            return False
+        return built_data[b_start : b_start + size] == ref_data[r_start : r_start + size]
 
     credited = [
         piece
