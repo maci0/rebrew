@@ -48,6 +48,7 @@ _TEXT = TOKENS["ink"]
 _MUTED = TOKENS["faint"]
 _MARK = TOKENS["mark"]
 _RADIUS = TOKENS["radius"][:-2]
+_LINE = TOKENS["line"]
 
 
 def _px(token: str) -> int:
@@ -95,7 +96,9 @@ def _wrap(value: str, size: int, width: float) -> list[str]:
 
 def _note_lines(notes: list[str]) -> list[str]:
     """*notes* wrapped to the footer width at caption size."""
-    return [line for note in notes for line in _wrap(note, _CAPTION, _NOTE_RIGHT - _NOTE_LEFT)]
+    # Hoisted verbatim: the width/size product is a frame constant for every note.
+    width = _NOTE_RIGHT - _NOTE_LEFT
+    return [line for note in notes for line in _wrap(note, _CAPTION, width)]
 
 
 def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
@@ -370,7 +373,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         """Size the panel rect at *panel* that starts at *y*; return the next panel's top."""
         parts[panel] = (
             f'<rect x="24" y="{y}" width="667" height="{204 + grown}" '
-            f'rx="{_RADIUS}" fill="{_PANEL}" stroke="{TOKENS["line"]}"/>'
+            f'rx="{_RADIUS}" fill="{_PANEL}" stroke="{_LINE}"/>'
         )
         return y + 216 + grown
 
