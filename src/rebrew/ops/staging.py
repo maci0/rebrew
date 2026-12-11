@@ -394,6 +394,15 @@ def binary_file(
         path.unlink(missing_ok=True)
 
 
+@contextlib.contextmanager
+def scratch_tempdir(config: WorkerConfig, prefix: str) -> Generator[Path]:
+    """A throwaway directory under the worker scratch dir, removed on exit."""
+    scratch = config.scratch_dir()
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=scratch) as temp:
+        yield Path(temp)
+
+
 def confined_dir(config: WorkerConfig, text: str, what: str) -> Path:
     """The absolute directory *text*, resolved; inside the workspace when one is set."""
     path = Path(text)
@@ -700,13 +709,8 @@ def retained_target_snapshot(
         not portable_path_parts(f.path) for f in files
     ):
         raise invalid_request("duplicate retained source path")
-    scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
-    with (
-        worker_address_comments(),
-        tempfile.TemporaryDirectory(prefix="retained-target-", dir=scratch) as temp,
-    ):
-        root = Path(temp).resolve()
+    with worker_address_comments(), scratch_tempdir(config, "retained-target-") as temp:
+        root = temp.resolve()
         with step("staging the retained snapshot"):
             destination = ops_binding("stage_retained_snapshot", stage_retained_snapshot)(
                 config, root, files, target_name, sha256, binary_key, binary_url, exclusive=False

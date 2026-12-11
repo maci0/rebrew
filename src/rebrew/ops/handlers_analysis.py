@@ -107,6 +107,7 @@ lazy from rebrew.ops.staging import (
     project_config,
     project_root,
     retained_target_snapshot,
+    scratch_tempdir,
     sha256_hex,
     stage_retained_files,
     target_config,
@@ -1391,8 +1392,7 @@ def capture_fresh_analysis(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Capture the complete baseline readset from a new, independent intake."""
     scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="analysis-capture-", dir=scratch) as temp:
+    with scratch_tempdir(config, "analysis-capture-") as temp:
         root = Path(temp).resolve()
         intake_fn = ops_binding("run_intake", run_intake)
         if intake_fn is run_intake:
@@ -1864,12 +1864,11 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     workspace = config.require_workspace()
     relative = _binary_project(config, req.project_id, req.sha256)
     scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
     with (
         binary_file(
             config, req.archive_key, req.archive_url, req.archive_sha256, "archive_key"
         ) as archive,
-        tempfile.TemporaryDirectory(prefix="project-import-", dir=scratch) as temp,
+        scratch_tempdir(config, "project-import-") as temp,
     ):
         unpacked = Path(temp).resolve() / "project"
         unpacked.mkdir()
@@ -1985,10 +1984,8 @@ def _staged_file_set(config: WorkerConfig, files: list[RetainedFile]) -> Generat
         raise invalid_request("duplicate or invalid file set path")
     if "rebrew-project.toml" not in paths:
         raise invalid_request("a file set requires rebrew-project.toml")
-    scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="file-set-", dir=scratch) as temp:
-        root = Path(temp).resolve()
+    with scratch_tempdir(config, "file-set-") as temp:
+        root = temp.resolve()
         stage_retained_files(config, root, files, exclusive=True)
         yield root
 
@@ -2154,42 +2151,41 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
     with (
         _staged_file_set(config, req.capture) as capture,
         _staged_file_set(config, req.target) as target,
+        scratch_tempdir(config, "metadata-carry-") as temp,
     ):
-        scratch = config.scratch_dir()
-        with tempfile.TemporaryDirectory(prefix="metadata-carry-", dir=scratch) as temp:
-            carried = Path(temp).resolve()
-            published = _metadata_answer(
-                lambda: describe_metadata(target, backend=published_backend(target))
-            )
-            _metadata_answer(lambda: carry_metadata(capture, target, carried))
-            reads = carried if published["files"] else capture
-            metadata = _metadata_answer(lambda: describe_metadata(reads))
-            paths = ["rebrew-project.toml"]
-            if published["files"]:
-                paths.extend(item["path"] for item in metadata["files"])
-            max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
-            files = []
-            for relative in paths:
-                data = (carried / relative).read_bytes()
-                if len(data) > max_file_bytes:
-                    raise readset_limit(
-                        f"carried metadata {relative}", len(data), max_file_bytes, "bytes"
-                    )
-                files.append(
-                    {
-                        "path": relative,
-                        "size": len(data),
-                        "digest": hashlib.sha256(data).hexdigest(),
-                        "data": base64.b64encode(data).decode("ascii"),
-                    }
+        carried = temp.resolve()
+        published = _metadata_answer(
+            lambda: describe_metadata(target, backend=published_backend(target))
+        )
+        _metadata_answer(lambda: carry_metadata(capture, target, carried))
+        reads = carried if published["files"] else capture
+        metadata = _metadata_answer(lambda: describe_metadata(reads))
+        paths = ["rebrew-project.toml"]
+        if published["files"]:
+            paths.extend(item["path"] for item in metadata["files"])
+        max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
+        files = []
+        for relative in paths:
+            data = (carried / relative).read_bytes()
+            if len(data) > max_file_bytes:
+                raise readset_limit(
+                    f"carried metadata {relative}", len(data), max_file_bytes, "bytes"
                 )
-            kept = set(paths)
-            return {
-                "files": files,
-                "remove": [item["path"] for item in published["files"] if item["path"] not in kept],
-                "metadata": metadata,
-                "attested_registry_digest": attested_registry_digest(files),
-            }
+            files.append(
+                {
+                    "path": relative,
+                    "size": len(data),
+                    "digest": hashlib.sha256(data).hexdigest(),
+                    "data": base64.b64encode(data).decode("ascii"),
+                }
+            )
+        kept = set(paths)
+        return {
+            "files": files,
+            "remove": [item["path"] for item in published["files"] if item["path"] not in kept],
+            "metadata": metadata,
+            "attested_registry_digest": attested_registry_digest(files),
+        }
 
 
 def import_project(config: WorkerConfig, req: ImportRequest) -> dict[str, Any]:

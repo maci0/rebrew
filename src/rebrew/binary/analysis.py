@@ -836,21 +836,29 @@ def _parse_decimal_imm(token: str) -> int | None:
     return None
 
 
-def _classify_x86_64_lite(
-    from_va: int, size: int, mnemonic: str, op_str: str
+def _classify_x86_lite(
+    from_va: int, mnemonic: str, op_str: str, size: int | None = None
 ) -> tuple[tuple[str, int, int], ...] | None:
-    """Fast-path x86-64 reference classification from ``disasm_lite`` text.
+    """Fast-path x86 reference classification from ``disasm_lite`` text.
 
     Returns the exact same tuple as :func:`_classify_insn` for the common
-    direct-immediate, RIP-relative, and moffs absolute forms, or ``None``
-    when full Capstone detail decoding is needed (base/index operands,
-    segment overrides on immediates, or more than two operands).
+    forms, or ``None`` when full Capstone detail decoding is needed
+    (indexed/base-relative/segmented operands or other mnemonics).
+    ``size`` is the x86-64 instruction length, needed for RIP-relative
+    targets; ``None`` selects x86-32 absolute addressing.
     """
+    abs_mem = _parse_abs_mem_hex
+
+    def mem_target(operand: str) -> int | None:
+        if size is not None:
+            return _rip_relative_target(from_va, size, operand) or abs_mem(operand)
+        return abs_mem(operand)
+
     if mnemonic in ("call", "jmp"):
         imm = _parse_pure_hex(op_str)
         if imm is not None:
             return ((mnemonic, from_va, imm),)
-        target = _rip_relative_target(from_va, size, op_str)
+        target = mem_target(op_str)
         if target is not None:
             return ((f"iat_{mnemonic}", from_va, target),)
         return None
@@ -858,127 +866,14 @@ def _classify_x86_64_lite(
         imm = _parse_pure_hex(op_str)
         if imm is not None:
             return (("push", from_va, imm),)
-        target = _rip_relative_target(from_va, size, op_str)
-        if target is not None:
-            return (("push_mem", from_va, target),)
-        return None
-    if mnemonic == "mov":
-        sep = op_str.find(", ")
-        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+        # x86-64 lite claims only RIP-relative push; detail reports a bare
+        # ``push`` for other memory operands, so those defer to Capstone.
+        if size is not None:
+            target = _rip_relative_target(from_va, size, op_str)
+            if target is not None:
+                return (("push_mem", from_va, target),)
             return None
-        lhs = op_str[:sep]
-        rhs = op_str[sep + 2 :]
-        if ":" in lhs or ":" in rhs:
-            return None
-        rhs_imm = _parse_pure_hex(rhs)
-        if rhs_imm is not None:
-            if "[" not in lhs:
-                return (("mov", from_va, rhs_imm),)
-            lhs_addr = _rip_relative_target(from_va, size, lhs) or _parse_abs_mem_hex(lhs)
-            if lhs_addr is not None:
-                return (("mov", from_va, rhs_imm), ("mov_mem_store", from_va, lhs_addr))
-            return None
-        rhs_dec = _parse_decimal_imm(rhs)
-        if rhs_dec is not None and "[" in lhs:
-            lhs_addr = _rip_relative_target(from_va, size, lhs)
-            if lhs_addr is not None:
-                return (("mov", from_va, rhs_dec), ("mov_mem_store", from_va, lhs_addr))
-            return None
-        if "[" not in lhs:
-            rhs_addr = _rip_relative_target(from_va, size, rhs) or _parse_abs_mem_hex(rhs)
-            if rhs_addr is not None:
-                return (("mov_mem", from_va, rhs_addr),)
-            return None
-        if "[" not in rhs:
-            lhs_addr = _rip_relative_target(from_va, size, lhs) or _parse_abs_mem_hex(lhs)
-            if lhs_addr is not None:
-                return (("mov_mem_store", from_va, lhs_addr),)
-        return None
-    if mnemonic == "movabs":
-        # moffs absolute load/store: detail falls to the generic mem path,
-        # whose _mem_absolute masks the 64-bit moffs displacement to 32 bits.
-        # The immediate form (``movabs rax, imm64``) has no memory operand,
-        # so detail returns () there too.
-        addr = _parse_abs_mem_hex(op_str)
-        if addr is not None:
-            return (("movabs_mem", from_va, addr & 0xFFFFFFFF),)
-        if "[" not in op_str:
-            return ()
-        return None
-    if mnemonic == "lea":
-        sep = op_str.find(", ")
-        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
-            return None
-        rhs = op_str[sep + 2 :]
-        if ":" in rhs:
-            return None
-        target = _rip_relative_target(from_va, size, rhs)
-        if target is not None:
-            return (("lea", from_va, target),)
-        return None
-    if mnemonic == "cmp":
-        sep = op_str.find(", ")
-        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
-            return None
-        lhs = op_str[:sep]
-        rhs = op_str[sep + 2 :]
-        if ":" in lhs or ":" in rhs:
-            return None
-        rhs_imm = _parse_pure_hex(rhs)
-        if rhs_imm is not None:
-            if "[" not in lhs:
-                return (("cmp", from_va, rhs_imm),)
-            lhs_addr = _rip_relative_target(from_va, size, lhs)
-            if lhs_addr is not None:
-                return (("cmp", from_va, rhs_imm), ("cmp_mem", from_va, lhs_addr))
-            return None
-        rhs_dec = _parse_decimal_imm(rhs)
-        if rhs_dec is not None and "[" in lhs:
-            lhs_addr = _rip_relative_target(from_va, size, lhs)
-            if lhs_addr is not None:
-                return (("cmp", from_va, rhs_dec), ("cmp_mem", from_va, lhs_addr))
-            return None
-        if "[" not in lhs:
-            rhs_addr = _rip_relative_target(from_va, size, rhs)
-            if rhs_addr is not None:
-                return (("cmp_mem", from_va, rhs_addr),)
-        if "[" not in rhs:
-            lhs_addr = _rip_relative_target(from_va, size, lhs)
-            if lhs_addr is not None:
-                return (("cmp_mem", from_va, lhs_addr),)
-        return None
-    # Generic absolute memory operand (add/and/inc/test/... [rip + disp]):
-    # detail returns the first absolute mem operand's ``<mnemonic>_mem``.
-    if ":" not in op_str:
-        target = _rip_relative_target(from_va, size, op_str)
-        if target is not None:
-            return ((f"{mnemonic}_mem", from_va, target),)
-    return None
-
-
-def _classify_x86_32_lite(
-    from_va: int, mnemonic: str, op_str: str
-) -> tuple[tuple[str, int, int], ...] | None:
-    """Fast-path x86-32 reference classification from ``disasm_lite`` text.
-
-    Returns the exact same tuple as :func:`_classify_insn` for the common
-    direct-immediate and absolute-memory forms (``call``, ``jmp``, ``push``,
-    ``lea``, ``mov``, ``cmp``), or ``None`` when full Capstone detail decoding
-    is needed (indexed/base-relative/segmented operands or other mnemonics).
-    """
-    if mnemonic in ("call", "jmp"):
-        imm = _parse_pure_hex(op_str)
-        if imm is not None:
-            return ((mnemonic, from_va, imm),)
-        addr = _parse_abs_mem_hex(op_str)
-        if addr is not None:
-            return ((f"iat_{mnemonic}", from_va, addr),)
-        return None
-    if mnemonic == "push":
-        imm = _parse_pure_hex(op_str)
-        if imm is not None:
-            return (("push", from_va, imm),)
-        addr = _parse_abs_mem_hex(op_str)
+        addr = abs_mem(op_str)
         if addr is not None:
             return (("push_mem", from_va, addr),)
         return None
@@ -994,25 +889,42 @@ def _classify_x86_32_lite(
         if rhs_imm is not None:
             if "[" not in lhs:
                 return (("mov", from_va, rhs_imm),)
-            lhs_addr = _parse_abs_mem_hex(lhs)
+            lhs_addr = mem_target(lhs)
             if lhs_addr is not None:
                 return (("mov", from_va, rhs_imm), ("mov_mem_store", from_va, lhs_addr))
             return None
+        if size is not None:
+            rhs_dec = _parse_decimal_imm(rhs)
+            if rhs_dec is not None and "[" in lhs:
+                lhs_addr = _rip_relative_target(from_va, size, lhs)
+                if lhs_addr is not None:
+                    return (("mov", from_va, rhs_dec), ("mov_mem_store", from_va, lhs_addr))
+                return None
         if "[" not in lhs:
-            rhs_addr = _parse_abs_mem_hex(rhs)
+            rhs_addr = mem_target(rhs)
             if rhs_addr is not None:
                 return (("mov_mem", from_va, rhs_addr),)
             return None
         if "[" not in rhs:
-            lhs_addr = _parse_abs_mem_hex(lhs)
+            lhs_addr = mem_target(lhs)
             if lhs_addr is not None:
                 return (("mov_mem_store", from_va, lhs_addr),)
+        return None
+    if mnemonic == "movabs" and size is not None:
+        # moffs absolute load/store: detail masks the 64-bit displacement to
+        # 32 bits; the immediate form has no memory operand, so detail is ().
+        addr = abs_mem(op_str)
+        if addr is not None:
+            return (("movabs_mem", from_va, addr & 0xFFFFFFFF),)
+        if "[" not in op_str:
+            return ()
         return None
     if mnemonic == "lea":
         sep = op_str.find(", ")
         if sep < 0 or op_str.find(", ", sep + 2) >= 0:
             return None
-        rhs_addr = _parse_abs_mem_hex(op_str[sep + 2 :])
+        rhs = op_str[sep + 2 :]
+        rhs_addr = mem_target(rhs)
         if rhs_addr is not None:
             return (("lea", from_va, rhs_addr),)
         return None
@@ -1022,11 +934,43 @@ def _classify_x86_32_lite(
             return None
         lhs = op_str[:sep]
         rhs = op_str[sep + 2 :]
+        if size is not None:
+            if ":" in lhs or ":" in rhs:
+                return None
+            rhs_imm = _parse_pure_hex(rhs)
+            if rhs_imm is not None:
+                if "[" not in lhs:
+                    return (("cmp", from_va, rhs_imm),)
+                lhs_addr = _rip_relative_target(from_va, size, lhs)
+                if lhs_addr is not None:
+                    return (("cmp", from_va, rhs_imm), ("cmp_mem", from_va, lhs_addr))
+                return None
+            rhs_dec = _parse_decimal_imm(rhs)
+            if rhs_dec is not None and "[" in lhs:
+                lhs_addr = _rip_relative_target(from_va, size, lhs)
+                if lhs_addr is not None:
+                    return (("cmp", from_va, rhs_dec), ("cmp_mem", from_va, lhs_addr))
+                return None
+            if "[" not in lhs:
+                rhs_addr = _rip_relative_target(from_va, size, rhs)
+                if rhs_addr is not None:
+                    return (("cmp_mem", from_va, rhs_addr),)
+            if "[" not in rhs:
+                lhs_addr = _rip_relative_target(from_va, size, lhs)
+                if lhs_addr is not None:
+                    return (("cmp_mem", from_va, lhs_addr),)
+            return None
         if "[" not in lhs and ":" not in lhs:
             rhs_imm = _parse_pure_hex(rhs)
             if rhs_imm is not None:
                 return (("cmp", from_va, rhs_imm),)
         return None
+    # Generic absolute memory operand (add/and/inc/test/... [rip + disp]):
+    # detail returns the first absolute mem operand's ``<mnemonic>_mem``.
+    if size is not None and ":" not in op_str:
+        target = _rip_relative_target(from_va, size, op_str)
+        if target is not None:
+            return ((f"{mnemonic}_mem", from_va, target),)
     return None
 
 
@@ -1099,9 +1043,12 @@ def scan_references(
                             None
                             if include_indexed
                             else (
-                                _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
-                                if is_x86_64
-                                else _classify_x86_32_lite(address, mnemonic, op_str)
+                                _classify_x86_lite(
+                                    address,
+                                    mnemonic,
+                                    op_str,
+                                    insn_size if is_x86_64 else None,
+                                )
                             )
                         )
                         if lite_refs is not None:
@@ -1123,10 +1070,11 @@ def scan_references(
                 ):
                     if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
                         if not include_indexed:
-                            lite_refs = (
-                                _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
-                                if is_x86_64
-                                else _classify_x86_32_lite(address, mnemonic, op_str)
+                            lite_refs = _classify_x86_lite(
+                                address,
+                                mnemonic,
+                                op_str,
+                                insn_size if is_x86_64 else None,
                             )
                             if lite_refs is not None:
                                 if held is not None:
@@ -1213,10 +1161,11 @@ def data_references(
             if mnemonic == "db" or not _prints_image_address(op_str, starts, ends):
                 continue
             if not include_indexed:
-                lite_refs = (
-                    _classify_x86_64_lite(address, insn_size, mnemonic, op_str)
-                    if info.arch == "x86_64"
-                    else _classify_x86_32_lite(address, mnemonic, op_str)
+                lite_refs = _classify_x86_lite(
+                    address,
+                    mnemonic,
+                    op_str,
+                    insn_size if info.arch == "x86_64" else None,
                 )
                 if lite_refs is not None:
                     for kind, from_va, to_va in lite_refs:
@@ -1297,9 +1246,12 @@ def reachable_code(
                 if not screen or _prints_image_address(op_str, starts, ends):
                     lite_refs = (
                         (
-                            _classify_x86_64_lite(addr, insn_size, mnem, op_str)
-                            if info.arch == "x86_64"
-                            else _classify_x86_32_lite(addr, mnem, op_str)
+                            _classify_x86_lite(
+                                addr,
+                                mnem,
+                                op_str,
+                                insn_size if info.arch == "x86_64" else None,
+                            )
                         )
                         if screen and not include_indexed
                         else None

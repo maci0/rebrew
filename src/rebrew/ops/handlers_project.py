@@ -82,6 +82,7 @@ lazy from rebrew.ops.staging import (
     project_root,
     retained_metadata_backend,
     retained_target_snapshot,
+    scratch_tempdir,
     stage_retained_snapshot,
     target_config,
     target_options,
@@ -233,37 +234,37 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     root = project_root(config, req.project_dir)
     target = target_options(root, req.sha256)
     signatures = req.signatures
-    scratch = config.scratch_dir()
-    with binary_file(
-        config, signatures.file, signatures.url, signatures.sha256, "signatures.file"
-    ) as path:
-        scratch.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="flirt-", dir=scratch) as directory:
-            reference = Path(directory) / f"reference.{req.format}"
-            shutil.copyfile(path, reference)
-            try:
-                if req.format == "sig":
-                    # The child gets the inflated body, so only this process inflates.
-                    reference.write_bytes(inflated_sig(reference.read_bytes(), reference.name))
-                # The child compiles them too; a panic there would be its 500.
-                compile_signatures(parse_signature_file(reference))
-            except SignatureFileError:
-                raise OpsError(
-                    f"the signatures are not a {req.format} file python-flirt reads, "
-                    f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes",
-                    code=MALFORMED_SIGNATURES,
-                    status=422,
-                ) from None
-            arguments = ["library", "scan-signatures", "--json", f"--min-size={req.min_size}"]
-            report = run_rebrew(
-                [*arguments, *target, "--", directory],
-                root,
-                ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
-            )
-            # The caller's one file sits in a directory without an index, so the scan can
-            # leave none out for an unstated architecture: the reply does not carry the count.
-            report.pop("skipped_unknown_architecture", None)
-            return report
+    with (
+        binary_file(
+            config, signatures.file, signatures.url, signatures.sha256, "signatures.file"
+        ) as path,
+        scratch_tempdir(config, "flirt-") as directory,
+    ):
+        reference = Path(directory) / f"reference.{req.format}"
+        shutil.copyfile(path, reference)
+        try:
+            if req.format == "sig":
+                # The child gets the inflated body, so only this process inflates.
+                reference.write_bytes(inflated_sig(reference.read_bytes(), reference.name))
+            # The child compiles them too; a panic there would be its 500.
+            compile_signatures(parse_signature_file(reference))
+        except SignatureFileError:
+            raise OpsError(
+                f"the signatures are not a {req.format} file python-flirt reads, "
+                f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes",
+                code=MALFORMED_SIGNATURES,
+                status=422,
+            ) from None
+        arguments = ["library", "scan-signatures", "--json", f"--min-size={req.min_size}"]
+        report = run_rebrew(
+            [*arguments, *target, "--", str(directory)],
+            root,
+            ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
+        )
+        # The caller's one file sits in a directory without an index, so the scan can
+        # leave none out for an unstated architecture: the reply does not carry the count.
+        report.pop("skipped_unknown_architecture", None)
+        return report
 
 
 def verify_function(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]:
@@ -409,9 +410,7 @@ def _run_candidate(
         or any(not portable_path_parts(path) for path in paths)
     ):
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="verify-candidate-", dir=scratch) as temp:
+    with scratch_tempdir(config, "verify-candidate-") as temp:
         root = Path(temp).resolve()
         destination = stage_retained_snapshot(
             config,
@@ -897,9 +896,7 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
     paths = [f.path for f in req.files]
     if len(set(paths)) != len(paths) or req.source not in paths:
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.scratch_dir()
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="flag-search-", dir=scratch) as temp:
+    with scratch_tempdir(config, "flag-search-") as temp:
         root = Path(temp).resolve()
         destination = stage_retained_snapshot(
             config,

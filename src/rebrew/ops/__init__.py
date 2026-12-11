@@ -371,6 +371,7 @@ lazy from rebrew.ops.staging import project_file as project_file
 lazy from rebrew.ops.staging import project_root as project_root
 lazy from rebrew.ops.staging import retained_metadata_backend as retained_metadata_backend
 lazy from rebrew.ops.staging import retained_target_snapshot as retained_target_snapshot
+lazy from rebrew.ops.staging import scratch_tempdir as scratch_tempdir
 lazy from rebrew.ops.staging import sha256_hex as sha256_hex
 lazy from rebrew.ops.staging import stage_retained_binary as stage_retained_binary
 lazy from rebrew.ops.staging import stage_retained_files as stage_retained_files

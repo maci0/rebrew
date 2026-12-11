@@ -102,25 +102,22 @@ def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.where(a == b, 1.0, out)
 
 
+#: ``(left, right, unique_right, inverse_right, precomputed_table, inverse_left)``;
+#: the middle four are ``None`` when no unique-count table is precomputed.
+_CountSpec = tuple[
+    "np.ndarray",
+    "np.ndarray",
+    "np.ndarray | None",
+    "np.ndarray | None",
+    "np.ndarray | None",
+    "np.ndarray | None",
+]
+
+
 def _prepare_score_inputs(
     sigs_a: list[dict[str, Any]],
     sigs_b: list[dict[str, Any]],
-) -> tuple[
-    np.ndarray,
-    np.ndarray,
-    np.ndarray,
-    np.ndarray,
-    list[
-        tuple[
-            np.ndarray,
-            np.ndarray,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-        ]
-    ],
-]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[_CountSpec]]:
     """Encode signature lists into scaled histogram matrices, norms, and count specs."""
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
@@ -178,16 +175,7 @@ def _prepare_score_inputs(
 
     counts = [(_count_vec(sigs_a, key), _count_vec(sigs_b, key)) for key in ("calls", "branches")]
     # Precompute unique count tables once across all row blocks.
-    count_specs: list[
-        tuple[
-            np.ndarray,
-            np.ndarray,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-        ]
-    ] = []
+    count_specs: list[_CountSpec] = []
     for left, right in counts:
         if left.size * right.size >= _COUNT_TABLE_MIN_CELLS:
             ub, ib = np.unique(right, return_inverse=True)
@@ -211,16 +199,7 @@ def _score_block(
     na_rows: np.ndarray,
     nb: np.ndarray,
     rows: slice,
-    count_specs: list[
-        tuple[
-            np.ndarray,
-            np.ndarray,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-            np.ndarray | None,
-        ]
-    ],
+    count_specs: list[_CountSpec],
     *,
     round_floor: bool = True,
 ) -> None:
