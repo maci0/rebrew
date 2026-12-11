@@ -537,8 +537,10 @@ def _rewrite_response_files(
             value = copy_arg(value) if value.startswith("@") else _rewrite_args(mode, [value])[0]
             return '"' + value + '"' if quoted else value
 
-        content = _RSP_TOKEN_RE.sub(rewrite, content)
-        active.remove(source)
+        try:
+            content = _RSP_TOKEN_RE.sub(rewrite, content)
+        finally:
+            active.discard(source)
         dest = directory / (uuid.uuid4().hex + ".rsp")
         dest.write_text(content, encoding="utf-8", errors="surrogateescape", newline="")
         return "@" + _to_w(str(dest))

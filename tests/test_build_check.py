@@ -1145,3 +1145,36 @@ def test_groups_exact_index_hands_out_copies_not_the_cache(tmp_path: Path) -> No
     first[0]["poison"] = (0, "poison")
     second = build_check._groups_exact_index(build, None, groups, tmp_path, identity)
     assert "poison" not in second[0]
+
+
+def test_cc_pin_index_hands_out_copies_not_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller mutating its pins must not poison the memoized compile-commands pins."""
+    import json
+
+    from rebrew.buildsys import check as build_check
+
+    monkeypatch.setattr(build_check, "is_racy_stat", lambda _ns: False)
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(build),
+                    "arguments": ["cl", "/O2", "-c", str(tmp_path / "one.c")],
+                    "file": str(tmp_path / "one.c"),
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    cc = build_check.parse_compile_commands(build)
+    assert cc is not None
+    first, _index = build_check._cc_pin_index(build, cc)
+    key = next(iter(first))
+    first[key] = ("evil", "/OPOISON")
+    second, _index2 = build_check._cc_pin_index(build, cc)
+    assert second[key] != ("evil", "/OPOISON")
+    assert build_check.per_file_pin(tmp_path / "one.c", build) != ("evil", "/OPOISON")

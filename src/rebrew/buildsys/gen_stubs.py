@@ -95,6 +95,27 @@ _CMAKE_BACKUP_SUFFIX = ".gen-stubs.orig"
 #: Name ``--exclude`` TUs are moved to while the build runs.
 _EXCLUDED_SUFFIX = ".c.off"
 
+#: Per-root thread locks pairing with :func:`rebrew.metadata.locking.file_transaction`
+#: on ``CMakeLists.txt``: two concurrent ``_run_build`` calls on one root would
+#: otherwise race the backup/recover renames and leave the tree blanked.
+_BUILD_ROOT_LOCKS: dict[str, threading.Lock] = {}
+_BUILD_ROOT_LOCKS_GUARD = threading.Lock()
+
+
+def _build_root_thread_lock(root: Path) -> threading.Lock:
+    """Return the in-process lock that serializes builds on *root*."""
+    try:
+        key = str(root.resolve())
+    except OSError:
+        key = str(root)
+    with _BUILD_ROOT_LOCKS_GUARD:
+        lock = _BUILD_ROOT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _BUILD_ROOT_LOCKS[key] = lock
+        return lock
+
+
 # Symbol name helpers ----------------------------------------------------------
 
 _DEMANGLE_RE = re.compile(r"@\d+$")
@@ -2058,6 +2079,21 @@ def _run_build(
     redirection should ``2>&1 | rebrew build symbol-stubs`` instead of embedding
     shell metacharacters in ``--build-cmd``.
     """
+    with _build_root_thread_lock(root):
+        from rebrew.metadata.locking import file_transaction
+
+        with file_transaction(root, "CMakeLists.txt"):
+            return _run_build_locked(root, build_cmd, exclude_file, cmake_stub_var, json_mode)
+
+
+def _run_build_locked(
+    root: Path,
+    build_cmd: str,
+    exclude_file: Path | None,
+    cmake_stub_var: str | None,
+    json_mode: bool = False,
+) -> str:
+    """Body of :func:`_run_build`, called under the per-root build lock."""
     try:
         argv = safe_shlex_split(build_cmd)
     except ValueError as exc:

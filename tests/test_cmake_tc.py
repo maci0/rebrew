@@ -1369,3 +1369,28 @@ def test_wineprefix_thread_lock_aliases_resolved_paths(tmp_path: Path) -> None:
     prefix.mkdir()
     aliased = tmp_path / "other" / ".." / "wineprefix"
     assert cmake_tc._wineprefix_thread_lock(prefix) is cmake_tc._wineprefix_thread_lock(aliased)
+
+
+def test_response_file_error_does_not_poison_later_args(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failing nested rewrite must not leave its source marked active, or a
+    later legitimate reference to the same file reads as recursive."""
+    from rebrew.buildsys.cmake_tc import _rewrite_response_files
+
+    (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    inner = tmp_path / "inner.rsp"
+    inner.write_text("/MACHINE:I386\n", encoding="utf-8")
+    outer = tmp_path / "outer.rsp"
+    outer.write_text("@" + str(inner) + " /BADTOKEN\n", encoding="utf-8")
+    output = tmp_path / "copies"
+    output.mkdir()
+    # First call fails inside the nested rewrite; the retry against the same
+    # file (now valid) must succeed instead of reporting recursion.
+    outer.write_text("@" + str(tmp_path / "missing.rsp") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        _rewrite_response_files("link", ["@" + str(outer)], output)
+    outer.write_text("@" + str(inner) + "\n", encoding="utf-8")
+    rewritten = _rewrite_response_files("link", ["@" + str(outer)], output)
+    assert len(rewritten) == 1 and rewritten[0].startswith("@")
