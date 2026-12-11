@@ -264,8 +264,10 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
     bits = 16
     out = bytearray()
     append = out.append
-    while True:
+
+    def getbit() -> int:
         # Consume one LSB-first control bit (refill on the 16th bit).
+        nonlocal si, bp, bits
         v = bp & 1
         if bits == 1:
             bp = int(_UNPACK_U16(data, si)[0])
@@ -274,7 +276,10 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
         else:
             bp >>= 1
             bits -= 1
-        if v:
+        return v
+
+    while True:
+        if getbit():
             if len(out) >= max_out:
                 raise NotLzexeError(
                     f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes"
@@ -282,16 +287,7 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
             append(data[si])  # literal
             si += 1
             continue
-        # Consume one LSB-first control bit (refill on the 16th bit).
-        v = bp & 1
-        if bits == 1:
-            bp = int(_UNPACK_U16(data, si)[0])
-            si += 2
-            bits = 16
-        else:
-            bp >>= 1
-            bits -= 1
-        if v:
+        if getbit():
             # Word match: span = low byte, len = high byte.
             span = data[si]
             si += 1
@@ -309,24 +305,8 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
                 length = b2 + 1
         else:
             # Short match: 2 length bits + distance byte.
-            v = bp & 1
-            if bits == 1:
-                bp = int(_UNPACK_U16(data, si)[0])
-                si += 2
-                bits = 16
-            else:
-                bp >>= 1
-                bits -= 1
-            length = (v << 1) + 2
-            v = bp & 1
-            if bits == 1:
-                bp = int(_UNPACK_U16(data, si)[0])
-                si += 2
-                bits = 16
-            else:
-                bp >>= 1
-                bits -= 1
-            length |= v
+            length = (getbit() << 1) + 2
+            length |= getbit()
             span = data[si] | 0xFF00
             si += 1
         dist = 0x10000 - span

@@ -1916,6 +1916,25 @@ def _fast_todo_json(
     return True
 
 
+def _fast_target_value(rest: list[str], i: int) -> tuple[str, int] | None:
+    """``--target`` value at *rest[i]* (separate or ``=`` form), else ``None``.
+
+    ``None`` means fall back to the full CLI: missing value, empty
+    ``--target=``, or a separate value starting with ``-`` (a flag, not a
+    target name). The ``=`` form accepts a dash-leading value, matching
+    Typer/click, which only special-cases the separate form.
+    """
+    tok = rest[i]
+    if tok in ("--target", "-t"):
+        if i + 1 >= len(rest) or rest[i + 1].startswith("-"):
+            return None
+        return rest[i + 1], i + 1
+    if tok.startswith("--target="):
+        value = tok.removeprefix("--target=")
+        return (value, i) if value else None
+    return None
+
+
 def _fast_dispatch(argv: list[str]) -> bool:
     """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
 
@@ -1942,16 +1961,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 json_output = True
             elif tok == "--all-targets":
                 all_targets = True
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or rest[i + 1].startswith("-"):
-                    return False
-                target = rest[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
             else:
                 return False
             i += 1
@@ -2011,16 +2022,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                     return False
                 category = rest[i + 1]
                 i += 1
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or rest[i + 1].startswith("-"):
-                    return False
-                target = rest[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
             else:
                 return False
             i += 1
@@ -2077,16 +2080,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                     return False
                 cmake_target = sub[i + 1]
                 i += 1
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or sub[i + 1].startswith("-"):
-                    return False
-                target = sub[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
             else:
                 return False
             i += 1
@@ -2139,16 +2134,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                     return False
                 var = sub[i + 1]
                 i += 1
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or sub[i + 1].startswith("-"):
-                    return False
-                target = sub[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
             else:
                 return False
             i += 1
@@ -2182,16 +2169,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 json_output = True
             elif tok == "--all-targets":
                 all_targets = True
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or sub[i + 1].startswith("-"):
-                    return False
-                target = sub[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
             else:
                 return False
             i += 1
@@ -2239,16 +2218,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 json_output = True
             elif tok == "--all-targets":
                 all_targets = True
-            elif tok in ("--target", "-t"):
-                if i + 1 >= n or rest[i + 1].startswith("-"):
-                    return False
-                target = rest[i + 1]
-                i += 1
-            elif tok.startswith("--target="):
-                val = tok.removeprefix("--target=")
-                if not val:
-                    return False
-                target = val
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
             elif tok.startswith("-"):
                 return False
             else:
