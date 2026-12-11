@@ -8334,6 +8334,16 @@ class TestBenchBuildModeGate:
         # optimized every later figure line unseen, the mirror of the
         # standard export the sibling profiling-recipes gate tracks.
         exported_mode: str | None = None
+        # CMake configure posture across lines (same idea as
+        # PYTHONOPTIMIZE): an untimed ``cmake -B build
+        # -DCMAKE_BUILD_TYPE=Debug`` (or ``-DREBREW_DEBUG_INFO=ON``)
+        # above a timed ``cmake --build`` priced Debug/debug-info as
+        # shipped Release when the --build line named no type of its
+        # own. Last cmake assignment wins; a later Release/OFF clears
+        # it. Only lines that invoke ``cmake`` update the posture, so
+        # prose naming the variables stays inert.
+        cmake_build_type: str | None = None
+        cmake_debug_info: bool | None = None
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
@@ -8344,6 +8354,13 @@ class TestBenchBuildModeGate:
                         exported_mode = _exported
                 elif self._UNSET_PYOPT.search(line):
                     exported_mode = "standard"
+            if re.search(r"\bcmake\b", line):
+                _types_here = self._CMAKE_BUILD_TYPE.findall(line)
+                if _types_here:
+                    cmake_build_type = _types_here[-1]
+                _di_here = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
+                if _di_here is not None:
+                    cmake_debug_info = _di_here
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -8376,19 +8393,6 @@ class TestBenchBuildModeGate:
                 if _cmake is not None:
                     _msvc_line = True
                     _config = self._CMAKE_CONFIG.search(line)
-                    # ``-DVAR:TYPE=value`` and any CMake boolean
-                    # spelling (``ON``/``TRUE``/``YES``/``1``/``on``/
-                    # ``true``): only the matching last assignment
-                    # decides, so a later shipped ``=OFF``/``=Release``
-                    # override clears an earlier wrong-mode one.
-                    _debug_info = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
-                    # A timed configure+build prices the configure's
-                    # build type, not the ``--build`` line's: the
-                    # ``--build``-anchored scan never saw
-                    # ``-DCMAKE_BUILD_TYPE=Debug``, so its compile
-                    # cost read as shipped Release. Last assignment
-                    # wins (a later -D overrides an earlier one).
-                    _types = self._CMAKE_BUILD_TYPE.findall(line)
                     # CMAKE_<LANG>_FLAGS[_<CONFIG>] re-prices a timed
                     # configure+build the same way a wrong build type
                     # does: ``-DCMAKE_C_FLAGS_RELEASE=-O0`` under a
@@ -8427,12 +8431,22 @@ class TestBenchBuildModeGate:
                         ):
                             _cmake_flags_bad = True
                             break
-                    if (
-                        (_config is not None and _config.group(1) != "Release")
-                        or (_types and _types[-1] != "Release")
-                        or _debug_info is True
-                        or _cmake_flags_bad
-                    ):
+                    # Explicit ``--config Release`` is shipped for this
+                    # build line even when an earlier single-config
+                    # Debug configure remains in the file (different
+                    # generator). Without ``--config``, the inherited
+                    # CMAKE_BUILD_TYPE / REBREW_DEBUG_INFO decide, so a
+                    # split ``cmake -B … -DCMAKE_BUILD_TYPE=Debug`` then
+                    # ``time cmake --build`` cannot read as Release.
+                    _bad_cmake = _cmake_flags_bad
+                    if _config is not None:
+                        _bad_cmake = _bad_cmake or _config.group(1) != "Release"
+                    else:
+                        _bad_cmake = _bad_cmake or (
+                            (cmake_build_type is not None and cmake_build_type != "Release")
+                            or cmake_debug_info is True
+                        )
+                    if _bad_cmake:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                 if _msvc_line:
@@ -8966,8 +8980,9 @@ class TestBenchBuildModeGate:
             # Shipped MSVC mode is /O2 / CMAKE_BUILD_TYPE=Release (buildsys/cmake_tc
             # defaults an omitted type to Release): a timed cl /Od, a trailing /Od after
             # /O2, /GL or /Zi, a --config Debug build, or a REBREW_DEBUG_INFO=ON configure
-            # prices a build nobody ships. The shipped spellings, an untimed Debug build,
-            # and prose stay clean.
+            # prices a build nobody ships. A bare timed --build after ON inherits that
+            # posture (CMake cache would keep it) until an OFF configure clears it.
+            # The shipped spellings, an untimed Debug build, and prose stay clean.
             pytest.param(
                 "timed_msvc_and_cmake_wrong_mode",
                 (
@@ -8989,7 +9004,7 @@ class TestBenchBuildModeGate:
                     "cmake --build build --config Debug\n"
                     "the compile ran unoptimized at /Od (prose, no figure)\n"
                 ),
-                9,
+                10,
             ),
             # Two respellings read clean: a timed configure+build named its mode by
             # ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line scan never saw the configure)
@@ -9074,8 +9089,9 @@ class TestBenchBuildModeGate:
             # Typed/boolean CMake spellings read clean: ``:STRING=Debug``,
             # ``-DREBREW_DEBUG_INFO:BOOL=ON``/``=on``/``=true``, a quoted ``--config
             # "Debug"``, and a ``$(CXX)`` timed compile each priced an unshipped build
-            # whole. Shipped spellings in the same shapes (typed Release, ``:BOOL=OFF``,
-            # quoted Release, a later ``=OFF`` override) stay clean.
+            # whole. A typed Release configure after ON still inherits debug-info until
+            # an OFF clears it (CMake cache would keep ON). Shipped spellings
+            # (``:BOOL=OFF``, quoted Release, a later ``=OFF`` override) stay clean.
             pytest.param(
                 "typed_cmake_and_cxx_driver_spellings",
                 (
@@ -9092,7 +9108,7 @@ class TestBenchBuildModeGate:
                     'time cmake --build build --config "Release"\n'
                     "time $(CXX) -O2 -c foo.cpp -o foo.o\n"
                 ),
-                7,
+                8,
             ),
             # Debug-info emission changes compile cost like -O does (the shipped helper
             # builds -O2 with -s and no -g, compiler/ unshare.py; MSVC shipped mode is /O2
@@ -9411,6 +9427,31 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 5, offenders
+
+    def test_offenders_catch_split_cmake_configure_wrong_mode(self, tmp_path: Path) -> None:
+        # An untimed Debug / debug-info configure on its own line above a
+        # timed bare ``cmake --build`` priced that tree as shipped Release
+        # (the --build line named no type). A later Release/OFF configure,
+        # an explicit ``--config Release`` on the timed line, an untimed
+        # Debug-only recipe, and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "time cmake --build build\n"
+            "hyperfine 'cmake --build build'\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release -DREBREW_DEBUG_INFO=ON\n"
+            "perf stat -- cmake --build build\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release -DREBREW_DEBUG_INFO=OFF\n"
+            "time cmake --build build\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "time cmake --build build --config Release\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "cmake --build build\n"
+            "set CMAKE_BUILD_TYPE=Debug for local diagnosis (prose)\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
