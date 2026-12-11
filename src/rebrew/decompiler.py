@@ -173,15 +173,37 @@ def _re_project_key(binary: Path, tool: str) -> tuple[str, str]:
     return (resolved, tool)
 
 
+#: Tool digest keyed by ``(tool, resolved exe path, stat identity)``. One
+#: ``_run_re`` call per function re-hashed the whole r2/rizin binary
+#: (multi-MB) to validate a cache it had just validated; the stat identity
+#: changes on upgrade/replace, so the digest is recomputed only then.
+_RE_ANALYSIS_KEY_CACHE: dict[tuple[str, str, int, int, int], str] = {}
+_RE_ANALYSIS_KEY_LOCK = threading.Lock()
+
+
 def _re_analysis_key(tool: str) -> str:
     """Hash of the tool binary, so a tool upgrade invalidates stale projects."""
     exe = shutil.which(tool)
     if exe is None:
         return ""
+    exe_path = Path(exe)
     try:
-        digest = sha256_file(Path(exe))[:16]
+        st = exe_path.stat()
     except OSError:
         return ""
+    cache_key = (tool, exe, st.st_ino, st.st_mtime_ns, st.st_size)
+    with _RE_ANALYSIS_KEY_LOCK:
+        cached = _RE_ANALYSIS_KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    try:
+        digest = sha256_file(exe_path)[:16]
+    except OSError:
+        return ""
+    with _RE_ANALYSIS_KEY_LOCK:
+        if len(_RE_ANALYSIS_KEY_CACHE) >= 16:
+            _RE_ANALYSIS_KEY_CACHE.pop(next(iter(_RE_ANALYSIS_KEY_CACHE)))
+        _RE_ANALYSIS_KEY_CACHE[cache_key] = digest
     return digest
 
 

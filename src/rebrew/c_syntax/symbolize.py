@@ -361,7 +361,6 @@ def symbolize_code(
     )
     from rebrew.compiler.compile import preprocess_source
     from rebrew.compiler.overrides import resolve_compile_overrides_cached
-    from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_imports
     from rebrew.metadata.functions import load_metadata
     from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text, rel_display_path
@@ -369,13 +368,16 @@ def symbolize_code(
     source = resolved_path(source)
     if not source.is_relative_to(resolved_path(cfg.root)):
         raise ValueError("source must be inside the project")
-    if load_binary(cfg.target_binary).arch != "x86_32":
-        raise ValueError("symbolizing code and imports currently requires a 32-bit x86 target")
     built = cfg.raw_link
     if built is None:
         raise ValueError("symbolizing code and imports requires the raw link and its map")
     link_map = built.with_suffix(".map")
-    report = missing_relocations(cfg, source, built, link_map)
+    # relocation_images loads the target image once; reuse its .arch check
+    # instead of a second full load_binary of the same PE.
+    images = relocation_images(cfg, built, link_map)
+    if images.reference.arch != "x86_32":
+        raise ValueError("symbolizing code and imports currently requires a 32-bit x86 target")
+    report = missing_relocations(cfg, source, built, link_map, images=images)
     module = target_module(cfg) or ""
     bindings = read_source_bindings(
         source, target_name=module, metadata_dir=cfg.metadata_dir, project_root=cfg.root
