@@ -535,7 +535,7 @@ def main(
         if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
             try:
                 binary_info = load_binary(cfg_for.target_binary)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 binary_info = None
         return {
             va: sig

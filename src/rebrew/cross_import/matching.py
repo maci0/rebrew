@@ -276,9 +276,7 @@ def disasm_sizes(cfg: ProjectConfig, vas: list[int]) -> tuple[dict[int, int], li
             try:
                 data = bl.extract_bytes_at_va(info, va, 65536, trim_padding=False)
                 got = (
-                    bl.function_extent_from_bytes(info, data, va, with_kind=True)
-                    if data
-                    else None
+                    bl.function_extent_from_bytes(info, data, va, with_kind=True) if data else None
                 )
             except OSError, ValueError:
                 got = None

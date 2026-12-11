@@ -74,7 +74,6 @@ lazy from rebrew.binsync.state import (
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.naming import avoid_windows_reserved
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.utils import (

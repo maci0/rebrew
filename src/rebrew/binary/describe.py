@@ -180,9 +180,7 @@ def _build_lookup(
     collected = (
         _collect_annotations(cfg)
         if cfg is None
-        else _collect_annotations(
-            cfg, function_entries=function_entries, data_entries=data_entries
-        )
+        else _collect_annotations(cfg, function_entries=function_entries, data_entries=data_entries)
     )
     for ann in collected:
         annotations[ann.va] = ann

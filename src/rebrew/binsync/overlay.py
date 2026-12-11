@@ -78,7 +78,6 @@ lazy from rebrew.cross_import import (
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
-lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
@@ -285,7 +284,7 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
         try:
             binary_info = load_binary(cfg_src.target_binary)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
@@ -304,7 +303,7 @@ def _dest_signatures(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
     if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
         try:
             binary_info = load_binary(cfg.target_binary)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
@@ -790,9 +789,7 @@ def overlay_state(
                 if not bs_name or not is_meaningful(bs_name):
                     skipped += 1
                     continue
-                local_name = str(
-                    data_entries.get((mod_key, dst_va), {}).get("name") or ""
-                ).strip()
+                local_name = str(data_entries.get((mod_key, dst_va), {}).get("name") or "").strip()
                 if fold_ident(local_name) == fold_ident(bs_name):
                     continue
                 if is_meaningful(local_name):

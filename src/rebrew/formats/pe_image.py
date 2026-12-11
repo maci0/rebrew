@@ -122,7 +122,13 @@ def parse_pe(
         raw_size = _lief_int(s.sizeof_raw_data)
         raw_ptr = _lief_int(s.pointerto_raw_data)
         characteristics = _lief_int(s.characteristics)
-        if None in (va, vs, raw_size, raw_ptr, characteristics):
+        if (
+            va is None
+            or vs is None
+            or raw_size is None
+            or raw_ptr is None
+            or characteristics is None
+        ):
             raise ValueError("PE section table carries a non-integral size or VA")
         sections.append(
             _Section(
