@@ -6110,6 +6110,34 @@ unshare() {
         recipe = text.split("\nwarn-gcc:\n", 1)[1].split("\n\n", 1)[0]
         assert "sanitizer check" in recipe
         assert "SKIPPED-gcc:" in recipe
+        # The suite skips without a host C compiler too, so the full
+        # gates carry warn-gcc beside warn-clang: test_gen_flirt_pat's
+        # ELF-archive tests need gcc, hostcc/preprocessor/ELF tests in
+        # the files below need cc, and test_parsers_elf skips
+        # whole-module only when both are absent. Naming only the
+        # sanitizer check left those files to the trailing -rs lines,
+        # reading as run.
+        for target in ("test", "coverage", "test-one", "test-failed"):
+            assert "warn-gcc" in _makefile_prereqs(target), target
+        assert "command -v cc" in recipe
+        assert "SKIPPED-cc:" in recipe
+        assert "only when gcc is also absent" in recipe
+        for name in (
+            "tests/test_gen_flirt_pat.py",
+            "tests/test_remote_include_bundle.py",
+            "tests/test_discover.py",
+            "tests/test_ops.py",
+            "tests/test_struct_recover.py",
+            "tests/test_source_binding.py",
+            "tests/test_function_providers.py",
+            "tests/test_analysis_capture_inventory.py",
+            "tests/test_cmake_flags.py",
+            "tests/test_cmake_sources.py",
+            "tests/test_c_compile_cost.py",
+            "tests/test_parsers_elf.py",
+        ):
+            assert name in recipe, name
+            assert (ROOT / name).is_file(), name
 
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.

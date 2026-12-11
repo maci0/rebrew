@@ -914,20 +914,36 @@ warn-clang-tidy:
 
 # The C sanitizer check compiles with gcc specifically (cc may be clang,
 # which lacks libclang_rt.asan on many hosts), so it skips itself when gcc
-# is absent: name it in doctor/check before the gate, like clang-tidy.
+# is absent: name it in doctor/check before the gate, like clang-tidy. The
+# suite also skips without a host C compiler: test_parsers_elf needs cc (or
+# gcc) for every test, test_gen_flirt_pat's ELF-archive tests need gcc, and
+# hostcc/preprocessor/ELF tests in test_remote_include_bundle,
+# test_discover, test_ops, test_struct_recover, test_source_binding,
+# test_function_providers, test_analysis_capture_inventory,
+# test_cmake_flags, test_cmake_sources and test_c_compile_cost need cc (or
+# gcc). Naming only the native-runner tests read as those files ran, so
+# name them here beside warn-clang instead of leaving them to -rs lines.
 warn-gcc:
 	@set -eu; \
 	if ! command -v gcc >/dev/null 2>&1; then \
-	  echo "SKIPPED-gcc: gcc not on PATH (C sanitizer check skipped; CI installs it)"; \
+	  echo "SKIPPED-gcc: gcc not on PATH (C sanitizer check skipped; gcc tests in tests/test_gen_flirt_pat.py skip; CI installs it)"; \
 	  echo "CI installs it (build-essential), so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
+	elif ! gcc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-gcc: gcc launcher present but broken (C sanitizer check skipped; gcc tests in tests/test_gen_flirt_pat.py skip; CI installs it)"; \
 	else \
 	  gcc_out=$$(gcc --version 2>/dev/null | head -n 1); \
 	  case "$$gcc_out" in \
 	    *"13."*) ;; \
-	    "") echo "SKIPPED-gcc: gcc launcher present but broken (C sanitizer check skipped; CI installs it)" ;; \
 	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — install CI's pin with 'bash tools/ci_apt_install.sh build-essential' on Ubuntu 24.04, or match that payload on PATH (make setup does not install host compilers)." ;; \
 	  esac; \
+	fi; \
+	if ! command -v cc >/dev/null 2>&1; then \
+	  echo "SKIPPED-cc: cc not on PATH (hostcc/preprocessor/ELF tests skip in tests/test_remote_include_bundle.py, tests/test_discover.py, tests/test_ops.py, tests/test_struct_recover.py, tests/test_source_binding.py, tests/test_function_providers.py, tests/test_analysis_capture_inventory.py, tests/test_cmake_flags.py, tests/test_cmake_sources.py, tests/test_c_compile_cost.py; whole module tests/test_parsers_elf.py skips only when gcc is also absent; CI installs it)"; \
+	  echo "CI installs it (build-essential), so a clean 'make test' here can still fail after push:"; \
+	  echo "  apt install build-essential / pacman -S base-devel / dnf install gcc"; \
+	elif ! cc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-cc: cc launcher present but broken (hostcc/preprocessor/ELF tests skip in tests/test_remote_include_bundle.py, tests/test_discover.py, tests/test_ops.py, tests/test_struct_recover.py, tests/test_source_binding.py, tests/test_function_providers.py, tests/test_analysis_capture_inventory.py, tests/test_cmake_flags.py, tests/test_cmake_sources.py, tests/test_c_compile_cost.py; whole module tests/test_parsers_elf.py skips only when gcc is also absent; CI installs it)"; \
 	fi
 
 # The OMF-to-COFF tests skip without objconv (vendored tools/objconv/objconv
@@ -1381,7 +1397,7 @@ doctor:
 	    warn-objdump) label='objdump/nm/strip on PATH (binutils; objdump parse + stripped-ELF tests)' ;; \
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
-	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
+	    warn-gcc) label='gcc/cc on PATH (C sanitizer check, CI lint job; make check; host-compiler test skips)' ;; \
 	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, shellcheck, yamllint, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
 	    ensure-clean-tree) label='clean tree (make pr-check rebuilds HEAD; uncommitted work uses make all)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
@@ -1476,7 +1492,7 @@ doctor:
 # The gen-fixtures + idempotency gates run after the suite so a green
 # `make test` matches CI's test job (coverage owns the floor there;
 # `make coverage` still runs only the suite under slipcover).
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -1524,7 +1540,7 @@ ensure-flags-value:
 	    exit 1 ;; \
 	esac
 
-test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -1625,7 +1641,7 @@ test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun w
 # rerun re-records exactly the live ids instead of the stale ones.
 # FLAGS follows every default, as in test-one, so a caller's
 # --junitxml=/--durations=/--tb=/-q still wins.
-test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
 	  if [ -f .pytest_cache/v/cache/nodeids ]; then \
 	    echo "ERROR: make test-failed found no recorded failures (.pytest_cache/v/cache/lastfailed missing)."; \
@@ -1681,7 +1697,7 @@ test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-
 # previous run in build/coverage (shard records plus `make test`'s
 # junit-test.xml, consumed after reading) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
