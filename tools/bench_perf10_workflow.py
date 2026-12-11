@@ -119,7 +119,7 @@ EXPECTED: dict[str, Any] = {
             "naked-reconstruction": 73,
             "run-prover": 1019,
         },
-        "digest": "91960dd7822761e2",
+        "digest": "91960dd7822761e27c2a67894d62b525ac27b3080a2d630714b4f540c3547e78",
     },
     "data_inventory": {
         "sections": 4,
@@ -127,7 +127,7 @@ EXPECTED: dict[str, Any] = {
         "bss_entries": 3557,
         "bss_gaps": 41,
         "bss_coverage_bytes": 259612,
-        "digest": "4672a72346ca21ff",
+        "digest": "4672a72346ca21ffea0b8c53a9b7d8d7222fe0c3222ea01ab70a572cc5a76832",
     },
 }
 
@@ -152,11 +152,16 @@ def measure(
 
 
 def _digest(parts: list[str]) -> str:
+    # Full width, never truncated: the digest is stored as
+    # ``output_sha256`` and pinned in EXPECTED, so a 64-bit prefix lets a
+    # changed ranking/inventory collide with the pin (birthday-feasible)
+    # and read as identical work, where every sibling runner stores the
+    # full SHA-256 (see ``tools.bench_hotpaths._output_sha256``).
     h = hashlib.sha256()
     for part in parts:
         h.update(part.encode("utf-8"))
         h.update(b"\n")
-    return h.hexdigest()[:16]
+    return h.hexdigest()
 
 
 # ---------------------------------------------------------------------------

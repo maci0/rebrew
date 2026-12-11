@@ -35,6 +35,15 @@ def test_expected_keys_match_workloads() -> None:
     assert set(bench.EXPECTED) == set(bench.WORKLOADS)
 
 
+def test_digests_are_full_sha256_width() -> None:
+    # The digest is stored as output_sha256 and pinned in EXPECTED: a
+    # truncated prefix lets changed work collide with the pin and read
+    # as identical work, while sibling runners store full SHA-256.
+    assert len(bench._digest(["x"])) == 64
+    for exp in bench.EXPECTED.values():
+        assert len(exp["digest"]) == 64
+
+
 def test_measure_refuses_too_few_samples() -> None:
     # A sub-floor sample count timed runs no verdict can read: it read
     # inconclusive (exit 0) over a doubled median. Refuse before timing
