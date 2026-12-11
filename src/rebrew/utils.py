@@ -2516,6 +2516,7 @@ def _toml_fingerprint(path: Path) -> tuple[int, int, int, int] | None:
 
 
 def _load_tomllib_cached(path: Path) -> dict[str, Any]:
+    racy_text: str | None = None
     fingerprint = _toml_fingerprint(path)
     if fingerprint is not None:
         with _TOML_CACHE_LOCK:
@@ -2539,16 +2540,15 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
                 return isolated
             # Racily clean: the fingerprint cannot distinguish a
             # same-size rewrite; only the bytes can.
+            racy_text = read_toml_text(path)
             if (
-                hashlib.sha256(
-                    read_toml_text(path).encode("utf-8", errors="surrogateescape")
-                ).hexdigest()
+                hashlib.sha256(racy_text.encode("utf-8", errors="surrogateescape")).hexdigest()
                 == cached[1]
             ):
                 isolated = clone_plain(cached[2])
                 assert isinstance(isolated, dict)
                 return isolated
-    text = read_toml_text(path)
+    text = racy_text if racy_text is not None else read_toml_text(path)
     result = tomllib.loads(text)
     if fingerprint is not None and _toml_fingerprint(path) == fingerprint:
         digest = hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()

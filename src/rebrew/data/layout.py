@@ -2168,7 +2168,7 @@ def fix_ownership(
             continue
         if cur is not None:
             text = source_text[cur]
-            definition = definitions_by_tu[cur].get(name) if name in text else None
+            definition = definitions_by_tu[cur].get(name)
             if definition is None:
                 continue
             start, end, source_type, _suffix = definition
@@ -2242,7 +2242,7 @@ def fix_ownership(
             # replaces, which no other name's pattern matches.
             spans: list[tuple[int, int, str]] = []
             for name in names:
-                r = tu_definitions.get(name) if name in text else None
+                r = tu_definitions.get(name)
                 if r:
                     s, e, _, _ = r
                     spans.append((s, e, _definition_to_extern(text[s:e])))
