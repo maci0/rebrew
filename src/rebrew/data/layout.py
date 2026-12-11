@@ -358,12 +358,14 @@ def data_symbols(
     """
     db = load_data_document(metadata)
     wanted = None if section is None else {section} if isinstance(section, str) else set(section)
+    # Fold the filter once: every row used to re-key the same target name.
+    module_key = preset_module_key(module) if module is not None else None
     return {
         str(val["name"]): va
         for row_module, va, val in iter_data_symbols(db, None)
         if val.get("name")
         and (wanted is None or val.get("section") in wanted)
-        and (module is None or preset_module_key(row_module) == preset_module_key(module))
+        and (module_key is None or preset_module_key(row_module) == module_key)
     }
 
 
@@ -1923,6 +1925,9 @@ def _merged_definition_line(dtyp: str, dsize: int | None, name: str, def_line: s
 def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[int, str, int]]:
     """``{name: (full VA, type, recorded SIZE or 0)}`` for the .data symbols in the metadata."""
     db = load_data_document(metadata)
+    # Same hoist as :func:`data_symbols` / pad placement: the target spelling
+    # is fixed for the pass.
+    module_key = preset_module_key(module) if module is not None else None
     return {
         str(val["name"]): (
             va,
@@ -1931,8 +1936,7 @@ def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[in
             size if type(size := val.get("size")) is int and size > 0 else 0,
         )
         for row_module, va, val in iter_data_symbols(db)
-        if val.get("name")
-        and (module is None or preset_module_key(row_module) == preset_module_key(module))
+        if val.get("name") and (module_key is None or preset_module_key(row_module) == module_key)
     }
 
 

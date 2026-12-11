@@ -1286,9 +1286,16 @@ def _data_annotations_from_metadata(
         rows = data_rows_for_path(metadata_dir, filepath)
     rel = rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
+    # Match the function synthesis filter: skip the fold when the raw
+    # spelling already equals the target name.
     target_key = preset_module_key(target_name) if target_name else ""
     for module, va, entry in rows:
-        if target_key and module and preset_module_key(module) != target_key:
+        if (
+            target_key
+            and module
+            and module != target_name
+            and preset_module_key(module) != target_key
+        ):
             continue
         raw_kind = entry.get("kind")
         if raw_kind:
@@ -1365,16 +1372,26 @@ def _check_stored_rows(
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
         raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
-    rows = {(preset_module_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
+    # Fold each annotation's module once: the rows map, data-name map, and
+    # the keep pass used to re-key the same bindings.
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str, *, _cache: dict[str, str] = mod_key_cache) -> str:
+        key = _cache.get(module)
+        if key is None:
+            key = _cache[module] = preset_module_key(module)
+        return key
+
+    rows = {(_mod_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
     data_names: dict[tuple[str, int], set[str]] = {}
     for ann in annos:
         if ann.is_data:
-            data_names.setdefault((preset_module_key(ann.module), ann.va), set()).add(ann.name)
+            data_names.setdefault((_mod_key(ann.module), ann.va), set()).add(ann.name)
     target_key = preset_module_key(target) if target else ""
     named: dict[tuple[str, int], str] = {}
     unrowed = False
     for anchor in anchors:
-        key = (preset_module_key(anchor.module), anchor.va)
+        key = (_mod_key(anchor.module), anchor.va)
         if target_key and key[0] != target_key:
             continue
         if anchor.kind != "FUNCTION":
@@ -1408,7 +1425,7 @@ def _check_stored_rows(
         return None
     kept: list[SourceBinding] = []
     for ann in annos:
-        anchored = None if ann.is_data else named.get((preset_module_key(ann.module), ann.va))
+        anchored = None if ann.is_data else named.get((_mod_key(ann.module), ann.va))
         if anchored is not None and ann.name and anchored != ann.name:
             _record_conflict(ann.module, ann.va)
             if _STRICT_BINDINGS.get():
@@ -2355,7 +2372,6 @@ def set_binding_field(
 ) -> bool:
     """Write one canonical metadata field; source comments are never writers."""
     from rebrew.metadata.functions import (
-        get_entry,
         is_metadata_key,
         update_field,
         update_source_status,
@@ -2369,9 +2385,10 @@ def set_binding_field(
         return update_source_status(
             directory, new_value, module, va, clear_blockers=new_value in MATCHED_STATUSES
         )
-    before = get_entry(directory, va, module=module).get(key.casefold())
-    update_field(directory, va, key.casefold(), new_value, module=module)
-    return get_entry(directory, va, module=module).get(key.casefold()) != before
+    # update_field already short-circuits same-value writes and returns whether
+    # the store changed. A before/after get_entry pair re-parsed the whole
+    # document after the write invalidated the doc cache.
+    return update_field(directory, va, key.casefold(), new_value, module=module)
 
 
 def remove_binding_field(

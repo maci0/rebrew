@@ -987,11 +987,12 @@ def move_data_entry(
         if not isinstance(entry, dict):
             raise ValueError(f"data metadata entry {old_key!r} is not a table")
         source = dir_path / str(entry.get("file") or "")
+        module_key = preset_module_key(module)
         if (
             entry.get("file")
             and source.is_file()
             and any(
-                va == old_va and preset_module_key(anchor_module) == preset_module_key(module)
+                va == old_va and preset_module_key(anchor_module) == module_key
                 for anchor_module, va in address_pairs(
                     source.read_text(encoding="utf-8", errors="replace"),
                     syntax=address_comments_for_file(source, module=module),

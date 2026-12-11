@@ -714,7 +714,7 @@ def _set_field(
     *,
     updated_by: str = "",
     now: datetime | None = None,
-) -> None:
+) -> bool:
     """Set one field for *(module, va)* in the metadata.  **Private** — use
     :func:`update_field` or :func:`update_source_status` instead.
 
@@ -725,6 +725,9 @@ def _set_field(
     same write, so a BLOCKER or NOTE edit names the tool that made it instead
     of leaving the last STATUS writer's tag standing.  *now* fixes that pair's
     instant (see :func:`stamp_provenance`).
+
+    Returns ``True`` when the store changed, ``False`` when the value was
+    already current (no rewrite).
     """
     _require_module(module)
     dir_path = resolve_metadata_dir(directory)
@@ -738,12 +741,13 @@ def _set_field(
         # retry must not rewrite the TOML.
         safe = toml_safe(value)
         if isinstance(entry, dict) and entry.get(key) == safe:
-            return
+            return False
 
         entry[key] = safe
         if updated_by:
             stamp_provenance(entry, updated_by, now=now)
         _save_metadata_doc(path, doc)
+        return True
 
 
 #: Provenance tags writers stamp into `UPDATED_BY`, one per tool writing a
@@ -1432,7 +1436,7 @@ def update_field(
     *,
     updated_by: str = "",
     now: datetime | None = None,
-) -> None:
+) -> bool:
     """Write one ordinary metadata field to ``rebrew-functions.toml``.
 
     Validate *key* and *value* against the field schema. Use :func:`set_fields`
@@ -1457,10 +1461,16 @@ def update_field(
     A *key* of ``"status"`` is rejected (use :func:`update_source_status`);
     an unknown key or a wrongly typed *value* is rejected by validation.
 
+    Returns:
+        ``True`` when the store changed, ``False`` when the coerced value was
+        already current. Callers that used to re-read after the write can use
+        this instead of a second :func:`get_entry` (which re-parses the store
+        after the write invalidates the doc cache).
+
     """
     key = key.casefold()
     _reject_reserved_field(key, _SET_STATUS_ERROR)
-    _set_field(
+    return _set_field(
         directory,
         va,
         key,
