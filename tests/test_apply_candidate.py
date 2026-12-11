@@ -1137,6 +1137,12 @@ def test_a_variant_search_reports_its_remote_compiles_and_forwards_the_attributi
     assert 0 < len(seen) <= 2 * 2 + 1
     assert reply["remote_compile"]["count"] == len(seen)
     assert all(json.loads(h["X-Relumea-Attribution"]) == ATTRIBUTION for h in seen)
+    result = reply["result"]
+    assert result["best_source"]
+    assert (
+        hashlib.sha256(result["best_source"].encode()).hexdigest() == result["best_source_sha256"]
+    )
+    assert "best_source_path" not in result
 
 
 def test_a_variant_search_states_its_compiles_before_it_runs(
