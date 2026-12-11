@@ -55,6 +55,9 @@ lazy from rebrew.utils import (
     posix_dir_prefix as _posix_dir_prefix,
 )
 lazy from rebrew.utils import (
+    resolved_parent_str as _resolved_parent_str,
+)
+lazy from rebrew.utils import (
     resolved_path as _resolved_path,
 )
 
@@ -459,19 +462,9 @@ def load_data(
         _os.fspath(_resolved_path(project_root)) if project_root is not None else metadata_root_str
     )
     same_roots = project_root_str == metadata_root_str
-
-    sep = _os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
-
-    def _resolve_parent_str(path_str: str) -> tuple[str, str]:
-        parent_str, _, fname = path_str.rpartition(sep)
-        res_parent_str = dir_cache.get(parent_str)
-        if res_parent_str is None:
-            res_parent_str = _os.fspath(_resolved_path(Path(parent_str))) if parent_str else ""
-            dir_cache[parent_str] = res_parent_str
-        return res_parent_str, fname
 
     # Build a single-pass file index scoped to this target (plus external_libs
     # for library headers), while recording all indexed file paths so foreign-
@@ -565,7 +558,7 @@ def load_data(
         data_kinds = DATA_KINDS
         source_vas_add = source_vas.add
         for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
-            res_parent_str, fname = _resolve_parent_str(cfile_str)
+            res_parent_str, fname = _resolved_parent_str(cfile_str, dir_cache)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             meta_rel = (
                 _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
@@ -713,7 +706,7 @@ def load_data(
     lib_headers = iter_library_header_strs(src_dir, cfg, scanned=tree)
     if lib_headers:
         for hfile_str in lib_headers:
-            res_parent_str, fname = _resolve_parent_str(hfile_str)
+            res_parent_str, fname = _resolved_parent_str(hfile_str, dir_cache)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             proj_rel = (
                 _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc

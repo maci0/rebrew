@@ -1780,6 +1780,22 @@ def posix_dir_prefix(res_parent: str, root_str: str, cache: dict[str, str]) -> s
     return prefix
 
 
+def resolved_parent_str(path_str: str, dir_cache: dict[str, str]) -> tuple[str, str]:
+    """Resolve *path_str*'s parent directory once per spelling, returning ``(resolved_parent, filename)``.
+
+    Split on the host separator, resolve the parent through
+    :func:`resolved_path` memoized in *dir_cache*, and return the basename
+    unmodified: callers NFC-normalize the filename only when it is non-ASCII.
+    An empty parent (a bare filename) resolves to ``""`` without a stat.
+    """
+    parent_str, _, fname = path_str.rpartition(os.sep)
+    res_parent = dir_cache.get(parent_str)
+    if res_parent is None:
+        res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
+        dir_cache[parent_str] = res_parent
+    return res_parent, fname
+
+
 def posix_child(text: str, root: str) -> str | None:
     """The part of *text* under *root*, or ``None`` when it is not a child.
 

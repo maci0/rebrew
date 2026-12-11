@@ -25,6 +25,7 @@ lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
     posix_dir_prefix,
     preset_module_key,
+    resolved_parent_str,
     resolved_path,
 )
 
@@ -169,7 +170,6 @@ def collect_str(
                 else:
                     bucket.append(row)
 
-    sep = os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
@@ -262,8 +262,6 @@ def collect_str(
         files[res_src_str] = cached_strip[1]
 
     unindexed: list[tuple[str, str, str]] = []
-    os_fspath = os.fspath
-    dir_cache_get = dir_cache.get
     with batch_override_scope():
         # iter_source_strs (not a bare reversed_dir rglob): shared sources serve every
         # target and need CMake flags too, and the glob honours source_ext
@@ -272,14 +270,11 @@ def collect_str(
         for src_str in (
             source_strs if source_strs is not None else iter_source_strs(cfg.reversed_dir, cfg)
         ):
-            parent_str, _, fname = src_str.rpartition(sep)
-            res_parent_str = dir_cache_get(parent_str)
-            if res_parent_str is None:
-                res_parent_str = os_fspath(resolved_path(Path(parent_str))) if parent_str else ""
-                dir_cache[parent_str] = res_parent_str
+            res_parent_str, fname = resolved_parent_str(src_str, dir_cache)
+            parent_str = src_str.rpartition(os.sep)[0]
             res_src_str = (
-                f"{res_parent_str}{sep}{fname}"
-                if res_parent_str and res_parent_str != sep
+                f"{res_parent_str}{os.sep}{fname}"
+                if res_parent_str and res_parent_str != os.sep
                 else f"{res_parent_str}{fname}"
             )
             if source_paths_str is not None and res_src_str not in source_paths_str:

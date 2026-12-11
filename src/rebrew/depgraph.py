@@ -332,6 +332,7 @@ def build_graph(
         posix_dir_prefix,
         preset_module_key,
         rel_display_path,
+        resolved_parent_str,
         resolved_path,
     )
     from rebrew.workspace.status import stored_status_str
@@ -423,20 +424,11 @@ def build_graph(
 
     lib_file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     same_roots = True
-    sep = os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
     metadata_root_str = ""
     project_root_str = ""
-
-    def _resolve_parent_str(path_str: str) -> tuple[str, str]:
-        parent_str, _, fname = path_str.rpartition(sep)
-        res_parent = dir_cache.get(parent_str)
-        if res_parent is None:
-            res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
-            dir_cache[parent_str] = res_parent
-        return res_parent, fname
 
     if metadata_dir is not None and function_entries is not None:
         metadata_root_str = os.fspath(resolved_path(metadata_dir))
@@ -485,7 +477,7 @@ def build_graph(
         unindexed: list[Path] = []
         for cfile in sources:
             cfile_str = os.fspath(cfile)
-            res_parent, fname = _resolve_parent_str(cfile_str)
+            res_parent, fname = resolved_parent_str(cfile_str, dir_cache)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
             meta_rel = (
                 posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
@@ -675,7 +667,7 @@ def build_graph(
     if lib_headers and metadata_dir is not None and function_entries is not None:
         for header in lib_headers:
             header_str = os.fspath(header)
-            res_parent, fname = _resolve_parent_str(header_str)
+            res_parent, fname = resolved_parent_str(header_str, dir_cache)
             header_rel = posix_child(header_str, reversed_root_str) or rel_display_path(
                 header, reversed_dir
             )

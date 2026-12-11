@@ -198,6 +198,7 @@ def find_orphans(
         detect_source_encoding,
         posix_dir_prefix,
         read_source_text,
+        resolved_parent_str,
         resolved_path,
     )
 
@@ -273,18 +274,12 @@ def find_orphans(
         os.fspath(resolved_path(project_root)) if project_root is not None else metadata_root_str
     )
     same_roots = project_root_str == metadata_root_str
-    sep = os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_cache: dict[str, str] = {}
     proj_rel_cache: dict[str, str] = {}
 
     def _path_rels(path: Path) -> tuple[str, str]:
-        p_str = os.fspath(path)
-        parent_str, _, fname = p_str.rpartition(sep)
-        res_parent = dir_cache.get(parent_str)
-        if res_parent is None:
-            res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
-            dir_cache[parent_str] = res_parent
+        res_parent, fname = resolved_parent_str(os.fspath(path), dir_cache)
         fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
         meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_cache) + fname_nfc
         if same_roots:
