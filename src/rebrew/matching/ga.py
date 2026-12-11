@@ -883,10 +883,15 @@ class BinaryMatchingGA:
 
         # One write per candidate: successes are stored scored by
         # _compute_fitness's put; failures return early before it, so they are
-        # stored here.
+        # stored here.  Do not replace a scored success: workers for duplicate
+        # sources stay in flight while the main thread scores earlier futures,
+        # and a late failure (flaky Wine/docker) must not orphan the warm hit
+        # that already landed under this key.
         if not res.ok and use_memo:
             with self._memo_lock:
-                self._lru_put(self.cache, src_hash, res)
+                cached = self.cache.get(src_hash)
+                if cached is None or not cached.ok:
+                    self._lru_put(self.cache, src_hash, res)
         return res
 
     def _compute_fitness(self, res: BuildResult, src_hash: str, src: str) -> float:

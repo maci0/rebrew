@@ -80,9 +80,15 @@ def __getattr__(name: str) -> object:
 
         mod = importlib.import_module(mod_name)
         val: object = getattr(mod, attr_name)
+        # Re-check under the lock: two missers both import, and the lock
+        # release is the free-threading acquire barrier so a waiter returns
+        # the winner's published object rather than racing a second store.
         with _LAZY_EXPORT_LOCK:
-            globals()[name] = val
-        return val
+            cached = globals()
+            if name in cached:
+                return cached[name]
+            cached[name] = val
+            return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

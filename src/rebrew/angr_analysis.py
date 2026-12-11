@@ -19,6 +19,11 @@ from rebrew.errors import RebrewError
 #: or raise while a record iterates the list.
 _ANGR_IMPORT_LOCK = threading.Lock()
 
+#: Sentinel for :func:`angr_available`'s one-shot ``sys.modules`` lookup.
+#: A unique object so a failed import that left ``sys.modules["angr"] = None``
+#: still reads as "present but unavailable", not as "never probed".
+_ANGR_MISSING: object = object()
+
 
 class AngrAnalysisError(RebrewError):
     """The optional engine could not load or analyze an image."""
@@ -26,8 +31,12 @@ class AngrAnalysisError(RebrewError):
 
 def angr_available() -> bool:
     """Probe the optional dependency without importing its native engines."""
-    if "angr" in sys.modules:
-        return sys.modules["angr"] is not None
+    # One dict lookup: ``"angr" in sys.modules`` then ``sys.modules["angr"]``
+    # is a check-then-act race with a concurrent import/reload that pops the
+    # key between the two (KeyError under free-threading / parallel prove).
+    loaded = sys.modules.get("angr", _ANGR_MISSING)
+    if loaded is not _ANGR_MISSING:
+        return loaded is not None
     try:
         return importlib.util.find_spec("angr") is not None
     except ImportError, ValueError:
