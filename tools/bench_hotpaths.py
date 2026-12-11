@@ -725,8 +725,12 @@ def measure(
             f"too few timed samples ({repeat} < {MIN_COMPARE_SAMPLES});"
             " refusing to report a rate a gate cannot verdict"
         )
+    # Single-slot sink: keep the last return so a pure timed call cannot be
+    # treated as dead (DoNotOptimize). One slot, not a growing list: large
+    # workload returns must not accumulate across samples under ``_GcFrozen``.
+    kept: list[Any] = [None]
     with _GcFrozen():
-        fn()
+        kept[0] = fn()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -736,10 +740,11 @@ def measure(
             w0 = time.perf_counter_ns()
             c0 = _self_cpu_ns()
             k0 = _child_cpu_ns()
-            fn()
+            kept[0] = fn()
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+    del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative
     # counter's delta attributes by reap time, so one late wait moved

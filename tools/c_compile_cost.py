@@ -259,7 +259,20 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
     )
     if pkg.returncode != 0:
         raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
-    obj = tmp / f"{source.stem}{mode}.o"
+    # Object path must be unique per source path, not stem alone: ``src/a/x.c``
+    # and ``src/b/x.c`` used to share ``x-O0.o``, so a stub exit-0 that wrote
+    # nothing could pass the post-compile size check against the previous
+    # source's object and price a no-op as within budget. Drop any leftover
+    # at that path before the timed compile so a no-write cannot reuse it.
+    resolved = source.resolve()
+    try:
+        rel = resolved.relative_to(_ROOT.resolve()).as_posix()
+    except ValueError:
+        rel = resolved.as_posix().lstrip("/")
+    obj = tmp / f"{rel.replace('\\', '/').replace('/', '__')}{mode}.o"
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    if obj.exists():
+        obj.unlink()
     # ``-O2`` matches the shipped helper's object flags; ``-O0`` keeps
     # ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs
     # ``-O``, and distro specs may still inject it).

@@ -108,9 +108,12 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
             f"too few timed samples ({SAMPLES} < {MIN_COMPARE_SAMPLES});"
             " refusing to report a rate a gate cannot verdict"
         )
+    # Single-slot sink (see ``tools.bench_hotpaths.measure``): keep the last
+    # return so a pure timed call cannot be treated as dead.
+    kept: list[Any] = [None]
     with _GcFrozen():
         before()
-        fn()
+        kept[0] = fn()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -119,10 +122,11 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
             w0 = time.perf_counter_ns()
             c0 = _self_cpu_ns()
             k0 = _child_cpu_ns()
-            fn()
+            kept[0] = fn()
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+    del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``: cumulative deltas attribute
     # by reap time, not by which sample's work the child did).
