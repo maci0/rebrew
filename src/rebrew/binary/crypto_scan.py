@@ -22,7 +22,6 @@ Usage:
 from __future__ import annotations
 
 lazy import logging
-lazy import re
 lazy from bisect import bisect_left
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -239,27 +238,51 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
 # ---------------------------------------------------------------------------
 
 
-def _glob_matcher(pattern: str) -> re.Pattern[str]:
-    """Compile a ``*``-anchored *pattern* into a case-insensitive glob regex."""
-    return re.compile(".*".join(re.escape(part) for part in pattern.split("*")), re.IGNORECASE)
+def _glob_parts(pattern: str) -> tuple[str, ...] | None:
+    """Lowercased literal parts of a ``*`` pattern, or ``None`` without one.
+
+    Every shipped pattern is a single trailing ``*`` (a prefix test); the
+    general multi-part form keeps the old glob meaning exactly, newline
+    included: a ``*`` spans any characters except ``\\n`` (regex ``.``).
+    """
+    parts = pattern.split("*")
+    if len(parts) == 1:
+        return None
+    return tuple(part.lower() for part in parts)
 
 
-#: ``(group, pattern, needle, glob)`` per ``_NAME_PATTERNS`` entry, in order:
-#: a ``*`` pattern gets a precompiled glob, others a lowercased substring
-#: *needle*. Precomputed because name detection runs the table per import
-#: and per project function.
-_NAME_MATCHERS: tuple[tuple[str, str, str, re.Pattern[str] | None], ...] = tuple(
-    (group, pattern, pattern.lower(), None if "*" not in pattern else _glob_matcher(pattern))
-    for group, pattern in _NAME_PATTERNS
+#: ``(group, pattern, needle, glob_parts)`` per ``_NAME_PATTERNS`` entry, in
+#: order: a ``*`` pattern gets its literal parts for an anchored test,
+#: others a lowercased substring *needle*. Precomputed because name
+#: detection runs the table per import and per project function.
+_NAME_MATCHERS: tuple[tuple[str, str, str, tuple[str, ...] | None], ...] = tuple(
+    (group, pattern, pattern.lower(), _glob_parts(pattern)) for group, pattern in _NAME_PATTERNS
 )
+
+
+def _glob_matches(parts: tuple[str, ...], lowered: str) -> bool:
+    """Anchored ``*``-glob test: literal parts in order, ``\\n``-free gaps."""
+    prefix, suffix = parts[0], parts[-1]
+    if len(lowered) < len(prefix) + len(suffix):
+        return False
+    if not lowered.startswith(prefix) or not lowered.endswith(suffix):
+        return False
+    middle_end = len(lowered) - len(suffix) if suffix else len(lowered)
+    pos = len(prefix)
+    for part in parts[1:-1]:
+        at = lowered.find(part, pos, middle_end)
+        if at < 0 or "\n" in lowered[pos:at] or at + len(part) > middle_end:
+            return False
+        pos = at + len(part)
+    return "\n" not in lowered[pos:middle_end]
 
 
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
     lowered = name.lower()
-    for group, pattern, needle, glob in _NAME_MATCHERS:
-        if glob is not None:
-            if glob.fullmatch(lowered) is None:
+    for group, pattern, needle, glob_parts in _NAME_MATCHERS:
+        if glob_parts is not None:
+            if not _glob_matches(glob_parts, lowered):
                 continue
         elif needle not in lowered:
             continue

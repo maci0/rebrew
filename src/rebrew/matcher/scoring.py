@@ -239,10 +239,11 @@ def _zero_u32_at(out: bytearray, addr: int, start: int) -> None:
     """Zero four little-endian bytes of *out* starting at *addr + start*."""
     pos = addr + start
     end = pos + 4
-    if end <= len(out):
+    out_len = len(out)
+    if end <= out_len:
         out[pos:end] = _ZERO4
-    elif pos < len(out):
-        out[pos:] = b"\x00" * (len(out) - pos)
+    elif pos < out_len:
+        out[pos:] = b"\x00" * (out_len - pos)
 
 
 def _zero_reloc_common(
@@ -252,6 +253,7 @@ def _zero_reloc_common(
 
     Returns True if a common pattern was matched and handled, False otherwise.
     """
+    b_len = len(b)
     # call rel32 / jmp rel32 / MOV abs32 (A0-A3)
     if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
         # The field follows the opcode, not offset 1: with a prefix (66 A1 …)
@@ -259,8 +261,8 @@ def _zero_reloc_common(
         _zero_u32_at(out, addr, after)
         return True
     # cmp [abs32], imm8 / conditional jmp near (0F 8x rel32)
-    if (op0 == 0x83 and after < len(b) and b[after] == 0x3D) or (
-        op0 == 0x0F and after < len(b) and (b[after] & 0xF0) == 0x80
+    if (op0 == 0x83 and after < b_len and b[after] == 0x3D) or (
+        op0 == 0x0F and after < b_len and (b[after] & 0xF0) == 0x80
     ):
         # 83 3D: disp32 at after+1; 0F 8x: rel32 at after+1 (after the 0F secondary).
         if size >= after + 5:
@@ -268,7 +270,7 @@ def _zero_reloc_common(
         return True
     # push imm32 (if it looks like an address)
     if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
-        if after + 4 <= len(b):
+        if after + 4 <= b_len:
             imm = int.from_bytes(b[after : after + 4], byteorder="little")
             if imm > _PUSH_IMM_MIN:
                 _zero_u32_at(out, addr, after)
@@ -276,7 +278,7 @@ def _zero_reloc_common(
     # call/jmp dword ptr [abs32] (FF 15/25) or mov reg,[abs32] / mov [abs32],reg
     if (
         size >= after + 5
-        and after < len(b)
+        and after < b_len
         and (
             (op0 == 0xFF and b[after] in _FF_ABS32_MODRM)
             or (op0 in (0x8B, 0x89) and b[after] in _MOV_ABS32_MODRM)
