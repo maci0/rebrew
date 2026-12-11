@@ -37,6 +37,11 @@ MAX_BINARY_SIZE = 512 * BYTES_PER_MIB  # 512 MiB
 # cache holds at most _LOAD_BINARY_CACHE_MAX entries and a run touches one
 # target, so contention is negligible. Go per-instance if that changes.
 _data_load_lock = threading.Lock()
+#: Guards ``_section_index`` publish/lookup on shared ``BinaryInfo``
+#: instances. Separate from ``_data_load_lock`` so a cold ``.data`` fill
+#: (I/O under that lock) does not park every ``section_at_va`` worker;
+#: neither path nests the other.
+_section_index_lock = threading.Lock()
 
 
 def _stat_identity(stat: os.stat_result) -> tuple[int, int, int, int]:
@@ -168,14 +173,14 @@ class BinaryInfo:
         lock every worker of ``rebrew verify --jobs N`` that touches a cold
         instance reads the whole target binary itself, spiking peak memory
         to N copies of the file for no benefit.
+
+        No unlocked warm path (same shape as :func:`rebrew.utils.numpy_module`
+        and :func:`rebrew.formats.binary_loader._extractor_identity`): the
+        lock release that publishes ``_data`` is the free-threading acquire
+        barrier every reader needs. An unlocked ``if self._data is not None``
+        can observe the reference before the bytes body is visible.
         """
-        loaded = self._data
-        if loaded is not None:
-            return loaded
         with _data_load_lock:
-            # Re-check: another thread may have filled it while we waited.
-            # Return under the lock so a free-threaded reader cannot observe
-            # a torn publish of the attribute beside an incomplete fill.
             if self._data is not None:
                 return self._data
             expected = (
@@ -204,6 +209,43 @@ class BinaryInfo:
             return raw
 
 
+def _build_section_index(
+    sections: dict[str, SectionInfo],
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]]:
+    """Sorted VA starts, prefix-max ends, and rows for *sections*."""
+    ordered: tuple[SectionInfo, ...] = tuple(sorted(sections.values(), key=lambda s: s.va))
+    prefix_max: list[int] = []
+    running_max = -1
+    for s in ordered:
+        end = s.va + (s.size or s.raw_size)
+        running_max = max(running_max, end)
+        prefix_max.append(running_max)
+    return (tuple(s.va for s in ordered), tuple(prefix_max), ordered)
+
+
+def _section_index_for(
+    info: BinaryInfo, sections: dict[str, SectionInfo]
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]]:
+    """Published section index for *sections*, built under ``_section_index_lock``.
+
+    Key on identity/length. In-place mutations (``sections[".text"].size
+    = 0``) are seen because the walk reads current extents; a replaced
+    object rebuilds the index. Key+index share one tuple field so a
+    concurrent rebuild cannot tear them. Publish and lookup share
+    ``_section_index_lock``: an unlocked warm-path load of
+    ``_section_index`` can observe the tuple reference before its body is
+    visible under free-threading (same barrier rule as :attr:`BinaryInfo.data`).
+    """
+    key = (id(sections), len(sections))
+    with _section_index_lock:
+        published = getattr(info, "_section_index", None)
+        if published is not None and published[1] == key:
+            return published[0]
+        built = _build_section_index(sections)
+        info._section_index = (built, key)
+        return built
+
+
 def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     """Section whose mapped extent contains *va*, or None.
 
@@ -217,25 +259,7 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     from bisect import bisect_right
 
     sections = info.sections
-    # Key on identity/length. In-place mutations (``sections[".text"].size
-    # = 0``) are seen because the walk reads current extents; a replaced
-    # object rebuilds the index. Key+index share one tuple field so a
-    # concurrent rebuild cannot tear them.
-    key = (id(sections), len(sections))
-    published = getattr(info, "_section_index", None)
-    if published is None or published[1] != key:
-        ordered: tuple[SectionInfo, ...] = tuple(sorted(sections.values(), key=lambda s: s.va))
-        prefix_max: list[int] = []
-        running_max = -1
-        for s in ordered:
-            end = s.va + (s.size or s.raw_size)
-            running_max = max(running_max, end)
-            prefix_max.append(running_max)
-        built = (tuple(s.va for s in ordered), tuple(prefix_max), ordered)
-        info._section_index = (built, key)
-        index = built
-    else:
-        index = published[0]
+    index = _section_index_for(info, sections)
     starts, prefix_max_ends, rows = index
     # Overlaps (``.inner`` in ``.text``) resolve to the first containing
     # section in mapping order: walk back from the last start <= va while
@@ -255,18 +279,10 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
             else section is not None and any(row is section for row in sections.values())
         )
         if section is None or not still_mapped:
-            refreshed: tuple[SectionInfo, ...] = tuple(
-                sorted(sections.values(), key=lambda s: s.va)
-            )
-            prefix_max = []
-            running_max = -1
-            for s in refreshed:
-                end = s.va + (s.size or s.raw_size)
-                running_max = max(running_max, end)
-                prefix_max.append(running_max)
-            built = (tuple(s.va for s in refreshed), tuple(prefix_max), refreshed)
-            info._section_index = (built, key)
-            index = built
+            # Mapping changed under us: rebuild against the live map and
+            # publish under the same lock as the warm path.
+            sections = info.sections
+            index = _section_index_for(info, sections)
             starts, prefix_max_ends, rows = index
             at = bisect_right(starts, va) - 1
             continue
