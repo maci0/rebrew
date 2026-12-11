@@ -1920,6 +1920,11 @@ class _Handler(BaseHTTPRequestHandler):
     _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
+    #: Answered requests whose elapsed_ms was missing, non-finite, or negative
+    #: and therefore entered avg/max/buckets as a 0.0 stand-in. Twin of the ops
+    #: server's ``_unmeasured_latency_count``: when non-zero, latency figures
+    #: decide nothing (``/api/metrics`` publishes the gauge).
+    _unmeasured_latency_count: ClassVar[int] = 0
     #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``, to
     #: show which route degraded.
     _per_route: ClassVar[dict[str, dict[str, Any]]] = {}
@@ -1938,6 +1943,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._slowest_ms = 0.0
             cls._latency_ns_total = 0
             cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
+            cls._unmeasured_latency_count = 0
             cls._per_route = {}
 
     def _respond(self, method: str) -> None:
@@ -2330,12 +2336,19 @@ class _Handler(BaseHTTPRequestHandler):
     ) -> None:  # (http.server API)
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
-        elapsed_ms = 0.0 if started is None else (time.perf_counter() - started) * 1000.0
-        # Backwards or non-finite clock steps would poison lifetime totals
-        # (negative mean, NaN/inf in JSON and Prometheus): count the request
-        # with latency unmeasured (0.0), as the ops server does.
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+        # A missing start, or a backwards/non-finite clock step, would poison
+        # lifetime totals (negative mean, NaN/inf in JSON and Prometheus):
+        # count the request with latency unmeasured (0.0), as the ops server
+        # does, and bump ``_unmeasured_latency_count`` so avg/max/buckets are
+        # never read as a latency verdict while stand-ins are mixed in.
+        if started is None:
+            unmeasured = True
             elapsed_ms = 0.0
+        else:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+            if unmeasured:
+                elapsed_ms = 0.0
         # Saturate only the integer-ns contribution past float-max ns;
         # buckets/max keep the finite sample itself.
         elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
@@ -2350,6 +2363,8 @@ class _Handler(BaseHTTPRequestHandler):
         )
         with self._stats_lock:
             type(self)._requests += 1
+            if unmeasured:
+                type(self)._unmeasured_latency_count += 1
             if status >= 500:
                 type(self)._server_errors += 1
             elif status >= 400:
@@ -2619,6 +2634,23 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     ):
         name = f"rebrew_dashboard_{metric}"
         lines.extend((f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value}"))
+    # Stand-in 0.0 samples still enter avg/max/buckets (same as the ops
+    # server): publish the decide-nothing gauge so a scrape never treats
+    # those figures as a latency verdict. Read under the same lock as the
+    # totals snapshot; kept off the /api/health JSON so the OpenAPI Health
+    # schema stays the contract for that probe.
+    with _Handler._stats_lock:
+        _unmeasured = _Handler._unmeasured_latency_count
+    lines.extend(
+        (
+            "# HELP rebrew_dashboard_latency_figures_decide_nothing 1 when latency avg/max/buckets include unmeasured 0.0 stand-ins and must not decide latency.",
+            "# TYPE rebrew_dashboard_latency_figures_decide_nothing gauge",
+            f"rebrew_dashboard_latency_figures_decide_nothing {1 if _unmeasured else 0}",
+            "# HELP rebrew_dashboard_unmeasured_latency_count Answered requests whose elapsed_ms was missing, non-finite, or negative (counted as 0.0 stand-ins).",
+            "# TYPE rebrew_dashboard_unmeasured_latency_count counter",
+            f"rebrew_dashboard_unmeasured_latency_count {_unmeasured}",
+        )
+    )
     # Count must match the +Inf bucket: busy refusals and other paths that
     # bump ``requests`` without a latency sample would otherwise make
     # ``histogram_quantile`` read a count larger than every bucket (a p95
@@ -2951,6 +2983,17 @@ def main(
             f"{totals.get('trace_spans_dropped', 0)} trace spans dropped, "
             f"{totals.get('trace_spans_failed', 0)} trace spans failed[/dim]",
         )
+        with _Handler._stats_lock:
+            _unmeasured = _Handler._unmeasured_latency_count
+        if _unmeasured:
+            # Avg/max/buckets mixed 0.0 stand-ins: same decide-nothing signal
+            # ``/api/metrics`` publishes. Separate line so the served totals
+            # notice stays byte-stable when every sample was measured.
+            _server_notice(
+                "WARNING",
+                f"[dim]latency figures decide nothing "
+                f"({_unmeasured} unmeasured stand-ins)[/dim]",
+            )
         # Last: the totals line is the run's own output, so the log stream it
         # shares is restored only once the run has said everything.
         if restore_log is not None:
