@@ -1302,6 +1302,12 @@ class TestCiPins:
         assert "REUSED-resembl:" in text
         assert "primary-checkout sibling" in text
         assert text.index("REUSED-resembl:") < text.index("for ((attempt = 1;")
+        # An unwritable sibling parent dead-ends both suggested remedies
+        # (clone and RESEMBL_DIR reuse link there), so name that instead.
+        assert "still links that path" in text
+        makefile = _makefile_text()
+        assert "Make $$link_dir writable and re-run" in makefile
+        assert "needs the same writable parent" in makefile
         # Empty CDPATH must be CDPATH='' (shellcheck SC1007 under enable=all);
         # CDPATH= with a trailing space fails the pre-commit shellcheck gate.
         # Keep the Makefile sibling-suggest recipes in the same spelling.
@@ -2300,7 +2306,11 @@ class TestCiPins:
             parent.chmod(0o755)
         assert result.returncode == 1, result.stdout + result.stderr
         assert "not writable" in result.stderr
+        # RESEMBL_DIR reuse still links into this same parent, so naming it
+        # as the fix dead-ends; the remedy is a writable parent instead.
         assert "make setup RESEMBL_DIR=" in result.stderr
+        assert "Make " in result.stderr and "writable and re-run" in result.stderr
+        assert "resolves ../resembl only" in result.stderr
         # mktemp's errno is redirected; the named ERROR is what contributors see.
         assert "Permission denied" not in result.stderr
 
@@ -6786,6 +6796,11 @@ unshare() {
         assert "printf '{}' > .pytest_cache/v/cache/lastfailed" in recipe
         assert ".pytest_cache/v/cache/lastfailed" in recipe
         assert "found no recorded failures" in recipe
+        # A passing run deletes lastfailed (nodeids remains), so the
+        # missing-file branch must not tell a green contributor to run
+        # the suite first; only a cache with no nodeids was never run.
+        assert ".pytest_cache/v/cache/nodeids" in recipe
+        assert "The last pytest run passed (a passing run records no failures)" in recipe
         assert "mkdir -p build/coverage" in recipe
         assert recipe.index(".pytest_cache/v/cache/lastfailed") < recipe.index("printf '{}'")
         assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)")

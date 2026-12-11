@@ -60,9 +60,9 @@ fi
 dest_parent="$(dirname -- "${dest}")"
 unwritable_parent() {
   echo "ERROR: the staging and lock parent ${dest_parent} is not writable." >&2
-  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
-  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
-  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
+  echo "pyproject.toml [tool.uv.sources] resolves ../resembl only, so a locked sync needs a link or checkout at ${dest}." >&2
+  echo "Make ${dest_parent} writable and re-run, or move this checkout beside a writable resembl sibling." >&2
+  echo "Reuse note: 'make setup RESEMBL_DIR=<path>' still links that path to ${dest}, so it needs the same writable parent." >&2
   exit 1
 }
 if ! mkdir -p -- "${dest_parent}" 2>/dev/null || [[ ! -w "${dest_parent}" ]]; then

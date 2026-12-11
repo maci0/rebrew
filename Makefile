@@ -485,10 +485,15 @@ ensure-resembl: ensure-uv
 	fi; \
 	if [ "$$bridge_link" = "1" ]; then \
 	  link_dir=$$(dirname "$(RESEMBL_LINK)"); \
-	  mkdir -p "$$link_dir"; \
+	  if ! mkdir -p "$$link_dir" 2>/dev/null || [ ! -w "$$link_dir" ]; then \
+	    echo "ERROR: cannot link RESEMBL_DIR=$(RESEMBL_DIR) to pinned sibling $(RESEMBL_LINK): $$link_dir is not writable."; \
+	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only, so a locked sync needs a link or checkout there."; \
+	    echo "Make $$link_dir writable and re-run, or move this checkout beside a writable resembl sibling (RESEMBL_LINK=$(RESEMBL_LINK))."; \
+	    exit 1; \
+	  fi; \
 	  if ! ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)" 2>/dev/null; then \
 	    echo "ERROR: cannot link RESEMBL_DIR=$(RESEMBL_DIR) to pinned sibling $(RESEMBL_LINK)"; \
-	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Run 'make clone-resembl' to clone the pin there instead"; \
+	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Make $$link_dir writable and re-run, or move this checkout beside a writable resembl sibling; 'make clone-resembl' needs the same writable parent."; \
 	    exit 1; \
 	  fi; \
 	  echo "Linked RESEMBL_DIR $(RESEMBL_DIR) -> $(RESEMBL_LINK) (pyproject source pin)"; \
@@ -1561,8 +1566,13 @@ test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun w
 # --junitxml=/--durations=/--tb=/-q still wins.
 test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
-	  echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
-	  echo "Run 'make test' or 'make test-one T=<node>' first; test-failed reruns only its failures."; \
+	  if [ -f .pytest_cache/v/cache/nodeids ]; then \
+	    echo "ERROR: make test-failed found no recorded failures (.pytest_cache/v/cache/lastfailed missing)."; \
+	    echo "The last pytest run passed (a passing run records no failures); nothing to rerun."; \
+	  else \
+	    echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
+	    echo "Run 'make test' or 'make test-one T=<node>' first; test-failed reruns only its failures."; \
+	  fi; \
 	  exit 1; \
 	fi; \
 	if ! grep -q '"' .pytest_cache/v/cache/lastfailed; then \
