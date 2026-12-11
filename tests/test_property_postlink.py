@@ -480,7 +480,15 @@ def test_forged_package_exits_cleanly(  # type: ignore[misc]
         )
         with contextlib.chdir(root):
             residue = runner.invoke(residue_app, ["--json"], env={"COLUMNS": "200"})
-    assert postlink.exit_code in (0, EXIT_ERROR), postlink.exception
+    # Exit-code membership alone lets a traceback hide behind exit 2:
+    # CliRunner records a handled error_exit as SystemExit(2), so require
+    # exception is None or exactly that SystemExit, never another type.
+    for result in (postlink, residue):
+        exc = result.exception
+        assert exc is None or (
+            isinstance(exc, SystemExit) and exc.code == result.exit_code
+        ), exc
+    assert postlink.exit_code in (0, EXIT_ERROR), postlink.output
     assert out.exists() == (postlink.exit_code == 0)
-    assert residue.exit_code in (0, EXIT_ERROR), residue.exception
+    assert residue.exit_code in (0, EXIT_ERROR), residue.output
     assert built.read_bytes() == seed

@@ -367,7 +367,9 @@ class TestLibMatch:
         res = CliRunner().invoke(app, ["--lib", str(lib_path), "--va", f"0x{va:x}", "--json"])
         assert res.exit_code == 2, res.output
         combined = f"{res.output}{res.exception or ''}".lower()
-        assert "no native extent" in combined or "extent" in combined
+        # Exact: a bare "extent" also matches a wrong error path naming an
+        # extent, which would hide a 12.9->12 truncation elsewhere.
+        assert "no native extent" in combined, combined
 
     @pytest.mark.parametrize("ambiguous", [False, True])
     def test_address_only_native_match_needs_no_source_claim(

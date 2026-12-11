@@ -94,9 +94,12 @@ def test_pair_rejects_truncated_float_or_bool_function_size(
             "--json",
         ],
     )
-    assert result.exit_code != 0, result.output or repr(result.exception)
+    # Exact 2 (EXIT_ERROR via error_exit), not merely nonzero: a usage
+    # error (2 from Typer) or crash (1/120) must not satisfy this path.
+    assert result.exit_code == 2, result.output or repr(result.exception)
     combined = f"{result.output}{result.exception or ''}".lower()
-    assert "no size" in combined or "pass --size" in combined
+    assert "no size" in combined, combined
+    assert "pass --size" in combined, combined
 
 
 @pytest.mark.parametrize("existing", ["A", "B"])
