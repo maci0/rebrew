@@ -16,7 +16,7 @@ lazy import hashlib
 lazy import os
 lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
-lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
+lazy from typing import TYPE_CHECKING, Any, cast
 
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
@@ -261,11 +261,6 @@ _PPC_ABS32: frozenset[tuple[str, int]] = frozenset(
 )
 
 
-def _ppc_abs32(rec: CoffRelocRecord) -> bool:
-    """True for a PowerPC record that stores a whole 32-bit address."""
-    return (rec.format, rec.type) in _PPC_ABS32
-
-
 def _ppc_no_patch(rec: CoffRelocRecord) -> bool:
     """True for a PowerPC record that writes nothing (R_PPC_NONE, ABSOLUTE, PAIR)."""
     return (rec.format == "elf-ppc" and rec.type == _R_PPC_NONE) or (
@@ -502,13 +497,8 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
 _ANNOTATION_FACT_FIELDS = ("va", "name", "symbol", "module", "kind", "filepath", "line")
 
 
-def _annotation_fact(ann: Any) -> dict[str, Any]:
-    """Fields the name-map merge reads off one source binding."""
-    return {name: getattr(ann, name) for name in _ANNOTATION_FACT_FIELDS}
-
-
 def _annotation_from_fact(row: dict[str, Any]) -> Any:
-    """Rebuild a source binding from :func:`_annotation_fact`."""
+    """Rebuild a source binding from an annotation fact row."""
     from rebrew.metadata.bindings import SourceBinding
 
     va = row.get("va")
@@ -526,12 +516,6 @@ def _annotation_from_fact(row: dict[str, Any]) -> Any:
         filepath=str(row.get("filepath") or ""),
         line=line,
     )
-
-
-def _usable_annotation_facts(rows: object) -> TypeGuard[list[dict[str, Any]]]:
-    if not isinstance(rows, list):
-        return False
-    return all(isinstance(row, dict) for row in rows)
 
 
 def build_name_to_va(
@@ -645,7 +629,9 @@ def build_name_to_va(
                     cached_rows = (
                         annotation_facts.get(fact_key) if annotation_facts is not None else None
                     )
-                    if _usable_annotation_facts(cached_rows):
+                    if isinstance(cached_rows, list) and all(
+                        isinstance(row, dict) for row in cached_rows
+                    ):
                         annotations.extend(_annotation_from_fact(row) for row in cached_rows)
                         if annotation_facts_out is not None:
                             annotation_facts_out[fact_key] = cached_rows
@@ -670,7 +656,8 @@ def build_name_to_va(
                         annotations.extend(rows)
                         if annotation_facts_out is not None:
                             annotation_facts_out[uncached_keys[path]] = [
-                                _annotation_fact(ann) for ann in rows
+                                {name: getattr(ann, name) for name in _ANNOTATION_FACT_FIELDS}
+                                for ann in rows
                             ]
         selected, _duplicates = select_source_bindings(cfg, annotations)
         ambiguous_names: set[str] = set()
@@ -1689,7 +1676,7 @@ def smart_reloc_compare(
                     original = unpack(obj_bytes, r)[0]
                     actual = unpack(target_bytes, r)[0]
                     valid = not strict and not (original ^ actual) & ~ppc_field[1]
-                elif ppc and not _ppc_abs32(rec):
+                elif ppc and (rec.format, rec.type) not in _PPC_ABS32:
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.

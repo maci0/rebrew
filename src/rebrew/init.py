@@ -356,10 +356,6 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
     }
 
 
-def _file_digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _load_scaffold_manifest(cwd: Path) -> dict[str, str]:
     """Rendered-path -> digest of the bytes rebrew wrote, from the last render.
 
@@ -387,7 +383,7 @@ def _write_scaffold_manifest(cwd: Path, rendered: dict[str, bytes]) -> None:
     rebrew-owned so the next refresh can prune what it no longer ships."""
     payload = {
         "version": 1,
-        "files": {rel: _file_digest(data) for rel, data in sorted(rendered.items())},
+        "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in sorted(rendered.items())},
     }
     atomic_write_text(
         cwd / _SCAFFOLD_MANIFEST, json.dumps(payload, indent=2, sort_keys=True) + "\n"

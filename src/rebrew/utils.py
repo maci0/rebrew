@@ -910,7 +910,7 @@ def truncate_text(text: str, max_chars: int) -> str:
             or "\U0001f3fb" <= nxt <= "\U0001f3ff"
             or "\U000e0020" <= nxt <= "\U000e007f"
             or _hangul_continues(prev, nxt)
-            or _prepends(prev)
+            or any(lo <= ord(prev) <= hi for lo, hi in _PREPEND_RANGES)
             or _indic_conjunct_continues(cut, nxt)
             or (prev == "\r" and nxt == "\n")
             # An odd RI run at the cut is a lone indicator (flags pair
@@ -941,12 +941,6 @@ _PREPEND_RANGES = (
     (0x111C2, 0x111C3),
     (0x1BCA0, 0x1BCA3),
 )
-
-
-def _prepends(char: str) -> bool:
-    """Whether *char* is a grapheme Prepend (no break after it, GB9b)."""
-    code = ord(char)
-    return any(lo <= code <= hi for lo, hi in _PREPEND_RANGES)
 
 
 def _indic_conjunct_continues(cut: str, nxt: str) -> bool:
@@ -2037,25 +2031,20 @@ def _looks_shift_jis(text: str) -> bool:
 _NEC_SPECIAL_RE = re.compile(r"[①-⓿Ⅰ-ⅿ㌀-㍿㈀-㏿]")
 
 
-def _looks_cp932_nec(text: str) -> bool:
-    """Whether *text* (a cp932 decode) carries an NEC-special character."""
-    return _NEC_SPECIAL_RE.search(text) is not None
-
-
 #: Byte gate for the cp932 decode above: every NEC-special char encodes
 #: with a 0x87-0x9F leader byte, so its absence proves no decode can hit.
 _CP932_NEC_LEADER_RE = re.compile(rb"[\x87-\x9f][\x40-\x7e\x80-\xfc]")
 
 
 def _maybe_cp932_nec(data: bytes) -> str | None:
-    """``"cp932"`` when *data* decodes to an NEC special per :func:`_looks_cp932_nec`, else None."""
+    """``"cp932"`` when *data* decodes to an NEC special, else None."""
     if _CP932_NEC_LEADER_RE.search(data) is None:
         return None
     try:
         decoded932 = data.decode("cp932")
     except UnicodeDecodeError:
         return None
-    return "cp932" if _looks_cp932_nec(decoded932) else None
+    return "cp932" if _NEC_SPECIAL_RE.search(decoded932) else None
 
 
 def detect_source_encoding(data: bytes) -> str:

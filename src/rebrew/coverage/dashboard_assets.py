@@ -537,9 +537,7 @@ FAVICON_SVG_BYTES, FAVICON_VERSION, FAVICON_ETAG, FAVICON_URL = _versioned_asset
 )
 #: Share card, content-hashed and precompressed like the mark (crawlers fetch
 #: once; a token retune is a new URL): 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
-SOCIAL_SVG_BYTES, SOCIAL_VERSION, SOCIAL_ETAG, _SOCIAL_URL = _versioned_asset(
-    SOCIAL_SVG, SOCIAL_PATH
-)
+SOCIAL_SVG_BYTES, SOCIAL_VERSION, SOCIAL_ETAG, _ = _versioned_asset(SOCIAL_SVG, SOCIAL_PATH)
 
 
 # The heading carries the report pages' ink title band and header padding, bled
