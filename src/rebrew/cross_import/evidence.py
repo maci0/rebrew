@@ -67,7 +67,9 @@ def _decode(
 ) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
-    text_lo, text_hi, min_va, max_va, in_section = probe if probe is not None else _image_probe(image)
+    text_lo, text_hi, min_va, max_va, in_section = (
+        probe if probe is not None else _image_probe(image)
+    )
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
@@ -366,7 +368,9 @@ def collect_pairing_evidence(
     source_probe = _image_probe(source_image)
     destination_probe = _image_probe(destination_image)
 
-    def decode_rows(rows: dict[int, bytes], probe: tuple[int, int, int, int, Any]) -> dict[int, Instructions]:
+    def decode_rows(
+        rows: dict[int, bytes], probe: tuple[int, int, int, int, Any]
+    ) -> dict[int, Instructions]:
         return {
             va: code
             for va, raw in rows.items()
