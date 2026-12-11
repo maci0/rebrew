@@ -237,10 +237,10 @@ symbols. The IAT exception applies in every mode. Without relocation information
 word in the object if the target word differs. An explicitly empty relocation
 list masks no bytes.
 
-GA candidate scoring uses a separate opcode heuristic, the normalizer
-`_zero_reloc_fields` (driven by `_normalize_and_mnems_x86_32` in
-`src/rebrew/matcher/scoring.py`), which zeros these fields without relocation
-records. Byte offsets start at the opcode, after any legacy prefixes.
+GA candidate scoring uses a separate opcode heuristic:
+`_normalize_and_mnems_x86_32` in `src/rebrew/matcher/scoring.py` zeros these
+fields through `_zero_reloc_fields` / `_zero_reloc_fields_raw` without
+relocation records. Byte offsets start at the opcode, after any legacy prefixes.
 
 | Pattern | Opcode | Bytes zeroed | Why |
 |---------|--------|-------------|-----|

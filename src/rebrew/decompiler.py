@@ -174,7 +174,8 @@ def _re_analysis_key(tool: str) -> str:
 #: Project dirs a delete left behind (still busy).  Bounded like
 #: ``compiler.compile._BATCH_OBJ_DIRS``: without a ceiling a long-lived
 #: process whose rmtree keeps failing re-queues one full rizin DB dir per
-#: analysis and never retries any of them before exit.
+#: analysis and never retries any of them before exit.  Past the cap the
+#: oldest queued dirs are dropped for the stale sweep to reclaim.
 _re_unremoved: list[str] = []
 _re_unremoved_lock = threading.Lock()
 _RE_UNREMOVED_MAX = 64

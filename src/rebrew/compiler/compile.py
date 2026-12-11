@@ -2861,12 +2861,13 @@ _BATCH_OBJ_DIRS_LOCK = threading.Lock()
 #: ``precompile_batch``), and uncoordinated dict stores can lose an entry
 #: when two workers resize the dict at once on a free-threaded interpreter.
 _BATCH_RECEIPTS_LOCK = threading.Lock()
-#: Cap on :data:`_BATCH_OBJ_DIRS`.  Only ``verify`` drains it per pass, so a
-#: long ``rebrew match batch`` or GA run against a runtime that keeps a bind
-#: mount busy past :func:`~rebrew.compiler.temp_dirs.remove_temp_dir`'s retry window
+#: Cap on :data:`_BATCH_OBJ_DIRS`.  Without a drain, a long ``rebrew match
+#: batch`` or GA run against a runtime that keeps a bind mount busy past
+#: :func:`~rebrew.compiler.temp_dirs.remove_temp_dir`'s retry window
 #: re-queued one dir per compile and never retried any of them before exit.
-#: Overflow drains the queue (see :func:`discard_temp_dir`) and then drops
-#: the oldest entries, which the 24 h stale sweep still reclaims on disk.
+#: :func:`cleanup_batch_obj_dirs` (verify and similar) drains the queue each
+#: pass; :func:`discard_temp_dir` also drains on overflow and then drops the
+#: oldest still-busy entries, which the 24 h stale sweep still reclaims on disk.
 _BATCH_OBJ_DIRS_MAX = 64
 
 
@@ -2881,10 +2882,11 @@ def discard_temp_dir(path: Path) -> None:
     Re-queue instead, so the next :func:`cleanup_batch_obj_dirs` / atexit
     pass tries again.
 
-    Past :data:`_BATCH_OBJ_DIRS_MAX` the queue is drained here, because those
-    callers are the only ones that would have retried the entries this run is
-    still accumulating.  Whatever is still busy after that drain is dropped
-    oldest-first rather than held for the rest of the process.
+    Past :data:`_BATCH_OBJ_DIRS_MAX` the queue is drained here:
+    :func:`cleanup_batch_obj_dirs` and the atexit hook are the other retry
+    points, and a long match/GA run may not reach them soon enough.  Whatever
+    is still busy after that drain is dropped oldest-first rather than held
+    for the rest of the process.
     """
     from rebrew.compiler.temp_dirs import remove_temp_dir
 

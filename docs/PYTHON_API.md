@@ -8,7 +8,11 @@ Selected entry points, including `load_config`, also load on first use from `reb
 
 ```python
 from rebrew.config import load_config
-from rebrew.compiler.compile import compile_and_compare
+from rebrew.compiler.compile import (
+    CompareResult,
+    CompareStatus,
+    compile_and_compare,
+)
 from rebrew.errors import RebrewError
 from rebrew.source.discovery import iter_sources
 from rebrew.compiler.toolchain import TOOLCHAINS, get_toolchain

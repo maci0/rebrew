@@ -4137,7 +4137,7 @@ rebrew data status --all-targets --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON. |
+| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a project target. Defaults to the configured default target. |
 | `--all-targets` | flag | `False` | Report each configured target separately. Excludes `--target`. |
 
