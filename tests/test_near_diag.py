@@ -1029,7 +1029,10 @@ class TestAllBatch:
         assert payload["total"] == 2
         assert payload["classified"] == 1
         assert payload["failed"] == 1
-        assert payload["results"][0]["error"] is not None
+        assert payload["results"][0]["error"] == "Compile error: syntax error"
+        assert payload["results"][0]["va"] == "0x00001000"
+        assert payload["results"][0]["symbol"] == "_f"
+        assert payload["results"][0]["verdict"] is None
         # The batch fixture stubs analyze to this exact label; ``startswith``
         # also passes when the stub loses its percent share.
         assert payload["results"][1]["verdict"] == "REGISTER (90% of delta)"

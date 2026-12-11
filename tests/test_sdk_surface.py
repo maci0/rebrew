@@ -527,7 +527,10 @@ class TestErrorStructuredRoundTrip:
         payload["error"] = "connect error"
         with pytest.raises(CompareResultError) as excinfo:
             CompareResult.from_dict(payload)
-        assert "error" in str(excinfo.value)
+        assert (
+            str(excinfo.value) == "CompareResult.from_dict got error 'connect error', "
+            "expected None or a serialized error mapping"
+        )
 
     def test_error_to_dict_from_dict_round_trip_keeps_structured_fields(self) -> None:
         from rebrew.compiler.recompile_client import RecompileError

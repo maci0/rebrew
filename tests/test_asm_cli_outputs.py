@@ -569,6 +569,12 @@ class TestInspectionArtifacts:
             ],
         )
         assert result.exit_code == 2, result.output
-        assert "error" in json.loads(result.stderr)
+        assert json.loads(result.stderr) == {
+            "error": {
+                "kind": "failure",
+                "message": f"[Errno 17] File exists: '{blocked}'",
+                "hint": "",
+            }
+        }
         assert result.stdout == ""
         assert blocked.read_text() == "Keep this file\n"

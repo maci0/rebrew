@@ -624,10 +624,11 @@ module = "SERVER"
         monkeypatch.delenv("REBREW_FLIRT_SIGS_DIR", raising=False)
         # A wide terminal keeps rich from wrapping the JSON across lines.
         result = CliRunner().invoke(app, ["--json"], env={"COLUMNS": "400"})
-        assert result.exit_code != 0
-        payload = cli_payload(result)
-        assert "error" in payload
-        assert "signature" in payload["error"].lower()
+        assert result.exit_code == 2
+        assert cli_payload(result) == {
+            "error": "No signatures loaded",
+            "code": 2,
+        }
 
 
 class TestRebrewTestBatchDir:

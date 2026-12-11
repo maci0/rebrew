@@ -75,12 +75,21 @@ class TestCatalogCli:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = _patch(monkeypatch, tmp_path)
-        scan = Mock(return_value=[])
+        from rebrew.metadata.bindings import SourceBinding
+
+        entry = SourceBinding(va=0x401000, similarity=None)
+        scan = Mock(return_value=[entry])
         monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", scan)
-        catalog_pipeline.build_catalog_data(cfg, with_data=False, progress=False)
+        result = catalog_pipeline.build_catalog_data(cfg, with_data=False, progress=False)
         scan.assert_called_once_with(
             cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=True
         )
+        # The mock interaction alone passes even if build_catalog_data
+        # drops the scan result; pin that entries reach the returned dict.
+        assert result["entries"] == [entry]
+        assert result["counts"]["inventory"] == 0
+        assert result["data"] is None
+        assert result["binary_missing"] is True
 
     def test_binary_directory_is_reported_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

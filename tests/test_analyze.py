@@ -317,7 +317,10 @@ class TestAnalyzeCli:
         monkeypatch.chdir(root)
         result = CliRunner().invoke(app, ["binary", "analyze", "--json"])
         assert result.exit_code == 2  # error_exit convention
-        assert cli_payload(result)["error"]
+        assert cli_payload(result) == {
+            "error": f"Analyze failed: Binary not found: {root / 'original' / 'missing.exe'}",
+            "code": 2,
+        }
 
     def test_standalone_mode_without_project(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -207,7 +207,10 @@ class TestLayoutMapCli:
         (tmp_path / "game.exe").unlink()
         result = _invoke(tmp_path, monkeypatch, "--json")
         assert result.exit_code == 2
-        assert cli_payload(result)["error"]
+        assert cli_payload(result) == {
+            "error": f"binary not found: {tmp_path / 'game.exe'}",
+            "code": 2,
+        }
 
 
 def _pe_with_null_and_forwarder_exports() -> bytes:

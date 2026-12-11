@@ -377,7 +377,10 @@ class TestSourceTargetScope:
         targets = json.loads(capsys.readouterr().out)["targets"]
         assert "skipped" in targets["alpha"]
         assert targets["beta"] == {"ran": "beta"}
-        assert "error" in targets["broken"]
+        assert targets["broken"]["error"] == "target command exited with code 2"
+        assert targets["broken"]["result"]["error"].startswith(
+            "rebrew-project.toml [targets.broken]: unknown arch 'unknown'"
+        )
 
     def test_entirely_unbound_scope_is_not_success(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -424,7 +427,10 @@ class TestSourceTargetScope:
             raise RuntimeError("compile broke")
 
         assert run_for_each_target(["alpha"], run, json_mode=True) == 2
-        assert "error" in json.loads(capsys.readouterr().out)["targets"]["alpha"]
+        alpha = json.loads(capsys.readouterr().out)["targets"]["alpha"]
+        assert alpha["error"] == "RuntimeError: compile broke"
+        if fragment:
+            assert alpha["result"] == {"error": "target command emitted invalid JSON"}
 
     def test_all_targets_root_does_not_load_invalid_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

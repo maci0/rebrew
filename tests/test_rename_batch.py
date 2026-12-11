@@ -117,7 +117,7 @@ def test_dry_run_previews_each_line_against_the_unchanged_tree(
     report = cli_payload(result)
     # Nothing was written, so line 4 finds no srv_Step to rename.
     assert (report["dry_run"], report["renamed"], report["refused"]) == (True, 2, 3)
-    assert "error" in report["items"][1]
+    assert report["items"][1]["error"] == "Could not find function matching 'srv_Step'"
     assert _snapshot(root) == before
 
 
