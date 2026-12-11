@@ -1926,10 +1926,6 @@ class TestSweepThenGa:
         def fake_clock() -> float:
             return clock_ref["now"]
 
-        monkeypatch.setattr(
-            "rebrew.matching.run.time", SimpleNamespace(monotonic=lambda: clock_ref["now"])
-        )
-
         def _fake_sweep(
             stub: Any,
             cfg: Any,

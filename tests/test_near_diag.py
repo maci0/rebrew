@@ -421,10 +421,8 @@ class TestAnalyzeDegenerate:
 
     def test_both_empty(self) -> None:
         result = nd.analyze(b"", b"", None, 0x1000)
-        # Nothing disassembles: the percent denominator is floored at 1, but
-        # the reported byte count is the real 0.
         assert result["bytes"] == 0
-        assert result["verdict"] == "MATCH"
+        assert result["verdict"] == "NO INSTRUCTIONS"
         assert all(c["bytes"] == 0 for c in result["categories"].values())
 
     def test_undecodable_bytes(self) -> None:
