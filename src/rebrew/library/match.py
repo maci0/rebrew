@@ -891,12 +891,16 @@ def assert_library_is_stock(
     image_id = _stock_image_id(runtime, image)
     cache_path = path.parent / STOCK_DIGEST_CACHE
     cache_key = f"{image_id}|{lib_dir}|{name}"
-    cached = _stock_digests(cache_path).get(cache_key) if image_id else None
-    if cached is not None:
-        local = sha256_file(path)
-        if local != cached:
-            _stock_mismatch(path, name, image, json_mode)
-        return
+    dest_lock = Path(str(path) + ".lock")
+    # Cache read + local hash share ensure_stock_lib's extract lock and
+    # per-dest file_lock: an unlocked fast path hashed a peer's freshly
+    # replaced archive against the pre-replace sidecar entry and false-failed.
+    with _STOCK_EXTRACT_LOCK, file_lock(dest_lock):
+        cached = _stock_digests(cache_path).get(cache_key) if image_id else None
+        if cached is not None:
+            if sha256_file(path) != cached:
+                _stock_mismatch(path, name, image, json_mode)
+            return
 
     try:
         result = _run_stock_lib_container(
@@ -922,8 +926,16 @@ def assert_library_is_stock(
             json_mode=json_mode,
             code=EXIT_ERROR,
         )
+    # digests[0] is the image, digests[1] the local copy at container time.
+    # Re-check under the extract lock: a peer ensure_stock_lib may have
+    # replaced *path* during the run, so digests[1] can be stale.
     if digests[0] != digests[1]:
-        _stock_mismatch(path, name, image, json_mode)
+        with _STOCK_EXTRACT_LOCK, file_lock(dest_lock):
+            local = sha256_file(path)
+            # Unchanged divergent copy, or a peer replace that still does not
+            # match the image digest the container reported.
+            if local == digests[1] or local != digests[0]:
+                _stock_mismatch(path, name, image, json_mode)
     if image_id:
         _store_stock_digest(cache_path, cache_key, digests[0])
 

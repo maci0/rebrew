@@ -50,6 +50,7 @@ lazy import json
 lazy import os
 lazy import shutil
 lazy import subprocess
+lazy import uuid
 lazy from pathlib import Path, PureWindowsPath
 
 import typer
@@ -704,7 +705,10 @@ def write_pdb(document: dict[str, Any], output: Path) -> None:
     exit or missing output is an error carrying its stderr.
     """
     output.parent.mkdir(parents=True, exist_ok=True)
-    partial = output.with_name(f".{output.name}.{os.getpid()}.tmp")
+    # Per-call unique name: a pid-only suffix let two threads in one process
+    # (ops workers, parallel export) share one partial and corrupt each other's
+    # yaml2pdb output before replace (same shape as stock extract staging).
+    partial = output.with_name(f".{output.name}.{uuid.uuid4().hex}.tmp")
     try:
         result = _run_pdbutil(
             ["yaml2pdb", f"-pdb={partial}", "-"], label="yaml2pdb", input_text=json.dumps(document)
