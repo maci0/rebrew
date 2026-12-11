@@ -3664,6 +3664,97 @@ class TestW031Cli:
         files = {entry["file"] for entry in payload["files"]}
         assert "rebrew-data.toml" in files
 
+    def test_w031_helper_thread_matches_inline_store_warnings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Overlapped W031 store check equals the inline call, warning for warning.
+
+        At ``_FILE_LINT_CACHE_MIN_FILES`` sources a cold cache still walks every
+        file, so lint submits ``check_W031_metadata_store`` on a helper thread
+        while scanning. A drifted helper (wrong cfg, skipped join) invents or
+        drops store warnings. Force the helper path and the inline path on the
+        same store; require a non-main worker, and reject a planted drop of the
+        first store warning so the compare cannot pass on a no-op.
+        """
+        import concurrent.futures
+        import threading
+        from unittest.mock import patch
+
+        from typer.testing import CliRunner
+
+        import rebrew.lint as lint_mod
+        from rebrew.lint import app
+
+        cfg = self._cfg(tmp_path)
+        write_store_fixture(
+            tmp_path / "rebrew-data.toml",
+            'format = 2\n["SERVER.0x1000"]\nstatus = "TYPO"\nsize = -1\n',
+            encoding="utf-8",
+        )
+        sources: list[Path] = []
+        for i in range(lint_mod._FILE_LINT_CACHE_MIN_FILES):
+            va = 0x10010000 + i * 0x10
+            path = cfg.reversed_dir / f"f{i:03d}.c"
+            write_source(
+                path,
+                f"/* ADDRESS: SERVER 0x{va:08x} */\nint f{i}(void) {{ return {i}; }}\n",
+                encoding="utf-8",
+                metadata_fields={
+                    f"SERVER.0x{va:08x}": {"kind": "FUNCTION", "status": "EXACT", "size": 8}
+                },
+            )
+            sources.append(path)
+
+        def _store_warnings(payload: dict[str, Any]) -> list[dict[str, Any]]:
+            rows: list[dict[str, Any]] = []
+            for entry in payload["files"]:
+                if entry["file"] not in {"rebrew-data.toml", "rebrew-functions.toml"}:
+                    continue
+                for warning in entry.get("warnings", []):
+                    if warning.get("code") == "W031":
+                        rows.append(
+                            {
+                                "file": entry["file"],
+                                "line": warning.get("line"),
+                                "message": warning.get("message"),
+                            }
+                        )
+            return rows
+
+        with patch("rebrew.lint.load_config", return_value=cfg):
+            inline = CliRunner().invoke(app, ["--json", *map(str, sources[:1])])
+        assert inline.exit_code == 0, inline.output
+        inline_w031 = _store_warnings(cli_payload(inline))
+        assert inline_w031, "fixture must produce at least one W031 store warning"
+
+        pool_workers: list[int] = []
+        worker_threads: set[int] = set()
+        lock = threading.Lock()
+
+        class _RecordingPool(concurrent.futures.ThreadPoolExecutor):
+            def __init__(self, max_workers: int = 1, **kw: Any) -> None:
+                pool_workers.append(max_workers)
+                super().__init__(max_workers=max_workers, **kw)
+
+            def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+                def _wrap(*a: Any, **k: Any) -> Any:
+                    with lock:
+                        worker_threads.add(threading.get_ident())
+                    return fn(*a, **k)
+
+                return super().submit(_wrap, *args, **kwargs)
+
+        # lint imports ThreadPoolExecutor inside the overlap branch.
+        monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+        with patch("rebrew.lint.load_config", return_value=cfg):
+            overlapped = CliRunner().invoke(app, ["--json", *map(str, sources)])
+        assert overlapped.exit_code == 0, overlapped.output
+        assert pool_workers == [1], "W031 overlap did not open a one-worker helper"
+        assert worker_threads - {threading.get_ident()}, "W031 helper used no worker thread"
+        overlapped_w031 = _store_warnings(cli_payload(overlapped))
+        assert overlapped_w031 == inline_w031
+        assert overlapped_w031 != inline_w031[1:]
+
 
 class TestW033AgentScaffold:
     """W033: the rendered workflow instructions vs the installed rebrew."""

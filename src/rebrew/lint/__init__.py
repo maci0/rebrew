@@ -697,7 +697,10 @@ def main(
 
     w031_pool: Any = None
     w031_future: Any = None
-    if cfg is not None and len(c_file_strs) >= 64 and not cached_files:
+    # Overlap W031 with a full file walk. ``not cached_files`` is true for both
+    # ``None`` (cache path closed) and ``{}`` (cold miss still scanning every
+    # source); warm hits leave a non-empty dict and keep the helper off.
+    if cfg is not None and len(c_file_strs) >= _FILE_LINT_CACHE_MIN_FILES and not cached_files:
         from concurrent.futures import ThreadPoolExecutor
 
         # Overlap Rust TOML deserialization (releases GIL) in W031 with the
