@@ -485,9 +485,12 @@ def _c_escape_value(text: str) -> int | None:
 
 
 def _c_quot(left: int, right: int) -> int:
-    """C toward-zero quotient. *right* is not zero."""
-    sign = -1 if (left < 0) ^ (right < 0) else 1
-    return sign * (abs(left) // abs(right))
+    """C toward-zero quotient. *right* is not zero (``int()`` truncates)."""
+    return (
+        int(left / right)
+        if abs(left) < 2**53 and abs(right) < 2**53
+        else (-(-left // right) if (left < 0) != (right < 0) and left % right else left // right)
+    )
 
 
 #: 32-bit MSVC scalar widths. The same numbers as ``types._PRIMITIVE_SIZES``.

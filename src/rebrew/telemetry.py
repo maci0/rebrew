@@ -638,6 +638,30 @@ class EscapingFormatter(logging.Formatter):
         return escape_log_text(super().format(record))
 
 
+def make_correlated_formatter(request_id_of: Callable[[], str]) -> type[EscapingFormatter]:
+    """An :class:`EscapingFormatter` prefixing stamped request/trace ids.
+
+    *request_id_of* reads the transport's thread-local stamp (``"-"`` off
+    transport): the ops server and the dashboard each keep their own stamp,
+    so the prefix logic lives once here and each transport supplies its read.
+    Off request the record renders as the plain escaped line.
+    """
+
+    class CorrelatedFormatter(EscapingFormatter):
+        """Prefix the stamped request id (and trace id, when open)."""
+
+        @override
+        def format(self, record: logging.LogRecord) -> str:
+            req_id = request_id_of()
+            line = super().format(record)
+            if req_id == "-":
+                return line
+            tr_id = current_trace_id()
+            return f"{req_id} {tr_id} {line}" if tr_id != "-" else f"{req_id} {line}"
+
+    return CorrelatedFormatter
+
+
 def utc_formatter(
     fmt: str, *, cls: type[logging.Formatter] = EscapingFormatter
 ) -> logging.Formatter:

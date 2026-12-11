@@ -290,10 +290,8 @@ def _agreeing_prefix(
     return done
 
 
-@lru_cache(maxsize=64)
-def _gap_pattern_for(run: int) -> re.Pattern[bytes]:
-    """Runs of at least *run* zero bytes, the gaps that leave bytes uncovered."""
-    return re.compile(rb"(?<!\x00)\x00{%d,}" % run)
+# Runs of at least *run* zero bytes, the gaps that leave bytes uncovered.
+_gap_pattern_for = lru_cache(maxsize=64)(lambda run: re.compile(rb"(?<!\x00)\x00{%d,}" % run))
 
 
 def _gap_pattern(window: int, starts: bytes) -> re.Pattern[bytes]:

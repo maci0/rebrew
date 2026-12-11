@@ -362,9 +362,9 @@ def _parse_offset_literal(text: str) -> int | None:
     return value if value >= 0 else None
 
 
-@lru_cache(maxsize=16)
-def _decl_query(language: Language) -> Query:
-    return Query(language, "[(declaration) (parameter_declaration)] @d")
+_decl_query = lru_cache(maxsize=16)(
+    lambda language: Query(language, "[(declaration) (parameter_declaration)] @d")
+)
 
 
 def pointer_element_widths(text: str) -> dict[str, int]:

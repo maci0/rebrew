@@ -1156,10 +1156,7 @@ def include_specs(text: str) -> Iterator[tuple[str, str]]:
     yield from _iter_include_specs(text)
 
 
-@lru_cache(maxsize=512)
-def _short_include_path(spelling: str) -> Path:
-    """Reuse only pathlib's lexical parsing; each lookup still hits the filesystem."""
-    return Path(spelling)
+_short_include_path = lru_cache(maxsize=512)(Path)
 
 
 def _include_path(spelling: str) -> Path:

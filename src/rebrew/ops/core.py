@@ -8,7 +8,6 @@ import threading
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import override
 lazy import dataclasses
 lazy import itertools
 lazy import math
@@ -96,24 +95,7 @@ def trace_id() -> str:
     return telemetry.current_trace_id()
 
 
-class CorrelatedFormatter(telemetry.EscapingFormatter):
-    """Stamp library records raised inside a request with its id and trace id.
-
-    Mirrors the dashboard's formatter: a warning from engine code running
-    inside an ops request names no request on its own, so the formatter
-    supplies the stamped id and the open span's trace id, and escapes the
-    rendered line so request-derived text cannot forge a second line.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        """Prefix request/trace ids when stamped; escape embedded newlines."""
-        req_id = request_id()
-        line = super().format(record)
-        if req_id == "-":
-            return line
-        tr_id = trace_id()
-        return f"{req_id} {tr_id} {line}" if tr_id != "-" else f"{req_id} {line}"
+CorrelatedFormatter = telemetry.make_correlated_formatter(request_id)
 
 
 def attach_server_log_handler() -> Callable[[], None]:

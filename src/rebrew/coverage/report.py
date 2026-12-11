@@ -175,9 +175,7 @@ class _ScrubbedStr(str):
     __slots__ = ()
 
 
-@lru_cache(maxsize=32)
-def _get_template(name: str) -> Any:
-    return _template_env().get_template(name)
+_get_template = lru_cache(maxsize=32)(lambda name: _template_env().get_template(name))
 
 
 def _render_template(name: str, **context: Any) -> str:

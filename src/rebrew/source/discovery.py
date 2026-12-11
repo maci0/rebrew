@@ -224,18 +224,8 @@ def scan_files(directory: Path | str) -> list[Path]:
 def _library_headers_under(
     directory: Path | str, *, scanned: Sequence[Path] | None = None
 ) -> list[Path]:
-    """``library_*.h`` files under *directory*, skipping :data:`EXCLUDE_DIRS`.
-
-    The exclusion set matches :func:`files_with_ext` — without it the header
-    scan descended into ``build/``, ``.venv/``, and a copied dependency tree,
-    counting their headers as the project's own library headers.
-    """
-    if scanned is not None:
-        return [p for p in scanned if is_library_header_name(_str_basename(os.fspath(p)))]
-    matched = [s for s in _scan_file_strs(directory) if is_library_header_name(_str_basename(s))]
-    if os.name == "posix":
-        return _sort_posix_paths(matched)
-    return sorted(Path(s) for s in matched)
+    """``library_*.h`` files under *directory*, skipping :data:`EXCLUDE_DIRS`."""
+    return [Path(s) for s in _library_header_strs_under(directory, scanned=scanned)]
 
 
 def _resolve_dir_and_cfg(
@@ -364,12 +354,12 @@ def iter_library_headers(
 
     *scanned* is a :func:`scan_files` result for the same directory.
     """
-    dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
-    files = _library_headers_under(dir_path, scanned=scanned)
-    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
-    if shared is not None:
-        files = _merge_sorted_paths(files, _library_headers_under(shared, scanned=shared_scanned))
-    return files
+    return [
+        Path(s)
+        for s in iter_library_header_strs(
+            directory, cfg, scanned=scanned, shared_scanned=shared_scanned
+        )
+    ]
 
 
 def _make_single_matcher(ext: str) -> Callable[[str], bool] | None:
@@ -414,25 +404,7 @@ def files_with_ext(
 
     *scanned* is a :func:`scan_files` result for the same directory.
     """
-    folded = {fold_suffix(ext) for ext in wanted}
-    if len(folded) == 1:
-        (ext,) = folded
-        _match_single = _make_single_matcher(ext)
-        if _match_single is not None:
-            if scanned is not None:
-                os_fspath = os.fspath
-                return [p for p in scanned if _match_single(os_fspath(p))]
-            matched = [s for s in _scan_file_strs(directory) if _match_single(s)]
-            if os.name == "posix":
-                return _sort_posix_paths(matched)
-            return sorted(Path(s) for s in matched)
-
-    if scanned is not None:
-        return [p for p in scanned if _str_folded_suffix(os.fspath(p)) in folded]
-    matched = [s for s in _scan_file_strs(directory) if _str_folded_suffix(s) in folded]
-    if os.name == "posix":
-        return _sort_posix_paths(matched)
-    return sorted(Path(s) for s in matched)
+    return [Path(s) for s in files_with_ext_strs(directory, wanted, scanned=scanned)]
 
 
 def _merge_sorted_strs(first: list[str], second: list[str]) -> list[str]:
@@ -486,7 +458,11 @@ def iter_library_header_strs(
 def files_with_ext_strs(
     directory: Path | str, wanted: set[str], *, scanned: Sequence[str | Path] | None = None
 ) -> list[str]:
-    """String-path equivalent of :func:`files_with_ext`, avoiding ``Path`` churn."""
+    """Sorted files under *directory* (strings) whose folded suffix is in *wanted*.
+
+    The one implementation behind :func:`files_with_ext`; the string form
+    avoids ``Path`` churn on the hot scans, the ``Path`` form wraps these.
+    """
     folded = {fold_suffix(ext) for ext in wanted}
     if len(folded) == 1:
         (ext,) = folded
@@ -548,36 +524,15 @@ def iter_sources(
 ) -> list[Path]:
     """Return all source files under *directory*, recursively, sorted by path.
 
+    The ``Path`` form of :func:`iter_source_strs` (its one implementation):
     *directory* may be a :class:`pathlib.Path`, string path, or a
-    :class:`ProjectConfig` instance (which defaults *directory* to
-    ``cfg.reversed_dir``).
-
-    Uses :func:`source_exts` to determine the file extensions and an
-    ``os.scandir`` walk to descend into nested subdirectories, skipping
-    :data:`EXCLUDE_DIRS` (``.git``, ``.venv``, ``build``, …) at every
-    level.  Extension matching is case-insensitive (``FOO.C`` counts as
-    ``.c``), uniformly for single- and
-    multi-extension configs (e.g. ``source_ext = ".c,.cpp"``).  This is the
-    single entry point for discovering reversed source files — using it
-    everywhere ensures consistent support for both flat and nested directory
-    layouts.
-
-    With *cfg*, a scan of the target's ``reversed_dir`` also includes the
-    configured ``shared_dir``. Metadata binds shared definitions to each target.
-    Optional ADDRESS anchors can record those bindings beside the definition.
-
-    *scanned* is a :func:`scan_files` result for the same directory.
+    :class:`ProjectConfig` instance; with *cfg* a scan of ``reversed_dir``
+    also includes ``shared_dir``.  *scanned* is a :func:`scan_files` result.
     """
-    dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
-    exts = source_exts(cfg) or [".c"]
-    wanted = {fold_suffix(ext) for ext in exts}
-    base = files_with_ext(dir_path, wanted, scanned=scanned)
-
-    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
-    if shared is not None:
-        shared_files = files_with_ext(shared, wanted, scanned=shared_scanned)
-        return _merge_sorted_paths(base, shared_files)
-    return base
+    return [
+        Path(s)
+        for s in iter_source_strs(directory, cfg, scanned=scanned, shared_scanned=shared_scanned)
+    ]
 
 
 def iter_headers(

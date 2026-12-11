@@ -44,16 +44,9 @@ ADDRESS_BYTES_MODULE_RE = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
 ADDRESS_BYTES_MODULE_VA_RE = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX]([0-9a-fA-F]+)")
 
 
-@functools.lru_cache(maxsize=16)
-def _anchor_pattern(regex: str) -> re.Pattern[str]:
-    """Compiled address-comment pattern; one dialect per project, recompiled per file was pure overhead."""
-    return re.compile(regex)
-
-
-@functools.lru_cache(maxsize=16)
-def _address_template(template: str) -> Template:
-    """Parsed address-comment template; one dialect per project, rebuilt per call was pure overhead."""
-    return Template(template)
+# One dialect per project: compile/parse once, not per file.
+_anchor_pattern = functools.lru_cache(maxsize=16)(re.compile)
+_address_template = functools.lru_cache(maxsize=16)(Template)
 
 
 #: Metadata tags that may not appear as ``KEY: value`` comments.  Module scope

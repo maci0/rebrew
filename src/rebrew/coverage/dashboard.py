@@ -1815,29 +1815,10 @@ def _server_notice(level: str, message: str) -> None:
     console.print(_stamped(level, message), soft_wrap=not console.is_terminal)
 
 
-class _CorrelatedFormatter(telemetry.EscapingFormatter):
-    """Render a record raised inside another ``rebrew`` module for this stream.
-
-    The dashboard's own lines put their request id in the message and escape
-    every remote-controlled part before formatting, because they are the lines
-    written from a request.  A record raised deeper in the request path (the
-    coverage loader skipping a document that stopped parsing) knows neither:
-    it names no request and carries whatever the document held.  The formatter
-    supplies the id of the request in flight on this thread and escapes the
-    rendered line, so a library warning joins the access log as one record of
-    one request instead of a second format on the same terminal.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        request_id, _ = _request_context()
-        line = super().format(record)
-        if request_id == "-":
-            return line
-        # Trace id shares the request-id prefix so in-request library warnings
-        # (loader skipping a document) correlate with the access line.
-        trace_id = _trace_id()
-        return f"{request_id} {trace_id} {line}" if trace_id != "-" else f"{request_id} {line}"
+# The dashboard's own lines put their request id in the message and escape
+# every remote-controlled part before formatting; a record raised deeper in
+# the request path knows neither, so this formatter supplies the stamped id.
+_CorrelatedFormatter = telemetry.make_correlated_formatter(lambda: _request_context()[0])
 
 
 def _attach_server_log_handler() -> Callable[[], None]:
