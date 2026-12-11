@@ -190,6 +190,32 @@ def _content_window(value: Any, target: str) -> int:
 _METADATA_DIR_CACHE: dict[tuple[Path, Path, str], Path] = {}
 _METADATA_DIR_CACHE_LOCK = threading.Lock()
 
+#: Memoized ``ProjectConfig.capstone_*`` resolves, keyed by the inputs that
+#: determine them. Per-item passes read these properties per function, so
+#: re-deriving them (and re-sniffing the image header) per access is pure
+#: invariant work. Keyed on arch/binary path, not object identity, so
+#: retargeting a config resolves afresh; bounded for long-lived workers.
+#: A replaced image at the same path is picked up only on eviction, as with
+#: the ``metadata_dir`` memo above.
+_CAPSTONE_RESOLVE_CACHE: dict[tuple[str, str, str], int] = {}
+_CAPSTONE_RESOLVE_CACHE_LOCK = threading.Lock()
+_CAPSTONE_RESOLVE_CACHE_MAX = 64
+
+
+def _capstone_const(name: str) -> int:
+    """``int(capstone.<name>)``, memoized by constant name."""
+    key = ("", "", name)
+    with _CAPSTONE_RESOLVE_CACHE_LOCK:
+        cached = _CAPSTONE_RESOLVE_CACHE.get(key)
+        if cached is not None:
+            return cached
+    value = int(getattr(capstone, name))
+    with _CAPSTONE_RESOLVE_CACHE_LOCK:
+        if len(_CAPSTONE_RESOLVE_CACHE) >= _CAPSTONE_RESOLVE_CACHE_MAX:
+            _CAPSTONE_RESOLVE_CACHE.clear()
+        _CAPSTONE_RESOLVE_CACHE[key] = value
+    return value
+
 
 @dataclass
 class ProjectConfig:
@@ -430,7 +456,7 @@ class ProjectConfig:
             raise NotImplementedError(
                 f"installed Capstone cannot disassemble {self.arch}; use IDA or xt-objdump"
             )
-        return int(getattr(capstone, name))
+        return _capstone_const(name)
 
     @property
     def capstone_mode(self) -> int:
@@ -443,18 +469,32 @@ class ProjectConfig:
         combination.
         """
 
+        arch = getattr(self, "arch", "") or ""
+        binary = getattr(self, "target_binary", None)
+        binary_key = str(binary) if binary is not None else ""
+        # The sniff outcome depends only on (arch, binary path): a warm hit
+        # skips the deferred import, the header open, and the bit folding.
+        key = (arch, binary_key, "mode")
+        with _CAPSTONE_RESOLVE_CACHE_LOCK:
+            cached = _CAPSTONE_RESOLVE_CACHE.get(key)
+            if cached is not None:
+                return cached
         from rebrew.formats.binary_loader import endian_mode_bits, sniff_image_endian
 
-        preset = ARCH_PRESETS.get(self.arch)
+        preset = ARCH_PRESETS.get(arch)
         name = preset.get("capstone_mode", "CS_MODE_32") if preset else "CS_MODE_32"
-        mode = int(getattr(capstone, name))
+        mode = _capstone_const(name)
         endian = ""
-        binary = getattr(self, "target_binary", None)
         if binary is not None:
             path = Path(binary)
             if path.is_file():
                 endian = sniff_image_endian(path)
-        return mode | endian_mode_bits(getattr(self, "arch", "") or "", endian)
+        value = mode | endian_mode_bits(arch, endian)
+        with _CAPSTONE_RESOLVE_CACHE_LOCK:
+            if len(_CAPSTONE_RESOLVE_CACHE) >= _CAPSTONE_RESOLVE_CACHE_MAX:
+                _CAPSTONE_RESOLVE_CACHE.clear()
+            _CAPSTONE_RESOLVE_CACHE[key] = value
+        return value
 
     @property
     def metadata_dir(self) -> Path:

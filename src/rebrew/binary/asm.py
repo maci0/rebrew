@@ -853,8 +853,10 @@ def _hex_view(
         "import_map": import_map,
         "string_map": string_map,
     }
+    cs_arch = cfg.capstone_arch
+    cs_mode = cfg.capstone_mode
     try:
-        md = capstone_handle(cfg.capstone_arch, cfg.capstone_mode, detail=False)
+        md = capstone_handle(cs_arch, cs_mode, detail=False)
     except ImportError:
         return _HexView(**common, capstone_missing=True, shown=[], insn_list=[], conv="unknown")
 
@@ -882,7 +884,7 @@ def _hex_view(
     ]
     shown_offset = next((i for i, insn in enumerate(insn_list) if insn.address >= va_int), 0)
     shown = _hex_rows(insn_list[shown_offset:], shown_offset)
-    if cfg.capstone_arch == CS_ARCH_X86 and cfg.capstone_mode == CS_MODE_32:
+    if cs_arch == CS_ARCH_X86 and cs_mode == CS_MODE_32:
         shown = _x86_hex_rows(data, va_int, cfg.target_binary, insn_list)
     # Trim the bleed window at the next function's start so a `ret`
     # from the neighbor never decides this function's convention.

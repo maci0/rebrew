@@ -54,6 +54,11 @@ class CapstoneUnavailable(RebrewError, RuntimeError):
 
 DEFAULT_CS_ARCH = "CS_ARCH_X86"
 DEFAULT_CS_MODE = "CS_MODE_32"
+#: Resolved defaults for :func:`disasm_insns`, filled on first use (capstone
+#: may be absent at import). Hoisted verbatim from ``resolve_capstone`` so the
+#: default path skips two memo lookups per call.
+_DEFAULT_CS_ARCH_INT: int | None = None
+_DEFAULT_CS_MODE_INT: int | None = None
 
 #: ``unread`` reason: the section's scan raised, so the section is null.
 SCAN_FAILED = "scan-failed"
@@ -335,7 +340,20 @@ def disasm_insns(
     defaults), the int constants that ``cfg.capstone_arch``/``cfg.capstone_mode``
     return, or a bare numeric string ("3") — both config styles must work.
     """
-    md = capstone_handle(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
+    global _DEFAULT_CS_ARCH_INT, _DEFAULT_CS_MODE_INT
+    if cs_arch is DEFAULT_CS_ARCH:
+        if _DEFAULT_CS_ARCH_INT is None:
+            _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
+        arch_int = _DEFAULT_CS_ARCH_INT
+    else:
+        arch_int = resolve_capstone(cs_arch)
+    if cs_mode is DEFAULT_CS_MODE:
+        if _DEFAULT_CS_MODE_INT is None:
+            _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
+        mode_int = _DEFAULT_CS_MODE_INT
+    else:
+        mode_int = resolve_capstone(cs_mode)
+    md = capstone_handle(arch_int, mode_int)
     # disasm_lite: the fields of disasm with detail off, without a CsInsn each.
     return [
         Insn(address, size, mnemonic, op_str, code[address - va : address - va + size])
