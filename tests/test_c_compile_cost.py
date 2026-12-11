@@ -144,6 +144,40 @@ def test_measure_refuses_exit_zero_without_object(
         c_compile_cost.measure(source, "-O0", tmp_path)
 
 
+def test_growth_report_surfaces_inconclusive_shift_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A shift inside either side trimmed spread carries no verdict this
+    # round. Blocking nothing there is right (host noise must not fail an
+    # unchanged build), but returning empty silently let main print
+    # within-budget over a shift the rounds never cleared. Say so on
+    # stderr so the pass does not read as measured.
+    wide = {
+        "source": "src/x.c",
+        "mode": "-O0",
+        "baseline_cpu_seconds": 0.10,
+        "cpu_seconds": 0.13,
+        "baseline_cpu_samples_seconds": [0.10, 0.20, 0.30, 0.40, 0.50],
+        "cpu_samples_seconds": [0.13, 0.26, 0.39, 0.52, 0.65],
+    }
+    assert growth_report([wide]) == []
+    err = capsys.readouterr().err
+    assert "inconclusive: src/x.c @ -O0" in err
+    assert "no verdict this round, not a within-budget pass" in err
+
+
+def test_compiler_identity_warns_when_unreadable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An unreadable compiler binary names no measured compiler: the
+    # identity beside a figure must say it decides nothing, not pass
+    # as the shipped helper rate on any host.
+    missing = tmp_path / "nope-gcc"
+    ident = c_compile_cost.compiler_identity(str(missing))
+    assert "sha256=unreadable" in ident
+    assert "compiler identity unreadable" in capsys.readouterr().err
+
+
 def test_missing_child_cpu_counter_refuses_before_timing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

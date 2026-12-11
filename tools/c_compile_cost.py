@@ -253,6 +253,16 @@ def compiler_identity(cc: str) -> str:
         first_line = (version.stdout or "").splitlines()[0] if version.returncode == 0 else ""
     except OSError, subprocess.SubprocessError:
         first_line = ""
+    if digest == "unreadable":
+        # The identity claims to name the binary that priced the figure;
+        # an unreadable one names nothing, and a saved row read elsewhere
+        # would pass as the shipped helper's rate on any host. Print the
+        # refusal where the figure is read so it decides nothing as-is.
+        print(
+            "c-compile-cost: compiler identity unreadable"
+            f" ({cc}); its figure names no measured compiler",
+            file=sys.stderr,
+        )
     return f"{resolved} sha256={digest} version={first_line or 'unknown'}"
 
 
@@ -564,6 +574,19 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
         base_spread = _trimmed_spread(row["baseline_cpu_samples_seconds"], base)
         current_spread = _trimmed_spread(row["cpu_samples_seconds"], current)
         if shift <= base_spread or shift <= current_spread:
+            # Inside either span the deciding mins carry no verdict this
+            # round: neither blocked nor within budget. Report it on
+            # stderr so a reader cannot mistake a swallowed shift for a
+            # measured within-budget pass; ``main`` still exits 0, as a
+            # noisy host must not fail an unchanged build on its own
+            # spread (see ``bench_hotpaths.compare_verdict``).
+            pct = (current / base - 1) * 100
+            print(
+                f"c-compile-cost: inconclusive: {row['source']} @ {row['mode']}"
+                f" cpu {base:.3f}s -> {current:.3f}s (+{pct:.1f}% inside sample"
+                " spread; no verdict this round, not a within-budget pass)",
+                file=sys.stderr,
+            )
             continue
         # Verdict on the stored decimals exactly, not the float product:
         # ``base * (1 + max_growth)`` rounds up or down by an ulp, so an
