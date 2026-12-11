@@ -372,6 +372,12 @@ def _timing_records(out_dir: Path) -> list[Path]:
 #: call does not glob the same directory again; cleared on consume or in a
 #: ``finally`` so a patched ``recorded_weights`` cannot leave a stale list.
 _REUSE_TIMING_RECORDS: list[Path] | None = None
+#: Guards the one-shot slot above: ``main`` sets it, ``recorded_weights``
+#: consumes it, and ``main``'s ``finally`` clears it. Without the lock two
+#: concurrent ``main``/``recorded_weights`` callers interleave so one
+#: caller's consume or finally-clear steals/wipes the other's pending list
+#: (the victim then re-globs the wrong directory).
+_REUSE_TIMING_RECORDS_LOCK = threading.Lock()
 
 
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
@@ -387,8 +393,9 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     timeless case counts as a measured zero.
     """
     global _REUSE_TIMING_RECORDS
-    records = _REUSE_TIMING_RECORDS
-    _REUSE_TIMING_RECORDS = None
+    with _REUSE_TIMING_RECORDS_LOCK:
+        records = _REUSE_TIMING_RECORDS
+        _REUSE_TIMING_RECORDS = None
     weights: dict[Path, float] = {}
     resolved_cache: dict[str, Path | None] = {}
     known_files = _known_test_files(root)
@@ -605,6 +612,7 @@ def main() -> int:
         else out_dir
     )
     global _REUSE_TIMING_RECORDS
+    timing_records: list[Path] | None = None
     if args.timings_dir is not None:
         # An explicit (CI-restored) dir that is missing, unreadable, or empty
         # means the restore/upload contract broke: refuse, never size-fallback.
@@ -625,11 +633,17 @@ def main() -> int:
         # Offer the already-listed records so recorded_weights does not glob
         # timings_dir again. Cleared below even when a test replaces the
         # function, so a later real call cannot consume a stale list.
-        _REUSE_TIMING_RECORDS = timing_records
+        with _REUSE_TIMING_RECORDS_LOCK:
+            _REUSE_TIMING_RECORDS = timing_records
     try:
         weights = recorded_weights(root, timings_dir)
     finally:
-        _REUSE_TIMING_RECORDS = None
+        # Identity-checked clear: a peer main() may have published its own
+        # pending list while ours ran; clearing unconditionally would wipe it.
+        # ``timing_records`` only exists on the --timings-dir path.
+        with _REUSE_TIMING_RECORDS_LOCK:
+            if args.timings_dir is not None and _REUSE_TIMING_RECORDS is timing_records:
+                _REUSE_TIMING_RECORDS = None
     if args.timings_dir is not None and not weights:
         # Records were present (checked above) but none usable: unreadable,
         # stale, or every case dropped. Treat like an empty restore — never

@@ -6,7 +6,7 @@ project, a credential, or the network. ``schema`` is the only caller.
 
 from __future__ import annotations
 
-lazy from copy import copy
+lazy from copy import copy, deepcopy
 lazy from types import UnionType
 lazy from typing import Any, Union, get_args, get_origin
 
@@ -796,7 +796,10 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": name, "type": kind} for name, kind in _REPORT_FIELDS[path].items()
         ]
     elif path in {"status", "data status"}:
-        report = _STATUS_OUTPUT if path == "status" else _DATA_STATUS_OUTPUT
+        # Deepcopy: the returned document must not alias the module-level
+        # schema dicts, or a caller mutating its copy (or a concurrent
+        # reader racing that mutation) corrupts every later build.
+        report = deepcopy(_STATUS_OUTPUT if path == "status" else _DATA_STATUS_OUTPUT)
         entry["cardinality"] = "single"
         entry["stdout_schema"] = {
             "anyOf": [

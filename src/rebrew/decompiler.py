@@ -34,8 +34,9 @@ lazy import subprocess
 lazy import sys
 lazy import tempfile
 lazy import warnings
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 lazy from pathlib import Path
+lazy from types import MappingProxyType
 
 lazy from rich.text import Text
 
@@ -1255,14 +1256,21 @@ def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
 #: entry points into a map that already holds them raised a duplicate on
 #: every refresh, so a plugin backend kept its first-loaded callable and lost
 #: its ``__rebrew_auto_probe__`` slot in the republished probe order.
-PACKAGED_BACKEND_MAP: dict[str, Callable[..., str | None]] = {
-    "r2ghidra": fetch_r2ghidra,
-    "r2dec": fetch_r2dec,
-    "ghidra": fetch_ghidra,
-    "kuna": fetch_kuna,
-    "m2c": fetch_m2c,
-    "angr": fetch_angr,
-}
+#: ``MappingProxyType``: a public mutable dict here is the seed every
+#: refresh copies from, so any importer writing to it (or racing a reader
+#: iterating it under load) would silently seed later generations with
+#: foreign backends. The proxy keeps the seed immutable; ``dict(...)``
+#: copies at each merge preserve the publishing discipline.
+PACKAGED_BACKEND_MAP: Mapping[str, Callable[..., str | None]] = MappingProxyType(
+    {
+        "r2ghidra": fetch_r2ghidra,
+        "r2dec": fetch_r2dec,
+        "ghidra": fetch_ghidra,
+        "kuna": fetch_kuna,
+        "m2c": fetch_m2c,
+        "angr": fetch_angr,
+    }
+)
 _BACKEND_MAP: dict[str, Callable[..., str | None]] = dict(PACKAGED_BACKEND_MAP)
 
 #: Selectable backend names for the ``--decompiler``
