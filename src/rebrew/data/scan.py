@@ -234,23 +234,54 @@ class DispatchTable:
 
 
 def _section_ranges(sections: dict[str, dict[str, Any]]) -> list[tuple[int, int, str]]:
-    """``(start, end, name)`` section intervals for repeated VA lookups."""
-    return [
-        (sec.get("va", 0), sec.get("va", 0) + sec.get("size", 0), sec_name)
-        for sec_name, sec in sections.items()
-    ]
+    """``(start, end, name)`` section intervals sorted by start for bisect lookup.
+
+    Empty and non-positive extents are dropped: they never contain a VA and
+    would only push :func:`bisect_right` onto a zero-width neighbour. Bool
+    extents are refused (``True`` is an ``int`` subclass of 1).
+    """
+    ranges: list[tuple[int, int, str]] = []
+    for sec_name, sec in sections.items():
+        va = sec.get("va", 0)
+        size = sec.get("size", 0)
+        if type(va) is not int or type(size) is not int or size <= 0:
+            continue
+        ranges.append((va, va + size, sec_name))
+    ranges.sort(key=lambda item: item[0])
+    return ranges
 
 
-def _classify_in_ranges(va: int, ranges: list[tuple[int, int, str]]) -> str:
-    for start, end, sec_name in ranges:
+def _classify_in_ranges(
+    va: int,
+    ranges: list[tuple[int, int, str]],
+    *,
+    starts: list[int] | None = None,
+) -> str:
+    """Return the section name whose ``[start, end)`` contains *va*, or ``""``.
+
+    *ranges* must be sorted by start (as from :func:`_section_ranges`). *starts*
+    is the matching start list; pass it from a multi-VA caller so each probe
+    does not rebuild the bisect keys. Overlapping extents walk left from the
+    rightmost start ``<= va`` (same rule as :func:`rebrew.ghidra.commands.pull_data`).
+    """
+    if not ranges:
+        return ""
+    keys = starts if starts is not None else [start for start, _end, _name in ranges]
+    idx = bisect_right(keys, va) - 1
+    while idx >= 0:
+        start, end, sec_name = ranges[idx]
         if start <= va < end:
             return sec_name
+        if idx == 0 or ranges[idx - 1][1] <= va:
+            break
+        idx -= 1
     return ""
 
 
 def classify_section(va: int, sections: dict[str, dict[str, Any]]) -> str:
     """Determine which binary section a VA belongs to."""
-    return _classify_in_ranges(va, _section_ranges(sections))
+    ranges = _section_ranges(sections)
+    return _classify_in_ranges(va, ranges, starts=[start for start, _end, _name in ranges])
 
 
 # ---------------------------------------------------------------------------
@@ -1173,6 +1204,9 @@ def scan_globals(
     by_name: dict[str, GlobalEntry] = {}
     # Name → every entry (for conflict marking without rescanning by_key).
     entries_by_name: dict[str, list[GlobalEntry]] = defaultdict(list)
+    # Identity set per name: ``e is entry`` over the bucket was O(aliases)
+    # on every remember of a multi-keyed global.
+    entries_by_name_ids: dict[str, set[int]] = defaultdict(set)
 
     if not src_dir.exists():
         return result
@@ -1180,9 +1214,11 @@ def scan_globals(
     def _remember(entry: GlobalEntry, key: tuple[str, int | None]) -> None:
         by_key[key] = entry
         by_name[entry.name] = entry
-        bucket = entries_by_name[entry.name]
-        if not any(e is entry for e in bucket):
-            bucket.append(entry)
+        eid = id(entry)
+        seen = entries_by_name_ids[entry.name]
+        if eid not in seen:
+            seen.add(eid)
+            entries_by_name[entry.name].append(entry)
 
     # Types spelled on a .c data binding's own declaration line, in file
     # order.  These are the reference descriptions of the global, and the first
@@ -1462,9 +1498,10 @@ def scan_data_annotations(
 def enrich_with_sections(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> None:
     """Classify each annotated global into its binary section."""
     ranges = _section_ranges(sections)
+    starts = [start for start, _end, _name in ranges]
     for entry in scan.globals.values():
         if entry.has_address:
-            entry.section = _classify_in_ranges(entry.va, ranges)
+            entry.section = _classify_in_ranges(entry.va, ranges, starts=starts)
 
 
 # ---------------------------------------------------------------------------

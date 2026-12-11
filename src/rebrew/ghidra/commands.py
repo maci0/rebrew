@@ -71,6 +71,11 @@ _BOOKMARK_STATUSES = frozenset(DISPLAY_STATUSES)
 #: EXACT updates it instead of adding a stale second one.
 _BOOKMARK_CATEGORY = "rebrew"
 
+#: Concurrent ``get-data`` fetches for :func:`pull_data`. Each data symbol used
+#: to wait on the previous RPC; a small pool collapses round-trips against a
+#: local ReVa without flooding it the way an unbounded map would.
+_GET_DATA_WORKERS = 8
+
 
 def _bookmark_cmd(program_path: str, va_hex: str, comment: str) -> dict[str, Any]:
     """Build a ``set-bookmark`` MCP command (always of Ghidra type ``Note``)."""
@@ -483,11 +488,19 @@ def pull_data(
         rows: list[dict[str, Any]] = []
         failed = 0
         name_owner: dict[str, int] = {}
+        # Collect addressed symbols first, then fetch get-data concurrently.
+        # Name folding and row assembly stay sequential so sanitised collisions
+        # keep the same winner as the old one-RPC-at-a-time walk.
+        pending: list[tuple[dict[str, Any], str]] = []
         for sym in data_symbols:
             sym_addr = str(sym.get("address", "")).strip()
-            if not sym_addr:
-                continue
+            if sym_addr:
+                pending.append((sym, sym_addr))
 
+        def _fetch_data(
+            item: tuple[int, tuple[dict[str, Any], str]],
+        ) -> tuple[dict[str, Any], str, Any, Exception | None]:
+            index, (sym, sym_addr) = item
             try:
                 data_info = fetch_mcp_tool_raw(
                     client,
@@ -497,15 +510,31 @@ def pull_data(
                         "programPath": program_path,
                         "addressOrSymbol": sym_addr,
                     },
-                    request_id,
+                    request_id + index,
                     session_id=session_id,
                 )
-            except httpx.HTTPError as e:
+            except httpx.HTTPError as exc:
+                return sym, sym_addr, None, exc
+            return sym, sym_addr, data_info, None
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        if pending:
+            workers = min(_GET_DATA_WORKERS, len(pending))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                fetched = list(pool.map(_fetch_data, enumerate(pending)))
+            request_id += len(pending)
+        else:
+            fetched = []
+
+        for sym, sym_addr, data_info, fetch_error in fetched:
+            if fetch_error is not None:
                 failed += 1
-                console.print(f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {e}")
+                console.print(
+                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {fetch_error}"
+                )
                 continue
 
-            request_id += 1
             # Count and identify unrenderable symbols in the same tally as
             # HTTP failures so the report reflects missing declarations.
             if not isinstance(data_info, dict):
