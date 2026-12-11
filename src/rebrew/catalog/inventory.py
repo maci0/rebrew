@@ -534,6 +534,11 @@ def repair_inventory_extents(
             row["size"] = size
             changed.append({"va": f"0x{va:x}", **event})
 
+        # Containing-row lookup by bisect over the sorted starts plus a
+        # prefix-max of effective ends: the retired rows were removed from
+        # ``rows`` above, and a linear scan per retired VA was
+        # O(retired x rows) with a ``_row_int`` re-parse per row per VA.
+        # ``starts``/``_prefix_end`` already reflect merged/updated sizes.
         for item in retired:
             gone = item["row"]
             if gone is None:
@@ -541,9 +546,32 @@ def repair_inventory_extents(
             va = try_parse_int(item["va"], base=16)
             if va is None or va < 0:
                 continue
-            for rva, row in rows.items():
-                size = _row_int(row["size"], field="size")
-                if rva < va < rva + size:
+            _hit = bisect.bisect_right(starts, va) - 1
+            if _hit >= 0 and _prefix_end[_hit] > va:
+                # The first containing row in dict order is not necessarily
+                # the predecessor: overlapping extents can contain ``va``
+                # from an earlier start. Walk back only over rows whose
+                # prefix-max still reaches ``va`` to keep that first-match
+                # order (dict order here is document order, and ``starts``
+                # is sorted; rows are admitted in ascending VA order, so
+                # scanning backwards from the predecessor visits candidates
+                # in reverse order -- resolve by taking the smallest start
+                # that contains ``va``).
+                _found: tuple[int, dict[str, Any], int] | None = None
+                _scan = _hit
+                while _scan >= 0 and _prefix_end[_scan] > va:
+                    _crva = starts[_scan]
+                    _crow = rows[_crva]
+                    _csize = (
+                        updates[_crva]
+                        if _crva in updates
+                        else _row_int(_crow["size"], field="size")
+                    )
+                    if _crva < va < _crva + _csize:
+                        _found = (_crva, _crow, _csize)
+                    _scan -= 1
+                if _found is not None:
+                    _frva, row, size = _found
                     history = row.get("extent_history", [])
                     if not isinstance(history, list) or any(
                         not isinstance(entry, dict) for entry in history
@@ -564,7 +592,6 @@ def repair_inventory_extents(
                             },
                         },
                     ]
-                    break
 
         def identity(stat: Any) -> tuple[int, int, int, int]:
             return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
