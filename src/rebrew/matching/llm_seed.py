@@ -370,14 +370,19 @@ class SeedUsage:
         yield_summary = f", {self.seeds} seed(s) kept"
         if self.rejected:
             yield_summary += f", {self.rejected} rejected by the C gate"
+        # ``_clean_duration`` guards every producer, but a hand-built record
+        # (test double, checkpoint) can still carry inf/NaN/negative here:
+        # ``:.1f`` would print ``infs``/``-5.0s`` verbatim into the spend
+        # summary. Read it through the same cleaner as the producers.
+        duration = _clean_duration(self.duration_s)
         if self.requests == 1:
             return (
                 f"{self.model}, prompt {self.prompt_version}, {tokens}, "
-                f"{self.duration_s:.1f}s{yield_summary}"
+                f"{duration:.1f}s{yield_summary}"
             )
         return (
             f"{self.requests} requests, {self.model}, prompt {self.prompt_version}, "
-            f"{tokens}, {self.duration_s:.1f}s{yield_summary}"
+            f"{tokens}, {duration:.1f}s{yield_summary}"
         )
 
 

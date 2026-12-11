@@ -816,8 +816,13 @@ def main(
                 va_text,
                 str(section["vsize"]),
                 str(section["raw_size"]),
-                f"{float(cast('float', entropy_value)):.4f}"
-                if isinstance(entropy_value, (int, float)) and not isinstance(entropy_value, bool)
+                # Floor like the producers (``floor_places`` at 4dp) and
+                # refuse non-finite rows: ``:.4f`` nearest reads 7.99997
+                # as 8.0000, and NaN/inf would print verbatim.
+                f"{floor_places(float(cast('float', entropy_value)), 4):.4f}"
+                if isinstance(entropy_value, (int, float))
+                and not isinstance(entropy_value, bool)
+                and not (isinstance(entropy_value, float) and not math.isfinite(entropy_value))
                 else "-",
             )
         console.print(section_table)

@@ -1171,7 +1171,12 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 str(section.get("virtual_size")),
                 str(section.get("raw_size")),
                 _hex(section.get("raw_offset")),
-                f"{entropy:.4f}" if isinstance(entropy, float) else "-",
+                # Floor like _section_entropy: ``:.4f`` nearest reads
+                # 7.99997 (one ulp short of uniform) as a perfect 8.0000,
+                # and a non-finite hand-built row would print verbatim.
+                f"{floor_places(entropy, 4):.4f}"
+                if isinstance(entropy, float) and math.isfinite(entropy)
+                else "-",
                 _protection_text(section),
                 ", ".join(_names_text(section.get("characteristics"))) or "-",
             )

@@ -1337,7 +1337,8 @@ class BinaryMatchingGA:
                         else "n/a"
                     )
                     console.print(
-                        f"gen={gen:03d} best={best_text} div={diversity:.2f} stag={self.stagnant_gens}"
+                        f"gen={gen:03d} best={best_text} "
+                        f"div={floor_places(diversity, 2):.2f} stag={self.stagnant_gens}"
                     )
 
                 if (

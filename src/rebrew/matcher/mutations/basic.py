@@ -1347,10 +1347,15 @@ def _quick_validate_ast_checks(source: str) -> bool:
 
 
 def compute_population_diversity(pop: list[str]) -> float:
-    """Compute diversity of the population (0.0 to 1.0)."""
+    """Compute diversity of the population (0.0 to 1.0).
+
+    Floored to 6dp in integers, like every other stored share: a float
+    quotient of 999/1000 (one duplicate in 1000) rounds to ``1.00`` at
+    the GA log's 2dp display, reading fully diverse while a clone remains.
+    """
     if not pop or len(pop) < 2:
         return 0.0
-    return len(set(pop)) / len(pop)
+    return (len(set(pop)) * 1_000_000 // len(pop)) / 1_000_000
 
 
 def _is_last_statement_of_function(node: ts.Node) -> bool:

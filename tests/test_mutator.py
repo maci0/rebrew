@@ -772,6 +772,13 @@ class TestPopulationDiversity:
     def test_all_different(self) -> None:
         assert compute_population_diversity(["a", "b", "c"]) == pytest.approx(1.0)
 
+    def test_just_below_full_floors_below_one(self) -> None:
+        # 999 distinct of 1000: the float quotient 0.999 reads 1.00 at the
+        # GA log's 2dp, claiming full diversity while a clone remains.
+        pop = [str(i) for i in range(999)] + ["0"]
+        assert compute_population_diversity(pop) == 999 / 1000
+        assert compute_population_diversity(pop) < 1.0
+
 
 class TestCrossover:
     def test_hybrid_from_shared_lines(self) -> None:

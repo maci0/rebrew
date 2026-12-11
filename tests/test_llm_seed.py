@@ -2095,6 +2095,23 @@ class TestSeedUsage:
         assert "infs" not in usage.describe()
         assert "nans" not in usage.describe()
 
+    def test_describe_cleans_hand_built_duration(self) -> None:
+        """A hand-built record bypassing the producers must not print infs/-5.0s."""
+        for bad in (float("inf"), float("nan"), -5.0):
+            usage = SeedUsage(
+                model="m",
+                prompt_version=_PROMPT_VERSION,
+                prompt_tokens=1,
+                completion_tokens=2,
+                total_tokens=3,
+                duration_s=bad,
+            )
+            text = usage.describe()
+            assert "infs" not in text
+            assert "nans" not in text
+            assert "-5.0s" not in text
+            assert "0.0s" in text
+
     def test_describe_names_model_prompt_version_and_cost(self) -> None:
         usage = SeedUsage(
             model="gpt-4o-mini-2024-07-18",
