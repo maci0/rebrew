@@ -1338,6 +1338,16 @@ def save_verify_cache(
     # `previous = {}` would erase preserved VAs. Carry over only compatible rows: the
     # root-scoped cache can hold a sibling target, an old compiler or binary, and restamping
     # those would let stale verdicts pass identity checks.
+    #
+    # Header-tree digest and entry-shape tables are computed before the write
+    # lock: ``headers_hash`` walks every header under the source root, and
+    # holding ``_VERIFY_CACHE_LOCK`` across that I/O parked every concurrent
+    # patch/save (``verify -j`` workers finishing, ``test`` promotions) behind
+    # one process-wide mutex for the whole walk.
+    measured_headers_hash = headers_hash(cfg)
+    entry_names = _entry_field_names()
+    entry_kinds = _entry_field_types(VerifyCacheEntry)
+    entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with _verify_cache_write_lock(cache_path):
         if (
@@ -1388,9 +1398,6 @@ def save_verify_cache(
                 if key not in cache_entries and isinstance(kept, dict):
                     cache_entries[key] = kept
 
-        entry_names = _entry_field_names()
-        entry_kinds = _entry_field_types(VerifyCacheEntry)
-        entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
         serialized_entries: dict[str, dict[str, Any]] = {}
         for k, raw_entry in cache_entries.items():
             row_dict: dict[str, Any] = {}
@@ -1412,7 +1419,7 @@ def save_verify_cache(
         cache_dict = {
             "version": CACHE_VERSION,
             "compiler_hash": current_compiler_hash,
-            "headers_hash": headers_hash(cfg),
+            "headers_hash": measured_headers_hash,
             "target": cfg.target_name,
             "binary_id": current_binary_id,
             "entries": serialized_entries,

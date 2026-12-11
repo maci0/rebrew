@@ -89,14 +89,19 @@ def __getattr__(name: str) -> Any:
         import lief as _lief
 
         with _LIEF_LOGGING_LOCK:
-            already = "lief" in globals()
+            # Publish only after disable: assigning globals()["lief"] first
+            # lets a sibling worker's plain attribute lookup skip __getattr__
+            # and enter lief.parse while this thread is still flipping the
+            # process-global logger (the race the lock is meant to close).
+            existing = globals().get("lief")
+            if existing is not None:
+                return existing
+            # cordis-boundary: process lifetime, LIEF's logger is a native
+            # global. One disable for the process, no restore.
+            with contextlib.suppress(Exception):
+                _lief.logging.disable()
             globals()["lief"] = _lief
-            if not already:
-                # cordis-boundary: process lifetime, LIEF's logger is a native
-                # global. One disable for the process, no restore.
-                with contextlib.suppress(Exception):
-                    _lief.logging.disable()
-        return _lief
+            return _lief
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

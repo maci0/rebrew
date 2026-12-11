@@ -576,8 +576,14 @@ def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
     key = str(path)
     with _OBJECT_MEMO_LOCK:
         hit = _OBJECT_MEMO.get(key)
-        if hit is not None and hit.data == data:
-            return hit
+    # Byte equality is outside the lock: a multi-megabyte object compared
+    # under ``_OBJECT_MEMO_LOCK`` parked every concurrent OMF lookup (verify
+    # -j workers sharing one translation unit) behind a single memcmp.
+    if hit is not None and hit.data == data:
+        with _OBJECT_MEMO_LOCK:
+            current = _OBJECT_MEMO.get(key)
+            if current is hit:
+                return current
     mod = parse_omf16(data)
     name_index: dict[str, int] = {}
     for index, candidate in enumerate(mod.names):
@@ -592,6 +598,15 @@ def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
         fixup_items=fixup_items,
     )
     with _OBJECT_MEMO_LOCK:
+        raced = _OBJECT_MEMO.get(key)
+    if raced is not None and raced.data == data:
+        return raced
+    with _OBJECT_MEMO_LOCK:
+        # A peer may have published since the compare; prefer an identical
+        # bytes object (O(1)) and otherwise store ours.
+        raced = _OBJECT_MEMO.get(key)
+        if raced is not None and raced.data is data:
+            return raced
         _OBJECT_MEMO.pop(key, None)
         _OBJECT_MEMO[key] = entry
         while len(_OBJECT_MEMO) > _OBJECT_MEMO_MAX:

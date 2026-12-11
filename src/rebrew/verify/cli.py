@@ -2701,8 +2701,15 @@ def _library_header_rows(cfg: Any) -> Mapping[int, Mapping[str, str]]:
     )
     # Bounded LRU, not clear-on-miss: ``verify --all-targets`` walks one
     # target per iteration in this process, and a single slot re-parsed the
-    # whole ``library_*.h`` tree on every target's turn.
+    # whole ``library_*.h`` tree on every target's turn. Adopt a peer's
+    # publish when two workers miss together so every caller shares one
+    # MappingProxyType identity (same discipline as the coverage / headers
+    # singleflight caches).
     with _LIBRARY_HEADER_CACHE_LOCK:
+        raced = _LIBRARY_HEADER_CACHE.get(key)
+        if raced is not None:
+            _LIBRARY_HEADER_CACHE.move_to_end(key)
+            return raced
         _LIBRARY_HEADER_CACHE[key] = frozen
         _LIBRARY_HEADER_CACHE.move_to_end(key)
         while len(_LIBRARY_HEADER_CACHE) > _LIBRARY_HEADER_CACHE_MAX:
