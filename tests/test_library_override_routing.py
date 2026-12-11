@@ -23,10 +23,22 @@ def _write_sqlite_flags(library: Path, flags: str) -> None:
     store.write({"cflags": flags}, "test")
 
 
+def _require_spawn_pool() -> None:
+    # A spawn ProcessPoolExecutor builds its call queue on a named semaphore
+    # (/dev/shm); restricted containers deny it (PermissionError) though
+    # spawn Processes still run. Probe the pool itself and skip, not fail.
+    try:
+        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")):
+            pass
+    except PermissionError as exc:
+        pytest.skip(f"spawn ProcessPoolExecutor unavailable (named semaphore denied): {exc}")
+
+
 class TestLibraryOverrideRouting:
     def test_reuses_selection_and_reads_live_routes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _require_spawn_pool()
         config = tmp_path / "rebrew-project.toml"
         config_text = (
             '[project]\ndefault_target = "game"\nshared_dir = ""\n'

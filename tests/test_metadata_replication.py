@@ -48,6 +48,17 @@ def _reconcile_process(root: str) -> dict[str, Any]:
     return reconcile_metadata(load_config(Path(root)))
 
 
+def _require_spawn_pool() -> None:
+    # A spawn ProcessPoolExecutor builds its call queue on a named semaphore
+    # (/dev/shm); restricted containers deny it (PermissionError) though
+    # spawn Processes still run. Probe the pool itself and skip, not fail.
+    try:
+        with ProcessPoolExecutor(1, mp_context=get_context("spawn")):
+            pass
+    except PermissionError as exc:
+        pytest.skip(f"spawn ProcessPoolExecutor unavailable (named semaphore denied): {exc}")
+
+
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     from typing import Never
 
@@ -129,6 +140,7 @@ class TestMetadataReplication:
     def test_failed_writer_is_queued_and_replayed_after_recovery(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _require_spawn_pool()
         _project(tmp_path)
         update_field(tmp_path, 0x1000, "NOTE", "before", "GAME")
         with monkeypatch.context() as patch:
