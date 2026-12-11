@@ -1508,9 +1508,8 @@ class TestFlagSweepIncludeDirs:
     ) -> None:
         """The sweep's submit budget comes from *clock*, not from wall time.
 
-        A clock already past the deadline leaves only the first ``n_jobs``
-        batches, so the same call compiles the same combinations whatever the
-        machine does.
+        A clock already past the deadline prevents even the initial batch
+        from starting.
         """
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
@@ -1536,7 +1535,7 @@ class TestFlagSweepIncludeDirs:
             deadline=10.0,
             clock=lambda: 11.0,
         )
-        assert len(built) == 1
+        assert not built
 
     def test_extra_include_dirs_forwarded(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
