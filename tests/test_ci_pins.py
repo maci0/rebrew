@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,14 @@ _ENV_RE = re.compile(r'(?m)^\s*(?P<key>[A-Z][A-Z0-9_]+):\s*"(?P<val>[^"]+)"\s*$'
 _USES_RE = re.compile(r"(?m)^\s+uses:\s+(?P<uses>\S+)\s*(?:#.*)?$")
 _SHA_REF_RE = re.compile(r"^[0-9a-f]{40}$")
 _RESEMBL_TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
+#: Recipe / workflow shapes scanned once per target or line, not recompiled.
+_MAKEFILE_TARGET_RE = re.compile(
+    r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)\n(?P<recipe>(?:[ \t].*\n|\n)*)"
+)
+_UV_IN_RECIPE_RE = re.compile(r"(?m)(?:^[ \t]*|[;&|(`]\s*|\$\(\s*)uv\s")
+_RUN_PIPE_RE = re.compile(r"^\s*run: \|$")
+_ENV_UNSET_FLAG_RE = re.compile(r"-u ([A-Z_]+)")
+_ENV_NAME_TOKEN_RE = re.compile(r"[A-Z_]{2,}")
 
 # Files whose prose tells a contributor which sibling resembl tag to clone.
 _RESEMBL_TAG_DOCS = ("README.md", "CONTRIBUTING.md", "docs/CI.md", "docs/DEVELOPMENT.md")
@@ -118,27 +127,26 @@ def _cmake_bool_last(line: str, name: str) -> bool | None:
     return not value.endswith("-NOTFOUND")
 
 
+@cache
 def _makefile_uv_targets() -> set[str]:
     """Targets whose recipe actually executes ``uv``, read from the Makefile.
 
     Derived from the recipes rather than a hand-listed set of names: the
     hand-listed version went stale, and `release-check` and `sdist-check` ran
     uv with no preflight at all, so a host without uv read their failure as a
-    bug in the target instead of a missing toolchain.
+    bug in the target instead of a missing toolchain. Cached: collection and
+    several tests re-scan the same Makefile.
     """
     # `help` prints "uv sync" and "uv $(UV_VERSION)" inside quoted prose and
     # never runs either; nothing else in the file has uv inside a string.
     skipped = {"help"}
     text = MAKEFILE.read_text(encoding="utf-8")
     found: set[str] = set()
-    for match in re.finditer(
-        r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)\n(?P<recipe>(?:[ \t].*\n|\n)*)",
-        text,
-    ):
+    for match in _MAKEFILE_TARGET_RE.finditer(text):
         name = match.group("name")
         if name in skipped or ".PHONY" in match.group("deps"):
             continue
-        if re.search(r"(?m)(?:^[ \t]*|[;&|(`]\s*|\$\(\s*)uv\s", match.group("recipe")):
+        if _UV_IN_RECIPE_RE.search(match.group("recipe")):
             found.add(name)
     return found
 
@@ -2301,7 +2309,7 @@ class TestCiPins:
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = path.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines):
-                if not re.match(r"^\s*run: \|$", line):
+                if not _RUN_PIPE_RE.match(line):
                     continue
                 indent = len(line) - len(line.lstrip())
                 body = []
@@ -2387,7 +2395,7 @@ class TestCiPins:
         for line in text.splitlines():
             stripped = line.strip()
             if "env -u " in line and not stripped.startswith(("echo ", "#")):
-                names = re.findall(r"-u ([A-Z_]+)", line)
+                names = _ENV_UNSET_FLAG_RE.findall(line)
                 if len(names) >= 40:
                     scrubs.append(names)
         assert scrubs, "no env scrubs found"
@@ -2401,7 +2409,7 @@ class TestCiPins:
             line = next(
                 line for line in text.splitlines() if marker in line and "#" not in line[:10]
             )
-            names = re.findall(r"[A-Z_]{2,}", line.split(marker.split()[0], 1)[1])
+            names = _ENV_NAME_TOKEN_RE.findall(line.split(marker.split()[0], 1)[1])
             assert set(full) <= set(names), marker
 
     def test_every_sync_drops_ambient_rust_config(self) -> None:
@@ -2460,14 +2468,14 @@ class TestCiPins:
         text = MAKEFILE.read_text(encoding="utf-8")
         full: list[str] = []
         for line in text.splitlines():
-            names = re.findall(r"-u ([A-Z_]+)", line)
+            names = _ENV_UNSET_FLAG_RE.findall(line)
             if len(names) >= 40:
                 full = names
                 break
         assert full, "no Makefile env scrub found"
         helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
         seg = helper[helper.index("unset CARGO_ENCODED_RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
-        dropped = set(re.findall(r"[A-Z_]{2,}", seg))
+        dropped = set(_ENV_NAME_TOKEN_RE.findall(seg))
         assert set(full) <= dropped, sorted(set(full) - dropped)
         assert helper.index("unset CPATH") < helper.index("uv sync --managed-python")
 

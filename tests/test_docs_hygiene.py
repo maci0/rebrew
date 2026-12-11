@@ -45,6 +45,22 @@ _CLI_HEADING_RE = re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.M)
 _CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.M)
 #: Long-option tokens inside a documented table cell.
 _LONG_OPTION_RE = re.compile(r"--[a-z0-9-]+")
+#: Backticked dotted names on an ``Externals`` allowlist line.
+_EXTERNALS_NAME_RE = re.compile(r"`([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)`")
+#: Draw.io cell values and the CLI route tokens they may carry.
+_MXCELL_VALUE_RE = re.compile(r'<mxCell\b[^>]*\bvalue="([^"]*)"')
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_SEGMENT_SPLIT_RE = re.compile(r"\n+|(?<=[.:;])\s+")
+_DIAGRAM_CLI_RE = re.compile(r"rebrew ([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*)")
+#: Makefile target definitions / ``make <target>`` / ``make help`` listings.
+_MAKE_TARGET_DEF_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_.-]*):", re.MULTILINE)
+_MAKE_SIMPLE_DEF_RE = re.compile(r"^([a-z][a-z0-9-]*):", re.MULTILINE)
+_MAKE_TARGET_REF_RE = re.compile(r"make ([a-z][a-z0-9-]*)")
+_MAKE_HELP_LISTED_RE = re.compile(r"'\s+make ([a-z][a-z0-9-]*)")
+_PHONY_BLOCK_RE = re.compile(r"(?s)^\.PHONY:(.*?)(?=\n\n)", re.M)
+#: Repo-relative path citations in rule files; ALL-CAPS runs mark placeholders.
+_REPO_PATH_REF_RE = re.compile(r"`([\w./-]+\.(?:md|py|toml|json|cmake))`")
+_PLACEHOLDER_CAPS_RE = re.compile(r"[A-Z]{2,}")
 #: Word chars for route-boundary checks without compiling per route.
 _WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 _WORD_OR_HYPHEN = _WORD_CHARS | frozenset("-")
@@ -364,7 +380,6 @@ def test_architecture_diagram_format_pointer_resolves() -> None:
 def test_architecture_diagram_cli_routes_resolve() -> None:
     """Resolve diagram command paths before reading leaf arguments or prose."""
     import html
-    import re
 
     import typer
     from typer._click.core import Command
@@ -374,14 +389,14 @@ def test_architecture_diagram_cli_routes_resolve() -> None:
 
     root = typer.main.get_command(app)
     diagram = (ROOT / "docs" / "architecture.drawio").read_text(encoding="utf-8")
-    labels = re.findall(r'<mxCell\b[^>]*\bvalue="([^"]*)"', diagram)
+    labels = _MXCELL_VALUE_RE.findall(diagram)
     segments: list[str] = []
     for label in labels:
-        text = html.unescape(re.sub(r"<[^>]+>", "\n", label))
-        segments.extend(part.strip() for part in re.split(r"\n+|(?<=[.:;])\s+", text))
+        text = html.unescape(_HTML_TAG_RE.sub("\n", label))
+        segments.extend(part.strip() for part in _SEGMENT_SPLIT_RE.split(text))
     unresolved: list[str] = []
     for segment in segments:
-        match = re.match(r"rebrew ([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*)", segment)
+        match = _DIAGRAM_CLI_RE.match(segment)
         if match is None:
             continue
         command: Command = root
@@ -562,17 +577,26 @@ def test_option_help_survives_rich_markup() -> None:
 #: Status values defined by the ADR convention in ``docs/adr/README.md``. A record
 #: outside them has an unresolvable lifecycle state, worse than no record.
 _ADR_STATUS = r"(?:Accepted|Amended by|Superseded by)"
+_ADR_STATUS_LINE_RE = re.compile(rf"^- \*\*Status\*\*:.*{_ADR_STATUS}", re.M)
+_ADR_DATE_LINE_RE = re.compile(r"^- \*\*Date\*\*: *\d{4}-\d{2}", re.M)
+_ADR_HEADER_FIELD_RE = re.compile(r"^- \*\*([^*]+)\*\*:", re.M)
+_ADR_LINK_RE = re.compile(r"\((\d{3}-[\w-]+\.md)\)")
+_ADR_INDEX_ROW_RE = re.compile(r"^\| (\d{3}) \|", re.M)
+_ADR_INDEX_CLAIM_RE = re.compile(r"\[(\d{3})\]\(")
 
 _ADR_REQUIRED_SECTIONS = ("## Context", "## Decision", "## Consequences")
 
 
-def _adr_files() -> list[Path]:
-    return sorted(p for p in (ROOT / "docs" / "adr").glob("[0-9]*.md"))
+@cache
+def _adr_files() -> tuple[Path, ...]:
+    """ADR paths on disk; cached because several tests re-glob the same tree."""
+    return tuple(sorted(p for p in (ROOT / "docs" / "adr").glob("[0-9]*.md")))
 
 
-def _prd_files() -> list[Path]:
+@cache
+def _prd_files() -> tuple[Path, ...]:
     d = ROOT / "docs" / "prd"
-    return sorted(p for p in d.glob("[0-9]*.md") if not p.name.startswith("00-"))
+    return tuple(sorted(p for p in d.glob("[0-9]*.md") if not p.name.startswith("00-")))
 
 
 def test_every_adr_has_lifecycle_fields() -> None:
@@ -586,9 +610,9 @@ def test_every_adr_has_lifecycle_fields() -> None:
     bad: list[str] = []
     for path in adrs:
         text = path.read_text(encoding="utf-8")
-        if not re.search(rf"^- \*\*Status\*\*:.*{_ADR_STATUS}", text, re.M):
+        if not _ADR_STATUS_LINE_RE.search(text):
             bad.append(f"{path.name}: no Status ({_ADR_STATUS})")
-        if not re.search(r"^- \*\*Date\*\*: *\d{4}-\d{2}", text, re.M):
+        if not _ADR_DATE_LINE_RE.search(text):
             bad.append(f"{path.name}: no `YYYY-MM` Date line")
         missing = [s for s in _ADR_REQUIRED_SECTIONS if s not in text]
         if missing:
@@ -608,7 +632,7 @@ def test_every_adr_header_is_exactly_status_and_date() -> None:
     for path in _adr_files():
         text = path.read_text(encoding="utf-8")
         preamble = text.split("## Context", 1)[0]
-        fields = re.findall(r"^- \*\*([^*]+)\*\*:", preamble, re.M)
+        fields = _ADR_HEADER_FIELD_RE.findall(preamble)
         if fields != ["Status", "Date"]:
             bad.append(f"{path.name}: header fields {fields} (expected ['Status', 'Date'])")
     assert not bad, "ADR header drift from the convention:\n  " + "\n  ".join(bad)
@@ -622,7 +646,7 @@ def test_adr_index_lists_every_record() -> None:
     """
     index = (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
     on_disk = {p.name[:3] for p in _adr_files()}
-    listed = set(re.findall(r"^\| (\d{3}) \|", index, re.M))
+    listed = set(_ADR_INDEX_ROW_RE.findall(index))
     missing = sorted(on_disk - listed)
     stale = sorted(listed - on_disk)
     assert not missing and not stale, (
@@ -637,7 +661,7 @@ def test_adr_cross_references_resolve() -> None:
     targets = {p.name for p in _adr_files()}
     dangling: list[str] = []
     for path in [*_adr_files(), adr_dir / "README.md"]:
-        for link in re.findall(r"\((\d{3}-[\w-]+\.md)\)", path.read_text(encoding="utf-8")):
+        for link in _ADR_LINK_RE.findall(path.read_text(encoding="utf-8")):
             if link not in targets:
                 dangling.append(f"{path.name} -> {link}")
     assert not dangling, "ADR links to a record that does not exist:\n  " + "\n  ".join(dangling)
@@ -687,11 +711,11 @@ def test_adr_lifecycle_links_are_bidirectional() -> None:
                 bad.append(f"ADR-{num} supersedes ADR-{other}, no Superseded by back")
     index = (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
     for line in index.splitlines():
-        row = re.match(r"\| (\d{3}) \|", line)
+        row = _ADR_INDEX_ROW_RE.match(line)
         if row is None:
             continue
         num = row.group(1)
-        claimed = set(re.findall(r"\[(\d{3})\]\(", line))
+        claimed = set(_ADR_INDEX_CLAIM_RE.findall(line))
         actual = linked(status.get(num, ""), "Amended by") | linked(
             status.get(num, ""), "Superseded by"
         )
@@ -766,7 +790,7 @@ def _external_allowlist(pkg: Path) -> set[str] | None:
     match = _EXTERNALS_RE.search(doc.read_text(encoding="utf-8"))
     if match is None:
         return None
-    return set(re.findall(r"`([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)`", match.group(1)))
+    return set(_EXTERNALS_NAME_RE.findall(match.group(1)))
 
 
 @cache
@@ -888,12 +912,12 @@ def _unknown_make_targets(docs: tuple[Path, ...]) -> tuple[list[str], int]:
     """Make targets ``docs`` name that the Makefile does not define, and how
     many target references were seen (so a stale regex cannot pass silently)."""
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    defined = set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_.-]*):", makefile, re.MULTILINE))
+    defined = set(_MAKE_TARGET_DEF_RE.findall(makefile))
     unknown: list[str] = []
     named = 0
     for doc in docs:
         where = doc.relative_to(ROOT)
-        for target in re.findall(r"make ([a-z][a-z0-9-]*)", doc.read_text(encoding="utf-8")):
+        for target in _MAKE_TARGET_REF_RE.findall(doc.read_text(encoding="utf-8")):
             if target in _PROSE_AFTER_MAKE:
                 continue
             named += 1
@@ -946,10 +970,10 @@ def test_every_makefile_target_is_phony() -> None:
     outside the list for exactly this long.
     """
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    block = re.search(r"(?s)^\.PHONY:(.*?)(?=\n\n)", makefile, re.M)
+    block = _PHONY_BLOCK_RE.search(makefile)
     assert block is not None, "no .PHONY declaration in the Makefile"
     declared = set(block.group(1).replace("\\", " ").split())
-    defined = set(re.findall(r"^([a-z][a-z0-9-]*):", makefile, re.MULTILINE))
+    defined = set(_MAKE_SIMPLE_DEF_RE.findall(makefile))
     defined.discard("phony")
 
     missing = sorted(defined - declared)
@@ -970,8 +994,8 @@ def test_every_contributor_target_is_in_make_help() -> None:
     Check that every contributor target appears in that list.
     """
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    defined = set(re.findall(r"^([a-z][a-z0-9-]*):", makefile, re.MULTILINE))
-    listed = set(re.findall(r"'\s+make ([a-z][a-z0-9-]*)", makefile))
+    defined = set(_MAKE_SIMPLE_DEF_RE.findall(makefile))
+    listed = set(_MAKE_HELP_LISTED_RE.findall(makefile))
     public = {
         name
         for name in defined
@@ -1000,8 +1024,8 @@ def test_rule_files_cite_real_repo_paths() -> None:
     for doc in RULE_FILES:
         where = doc.relative_to(ROOT)
         text = doc.read_text(encoding="utf-8")
-        for ref in re.findall(r"`([\w./-]+\.(?:md|py|toml|json|cmake))`", text):
-            placeholder = any(c in ref for c in "*{}<>") or re.search(r"[A-Z]{2,}", ref)
+        for ref in _REPO_PATH_REF_RE.findall(text):
+            placeholder = any(c in ref for c in "*{}<>") or _PLACEHOLDER_CAPS_RE.search(ref)
             if not ref.startswith(_PATH_PREFIXES) or placeholder:
                 continue
             cited += 1

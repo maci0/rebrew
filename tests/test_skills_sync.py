@@ -13,6 +13,7 @@ Fix on failure (from repo root)::
 """
 
 import re
+from functools import cache
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -30,16 +31,27 @@ MAX_SKILL_LINES = 250
 #: invisible at selection time, which is the only time a description is read.
 MAX_DESCRIPTION_CHARS = 1024
 
+_SKILL_NAME_RE = re.compile(r"^name:\s*(\S+)", re.M)
+_SKILL_NAME_PRESENT_RE = re.compile(r"^name:\s*\S", re.M)
+_SKILL_DESCRIPTION_PRESENT_RE = re.compile(r"^description:\s*\S", re.M)
+_FOLDED_LINE_RE = re.compile(r"^\s+\S")
+_WHITESPACE_RE = re.compile(r"\s+")
+_REFERENCE_PATH_RE = re.compile(r"((?:rebrew-[a-z-]+/)?)references/([a-z0-9-]+\.md)")
+_FLAG_SWEEP_TIER_RE = re.compile(r"^\| `(\w+)` \| ([\d,]+) \|", re.M)
+
 
 def _render(text: str) -> str:
     """Mirror the placeholder substitution in rebrew.init._copy_agent_skills."""
     return text.replace("<target>", RENDER_TARGET)
 
 
+@cache
 def _files(root: Path) -> dict[str, Path]:
+    """File map for one skill tree; cached because several tests re-walk it."""
     return {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
 
 
+@cache
 def _skills() -> dict[str, str]:
     """Every packaged SKILL.md, keyed by its skill name (its directory)."""
     return {
@@ -49,13 +61,14 @@ def _skills() -> dict[str, str]:
     }
 
 
+@cache
 def _frontmatter() -> dict[str, str]:
     """Frontmatter block of every packaged SKILL.md, keyed by skill name."""
     return {name: text.split("---", 2)[1] for name, text in _skills().items()}
 
 
 def _name(frontmatter: str) -> str:
-    match = re.search(r"^name:\s*(\S+)", frontmatter, re.M)
+    match = _SKILL_NAME_RE.search(frontmatter)
     return match.group(1) if match else ""
 
 
@@ -67,11 +80,11 @@ def _flattened_description(frontmatter: str) -> str:
         if line.startswith("description:"):
             capture = True
             lines.append(line.split(":", 1)[1])
-        elif capture and re.match(r"^\s+\S", line):
+        elif capture and _FOLDED_LINE_RE.match(line):
             lines.append(line)
         else:
             capture = False
-    return re.sub(r"\s+", " ", " ".join(lines)).strip()
+    return _WHITESPACE_RE.sub(" ", " ".join(lines)).strip()
 
 
 def _referenced(skill: str, text: str) -> set[str]:
@@ -83,7 +96,7 @@ def _referenced(skill: str, text: str) -> set[str]:
     """
     return {
         f"{prefix.rstrip('/') or skill}/references/{m}"
-        for prefix, m in re.findall(r"((?:rebrew-[a-z-]+/)?)references/([a-z0-9-]+\.md)", text)
+        for prefix, m in _REFERENCE_PATH_RE.findall(text)
     }
 
 
@@ -110,12 +123,13 @@ class TestSkillsSync:
 
     def test_skill_files_stay_under_the_fetch_budget(self) -> None:
         """PRD 08: SKILL.md stays under 250 lines so an agent loads it whole."""
-        oversized = {
-            rel: len(path.read_text(encoding="utf-8").splitlines())
-            for rel, path in sorted(_files(_SRC).items())
-            if path.suffix == ".md"
-            and len(path.read_text(encoding="utf-8").splitlines()) > MAX_SKILL_LINES
-        }
+        oversized: dict[str, int] = {}
+        for rel, path in sorted(_files(_SRC).items()):
+            if path.suffix != ".md":
+                continue
+            lines = len(path.read_text(encoding="utf-8").splitlines())
+            if lines > MAX_SKILL_LINES:
+                oversized[rel] = lines
         assert oversized == {}, (
             f"{oversized} exceed the {MAX_SKILL_LINES}-line budget from docs/prd/08-agent-skills.md"
         )
@@ -134,8 +148,8 @@ class TestSkillFrontmatter:
         incomplete = {
             rel: text.split("---", 2)[1]
             for rel, text in _frontmatter().items()
-            if not re.search(r"^name:\s*\S", text, re.M)
-            or not re.search(r"^description:\s*\S", text, re.M)
+            if not _SKILL_NAME_PRESENT_RE.search(text)
+            or not _SKILL_DESCRIPTION_PRESENT_RE.search(text)
         }
         assert incomplete == {}, f"{sorted(incomplete)} lack a frontmatter name or description"
 
@@ -258,7 +272,6 @@ class TestSkillFacts:
         tells the agent it is about to pay.
         """
         import math
-        import re
 
         import rebrew.matcher.compiler as compiler
         from rebrew.matcher import MSVC_SWEEP_TIERS
@@ -266,7 +279,7 @@ class TestSkillFacts:
         text = (_SRC / "rebrew-matching/references/flag-sweep.md").read_text(encoding="utf-8")
         documented = {
             tier: int(count.replace(",", ""))
-            for tier, count in re.findall(r"^\| `(\w+)` \| ([\d,]+) \|", text, re.M)
+            for tier, count in _FLAG_SWEEP_TIER_RE.findall(text)
         }
 
         profile = "msvc-6.0"

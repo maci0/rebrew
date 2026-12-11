@@ -296,8 +296,11 @@ class TestMissingExtrasWarning:
         modules = [module for module, _label, _skip in missing_groups]
         assert len(modules) == len(set(modules)), "duplicate _MISSING_GROUPS module"
         # Each ``_GATED_FILES`` key appears once in source (the dict literal).
-        for module in modules:
-            count = len(re.findall(rf'(?m)^    "{re.escape(module)}":', source))
+        key_patterns = {
+            module: re.compile(rf'(?m)^    "{re.escape(module)}":') for module in modules
+        }
+        for module, key_pattern in key_patterns.items():
+            count = len(key_pattern.findall(source))
             assert count == 1, f"_GATED_FILES repeats {module!r} ({count} keys)"
 
         probes = {
