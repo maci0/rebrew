@@ -469,6 +469,30 @@ def _write_disk_logic_hash(fp_key: str, digest: str) -> None:
         return
 
 
+def _publish_compare_logic(
+    fingerprint: tuple[tuple[str, int, int, int, int, str], ...], digest: str
+) -> str:
+    """Publish *digest* for *fingerprint*, or keep a peer's different memo.
+
+    Hashing the package can outlive a peer that already published a newer
+    fingerprint (an editable-install edit under ``verify -j``). Unconditionally
+    storing would clobber that peer's entry with an older tree's digest and
+    keep serving it until the package-stat TTL expires. Same discipline as
+    :func:`_package_source_fingerprint`: never overwrite a different peer key;
+    still return *digest* so this caller answers for the fingerprint it hashed.
+    """
+    global _COMPARE_LOGIC_MEMO
+
+    with _COMPARE_LOGIC_MEMO_LOCK:
+        memo = _COMPARE_LOGIC_MEMO
+        if memo is not None and memo[0] == fingerprint:
+            return memo[1]
+        if memo is not None and memo[0] != fingerprint:
+            return digest
+        _COMPARE_LOGIC_MEMO = (fingerprint, digest)
+        return digest
+
+
 def _compare_logic_hash() -> str:
     """Hash of the rebrew modules whose logic changes verification RESULTS.
 
@@ -479,8 +503,6 @@ def _compare_logic_hash() -> str:
     The memo uses the package's stat fingerprint so a long-lived process can
     see edits. Change time catches in-place rewrites that restore mtime and size.
     """
-    global _COMPARE_LOGIC_MEMO
-
     fingerprint = _package_source_fingerprint()
     with _COMPARE_LOGIC_MEMO_LOCK:
         memo = _COMPARE_LOGIC_MEMO
@@ -490,9 +512,7 @@ def _compare_logic_hash() -> str:
     fp_key = hashlib.sha256(repr(fingerprint).encode("utf-8", errors="surrogateescape")).hexdigest()
     disk_digest = _read_disk_logic_hash(fp_key)
     if disk_digest is not None:
-        with _COMPARE_LOGIC_MEMO_LOCK:
-            _COMPARE_LOGIC_MEMO = (fingerprint, disk_digest)
-        return disk_digest
+        return _publish_compare_logic(fingerprint, disk_digest)
 
     h = hashlib.sha256()
     # Deterministic order; only .py source (skip vendored binaries,
@@ -514,9 +534,7 @@ def _compare_logic_hash() -> str:
         h.update(b"\x00")
     digest = h.hexdigest()
     _write_disk_logic_hash(fp_key, digest)
-    with _COMPARE_LOGIC_MEMO_LOCK:
-        _COMPARE_LOGIC_MEMO = (fingerprint, digest)
-    return digest
+    return _publish_compare_logic(fingerprint, digest)
 
 
 def current_compiler_image(cfg: ProjectConfig, override: str) -> str:
@@ -720,6 +738,23 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
 # external-includes digest. Clear-then-store eviction holds the cache lock.
 _HEADERS_HASH_CACHE: dict[tuple[tuple[str, int, int, int, int] | str, ...], str] = {}
 _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
+
+
+def clear_headers_hash_cache() -> None:
+    """Drop every retained header-tree digest and wake in-flight waiters.
+
+    Callers that need an empty cache (tests, forced refresh) must go through
+    this helper: an unlocked ``_HEADERS_HASH_CACHE.clear()`` races the
+    clear-then-store eviction under :data:`_HEADERS_HASH_CACHE_LOCK`
+    (``KeyError``, or a torn dict under free-threading). In-flight leaders'
+    events are set so waiters are not parked on a removed claim.
+    """
+    with _HEADERS_HASH_CACHE_LOCK:
+        _HEADERS_HASH_CACHE.clear()
+        pending = list(_HEADERS_HASH_INFLIGHT.values())
+        _HEADERS_HASH_INFLIGHT.clear()
+    for event in pending:
+        event.set()
 
 
 def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, int]]:

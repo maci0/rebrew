@@ -2419,7 +2419,11 @@ def _reserve_connection_slot(cap: int) -> int | None:
 def _release_connection_slot() -> None:
     global _ACTIVE_CONNECTIONS
     with _ACTIVE_LOCK:
-        _ACTIVE_CONNECTIONS -= 1
+        # Floor at zero: a double-release (handler thread plus a failed
+        # handoff path) must not drive the gauge negative, or the next
+        # admissions would exceed ``_MAX_ACTIVE_CONNECTIONS``.
+        if _ACTIVE_CONNECTIONS > 0:
+            _ACTIVE_CONNECTIONS -= 1
 
 
 def active_connections() -> int:
