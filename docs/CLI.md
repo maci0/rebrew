@@ -7080,8 +7080,9 @@ Detect upstream drift in pinned toolchain sources.
 Every profile in the vendored manifest is checked, image-only profiles
 included. For GitHub codeload pins, compare the pinned commit with the named
 branch head or, for commit-addressed pins, the default branch head. Moving
-`Last-CI-build` assets are downloaded and hashed again. Immutable pins,
-including the dated Open Watcom snapshots, report as static.
+`Last-CI-build` assets are downloaded and hashed again, as are rolling
+`-snapshot` assets (the dated Open Watcom `ow-snapshot` downloads).
+Immutable pins report as static.
 
 `--json` prints `toolchains` (profile name to status: `current`,
 `static (immutable release asset)`, `DRIFTED ...`, `unpinned ...` or

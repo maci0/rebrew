@@ -1908,6 +1908,18 @@ class TestToolchainSources:
         assert not is_moving_release_url(
             "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-2.0.0.tar.gz"
         )
+        # A `-snapshot` asset under a dated tag is rolling like `-latest`:
+        # upstream rebuilds `ow-snapshot.tar.xz` in place, so the tag's
+        # date promises nothing the pinned sha can be checked against
+        # without a re-download.
+        for url in (
+            "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-10-01-Build/ow-snapshot.tar.xz",
+            "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-09-01-Build/ow-snapshot.tar.xz",
+        ):
+            assert is_moving_release_url(url), url
+        assert not is_moving_release_url(
+            "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-10-01-Build/ow-2.0-20261001.tar.xz"
+        )
         # A codeload tag ref (cc65-2.19-c64) is mutable like a branch:
         # check-updates must resolve the tag head, not report it static.
         assert is_moving_release_url("https://codeload.github.com/cc65/cc65/tar.gz/refs/tags/V2.19")

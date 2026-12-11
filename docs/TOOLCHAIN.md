@@ -611,9 +611,10 @@ branch's for a `refs/heads/<branch>` URL, the default branch's (`HEAD`) for a
 commit URL (every codeload pin's form from recompile-toolchains 1.18.0 on). A
 changed upstream (for example a preservation fix) reports `DRIFTED`. `rebrew
 toolchain update` downloads that head's archive (`tar.gz/<commit>`) to report
-the new pin. A `Last-CI-build` release tag is re-downloaded and re-hashed.
-Every other pin (dated Open Watcom snapshots, decomp.me / archive.org
-payloads, 16-bit media in the recompile-toolchains checkout) is immutable and
+the new pin. A `Last-CI-build` release tag is re-downloaded and re-hashed,
+as are the dated Open Watcom `ow-snapshot` assets (a rolling name under a
+versioned tag). Every other pin (decomp.me / archive.org payloads,
+16-bit media in the recompile-toolchains checkout) is immutable and
 reported as static. Scheduled workflow and token mapping: [CI.md](CI.md).
 
 Pins belong to recompile-toolchains: rebrew reads its generated

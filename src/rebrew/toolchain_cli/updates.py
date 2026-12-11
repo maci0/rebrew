@@ -96,11 +96,16 @@ def is_moving_release_url(url: str) -> bool:
     ``2026-11-10``) stay static, as the test above pins. A ``-latest``
     asset name (``ps2dev-ubuntu-latest.tar.gz``) under a versioned tag is
     moving too: the release can be re-cut in place, and the file name
-    promises no version a re-hash could be checked against.
+    promises no version a re-hash could be checked against. The same
+    holds for a ``-snapshot`` asset name (``ow-snapshot.tar.xz`` under a
+    dated ``-Build`` tag): the name itself promises a rolling snapshot,
+    not the version the tag spells, so only a re-hash can tell whether
+    upstream rebuilt it in place.
     """
     if any(marker in url for marker in MOVING_RELEASE_URL_MARKERS):
         return True
-    if "-latest" in url.rsplit("/", 1)[-1]:
+    asset = url.rsplit("/", 1)[-1]
+    if "-latest" in asset or "-snapshot" in asset:
         return True
     parts = url.split("/releases/download/", 1)
     if len(parts) == 2:
