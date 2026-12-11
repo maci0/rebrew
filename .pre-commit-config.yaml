@@ -189,7 +189,15 @@ repos:
           --check .' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|pyproject\.toml|ruff\.toml|\.ruff\.toml)$
+        # Hierarchical carriers too: ruff resolves the nearest config
+        # upward from each checked file, so a nested ruff.toml /
+        # .ruff.toml / pyproject.toml ([tool.ruff]) under src/, tests/ or
+        # tools/ judges that subtree in CI (`ruff check .`) while no
+        # python file carries its type tag. Fixture pyproject.toml files
+        # under tests/fixtures/ are test data, not config carriers, so
+        # they stay out.
+        files: ^(Makefile|((src|tests|tools)/([^/]+/)*)?(pyproject\.toml|ruff\.toml|\.ruff\.toml))$
+        exclude: ^tests/fixtures/
 
       - id: import-cycles
         name: Detect module-level import cycles
@@ -445,7 +453,12 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_[^/]+\.mjs)$
+        # Nested carriers too: biome resolves a biome.json beside a
+        # checked file before the root one, so a nested config judges
+        # its subtree in CI while the root-only pattern triggered no
+        # hook. The hook still runs the root `biome check` (biome.json
+        # includes selects the set); the nested edit is the trigger.
+        files: ^(Makefile|tests/dashboard_.*\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/dashboard_[^/]+\.mjs)$
 
       - id: ty
         name: ty type check
@@ -524,7 +537,11 @@ repos:
       # gate plus these compiles, never a second full `make check` run.
       # Baseline headers match too: a baseline .c compiles against the
       # headers beside it, so a header-only baseline edit must re-run
-      # the cost gate instead of triggering nothing.
+      # the cost gate instead of triggering nothing. Nested
+      # .clang-format/.clang-tidy under src/ match too: clang-format
+      # resolves the nearest style file upward per source, so a nested
+      # style judges its subtree in CI while the root-only pattern
+      # triggered no hook.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
@@ -536,7 +553,7 @@ repos:
           make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
+        files: ^(Makefile|\.clang-format|\.clang-tidy|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines

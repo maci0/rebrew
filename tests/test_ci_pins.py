@@ -5069,8 +5069,11 @@ class TestCiPins:
         # pin name, so dashboard tests ran the old bun while the tree
         # claimed the new one (same posture as the biome cache).
         bun_cache = _ci_yml_text().split("- name: Cache bun", 1)[1].split("- name:", 1)[0]
-        assert "hashFiles('tools/ci_install_bun.sh', 'Makefile')" in bun_cache, (
-            "bun cache key must hash the Makefile BUN_VERSION copy beside the helper"
+        assert "hashFiles('tools/ci_install_bun.sh', 'Makefile', '.bun-version')" in bun_cache, (
+            "bun cache key must hash every BUN_VERSION copy beside the helper"
+            " (Makefile and .bun-version): a bump touching only the latter"
+            " kept the old exact key and served the previous binary as an"
+            " exact hit under the new pin name"
         )
         assert "bun-${{ runner.os }}-" in bun_cache
 
@@ -5290,6 +5293,12 @@ class TestCiPins:
         biome_match = re.search(r"(?m)^\s+files: (.+)$", hook)
         assert biome_match is not None, "biome hook must declare a files: pattern"
         biome_files = biome_match.group(1)
+        # Nested biome.json carriers match too: biome resolves the
+        # nearest biome.json upward per checked file, so a nested
+        # config judged its subtree in CI while the root-only pattern
+        # triggered no hook.
+        assert re.match(biome_files, "src/rebrew/coverage/biome.json"), biome_files
+        assert re.match(biome_files, "biome.json"), biome_files
         for shipped in (
             "src/rebrew/coverage/dashboard_app.mjs",
             "src/rebrew/coverage/dashboard_views.mjs",
@@ -6472,12 +6481,25 @@ unshare() {
         """
         text = _pre_commit_config_text()
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(Makefile|pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
+        assert (
+            r"files: ^(Makefile|((src|tests|tools)/([^/]+/)*)?"
+            r"(pyproject\.toml|ruff\.toml|\.ruff\.toml))$" in hook
+        ), (
             "ruff-config hook files must name every ruff config carrier"
             " (pyproject.toml ([tool.ruff] lives there), ruff.toml and"
             " .ruff.toml, which ruff reads in preference to pyproject,"
             " and Makefile, whose lint/format-check recipes carry the"
-            " scope: a Makefile-only narrowing reached no ruff hook)"
+            " scope: a Makefile-only narrowing reached no ruff hook)."
+            " Hierarchical carriers under src/, tests/ or tools/ match"
+            " too: ruff resolves the nearest config upward per file, so"
+            " a nested carrier judges its subtree in CI while the"
+            " root-only pattern triggered no hook"
+        )
+        # Fixture trees stay out: a pyproject.toml under tests/fixtures/
+        # is test data the gate reads as input, never a live carrier.
+        assert "exclude: ^tests/fixtures/" in hook, (
+            "ruff-config must exclude tests/fixtures/ (fixture"
+            " pyproject.toml files are test data, not config carriers)"
         )
         # The ambient scrub wraps the entry; compare on whitespace-folded
         # text so the wrapped `ruff` / `format` split still reads as one command.
@@ -7373,7 +7395,8 @@ unshare() {
         # that loosened a flag or widened the set must re-run the gates
         # instead of passing the commit stage untouched.
         assert hook["files"] == (
-            r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)"
+            r"^(Makefile|\.clang-format|\.clang-tidy|src/.*\.(c|h)"
+            r"|src/.*\.(clang-format|clang-tidy)"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
             r"|tools/c-compile-baseline/.*\.(c|h))$"
         ), hook["files"]
@@ -7404,6 +7427,12 @@ unshare() {
         # the C gates and c_compile_cost mirror: editing a flag there
         # changes what the gates must exercise, so it triggers the hook.
         assert re.match(tool_pat, "src/rebrew/compiler/unshare.py")
+        # Nested style files match too: clang-format resolves the
+        # nearest .clang-format upward per source, so a nested style
+        # judges its subtree in CI while a root-only pattern triggered
+        # no hook.
+        assert re.match(tool_pat, "src/rebrew/compiler/.clang-format")
+        assert re.match(tool_pat, "src/sub/.clang-tidy")
         check_recipe = _makefile_text().split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-c-compile-cost:" in check_recipe
         # The pre-commit job's named skip must say the lint job owns the

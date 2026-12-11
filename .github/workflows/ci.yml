@@ -339,15 +339,15 @@ jobs:
         id: cache-bun
         # The release zip is ~40 MB and tools/ci_install_bun.sh verifies
         # version + extracted binary sha256 on ~/.cache/rebrew/bun, so a warm
-        # cache turns the install step into a verified no-op. Makefile
-        # carries a second BUN_VERSION copy (test_ci_pins enforces it
-        # equals the helper pin), so a Makefile-only bump must miss too,
-        # not exactly-hit the old binary under the new pin name (same
-        # posture as the biome cache below).
+        # cache turns the install step into a verified no-op. Makefile and
+        # .bun-version carry further BUN_VERSION copies (test_ci_pins
+        # enforces they all equal the helper pin), so a bump touching only
+        # one of them must miss too, not exactly-hit the old binary under
+        # the new pin name (same posture as the biome cache below).
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rebrew/bun
-          key: bun-${{ runner.os }}-${{ hashFiles('tools/ci_install_bun.sh', 'Makefile') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('tools/ci_install_bun.sh', 'Makefile', '.bun-version') }}
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Report bun cache result
